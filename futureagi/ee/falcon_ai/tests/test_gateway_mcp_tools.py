@@ -96,6 +96,12 @@ def test_load_gateway_mcp_tools_filters_org_servers_and_quarantined_tools():
             "catalog_ref": "github/official@1.0.0",
         },
     }
+    virtual_servers = {
+        "github-prod": {
+            "id": "vs_01M4ZEB9E0J3AADR85Z4T4429A",
+            "members": ["github-prod"],
+        },
+    }
     gateway_client = MagicMock()
     gateway_client.mcp_tools.return_value = {
         "tools": [
@@ -129,8 +135,8 @@ def test_load_gateway_mcp_tools_filters_org_servers_and_quarantined_tools():
 
     with (
         patch(
-            "ee.falcon_ai.mcp_tools._active_gateway_mcp_servers",
-            return_value=enabled_servers,
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=(enabled_servers, virtual_servers),
         ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
@@ -139,7 +145,9 @@ def test_load_gateway_mcp_tools_filters_org_servers_and_quarantined_tools():
     ):
         tools = load_gateway_mcp_tools(org)
 
-    gateway_client.mcp_tools.assert_called_once_with(org_id="org-alpha")
+    gateway_client.mcp_tools.assert_called_once_with(
+        org_id="org-alpha", vs="vs_01M4ZEB9E0J3AADR85Z4T4429A"
+    )
     assert len(tools) == 1
     tool = tools[0]
     assert isinstance(tool, GatewayMCPToolWrapper)
@@ -159,7 +167,7 @@ def test_load_gateway_mcp_tools_fails_closed_on_missing_or_mismatched_org_and_ca
     org_b = _fake_org("org-b")
     with (
         workspace_context(None, org_b, None),
-        patch("ee.falcon_ai.mcp_tools._active_gateway_mcp_servers") as active_servers,
+        patch("ee.falcon_ai.mcp_tools._active_gateway_mcp_state") as active_servers,
     ):
         assert load_gateway_mcp_tools(org_a) == []
         active_servers.assert_not_called()
@@ -170,7 +178,7 @@ def test_load_gateway_mcp_tools_fails_closed_on_missing_or_mismatched_org_and_ca
             "ee.falcon_ai.mcp_tools._caller_has_gateway_org_access",
             return_value=False,
         ),
-        patch("ee.falcon_ai.mcp_tools._active_gateway_mcp_servers") as active_servers,
+        patch("ee.falcon_ai.mcp_tools._active_gateway_mcp_state") as active_servers,
     ):
         assert load_gateway_mcp_tools(org_a, user=user) == []
         active_servers.assert_not_called()
@@ -186,8 +194,8 @@ def test_load_gateway_mcp_tools_handles_gateway_error_without_leaking_message(ca
     with (
         caplog.at_level(logging.WARNING, logger="ee.falcon_ai.mcp_tools"),
         patch(
-            "ee.falcon_ai.mcp_tools._active_gateway_mcp_servers",
-            return_value={"github": {"enabled": True}},
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=({"github": {"enabled": True}}, {}),
         ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
@@ -223,7 +231,10 @@ async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_sco
 
     # Revoked/disabled server fails closed without calling the gateway.
     with (
-        patch("ee.falcon_ai.mcp_tools._active_gateway_mcp_servers", return_value={}),
+        patch(
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=({}, {}),
+        ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
             return_value=gateway_client,
@@ -241,8 +252,8 @@ async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_sco
     }
     with (
         patch(
-            "ee.falcon_ai.mcp_tools._active_gateway_mcp_servers",
-            return_value={"github": {"enabled": True}},
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=({"github": {"enabled": True}}, {}),
         ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
@@ -265,8 +276,8 @@ async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_sco
     }
     with (
         patch(
-            "ee.falcon_ai.mcp_tools._active_gateway_mcp_servers",
-            return_value={"github": {"enabled": True}},
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=({"github": {"enabled": True}}, {}),
         ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
@@ -284,8 +295,8 @@ async def test_gateway_wrapper_executes_sync_and_async_and_enforces_live_org_sco
     with (
         caplog.at_level(logging.WARNING, logger="ee.falcon_ai.mcp_tools"),
         patch(
-            "ee.falcon_ai.mcp_tools._active_gateway_mcp_servers",
-            return_value={"github": {"enabled": True}},
+            "ee.falcon_ai.mcp_tools._active_gateway_mcp_state",
+            return_value=({"github": {"enabled": True}}, {}),
         ),
         patch(
             "agentcc.services.gateway_client.get_gateway_client",
@@ -539,3 +550,391 @@ def test_caller_has_gateway_org_access_enforces_user_org_and_workspace_checks():
     ):
         assert _caller_has_gateway_org_access(org, user, workspace) is True
         assert _caller_has_gateway_org_access(org, user, None) is True
+
+
+def test_catalog_ref_server_discovers_and_calls_through_connector_virtual_server():
+    org = _fake_org("org-cat")
+    vs_id = "vs_01M4ZEB9E0J3AADR85Z4T4429Y"
+    mcp_cfg = {
+        "enabled": True,
+        "servers": {
+            "github-prod": {
+                "enabled": True,
+                "name": "GitHub",
+                "catalog_ref": "github/official@1.0.0",
+            },
+        },
+        "virtual_servers": {
+            "github-prod": {
+                "id": vs_id,
+                "members": ["github-prod"],
+            },
+        },
+    }
+    qs = MagicMock()
+    qs.order_by.return_value.first.return_value = SimpleNamespace(mcp=mcp_cfg)
+
+    gateway_client = MagicMock()
+    gateway_client.mcp_tools.return_value = {
+        "tools": [
+            {
+                "name": "github-prod__list_issues",
+                "server_id": "github-prod",
+                "upstream_name": "list_issues",
+                "description": "List repository issues",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"repo": {"type": "string"}},
+                },
+                "annotations": {"readOnlyHint": True},
+                "quarantined": False,
+            },
+        ]
+    }
+    gateway_client.mcp_call_tool.return_value = {
+        "content": [{"type": "text", "text": "issue #42"}],
+        "is_error": False,
+    }
+
+    with (
+        patch(
+            "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=qs,
+        ),
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client",
+            return_value=gateway_client,
+        ),
+    ):
+        tools = load_gateway_mcp_tools(org)
+        assert len(tools) == 1
+        gateway_client.mcp_tools.assert_called_once_with(org_id="org-cat", vs=vs_id)
+        tool = tools[0]
+        params = tool.input_model.model_validate({"repo": "future-agi"})
+        res = tool.execute(params, ToolContext(None, org, None))
+
+    assert res.is_error is False
+    assert res.content == "issue #42"
+    gateway_client.mcp_call_tool.assert_called_once_with(
+        org_id="org-cat",
+        name="github-prod__list_issues",
+        arguments={"repo": "future-agi"},
+        vs=vs_id,
+    )
+
+
+def test_catalog_ref_server_without_virtual_server_is_skipped_fail_closed(caplog):
+    org = _fake_org("org-no-vs")
+    mcp_cfg = {
+        "enabled": True,
+        "servers": {
+            "orphan-github": {
+                "enabled": True,
+                "name": "Orphan GitHub",
+                "catalog_ref": "github/official@1.0.0",
+            },
+            "disabled-vs-slack": {
+                "enabled": True,
+                "name": "Slack",
+                "catalog_ref": "slack/official@1.0.0",
+            },
+            "unattached-linear": {
+                "enabled": True,
+                "name": "Linear",
+                "catalog_ref": "linear/official@1.0.0",
+            },
+            "vs-error-jira": {
+                "enabled": True,
+                "name": "Jira",
+                "catalog_ref": "jira/official@1.0.0",
+            },
+            "custom-wiki": {
+                "enabled": True,
+                "name": "Internal Wiki",
+            },
+        },
+        "virtual_servers": {
+            "disabled-vs-slack": {
+                "id": "vs_disabled_slack",
+                "enabled": False,
+                "members": ["disabled-vs-slack"],
+            },
+            "unattached-linear": {
+                "id": "vs_empty_linear",
+                "members": ["other-server"],
+            },
+            "vs-error-jira": {
+                "id": "vs_missing_on_gw",
+                "members": ["vs-error-jira"],
+            },
+        },
+    }
+    qs = MagicMock()
+    qs.order_by.return_value.first.return_value = SimpleNamespace(mcp=mcp_cfg)
+
+    def _mcp_tools_side_effect(*, org_id=None, vs=None):
+        if vs == "vs_missing_on_gw":
+            raise GatewayClientError(
+                "virtual_server_not_found Bearer secret-vs-leak", status_code=404
+            )
+        # Pool-wide no-vs call returns every pool server, including catalog_ref ones.
+        return {
+            "tools": [
+                {
+                    "name": "orphan-github__list_issues",
+                    "server_id": "orphan-github",
+                    "upstream_name": "list_issues",
+                },
+                {
+                    "name": "disabled-vs-slack__list_channels",
+                    "server_id": "disabled-vs-slack",
+                    "upstream_name": "list_channels",
+                },
+                {
+                    "name": "unattached-linear__list_issues",
+                    "server_id": "unattached-linear",
+                    "upstream_name": "list_issues",
+                },
+                {
+                    "name": "vs-error-jira__list_tickets",
+                    "server_id": "vs-error-jira",
+                    "upstream_name": "list_tickets",
+                },
+                {
+                    "name": "custom-wiki__search_docs",
+                    "server_id": "custom-wiki",
+                    "upstream_name": "search_docs",
+                },
+            ]
+        }
+
+    gateway_client = MagicMock()
+    gateway_client.mcp_tools.side_effect = _mcp_tools_side_effect
+
+    with (
+        caplog.at_level(logging.WARNING, logger="ee.falcon_ai.mcp_tools"),
+        patch(
+            "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=qs,
+        ),
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client",
+            return_value=gateway_client,
+        ),
+    ):
+        tools = load_gateway_mcp_tools(org)
+
+    assert [tool._connector.id for tool in tools] == ["custom-wiki"]
+    assert [tool.name for tool in tools] == ["mcp_internal_wiki_search_docs"]
+    assert "secret-vs-leak" not in caplog.text
+
+
+def test_custom_server_without_catalog_ref_discovers_and_calls_without_vs():
+    org = _fake_org("org-custom")
+    mcp_cfg = {
+        "enabled": True,
+        "servers": {
+            "internal-wiki": {
+                "enabled": True,
+                "name": "Internal Wiki",
+            },
+        },
+    }
+    qs = MagicMock()
+    qs.order_by.return_value.first.return_value = SimpleNamespace(mcp=mcp_cfg)
+
+    gateway_client = MagicMock()
+    gateway_client.mcp_tools.return_value = {
+        "tools": [
+            {
+                "name": "internal-wiki__search",
+                "server_id": "internal-wiki",
+                "upstream_name": "search",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"q": {"type": "string"}},
+                },
+            },
+        ]
+    }
+    gateway_client.mcp_call_tool.return_value = {
+        "content": [{"type": "text", "text": "doc hit"}],
+        "is_error": False,
+    }
+
+    with (
+        patch(
+            "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=qs,
+        ),
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client",
+            return_value=gateway_client,
+        ),
+    ):
+        tools = load_gateway_mcp_tools(org)
+        assert len(tools) == 1
+        gateway_client.mcp_tools.assert_called_once_with(org_id="org-custom")
+        tool = tools[0]
+        params = tool.input_model.model_validate({"q": "onboarding"})
+        res = tool.execute(params, ToolContext(None, org, None))
+
+    assert res.is_error is False
+    assert res.content == "doc hit"
+    gateway_client.mcp_call_tool.assert_called_once_with(
+        org_id="org-custom",
+        name="internal-wiki__search",
+        arguments={"q": "onboarding"},
+    )
+
+
+def test_catalog_ref_server_preserves_quarantine_approval_per_user_and_cross_org_refusals():
+    org = _fake_org("org-sec")
+    other_org = _fake_org("org-other")
+    vs_id = "vs_01M4ZEB9E0J3AADR85Z4T4429Z"
+    mcp_cfg = {
+        "enabled": True,
+        "servers": {
+            "close": {
+                "enabled": True,
+                "name": "Close",
+                "catalog_ref": "close/close-mcp@1.0.0",
+            },
+        },
+        "virtual_servers": {
+            "close": {
+                "id": vs_id,
+                "members": ["close@work"],
+            },
+        },
+    }
+    qs = MagicMock()
+    qs.order_by.return_value.first.return_value = SimpleNamespace(mcp=mcp_cfg)
+
+    gateway_client = MagicMock()
+    gateway_client.mcp_tools.return_value = {
+        "tools": [
+            {
+                "name": "close__create_lead",
+                "server_id": "close",
+                "upstream_name": "create_lead",
+                "quarantined": False,
+            },
+            {
+                "name": "close__quarantined_tool",
+                "server_id": "close",
+                "upstream_name": "quarantined_tool",
+                "quarantined": True,
+            },
+        ]
+    }
+
+    with (
+        patch(
+            "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+            return_value=qs,
+        ),
+        patch(
+            "agentcc.services.gateway_client.get_gateway_client",
+            return_value=gateway_client,
+        ),
+    ):
+        tools = load_gateway_mcp_tools(org)
+        assert [t._remote_tool_name for t in tools] == ["create_lead"]
+        tool = tools[0]
+        params = tool.input_model.model_validate({})
+
+        # 1. Cross-org refusal fails closed before calling gateway.
+        cross_org = tool.execute(params, ToolContext(None, other_org, None))
+        assert cross_org.is_error is True
+        assert "no longer available" in cross_org.content
+        gateway_client.mcp_call_tool.assert_not_called()
+
+        # 2. Approval-required refusal with vs present fails closed.
+        gateway_client.mcp_call_tool.return_value = {
+            "is_error": False,
+            "code": "approval_required",
+            "error": "Approval is required.",
+        }
+        approval_res = tool.execute(params, ToolContext(None, org, None))
+        assert approval_res.is_error is True
+        assert "Approval is required" in approval_res.content
+        gateway_client.mcp_call_tool.assert_called_with(
+            org_id="org-sec",
+            name="close__create_lead",
+            arguments={},
+            vs=vs_id,
+        )
+
+        # 3. Per-user credential refusal (even with empty error text, code only) fails closed.
+        gateway_client.mcp_call_tool.return_value = {
+            "is_error": False,
+            "code": "auth_required",
+            "error": "",
+        }
+        per_user_res = tool.execute(params, ToolContext(None, org, None))
+        assert per_user_res.is_error is True
+        assert "auth_required" in per_user_res.content
+
+        # 4. Removing the connector virtual server fails closed on live recheck.
+        qs.order_by.return_value.first.return_value = SimpleNamespace(
+            mcp={
+                "enabled": True,
+                "servers": mcp_cfg["servers"],
+                "virtual_servers": {},
+            }
+        )
+        gateway_client.mcp_call_tool.reset_mock()
+        revoked_vs_res = tool.execute(params, ToolContext(None, org, None))
+        assert revoked_vs_res.is_error is True
+        assert "no longer available" in revoked_vs_res.content
+        gateway_client.mcp_call_tool.assert_not_called()
+
+
+def test_resolve_catalog_server_vs_handles_slug_dedicated_and_org_default_variants():
+    from ee.falcon_ai.mcp_tools import _resolve_catalog_server_vs
+
+    # Slug fallback when virtual server omits id.
+    assert (
+        _resolve_catalog_server_vs(
+            "github",
+            {"github": {"members": ["github"]}},
+        )
+        == "github"
+    )
+    # Dedicated single-member VS under a different slug.
+    assert (
+        _resolve_catalog_server_vs(
+            "github-prod",
+            {
+                "ops-bundle": {"id": "vs_bundle", "members": ["github-prod", "linear"]},
+                "gh-dedicated": {"id": "vs_dedicated", "members": ["github-prod"]},
+            },
+        )
+        == "vs_dedicated"
+    )
+    # Org-default VS containing the catalog server when no own/dedicated VS exists.
+    assert (
+        _resolve_catalog_server_vs(
+            "github-prod",
+            {
+                "ops-bundle": {"id": "vs_bundle", "members": ["github-prod", "linear"]},
+                "desk": {
+                    "id": "vs_desk",
+                    "members": ["github-prod", "custom-wiki"],
+                    "access": {"default_for_org": True},
+                },
+            },
+        )
+        == "vs_desk"
+    )
+    # Multi-member non-default bundle alone does not admit the catalog server.
+    assert (
+        _resolve_catalog_server_vs(
+            "github-prod",
+            {
+                "ops-bundle": {"id": "vs_bundle", "members": ["github-prod", "linear"]},
+            },
+        )
+        is None
+    )

@@ -69,7 +69,7 @@ export async function checkStreamStatus(conversationId) {
 function extractOrgMcpServers(orgPayload) {
   const root = orgPayload?.result ?? orgPayload;
   const mcp = root?.mcp ?? root?.config?.mcp ?? null;
-  if (!mcp || typeof mcp !== "object" || mcp.enabled === false) return null;
+  if (!mcp || typeof mcp !== "object" || mcp.enabled !== true) return null;
   return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
 }
 

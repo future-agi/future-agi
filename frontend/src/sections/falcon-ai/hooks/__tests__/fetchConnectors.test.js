@@ -171,6 +171,30 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.byId["disabled-org-srv"]).toBeUndefined();
   });
 
+  it("omits org-config custom servers when mcp.enabled is omitted (matches backend mcp.enabled === true)", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: {
+                servers: {
+                  "implicit-srv": { enabled: true, name: "Implicit Server" },
+                },
+              },
+            },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors({ includeLegacy: false });
+    expect(result.partial).toBe(false);
+    expect(result.results).toEqual([]);
+    expect(result.byId["implicit-srv"]).toBeUndefined();
+  });
+
   it("returns empty without throwing when no connector endpoints are enabled", async () => {
     const savedOrgConfig = mocks.endpoints.gateway.orgConfig;
     mocks.endpoints.gateway.orgConfig = undefined;
