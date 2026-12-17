@@ -272,6 +272,8 @@ MAX_LEVELS = 40
 # from on the page.
 MAX_KEYS = 8
 KEPT_SPLITS = 6
+# A fact keeps at most 64 attributes; this many distinct names are read.
+MAX_READ_KEYS = 200
 # Attributes that are never a group of sessions: ids and the user.
 NOT_SPLIT = frozenset(
     {"user_id", "session_id", "trace_id", "span_id", "conversation_id", "status"}
@@ -293,19 +295,18 @@ def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
     not those in ``skip``."""
     from tracer.services.topics import split as topic_split
 
-    keys = (
+    found = (
         topic_series._facts(project, metric, start, end)
         .annotate(
             attr_key=Func(
                 F("attrs"), function="jsonb_object_keys", output_field=CharField()
             )
         )
-        .order_by("attr_key")
         .values_list("attr_key", flat=True)
-        .distinct()[: 4 * MAX_KEYS]
+        .distinct()[:MAX_READ_KEYS]
     )
     kept = []
-    for key in keys:
+    for key in sorted(str(key) for key in found):
         if key in NOT_SPLIT or key in skip or key in topic_split.ID_KEYS:
             continue
         if topic_split.ID_RE.search(key):
