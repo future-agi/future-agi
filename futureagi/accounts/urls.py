@@ -16,6 +16,7 @@ from accounts.views.gcp_marketplace import (
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_session import OmegaSessionExchangeView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -52,6 +53,7 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos import SosRedeemView
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -102,6 +104,7 @@ auth_urls = [
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
+    path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
 ]
 
 signup_urls = [
@@ -427,8 +430,17 @@ org_2fa_urls = [
     ),
 ]
 
+omega_session_urls = [
+    path(
+        "omega/session-exchange/",
+        OmegaSessionExchangeView.as_view(),
+        name="omega_session_exchange",
+    ),
+]
+
 urlpatterns = (
-    auth_urls
+    omega_session_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls

@@ -43,6 +43,7 @@ class EvalRequest:
     runtime_config: dict | None = None  # Per-run config overrides
     organization_id: str | None = None
     workspace_id: str | None = None
+    actor_user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
@@ -245,6 +246,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         runtime_config=request.runtime_config,
         organization_id=request.organization_id,
         workspace_id=request.workspace_id,
+        actor_user_id=request.actor_user_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,

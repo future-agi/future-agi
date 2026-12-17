@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -166,5 +169,63 @@ func TestWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
 	}
 	if !strings.Contains(job.Error.Message, "upstream rejected org key") {
 		t.Errorf("stored async job error lost diagnosis: %q", job.Error.Message)
+	}
+}
+
+func TestSharedRedisWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	orgKey := "async-shared-unshaped-secret-" + strings.Repeat("8", 16)
+	buf := captureDebugLog(t)
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"async:v1:")
+	w := NewWorker(store, WorkerConfig{
+		MaxWorkers: 1,
+		ProviderFn: func(ctx context.Context, _ *models.ChatCompletionRequest, _ map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+			rc := models.AcquireRequestContext()
+			rc.AddLogSecrets(orgKey)
+			models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
+			rc.Release()
+			return nil, nil, errors.New("upstream rejected org key " + orgKey)
+		},
+	})
+	w.SetLeaseTiming(5*time.Second, 10*time.Millisecond, time.Second)
+	w.Start()
+	defer w.Stop()
+
+	now := time.Now()
+	job := &Job{
+		ID:        GenerateJobID(),
+		Status:    StatusQueued,
+		OrgID:     "org-shared-log",
+		Principal: "org:org-shared-log",
+		Request:   &models.ChatCompletionRequest{Model: "test"},
+		CreatedAt: now,
+		TTL:       time.Minute,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	if apiErr := w.Submit(job); apiErr != nil {
+		t.Fatalf("submit %s: %v", job.ID, apiErr)
+	}
+	got := waitDone(t, store, job.ID)
+	if got == nil || got.Status != StatusFailed {
+		t.Fatalf("shared job %s did not fail: %+v", job.ID, got)
+	}
+	if got.Error == nil || strings.Contains(got.Error.Message, orgKey) {
+		t.Fatalf("request org secret reached shared async job error: %+v", got.Error)
+	}
+	if !strings.Contains(got.Error.Message, "upstream rejected org key") {
+		t.Errorf("shared async job error lost diagnosis: %q", got.Error.Message)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "async job failed") {
+		t.Fatalf("failure line missing from log output: %q", out)
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached shared async worker log")
 	}
 }

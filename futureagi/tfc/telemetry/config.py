@@ -259,9 +259,13 @@ def init_telemetry(
     _tracer_provider = TracerProvider(resource=resource, sampler=sampler)
 
     try:
+        from .credentials import CredentialMaskingSpanExporter
         from .span_redaction import TokenPathRedactingSpanExporter
 
-        exporter = TokenPathRedactingSpanExporter(_create_exporter())
+        # Credentials are masked on every exported span (always on).
+        exporter = TokenPathRedactingSpanExporter(
+            CredentialMaskingSpanExporter(_create_exporter())
+        )
         _tracer_provider.add_span_processor(
             build_span_processor(exporter, use_batch_processor)
         )

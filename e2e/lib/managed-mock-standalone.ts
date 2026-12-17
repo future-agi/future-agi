@@ -41,7 +41,7 @@ export function standaloneMockStack(evalBackground: boolean): MockStack {
     services: ['app', 'mock-llm', 'mock-google', 'postgres', 'clickhouse'],
     // docker-compose.yml maps code-executor to the in-app sandbox; the overlay adds
     // the agentcc-gateway alias for flows that register the Distributed gateway URL.
-    extraHosts: { app: ['agentcc-gateway:127.0.0.1', 'code-executor:127.0.0.1'] },
+    extraHosts: { app: ['agentcc-gateway:127.0.0.1'] },
     endpoints: [
       ['mock-google', '28443/tcp', E2E.googleMockUrl],
       ['app', '3000/tcp', E2E.appUrl], ['app', '8000/tcp', E2E.apiUrl], ['app', '8080/tcp', E2E.gatewayUrl],
