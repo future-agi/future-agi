@@ -24,6 +24,7 @@ import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
+import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
@@ -522,6 +523,8 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
+        {/* Live questions, above the day groups: in the Insights hub only. */}
+        {inHub && <AskLiveGroup projectId={projectId} query={query} />}
         {history.isLoading ? (
           <Stack spacing={1}>
             {[0, 1, 2, 3].map((key) => (

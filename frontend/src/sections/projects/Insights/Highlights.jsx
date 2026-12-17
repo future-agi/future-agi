@@ -221,7 +221,10 @@ function HubHighlightCard({ highlight }) {
 HubHighlightCard.propTypes = { highlight: PropTypes.object.isRequired };
 
 function HubHighlights({ highlights }) {
-  const [all, setAll] = useState(false);
+  const runId = useReport()?.runId;
+  // "Show all" holds for the run it was chosen on: {runId} or null.
+  const [allOf, setAllOf] = useState(null);
+  const all = allOf !== null && allOf.runId === runId;
   const many = highlights.length > HUB_SHOWN;
   const shown = all ? highlights : highlights.slice(0, HUB_SHOWN);
   return (
@@ -263,7 +266,7 @@ function HubHighlights({ highlights }) {
           <Button
             size="small"
             color="inherit"
-            onClick={() => setAll((value) => !value)}
+            onClick={() => setAllOf(all ? null : { runId })}
             aria-expanded={all}
             sx={{ color: "text.secondary" }}
           >

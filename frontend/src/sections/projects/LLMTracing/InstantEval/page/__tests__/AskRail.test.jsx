@@ -1,6 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -20,6 +21,13 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     isError: Boolean(history.error),
     error: history.error,
     refetch: vi.fn(),
+  }),
+  // The hub's live questions (AskLiveGroup): none here, so the group hides.
+  useLiveQuestions: () => ({
+    tasks: [],
+    hasMore: false,
+    isError: false,
+    isLoading: false,
   }),
 }));
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
@@ -52,22 +60,30 @@ const item = (extra = {}) => ({
 });
 function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
   const onOpen = vi.fn();
+  // The hub's live group reads its tasks through a query client.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <MemoryRouter>
-      <ThemeProvider theme={theme}>
-        <InsightsHubContext.Provider value={{ inHub, projectId: "p1", ...hub }}>
-          <AskRail
-            projectId="p1"
-            configsById={{}}
-            onToggle={vi.fn()}
-            onNew={vi.fn()}
-            onOpen={onOpen}
-            onRecreate={onRecreate}
-            {...props}
-          />
-        </InsightsHubContext.Provider>
-      </ThemeProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <InsightsHubContext.Provider
+            value={{ inHub, projectId: "p1", ...hub }}
+          >
+            <AskRail
+              projectId="p1"
+              configsById={{}}
+              onToggle={vi.fn()}
+              onNew={vi.fn()}
+              onOpen={onOpen}
+              onRecreate={onRecreate}
+              {...props}
+            />
+          </InsightsHubContext.Provider>
+        </ThemeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   return onOpen;
 }
