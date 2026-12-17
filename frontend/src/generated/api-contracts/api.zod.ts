@@ -22434,6 +22434,212 @@ export const ModelHubDatasetsPreviewCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubDatasetsSplitsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsSplitsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    splits: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        color: zod.string().min(1),
+        description: zod.string(),
+        row_count: zod.number(),
+      }),
+    ),
+    no_split_count: zod.number(),
+  }),
+});
+
+export const ModelHubDatasetsSplitsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsSplitsCreateBodyNameMax = 30;
+
+export const modelHubDatasetsSplitsCreateBodyNameRegExp = new RegExp(
+  "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+);
+export const modelHubDatasetsSplitsCreateBodyColorDefault = `info`;
+export const modelHubDatasetsSplitsCreateBodyDescriptionDefault = ``;
+export const modelHubDatasetsSplitsCreateBodyDescriptionMax = 500;
+
+export const ModelHubDatasetsSplitsCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubDatasetsSplitsCreateBodyNameMax)
+    .regex(modelHubDatasetsSplitsCreateBodyNameRegExp),
+  color: zod
+    .enum([
+      "info",
+      "secondary",
+      "error",
+      "warning",
+      "success",
+      "primary",
+      "grey",
+      "dark",
+    ])
+    .default(modelHubDatasetsSplitsCreateBodyColorDefault),
+  description: zod
+    .string()
+    .max(modelHubDatasetsSplitsCreateBodyDescriptionMax)
+    .default(modelHubDatasetsSplitsCreateBodyDescriptionDefault),
+});
+
+export const ModelHubDatasetsSplitsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    color: zod.string().min(1),
+    description: zod.string(),
+    row_count: zod.number(),
+  }),
+});
+
+export const ModelHubDatasetsSplitsExportListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsSplitsExportListQueryParams = zod.object({
+  split_id: zod.guid(),
+});
+
+export const ModelHubDatasetsSplitsExportListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    dataset_id: zod.guid(),
+    split: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      color: zod.string().min(1),
+      description: zod.string(),
+      row_count: zod.number(),
+    }),
+    rows: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        fields: zod.record(zod.string(), zod.string()),
+      }),
+    ),
+  }),
+});
+
+export const ModelHubDatasetsSplitsMembershipListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsSplitsMembershipListQueryParams = zod.object({
+  row_id: zod.guid(),
+});
+
+export const ModelHubDatasetsSplitsMembershipListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    row_id: zod.guid(),
+    split_ids: zod.array(zod.guid()),
+  }),
+});
+
+export const ModelHubDatasetsSplitsMembershipCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsSplitsMembershipCreateBodyRowIdsMax = 1000;
+
+export const modelHubDatasetsSplitsMembershipCreateBodyAddDefault = [];
+export const modelHubDatasetsSplitsMembershipCreateBodyAddMax = 100;
+
+export const modelHubDatasetsSplitsMembershipCreateBodyRemoveDefault = [];
+export const modelHubDatasetsSplitsMembershipCreateBodyRemoveMax = 100;
+
+export const ModelHubDatasetsSplitsMembershipCreateBody = zod.object({
+  row_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDatasetsSplitsMembershipCreateBodyRowIdsMax),
+  add: zod
+    .array(zod.guid())
+    .max(modelHubDatasetsSplitsMembershipCreateBodyAddMax)
+    .default(modelHubDatasetsSplitsMembershipCreateBodyAddDefault),
+  remove: zod
+    .array(zod.guid())
+    .max(modelHubDatasetsSplitsMembershipCreateBodyRemoveMax)
+    .default(modelHubDatasetsSplitsMembershipCreateBodyRemoveDefault),
+});
+
+export const ModelHubDatasetsSplitsMembershipCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    updated: zod.number(),
+  }),
+});
+
+export const ModelHubDatasetsSplitsPartialUpdateParams = zod.object({
+  dataset_id: zod.string(),
+  split_id: zod.string(),
+});
+
+export const modelHubDatasetsSplitsPartialUpdateBodyNameMax = 30;
+
+export const modelHubDatasetsSplitsPartialUpdateBodyNameRegExp = new RegExp(
+  "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+);
+export const modelHubDatasetsSplitsPartialUpdateBodyDescriptionMax = 500;
+
+export const ModelHubDatasetsSplitsPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubDatasetsSplitsPartialUpdateBodyNameMax)
+    .regex(modelHubDatasetsSplitsPartialUpdateBodyNameRegExp)
+    .optional(),
+  color: zod
+    .enum([
+      "info",
+      "secondary",
+      "error",
+      "warning",
+      "success",
+      "primary",
+      "grey",
+      "dark",
+    ])
+    .optional(),
+  description: zod
+    .string()
+    .max(modelHubDatasetsSplitsPartialUpdateBodyDescriptionMax)
+    .optional(),
+});
+
+export const ModelHubDatasetsSplitsPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    color: zod.string().min(1),
+    description: zod.string(),
+    row_count: zod.number(),
+  }),
+});
+
+export const ModelHubDatasetsSplitsDeleteParams = zod.object({
+  dataset_id: zod.string(),
+  split_id: zod.string(),
+});
+
+export const ModelHubDatasetsSplitsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.guid(),
+  }),
+});
+
 export const ModelHubDeleteEvalTemplateCreateBody = zod.object({
   eval_template_id: zod.guid(),
 });
@@ -27788,6 +27994,26 @@ export const ModelHubExperimentsV2StopCreateResponse = zod.object({
       main: zod.boolean(),
       reruns: zod.boolean(),
     }),
+  }),
+});
+
+export const ModelHubExperimentsV2TagsUpdateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const modelHubExperimentsV2TagsUpdateBodyTagIdsMax = 50;
+
+export const ModelHubExperimentsV2TagsUpdateBody = zod.object({
+  tag_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2TagsUpdateBodyTagIdsMax),
+});
+
+export const ModelHubExperimentsV2TagsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    experiment_id: zod.guid(),
+    tag_ids: zod.array(zod.guid()),
   }),
 });
 
@@ -54840,6 +55066,148 @@ export const ModelHubSkillsVersionsRestoreCreateResponse = zod.object({
       }),
       frontmatter: zod.looseObject({}).nullable(),
     }),
+  }),
+});
+
+export const ModelHubTagsListQueryParams = zod.object({
+  include: zod
+    .enum(["experiments"])
+    .optional()
+    .describe("experiments: also return each experiment's tag ids."),
+});
+
+export const ModelHubTagsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    results: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        color: zod.enum([
+          "blue",
+          "green",
+          "amber",
+          "violet",
+          "red",
+          "teal",
+          "pink",
+          "slate",
+        ]),
+        description: zod.string(),
+        used_on: zod.object({
+          experiments: zod.number(),
+          datasets: zod.number(),
+          rows: zod.number(),
+        }),
+        created_by: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    experiments: zod
+      .record(zod.string(), zod.array(zod.guid()))
+      .optional()
+      .describe("With include=experiments: experiment id to its tag ids."),
+  }),
+});
+
+export const modelHubTagsCreateBodyNameMax = 64;
+
+export const modelHubTagsCreateBodyDescriptionMax = 500;
+
+export const ModelHubTagsCreateBody = zod.object({
+  name: zod.string().min(1).max(modelHubTagsCreateBodyNameMax),
+  color: zod
+    .enum(["blue", "green", "amber", "violet", "red", "teal", "pink", "slate"])
+    .optional(),
+  description: zod
+    .string()
+    .max(modelHubTagsCreateBodyDescriptionMax)
+    .optional(),
+});
+
+export const ModelHubTagsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    color: zod.enum([
+      "blue",
+      "green",
+      "amber",
+      "violet",
+      "red",
+      "teal",
+      "pink",
+      "slate",
+    ]),
+    description: zod.string(),
+    used_on: zod.object({
+      experiments: zod.number(),
+      datasets: zod.number(),
+      rows: zod.number(),
+    }),
+    created_by: zod.string().min(1),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubTagsPartialUpdateParams = zod.object({
+  tag_id: zod.string(),
+});
+
+export const modelHubTagsPartialUpdateBodyNameMax = 64;
+
+export const modelHubTagsPartialUpdateBodyDescriptionMax = 500;
+
+export const ModelHubTagsPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubTagsPartialUpdateBodyNameMax)
+    .optional(),
+  color: zod
+    .enum(["blue", "green", "amber", "violet", "red", "teal", "pink", "slate"])
+    .optional(),
+  description: zod
+    .string()
+    .max(modelHubTagsPartialUpdateBodyDescriptionMax)
+    .optional(),
+});
+
+export const ModelHubTagsPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    color: zod.enum([
+      "blue",
+      "green",
+      "amber",
+      "violet",
+      "red",
+      "teal",
+      "pink",
+      "slate",
+    ]),
+    description: zod.string(),
+    used_on: zod.object({
+      experiments: zod.number(),
+      datasets: zod.number(),
+      rows: zod.number(),
+    }),
+    created_by: zod.string().min(1),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubTagsDeleteParams = zod.object({
+  tag_id: zod.string(),
+});
+
+export const ModelHubTagsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
   }),
 });
 

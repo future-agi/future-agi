@@ -479,6 +479,15 @@ import type {
   DatasetSdkRowsRequestApi,
   DatasetSdkRowsResponseApi,
   DatasetSourceTaskRequestApi,
+  DatasetSplitDeleteResponseApi,
+  DatasetSplitExportResponseApi,
+  DatasetSplitListResponseApi,
+  DatasetSplitMembershipApi,
+  DatasetSplitPatchApi,
+  DatasetSplitResponseApi,
+  DatasetSplitRowResponseApi,
+  DatasetSplitUpdateResponseApi,
+  DatasetSplitWriteApi,
   DatasetStaticColumnRequestApi,
   DatasetTableResponseApi,
   DatasetUpdateCellValueRequestApi,
@@ -647,6 +656,8 @@ import type {
   ExperimentStopResponseApi,
   ExperimentStringResultResponseApi,
   ExperimentTableRowsResponseApi,
+  ExperimentTagsApi,
+  ExperimentTagsResponseApi,
   ExperimentUpdateV2Api,
   ExperimentV2DetailResponseApi,
   ExperimentWorkflowResponseApi,
@@ -1131,6 +1142,8 @@ import type {
   ModelHubApiModelsListListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetsSplitsExportListParams,
+  ModelHubDatasetsSplitsMembershipListParams,
   ModelHubDevelopsColumnRunsStatusListParams,
   ModelHubDevelopsGetDatasetTableListParams,
   ModelHubDevelopsGetDatasetsListParams,
@@ -1267,6 +1280,7 @@ import type {
   ModelHubStatusResponseApi,
   ModelHubStringResultResponseApi,
   ModelHubSuccessMessageResponseApi,
+  ModelHubTagsListParams,
   ModelHubTextErrorResponseApi,
   ModelHubToolsList200,
   ModelHubToolsListParams,
@@ -2039,6 +2053,11 @@ import type {
   TOTPDisableResponseApi,
   TOTPSetupResponseApi,
   TTSVoiceApi,
+  TagCreateApi,
+  TagDeletedResponseApi,
+  TagListResponseApi,
+  TagResponseApi,
+  TagUpdateApi,
   TeamCreateErrorResponseApi,
   TeamCreateRequestApi,
   TeamCreateResponseApi,
@@ -36183,6 +36202,345 @@ export const modelHubDatasetsPreviewCreate = async (
   );
 };
 
+export type modelHubDatasetsSplitsListResponse200 = {
+  data: DatasetSplitListResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsListResponseSuccess =
+  modelHubDatasetsSplitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsListResponseError =
+  modelHubDatasetsSplitsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsListResponse =
+  | modelHubDatasetsSplitsListResponseSuccess
+  | modelHubDatasetsSplitsListResponseError;
+
+export const getModelHubDatasetsSplitsListUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/splits/`;
+};
+
+export const modelHubDatasetsSplitsList = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsListResponse> => {
+  return apiMutator<modelHubDatasetsSplitsListResponse>(
+    getModelHubDatasetsSplitsListUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsCreateResponse200 = {
+  data: DatasetSplitResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsCreateResponseSuccess =
+  modelHubDatasetsSplitsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsCreateResponseError =
+  modelHubDatasetsSplitsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsCreateResponse =
+  | modelHubDatasetsSplitsCreateResponseSuccess
+  | modelHubDatasetsSplitsCreateResponseError;
+
+export const getModelHubDatasetsSplitsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/splits/`;
+};
+
+export const modelHubDatasetsSplitsCreate = async (
+  datasetId: string,
+  datasetSplitWriteApi: DatasetSplitWriteApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsCreateResponse> => {
+  return apiMutator<modelHubDatasetsSplitsCreateResponse>(
+    getModelHubDatasetsSplitsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSplitWriteApi),
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsExportListResponse200 = {
+  data: DatasetSplitExportResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsExportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsExportListResponseSuccess =
+  modelHubDatasetsSplitsExportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsExportListResponseError =
+  modelHubDatasetsSplitsExportListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsExportListResponse =
+  | modelHubDatasetsSplitsExportListResponseSuccess
+  | modelHubDatasetsSplitsExportListResponseError;
+
+export const getModelHubDatasetsSplitsExportListUrl = (
+  datasetId: string,
+  params: ModelHubDatasetsSplitsExportListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/splits/export/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/splits/export/`;
+};
+
+export const modelHubDatasetsSplitsExportList = async (
+  datasetId: string,
+  params: ModelHubDatasetsSplitsExportListParams,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsExportListResponse> => {
+  return apiMutator<modelHubDatasetsSplitsExportListResponse>(
+    getModelHubDatasetsSplitsExportListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsMembershipListResponse200 = {
+  data: DatasetSplitRowResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsMembershipListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsMembershipListResponseSuccess =
+  modelHubDatasetsSplitsMembershipListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsMembershipListResponseError =
+  modelHubDatasetsSplitsMembershipListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsMembershipListResponse =
+  | modelHubDatasetsSplitsMembershipListResponseSuccess
+  | modelHubDatasetsSplitsMembershipListResponseError;
+
+export const getModelHubDatasetsSplitsMembershipListUrl = (
+  datasetId: string,
+  params: ModelHubDatasetsSplitsMembershipListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/splits/membership/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/splits/membership/`;
+};
+
+export const modelHubDatasetsSplitsMembershipList = async (
+  datasetId: string,
+  params: ModelHubDatasetsSplitsMembershipListParams,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsMembershipListResponse> => {
+  return apiMutator<modelHubDatasetsSplitsMembershipListResponse>(
+    getModelHubDatasetsSplitsMembershipListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsMembershipCreateResponse200 = {
+  data: DatasetSplitUpdateResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsMembershipCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsMembershipCreateResponseSuccess =
+  modelHubDatasetsSplitsMembershipCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsMembershipCreateResponseError =
+  modelHubDatasetsSplitsMembershipCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsMembershipCreateResponse =
+  | modelHubDatasetsSplitsMembershipCreateResponseSuccess
+  | modelHubDatasetsSplitsMembershipCreateResponseError;
+
+export const getModelHubDatasetsSplitsMembershipCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/splits/membership/`;
+};
+
+export const modelHubDatasetsSplitsMembershipCreate = async (
+  datasetId: string,
+  datasetSplitMembershipApi: DatasetSplitMembershipApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsMembershipCreateResponse> => {
+  return apiMutator<modelHubDatasetsSplitsMembershipCreateResponse>(
+    getModelHubDatasetsSplitsMembershipCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSplitMembershipApi),
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsPartialUpdateResponse200 = {
+  data: DatasetSplitResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsPartialUpdateResponseSuccess =
+  modelHubDatasetsSplitsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsPartialUpdateResponseError =
+  modelHubDatasetsSplitsPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsPartialUpdateResponse =
+  | modelHubDatasetsSplitsPartialUpdateResponseSuccess
+  | modelHubDatasetsSplitsPartialUpdateResponseError;
+
+export const getModelHubDatasetsSplitsPartialUpdateUrl = (
+  datasetId: string,
+  splitId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/splits/${splitId}/`;
+};
+
+export const modelHubDatasetsSplitsPartialUpdate = async (
+  datasetId: string,
+  splitId: string,
+  datasetSplitPatchApi: DatasetSplitPatchApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsPartialUpdateResponse> => {
+  return apiMutator<modelHubDatasetsSplitsPartialUpdateResponse>(
+    getModelHubDatasetsSplitsPartialUpdateUrl(datasetId, splitId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetSplitPatchApi),
+    },
+  );
+};
+
+export type modelHubDatasetsSplitsDeleteResponse200 = {
+  data: DatasetSplitDeleteResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsSplitsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubDatasetsSplitsDeleteResponseSuccess =
+  modelHubDatasetsSplitsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsSplitsDeleteResponseError =
+  modelHubDatasetsSplitsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubDatasetsSplitsDeleteResponse =
+  | modelHubDatasetsSplitsDeleteResponseSuccess
+  | modelHubDatasetsSplitsDeleteResponseError;
+
+export const getModelHubDatasetsSplitsDeleteUrl = (
+  datasetId: string,
+  splitId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/splits/${splitId}/`;
+};
+
+export const modelHubDatasetsSplitsDelete = async (
+  datasetId: string,
+  splitId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetsSplitsDeleteResponse> => {
+  return apiMutator<modelHubDatasetsSplitsDeleteResponse>(
+    getModelHubDatasetsSplitsDeleteUrl(datasetId, splitId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type modelHubDeleteEvalTemplateCreateResponse200 = {
   data: ModelHubStringResultResponseApi;
   status: 200;
@@ -45952,6 +46310,49 @@ export const modelHubExperimentsV2StopCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(modelHubEmptyRequestApi),
+    },
+  );
+};
+
+export type modelHubExperimentsV2TagsUpdateResponse200 = {
+  data: ExperimentTagsResponseApi;
+  status: 200;
+};
+
+export type modelHubExperimentsV2TagsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubExperimentsV2TagsUpdateResponseSuccess =
+  modelHubExperimentsV2TagsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2TagsUpdateResponseError =
+  modelHubExperimentsV2TagsUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubExperimentsV2TagsUpdateResponse =
+  | modelHubExperimentsV2TagsUpdateResponseSuccess
+  | modelHubExperimentsV2TagsUpdateResponseError;
+
+export const getModelHubExperimentsV2TagsUpdateUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/tags/`;
+};
+
+export const modelHubExperimentsV2TagsUpdate = async (
+  experimentId: string,
+  experimentTagsApi: ExperimentTagsApi,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2TagsUpdateResponse> => {
+  return apiMutator<modelHubExperimentsV2TagsUpdateResponse>(
+    getModelHubExperimentsV2TagsUpdateUrl(experimentId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentTagsApi),
     },
   );
 };
@@ -78176,6 +78577,179 @@ export const modelHubSkillsVersionsRestoreCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsHubRestoreRequestApi),
+    },
+  );
+};
+
+export type modelHubTagsListResponse200 = {
+  data: TagListResponseApi;
+  status: 200;
+};
+
+export type modelHubTagsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubTagsListResponseSuccess = modelHubTagsListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubTagsListResponseError = modelHubTagsListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubTagsListResponse =
+  | modelHubTagsListResponseSuccess
+  | modelHubTagsListResponseError;
+
+export const getModelHubTagsListUrl = (params?: ModelHubTagsListParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/tags/?${stringifiedParams}`
+    : `/model-hub/tags/`;
+};
+
+export const modelHubTagsList = async (
+  params?: ModelHubTagsListParams,
+  options?: RequestInit,
+): Promise<modelHubTagsListResponse> => {
+  return apiMutator<modelHubTagsListResponse>(getModelHubTagsListUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type modelHubTagsCreateResponse200 = {
+  data: TagResponseApi;
+  status: 200;
+};
+
+export type modelHubTagsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubTagsCreateResponseSuccess =
+  modelHubTagsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubTagsCreateResponseError =
+  modelHubTagsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubTagsCreateResponse =
+  | modelHubTagsCreateResponseSuccess
+  | modelHubTagsCreateResponseError;
+
+export const getModelHubTagsCreateUrl = () => {
+  return `/model-hub/tags/`;
+};
+
+export const modelHubTagsCreate = async (
+  tagCreateApi: TagCreateApi,
+  options?: RequestInit,
+): Promise<modelHubTagsCreateResponse> => {
+  return apiMutator<modelHubTagsCreateResponse>(getModelHubTagsCreateUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(tagCreateApi),
+  });
+};
+
+export type modelHubTagsPartialUpdateResponse200 = {
+  data: TagResponseApi;
+  status: 200;
+};
+
+export type modelHubTagsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubTagsPartialUpdateResponseSuccess =
+  modelHubTagsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubTagsPartialUpdateResponseError =
+  modelHubTagsPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubTagsPartialUpdateResponse =
+  | modelHubTagsPartialUpdateResponseSuccess
+  | modelHubTagsPartialUpdateResponseError;
+
+export const getModelHubTagsPartialUpdateUrl = (tagId: string) => {
+  return `/model-hub/tags/${tagId}/`;
+};
+
+export const modelHubTagsPartialUpdate = async (
+  tagId: string,
+  tagUpdateApi: TagUpdateApi,
+  options?: RequestInit,
+): Promise<modelHubTagsPartialUpdateResponse> => {
+  return apiMutator<modelHubTagsPartialUpdateResponse>(
+    getModelHubTagsPartialUpdateUrl(tagId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(tagUpdateApi),
+    },
+  );
+};
+
+export type modelHubTagsDeleteResponse200 = {
+  data: TagDeletedResponseApi;
+  status: 200;
+};
+
+export type modelHubTagsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubTagsDeleteResponseSuccess =
+  modelHubTagsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubTagsDeleteResponseError =
+  modelHubTagsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubTagsDeleteResponse =
+  | modelHubTagsDeleteResponseSuccess
+  | modelHubTagsDeleteResponseError;
+
+export const getModelHubTagsDeleteUrl = (tagId: string) => {
+  return `/model-hub/tags/${tagId}/`;
+};
+
+export const modelHubTagsDelete = async (
+  tagId: string,
+  options?: RequestInit,
+): Promise<modelHubTagsDeleteResponse> => {
+  return apiMutator<modelHubTagsDeleteResponse>(
+    getModelHubTagsDeleteUrl(tagId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

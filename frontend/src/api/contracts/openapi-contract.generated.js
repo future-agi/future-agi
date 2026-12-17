@@ -16280,6 +16280,141 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/splits/": {
+      get: {
+        operationId: "model-hub_datasets_splits_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_splits_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/export/": {
+      get: {
+        operationId: "model-hub_datasets_splits_export_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          split_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitExportResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/membership/": {
+      get: {
+        operationId: "model-hub_datasets_splits_membership_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitRowResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_splits_membership_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitMembership",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitUpdateResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/splits/{split_id}/": {
+      patch: {
+        operationId: "model-hub_datasets_splits_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetSplitPatch",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_datasets_splits_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetSplitDeleteResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/delete-eval-template/": {
       post: {
         operationId: "model-hub_delete-eval-template_create",
@@ -20977,6 +21112,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/tags/": {
+      put: {
+        operationId: "model-hub_experiments_v2_tags_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExperimentTags",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExperimentTagsResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -37357,6 +37511,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           428: {
             $ref: "#/definitions/SkillsError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/tags/": {
+      get: {
+        operationId: "model-hub_tags_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          include: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["experiments"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TagListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_tags_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TagCreate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/tags/{tag_id}/": {
+      patch: {
+        operationId: "model-hub_tags_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TagUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_tags_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TagDeletedResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -90376,6 +90606,182 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetSplitDeleteResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitDeleteResult",
+        },
+      },
+    },
+    DatasetSplitExportResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitExportResult",
+        },
+      },
+    },
+    DatasetSplitListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitListResult",
+        },
+      },
+    },
+    DatasetSplitMembership: {
+      required: ["row_ids"],
+      type: "object",
+      properties: {
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+          minItems: 1,
+        },
+        add: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        remove: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+      },
+    },
+    DatasetSplitPatch: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+          maxLength: 30,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "info",
+            "secondary",
+            "error",
+            "warning",
+            "success",
+            "primary",
+            "grey",
+            "dark",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    DatasetSplitResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplit",
+        },
+      },
+    },
+    DatasetSplitRowResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitRowResult",
+        },
+      },
+    },
+    DatasetSplitUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetSplitUpdateResult",
+        },
+      },
+    },
+    DatasetSplitWrite: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern: "^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$",
+          maxLength: 30,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "info",
+            "secondary",
+            "error",
+            "warning",
+            "success",
+            "primary",
+            "grey",
+            "dark",
+          ],
+          default: "info",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+      },
+    },
     DatasetStaticColumnRequest: {
       required: ["new_column_name", "column_type"],
       type: "object",
@@ -96210,6 +96616,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/ExperimentTableRowsResult",
+        },
+      },
+    },
+    ExperimentTags: {
+      required: ["tag_ids"],
+      type: "object",
+      properties: {
+        tag_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 50,
+        },
+      },
+    },
+    ExperimentTagsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExperimentTagsResult",
         },
       },
     },
@@ -132058,6 +132491,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TagCreate: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    TagDeletedResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TagDeletedResult",
+        },
+      },
+    },
+    TagListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TagListResult",
+        },
+      },
+    },
+    TagResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/Tag",
+        },
+      },
+    },
+    TagUpdate: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
     TeamCreateErrorResponse: {
       type: "object",
       properties: {
@@ -150268,6 +150801,110 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetSplitDeleteResult: {
+      required: ["deleted"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    DatasetSplitExportResult: {
+      required: ["dataset_id", "split", "rows"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        split: {
+          $ref: "#/definitions/DatasetSplit",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSplitExportRow",
+          },
+        },
+      },
+    },
+    DatasetSplitListResult: {
+      required: ["splits", "no_split_count"],
+      type: "object",
+      properties: {
+        splits: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSplit",
+          },
+        },
+        no_split_count: {
+          title: "No split count",
+          type: "integer",
+        },
+      },
+    },
+    DatasetSplit: {
+      required: ["id", "name", "color", "description", "row_count"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        row_count: {
+          title: "Row count",
+          type: "integer",
+        },
+      },
+    },
+    DatasetSplitRowResult: {
+      required: ["row_id", "split_ids"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        split_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    DatasetSplitUpdateResult: {
+      required: ["updated"],
+      type: "object",
+      properties: {
+        updated: {
+          title: "Updated",
+          type: "integer",
+        },
+      },
+    },
     DatasetTableResult: {
       required: ["column_config"],
       type: "object",
@@ -155290,6 +155927,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
         },
         next_row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
+    ExperimentTagsResult: {
+      required: ["experiment_id", "tag_ids"],
+      type: "object",
+      properties: {
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+        },
+        tag_ids: {
           type: "array",
           items: {
             type: "string",
@@ -189031,6 +189686,98 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TagDeletedResult: {
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    TagListResult: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/Tag",
+          },
+        },
+        experiments: {
+          title: "Experiments",
+          description:
+            "With include=experiments: experiment id to its tag ids.",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+      },
+    },
+    Tag: {
+      required: [
+        "id",
+        "name",
+        "color",
+        "description",
+        "used_on",
+        "created_by",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        color: {
+          title: "Color",
+          type: "string",
+          enum: [
+            "blue",
+            "green",
+            "amber",
+            "violet",
+            "red",
+            "teal",
+            "pink",
+            "slate",
+          ],
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        used_on: {
+          $ref: "#/definitions/TagUsedOn",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
     TeamCreateErrorItem: {
       required: ["error"],
       type: "object",
@@ -196769,6 +197516,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Curl add row",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    DatasetSplitExportRow: {
+      required: ["row_id", "fields"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        fields: {
+          title: "Fields",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
         },
       },
     },
@@ -217745,6 +218511,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         num_columns: {
           title: "Num columns",
+          type: "integer",
+        },
+      },
+    },
+    TagUsedOn: {
+      required: ["experiments", "datasets", "rows"],
+      type: "object",
+      properties: {
+        experiments: {
+          title: "Experiments",
+          type: "integer",
+        },
+        datasets: {
+          title: "Datasets",
+          type: "integer",
+        },
+        rows: {
+          title: "Rows",
           type: "integer",
         },
       },

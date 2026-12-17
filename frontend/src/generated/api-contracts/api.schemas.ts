@@ -10798,6 +10798,141 @@ export interface PreviewDatasetOperationResponseApi {
   result: PreviewDatasetOperationResultApi;
 }
 
+export interface DatasetSplitApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  color: string;
+  description: string;
+  row_count: number;
+}
+
+export interface DatasetSplitListResultApi {
+  splits: DatasetSplitApi[];
+  no_split_count: number;
+}
+
+export interface DatasetSplitListResponseApi {
+  status: boolean;
+  result: DatasetSplitListResultApi;
+}
+
+export type DatasetSplitWriteApiColor =
+  (typeof DatasetSplitWriteApiColor)[keyof typeof DatasetSplitWriteApiColor];
+
+export const DatasetSplitWriteApiColor = {
+  info: "info",
+  secondary: "secondary",
+  error: "error",
+  warning: "warning",
+  success: "success",
+  primary: "primary",
+  grey: "grey",
+  dark: "dark",
+} as const;
+
+export interface DatasetSplitWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   * @pattern ^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$
+   */
+  name: string;
+  color?: DatasetSplitWriteApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface DatasetSplitResponseApi {
+  status: boolean;
+  result: DatasetSplitApi;
+}
+
+export type DatasetSplitExportRowApiFields = { [key: string]: string };
+
+export interface DatasetSplitExportRowApi {
+  row_id: string;
+  fields: DatasetSplitExportRowApiFields;
+}
+
+export interface DatasetSplitExportResultApi {
+  dataset_id: string;
+  split: DatasetSplitApi;
+  rows: DatasetSplitExportRowApi[];
+}
+
+export interface DatasetSplitExportResponseApi {
+  status: boolean;
+  result: DatasetSplitExportResultApi;
+}
+
+export interface DatasetSplitRowResultApi {
+  row_id: string;
+  split_ids: string[];
+}
+
+export interface DatasetSplitRowResponseApi {
+  status: boolean;
+  result: DatasetSplitRowResultApi;
+}
+
+export interface DatasetSplitMembershipApi {
+  /**
+   * @minItems 1
+   * @maxItems 1000
+   */
+  row_ids: string[];
+  /** @maxItems 100 */
+  add?: string[];
+  /** @maxItems 100 */
+  remove?: string[];
+}
+
+export interface DatasetSplitUpdateResultApi {
+  updated: number;
+}
+
+export interface DatasetSplitUpdateResponseApi {
+  status: boolean;
+  result: DatasetSplitUpdateResultApi;
+}
+
+export type DatasetSplitPatchApiColor =
+  (typeof DatasetSplitPatchApiColor)[keyof typeof DatasetSplitPatchApiColor];
+
+export const DatasetSplitPatchApiColor = {
+  info: "info",
+  secondary: "secondary",
+  error: "error",
+  warning: "warning",
+  success: "success",
+  primary: "primary",
+  grey: "grey",
+  dark: "dark",
+} as const;
+
+export interface DatasetSplitPatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 30
+   * @pattern ^(?!none$)[a-z0-9][a-z0-9._-]{0,29}$
+   */
+  name?: string;
+  color?: DatasetSplitPatchApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface DatasetSplitDeleteResultApi {
+  deleted: string;
+}
+
+export interface DatasetSplitDeleteResponseApi {
+  status: boolean;
+  result: DatasetSplitDeleteResultApi;
+}
+
 export interface DeleteEvalTemplateApi {
   eval_template_id: string;
 }
@@ -14500,6 +14635,21 @@ export interface ExperimentStopResultApi {
 export interface ExperimentStopResponseApi {
   status: boolean;
   result: ExperimentStopResultApi;
+}
+
+export interface ExperimentTagsApi {
+  /** @maxItems 50 */
+  tag_ids: string[];
+}
+
+export interface ExperimentTagsResultApi {
+  experiment_id: string;
+  tag_ids: string[];
+}
+
+export interface ExperimentTagsResponseApi {
+  status: boolean;
+  result: ExperimentTagsResultApi;
 }
 
 export interface ExperimentAddEvalResultApi {
@@ -24858,6 +25008,117 @@ export interface SkillsFileChunkResponseApi {
 export interface SkillsHubRestoreRequestApi {
   /** @maxLength 2000 */
   note?: string;
+}
+
+export type TagApiColor = (typeof TagApiColor)[keyof typeof TagApiColor];
+
+export const TagApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagUsedOnApi {
+  experiments: number;
+  datasets: number;
+  rows: number;
+}
+
+export interface TagApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  color: TagApiColor;
+  description: string;
+  used_on: TagUsedOnApi;
+  /** @minLength 1 */
+  created_by: string;
+  created_at: string;
+}
+
+/**
+ * With include=experiments: experiment id to its tag ids.
+ */
+export type TagListResultApiExperiments = { [key: string]: string[] };
+
+export interface TagListResultApi {
+  results: TagApi[];
+  /** With include=experiments: experiment id to its tag ids. */
+  experiments?: TagListResultApiExperiments;
+}
+
+export interface TagListResponseApi {
+  status: boolean;
+  result: TagListResultApi;
+}
+
+export type TagCreateApiColor =
+  (typeof TagCreateApiColor)[keyof typeof TagCreateApiColor];
+
+export const TagCreateApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  color?: TagCreateApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface TagResponseApi {
+  status: boolean;
+  result: TagApi;
+}
+
+export type TagUpdateApiColor =
+  (typeof TagUpdateApiColor)[keyof typeof TagUpdateApiColor];
+
+export const TagUpdateApiColor = {
+  blue: "blue",
+  green: "green",
+  amber: "amber",
+  violet: "violet",
+  red: "red",
+  teal: "teal",
+  pink: "pink",
+  slate: "slate",
+} as const;
+
+export interface TagUpdateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name?: string;
+  color?: TagUpdateApiColor;
+  /** @maxLength 500 */
+  description?: string;
+}
+
+export interface TagDeletedResultApi {
+  id: string;
+}
+
+export interface TagDeletedResponseApi {
+  status: boolean;
+  result: TagDeletedResultApi;
 }
 
 export type TestEvalTemplateApiConfig = { [key: string]: unknown };
@@ -68779,6 +69040,14 @@ export type ModelHubDatasetOptimizationList200 = {
   results: DatasetOptimizationListApi[];
 };
 
+export type ModelHubDatasetsSplitsExportListParams = {
+  split_id: string;
+};
+
+export type ModelHubDatasetsSplitsMembershipListParams = {
+  row_id: string;
+};
+
 export type ModelHubDevelopsGetDatasetsListParams = {
   search_text?: string;
   /**
@@ -70815,6 +71084,20 @@ export type ModelHubSkillsVersionsFilesListParams = {
    */
   max_bytes?: number;
 };
+
+export type ModelHubTagsListParams = {
+  /**
+   * experiments: also return each experiment's tag ids.
+   */
+  include?: ModelHubTagsListInclude;
+};
+
+export type ModelHubTagsListInclude =
+  (typeof ModelHubTagsListInclude)[keyof typeof ModelHubTagsListInclude];
+
+export const ModelHubTagsListInclude = {
+  experiments: "experiments",
+} as const;
 
 export type ModelHubToolsListParams = {
   /**
