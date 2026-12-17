@@ -517,7 +517,16 @@ const BudgetsConfigTab = ({
 
   const updateBudget = (key, value) => {
     if (key === "enabled" && value === false && admissionActive) return;
-    onBudgetsChange({ ...budgetConfig, [key]: value });
+    // The Hard limit switch shows ON when no flag is stored, but the gateway
+    // reads a missing hard_limit as warn-only. Save the value it shows.
+    const shownHardLimit =
+      key !== "enabled" &&
+      !dialogOrgBudget &&
+      budgetConfig.hard_limit === undefined &&
+      budgetConfig.hardLimit === undefined
+        ? { hard_limit: true }
+        : {};
+    onBudgetsChange({ ...budgetConfig, ...shownHardLimit, [key]: value });
   };
 
   const handleAlertInput = (e) => {
