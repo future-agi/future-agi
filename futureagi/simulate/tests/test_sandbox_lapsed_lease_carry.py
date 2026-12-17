@@ -108,9 +108,16 @@ def test_a_lapsed_job_parked_behind_a_new_holder_keeps_its_place(org):
 @pytest.mark.django_db
 def test_a_free_slot_admits_a_lapsed_job_with_its_old_place(org):
     t0 = timezone.now() - timedelta(minutes=20)
-    job = _job(org)
+    job, waiter = _job(org), _job(org)
     slot = _admit(job, enqueued_at=t0)
+    # A job that queued after it is waiting for the same slot.
+    assert not sandbox_admission.try_acquire_hosted_job_slot(str(waiter.id)).admitted
+    _rows(waiter, state=SandboxSlot.State.WAITING).update(
+        enqueued_at=timezone.now() - timedelta(minutes=10)
+    )
     _lapse(slot)
+    # At ranking time the lapsed job's place is its old one, ahead of the waiter,
+    # so it is admitted again and the waiter is not.
     decision = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
     assert decision.admitted
     assert decision.slot_id != slot

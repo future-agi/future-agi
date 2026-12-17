@@ -476,3 +476,38 @@ async def test_a_history_recorded_mid_wait_before_the_carry_replays(
         workflows=[AgentVersionWorkflow],
         workflow_runner=UnsandboxedWorkflowRunner(),
     ).replay_workflow(v1_history)
+
+
+@pytest.mark.asyncio
+async def test_the_continue_as_new_cap_does_not_reach_a_history_recorded_without_it(
+    temporal_test_server_options, monkeypatch
+):
+    from simulate.temporal.workflows import agent_version_workflow
+
+    activities = CapacityWaitingReadActivities(wait_turns=3)
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[_LegacyV1CapacityWaitAgentVersionWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                _LegacyV1CapacityWaitAgentVersionWorkflow.run,
+                AgentVersionInput(version_id="version-v1-long"),
+                id=f"agent-version-v1-long-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+            )
+            await handle.result()
+            v1_history = await handle.fetch_history()
+
+    # With a cap this low the new code would continue as new at turn 2, where the
+    # recorded history goes on to a third read: it must not, for this history.
+    monkeypatch.setattr(agent_version_workflow, "_MAX_WAIT_TURNS", 2)
+    await Replayer(
+        workflows=[AgentVersionWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(v1_history)

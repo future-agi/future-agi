@@ -351,3 +351,24 @@ def test_the_org_limit_prefetch_reads_only_live_waiters(settings):
         sandbox_admission.pre_resolve_waiting_org_limits()
     assert seen == [[org_live.id]]
     assert held and live
+
+
+@pytest.mark.django_db
+def test_two_passes_that_read_the_same_stale_row_alert_once(settings):
+    _settings(settings)
+    _held, (waiter,) = _queue(_org(), 1)
+    _go_stale(waiter)
+    # Two reconcilers read the row before either has claimed it.
+    snapshot_a = [_row(waiter)]
+    snapshot_b = [_row(waiter)]
+    with patch(SLACK, return_value=True) as slack:
+        now = timezone.now()
+        first = sandbox_alerts.evaluate_stale_waiter_alerts(
+            snapshot_a, now=now, stale_after_seconds=300
+        )
+        second = sandbox_alerts.evaluate_stale_waiter_alerts(
+            snapshot_b, now=now, stale_after_seconds=300
+        )
+    assert first["alerts_stale_waiting"] == 1
+    assert second["alerts_stale_waiting"] == 0
+    assert slack.call_count == 1
