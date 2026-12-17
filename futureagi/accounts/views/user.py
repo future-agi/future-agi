@@ -97,24 +97,39 @@ def _hash_unknown_account_password(password):
     make_password(password)
 
 
+def _two_factor_methods(user):
+    # A user without a TOTP device reads as None: the reverse accessor's
+    # DoesNotExist is also an AttributeError.
+    device = getattr(user, "totp_device", None)
+    methods = ["totp"] if device is not None and device.confirmed else []
+    if user.webauthn_credentials.exists():
+        methods.append("passkey")
+    methods.append("recovery")
+    return methods
+
+
 @transaction.atomic
-def _finish_password_step(user, remember_me):
+def _finish_password_step(user, remember_me, *, client_ip=None, email=None):
     # A reset takes this same lock before invalidating outstanding challenges.
     # Decide which credential to issue only after the password snapshot matches.
     user = lock_current_user(user)
     if user.has_2fa_enabled:
         from accounts.services.two_factor_challenge import create_challenge
 
-        # A user without a TOTP device reads as None: the reverse accessor's
-        # DoesNotExist is also an AttributeError.
-        device = getattr(user, "totp_device", None)
-        methods = ["totp"] if device is not None and device.confirmed else []
-        if user.webauthn_credentials.exists():
-            methods.append("passkey")
-        methods.append("recovery")
+        methods = _two_factor_methods(user)
+        if client_ip is None and email is None:
+            challenge_token = create_challenge(user, methods)
+        else:
+            challenge_token = create_challenge(
+                user,
+                methods,
+                password_verified=True,
+                client_ip=client_ip,
+                email=email,
+            )
         result = {
             "requires_two_factor": True,
-            "challenge_token": create_challenge(user, methods),
+            "challenge_token": challenge_token,
             "methods": methods,
         }
     else:
@@ -183,12 +198,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             }
         )
 
-    def _failed_credentials(self, email, client_ip, account_failures):
+    def _record_failed_password(self, email, client_ip, account_failures):
         # Counted for this peer and email. ``account_failures`` is the account
         # count with this attempt in it, reserved before the password check
         # and kept as this failure, so more peers cannot add guesses on one
-        # account. An email with no account is counted the same way. A
-        # verified password clears this peer's count and the account count.
+        # account. An email with no account is counted the same way.
         failures = record_login_failure(email, client_ip)
         record_peer_signin_failure(client_ip)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
@@ -214,6 +228,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     "block_time": timeout,
                 }
             )
+        return None
+
+    def _failed_credentials(self, email, client_ip, account_failures):
+        blocked_response = self._record_failed_password(
+            email, client_ip, account_failures
+        )
+        if blocked_response is not None:
+            return blocked_response
         return self._gm.bad_request(
             {
                 "error": "Invalid credentials",
@@ -294,6 +316,29 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 # The reserved attempt stays in the account count as this
                 # failure.
                 reserved_for = None
+                if user.is_active is True and user.has_2fa_enabled is True:
+                    blocked_response = self._record_failed_password(
+                        email, client_ip, account_failures
+                    )
+                    if blocked_response is not None:
+                        return blocked_response
+                    from accounts.services.two_factor_challenge import create_challenge
+
+                    methods = _two_factor_methods(user)
+                    return Response(
+                        {
+                            "requires_two_factor": True,
+                            "challenge_token": create_challenge(
+                                user,
+                                methods,
+                                password_verified=False,
+                                client_ip=client_ip,
+                                email=email,
+                            ),
+                            "methods": methods,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
                 return self._failed_credentials(email, client_ip, account_failures)
 
             # The account state is reported, and settings saved, only after the
@@ -316,7 +361,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Starts the two-factor challenge or issues the token pair,
                 # then saves remember_me.
-                tokens = _finish_password_step(user, remember_me)
+                tokens = _finish_password_step(
+                    user, remember_me, client_ip=client_ip, email=email
+                )
             except CredentialStateChanged:
                 # The password matched the one it was checked against: its
                 # attempt is given back.
@@ -329,11 +376,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
-            # A verified password clears this peer's attempts and block, and the
-            # account's attempts, for a two-factor challenge and a plain sign-in
-            # alike.
+            # Plain sign-in clears failure counters immediately; two-factor
+            # sign-in defers clearing until the second factor succeeds.
             prior_account_peer_failures = int(cache.get(attempts_key) or 0)
-            cache.delete_many([block_key, attempts_key, account_attempts_key])
+            if not tokens.get("requires_two_factor"):
+                cache.delete_many([block_key, attempts_key, account_attempts_key])
             prior_source_failures = max(
                 prior_account_peer_failures,
                 peer_signin_failure_count(

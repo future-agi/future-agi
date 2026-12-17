@@ -98,21 +98,31 @@ def log_challenge_outcome(
         logger.info("2fa_challenge_event", **fields)
 
 
-def create_challenge(user, available_methods):
+def create_challenge(
+    user,
+    available_methods,
+    *,
+    password_verified: bool = True,
+    client_ip: str | None = None,
+    email: str | None = None,
+):
     """Create a 2FA challenge token in Redis.
     Returns the challenge ID (UUID string).
     """
     challenge_id = str(uuid.uuid4())
     challenge_data = {
         "user_id": str(user.id),
-        "email": getattr(user, "email", ""),
+        "email": email or getattr(user, "email", ""),
         "methods": available_methods,
+        "password_verified": bool(password_verified),
         # No longer read here. Kept for one release: the previous version reads
         # it, so a pod still running that version during a rollout or a revert
         # can verify a challenge this version created.
         "attempts": 0,
         "created_at": time.time(),
     }
+    if client_ip:
+        challenge_data["client_ip"] = client_ip
     cache.set(
         f"2fa_challenge:{challenge_id}",
         json.dumps(challenge_data),
@@ -184,6 +194,35 @@ def invalidate_challenges(user):
     a challenge created at or before it is refused. Any such challenge expires
     within ``CHALLENGE_TTL``, so the marker need not outlive that."""
     cache.set(_invalid_before_key(user.id), time.time(), timeout=CHALLENGE_TTL)
+
+
+def clear_login_attempts_for_challenge(
+    challenge_data, user, fallback_client_ip: str | None = None
+) -> None:
+    """Clear password-step failure counters once two-factor sign-in succeeds."""
+    from accounts.services.auth_security_rate import (
+        account_attempt_keys,
+        login_attempt_keys,
+    )
+
+    email = (
+        ((challenge_data or {}).get("email") or getattr(user, "email", "") or "")
+        .strip()
+        .lower()
+    )
+    if not email:
+        return
+    account_attempts_key, _ = account_attempt_keys(email)
+    keys = [account_attempts_key]
+    peers = {
+        peer
+        for peer in ((challenge_data or {}).get("client_ip"), fallback_client_ip)
+        if peer
+    }
+    for peer in peers:
+        attempts_key, block_key = login_attempt_keys(email, peer)
+        keys.extend([attempts_key, block_key])
+    cache.delete_many(keys)
 
 
 def consume_challenge(challenge_id):
