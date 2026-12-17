@@ -36,7 +36,10 @@ import {
   stageLabel,
   stageOf,
   stepRows,
-  verdictCards,
+  resultRows,
+  worksOnNewCases,
+  resultSentence,
+  checksSummary,
   winnerOf,
   measuredNotice,
 } from "../fixRunView";
@@ -349,13 +352,13 @@ describe("headline", () => {
       trials: [
         {
           attempt: 1,
-          label: "Held-back scenarios",
+          label: "Tests it never saw",
           detail:
             "39% → 50% on scenarios the epoch never saw, not a clear gain.",
         },
         {
           attempt: 2,
-          label: "Held-back scenarios",
+          label: "Tests it never saw",
           detail:
             "39% → 50% on scenarios the epoch never saw, not a clear gain.",
         },
@@ -366,7 +369,7 @@ describe("headline", () => {
       candidates: [atHeldBack(1), byId("fix-no-improvement").candidates[1]],
     };
     expect(headline(mixed)).toBe(
-      "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Held-back scenarios”, Candidate 2 at “Target scenarios”).",
+      "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Tests it never saw”, Candidate 2 at “Tests it practised on”).",
     );
   });
 
@@ -386,38 +389,76 @@ describe("headline", () => {
 });
 
 describe("verdict", () => {
-  it("shows held back, target and overfit gap", () => {
-    const cards = verdictCards(byId("fix-ready-archive"));
-    expect(cards.map((c) => c.id)).toEqual(["held", "target", "gap"]);
-    expect(cards[0]).toMatchObject({ from: 17, to: 83, delta: 66 });
-    expect(cards[1]).toMatchObject({ from: 33, to: 100, delta: 67 });
-    expect(cards[2]).toMatchObject({
-      value: 17,
-      note: "target did better than held back",
+  it("compares the live and proposed versions on tests it never saw and practised on", () => {
+    const rows = resultRows(byId("fix-ready-archive"));
+    expect(rows.map((r) => r.id)).toEqual(["held", "target"]);
+    expect(rows[0]).toMatchObject({
+      label: "Tests it never saw",
+      live: 17,
+      proposed: 83,
+      delta: 66,
+    });
+    expect(rows[1]).toMatchObject({
+      label: "Tests it practised on",
+      live: 33,
+      proposed: 100,
+      delta: 67,
     });
   });
 
-  it("says in words which side the overfit gap leans to, or that there is none", () => {
+  it("answers works on new cases: yes unless the practised tests did better", () => {
     const withRates = (target, held) => {
       const fix = structuredClone(byId("fix-ready-archive"));
       const winner = fix.candidates.find((c) => c.outcome === "winner");
       winner.verdict.target_pass_rate = target;
       winner.verdict.held_back_pass_rate = held;
-      return verdictCards(fix).find((c) => c.id === "gap");
+      return worksOnNewCases(fix);
     };
-    expect(withRates([0.3, 0.71], [0.2, 0.8])).toMatchObject({
-      value: -9,
-      note: "held back did better than target",
+    expect(withRates([0.3, 0.71], [0.2, 0.8])).toEqual({
+      value: "Yes",
+      ok: true,
+      note: "Unseen tests did 9 pts better than practised ones.",
     });
     expect(withRates([0.3, 0.8], [0.2, 0.8])).toMatchObject({
-      value: 0,
-      note: "no gap between target and held back",
+      value: "Yes",
+      note: "Unseen and practised tests did the same.",
     });
+    expect(withRates([0.3, 0.9], [0.2, 0.8])).toEqual({
+      value: "No",
+      ok: false,
+      note: "Practised tests did 10 pts better: it may not work on new cases.",
+    });
+    // A drop on the tests it never saw reads as a negative change.
+    const fix = structuredClone(byId("fix-ready-archive"));
+    fix.candidates.find(
+      (c) => c.outcome === "winner",
+    ).verdict.held_back_pass_rate = [0.6, 0.4];
+    expect(resultRows(fix)[0].delta).toBe(-20);
   });
 
-  it("shows only the target card when nothing was held back", () => {
-    const cards = verdictCards(byId("fix-ready-no-held"));
-    expect(cards.map((c) => c.id)).toEqual(["target"]);
+  it("shows only the practised-on row when nothing was held back", () => {
+    const rows = resultRows(byId("fix-ready-no-held"));
+    expect(rows.map((r) => r.id)).toEqual(["target"]);
+    expect(worksOnNewCases(byId("fix-ready-no-held"))).toBeNull();
+  });
+
+  it("says the result in one plain line: better or worse, and what must-pass did", () => {
+    const fix = structuredClone(byId("fix-ready-archive"));
+    expect(resultSentence(fix)).toBe(
+      "Better on tests it never saw. No must-pass test broke.",
+    );
+    const winner = fix.candidates.find((c) => c.outcome === "winner");
+    winner.verdict.held_back_pass_rate = [0.6, 0.4];
+    winner.wording = { ...winner.wording, must_pass_broken: 2 };
+    expect(resultSentence(fix)).toBe(
+      "Worse on tests it never saw. 2 must-pass tests broke.",
+    );
+    // With nothing held back, the line reads off the tests it practised on.
+    expect(resultSentence(byId("fix-ready-no-held"))).toMatch(
+      / on tests it practised on\. /,
+    );
+    // Not ready: no line of its own; the strip keeps the ending's words.
+    expect(resultSentence(byId("fix-no-improvement"))).toBeNull();
   });
 
   it("counts passed checks and leaves skipped ones out", () => {
@@ -436,6 +477,8 @@ describe("verdict", () => {
       { name: "model-lock", status: "skipped" },
     ];
     expect(checksLine(tiers)).toBe("Checks · 1 of 1 passed · 2 unknown");
+    // The strip's footer shows the same count after its own Checks label.
+    expect(checksSummary(tiers)).toBe("1 of 1 passed · 2 unknown");
     // After a failed check the rest were not run, not unverified.
     expect(
       checksLine([{ name: "target", status: "failed" }, ...tiers.slice(1)]),
@@ -454,11 +497,11 @@ describe("verdict", () => {
     ];
     expect(names.map((n) => checkLabel(n))).toEqual([
       "Change is valid",
-      "Target scenarios",
-      "Held-back scenarios",
+      "Tests it practised on",
+      "Tests it never saw",
       "Must-pass scenarios",
       "Holds over repeats",
-      "Reply time and cost",
+      "Latency and cost",
       "Model unchanged",
     ]);
     expect(
@@ -493,8 +536,8 @@ describe("verdict", () => {
         ...tiers.slice(1),
       ]).map((t) => [t.label, t.notRun, t.notRunBecause]),
     ).toEqual([
-      ["Held-back scenarios", false, undefined],
-      ["Reply time and cost", true, "Held-back scenarios"],
+      ["Tests it never saw", false, undefined],
+      ["Latency and cost", true, "Tests it never saw"],
       ["Model unchanged", false, undefined],
     ]);
   });
@@ -559,16 +602,16 @@ describe("verdict", () => {
 
     // Never traced: the cost is unknown and the line says the agent isn't traced.
     expect(parts({ meters_agent_cost: false })).toEqual([
-      ["Reply time", undefined, "Within the limit."],
+      ["Latency", undefined, "Within the limit."],
       [
-        "Agent's cost",
+        "Cost per run",
         "Cost unknown",
         "This agent's model calls weren't measured. Epoch measures calls made through the OpenAI or Anthropic Python SDK on its own. For other agents, add traceAI tracing.",
       ],
     ]);
     // Traced, but this cost did not come through: why, and what makes it known.
     expect(parts({ meters_agent_cost: true })[1]).toEqual([
-      "Agent's cost",
+      "Cost per run",
       "Cost unknown",
       "Some conversations returned no model-call record. Run again to measure them.",
     ]);
@@ -584,7 +627,7 @@ describe("verdict", () => {
         ],
         { meters_agent_cost: true },
       )[0].parts[0].unknown,
-    ).toBe("Reply time unknown");
+    ).toBe("Latency unknown");
   });
 
   it("calls a check after a failed must-pass unknown when it ran, not run only when the engine skipped it", () => {
@@ -1087,13 +1130,13 @@ describe("ceilingCards", () => {
     expect(ceilingCards(fix)).toEqual([
       {
         id: "cost",
-        label: "Cost / conversation",
+        label: "Cost per run",
         value: "Not measured",
         note: "This agent's model calls weren't measured. Epoch measures calls made through the OpenAI or Anthropic Python SDK on its own. For other agents, add traceAI tracing.",
       },
       {
         id: "latency",
-        label: "Reply time",
+        label: "Latency",
         value: "+10%",
         note: "1.10 s against 1.00 s on the current version",
       },
@@ -1108,7 +1151,7 @@ describe("ceilingCards", () => {
     expect(ceilingCards(cheaper)).toEqual([
       {
         id: "cost",
-        label: "Cost / conversation",
+        label: "Cost per run",
         value: "−5%",
         note: "$0.0019 against $0.002 on the current version",
       },
@@ -1120,7 +1163,7 @@ describe("ceilingCards", () => {
     expect(ceilingCards(noBaseline)).toEqual([
       {
         id: "latency",
-        label: "Reply time",
+        label: "Latency",
         value: "Within the limit",
         note: "against the current version",
       },
@@ -1134,7 +1177,7 @@ describe("ceilingCards", () => {
     expect(ceilingCards(pending)).toEqual([
       {
         id: "latency",
-        label: "Reply time",
+        label: "Latency",
         value: "Not checked yet",
         note: "the check has not run on this candidate",
       },
@@ -1355,7 +1398,7 @@ describe("verify-change candidate grouping and verdict cards", () => {
     expect(byGroup.finalist[0].result).toBe("Passed, not picked");
   });
 
-  it("uses verify-mode captions on verdictCards and omits Overfit gap", () => {
+  it("shows both rows for a version check, with no works-on-new-cases answer", () => {
     const base = structuredClone(byId("fix-ready-archive"));
     const fix = {
       ...base,
@@ -1364,10 +1407,9 @@ describe("verify-change candidate grouping and verdict cards", () => {
         verify_change: { candidate_agent_version_id: "ver-3", number: 1 },
       },
     };
-    const cards = verdictCards(fix);
-    expect(cards.map((c) => c.id)).toEqual(["held", "target"]);
-    expect(cards[0].note).toBe("unseen scenarios on this version");
-    expect(cards[1].note).toBe("on the baseline's failing scenarios");
+    const rows = resultRows(fix);
+    expect(rows.map((r) => r.id)).toEqual(["held", "target"]);
+    expect(worksOnNewCases(fix)).toBeNull();
   });
 
   it("returns 0 from heldBackCountOf when request.held_back_scenario_keys is explicitly empty", () => {
@@ -1521,7 +1563,7 @@ describe("sequential candidate display numbers after sandbox relaunch", () => {
         ],
       };
       expect(noSafeHeadline(noSafeFix)).toBe(
-        "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Target scenarios”, Candidate 2 at “Held-back scenarios”, Candidate 3 at “Target scenarios”).",
+        "No safe improvement: no candidate passed every check (Candidate 1 stopped at “Tests it practised on”, Candidate 2 at “Tests it never saw”, Candidate 3 at “Tests it practised on”).",
       );
       expect(noSafeNumbers(noSafeFix).trials.map((t) => t.attempt)).toEqual([
         1, 2, 3,
