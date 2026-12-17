@@ -237,6 +237,11 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccManagedCreditsCheckoutReadParams,
+  AgentccManagedCreditsEntriesListParams,
+  AgentccManagedCreditsListParams,
+  AgentccManagedCreditsSettingsListParams,
+  AgentccManagedCreditsStatementListParams,
   AgentccMcpAnalyticsListParams,
   AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
@@ -323,6 +328,8 @@ import type {
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
   AutoReloadSettingsV2RequestApi,
+  AutoReloadTriggerRequestApi,
+  AutoReloadTriggerResponseApi,
   AutoReloadUpdateResponseApi,
   AutomationRuleApi,
   AutomationRuleEvaluateAcceptedResponseApi,
@@ -1122,6 +1129,20 @@ import type {
   MCPToolGroupConfigUpdateApi,
   MCPToolGroupsResponseApi,
   MCPToolListResponseApi,
+  ManagedCreditAdjustRequestApi,
+  ManagedCreditCheckoutRequestApi,
+  ManagedCreditCheckoutResponseApi,
+  ManagedCreditCheckoutStatusResponseApi,
+  ManagedCreditContextErrorResponseApi,
+  ManagedCreditEntriesResponseApi,
+  ManagedCreditErrorResponseApi,
+  ManagedCreditGrantRequestApi,
+  ManagedCreditRefundRequestApi,
+  ManagedCreditSettingsRequestApi,
+  ManagedCreditSettingsResponseApi,
+  ManagedCreditStatementResponseApi,
+  ManagedCreditSummaryResponseApi,
+  ManagedCreditWriteResponseApi,
   ManagementAPIErrorResponseApi,
   ManualDatasetCreateRequestApi,
   ManualDatasetCreateResponseApi,
@@ -18218,6 +18239,989 @@ export const agentccInternalMcpToolPriceCardsList = async (
 ): Promise<agentccInternalMcpToolPriceCardsListResponse> => {
   return apiMutator<agentccInternalMcpToolPriceCardsListResponse>(
     getAgentccInternalMcpToolPriceCardsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsListResponse200 = {
+  data: ManagedCreditSummaryResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsListResponseSuccess =
+  agentccManagedCreditsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsListResponseError = (
+  | agentccManagedCreditsListResponse400
+  | agentccManagedCreditsListResponse401
+  | agentccManagedCreditsListResponse403
+  | agentccManagedCreditsListResponse404
+  | agentccManagedCreditsListResponse503
+  | agentccManagedCreditsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsListResponse =
+  | agentccManagedCreditsListResponseSuccess
+  | agentccManagedCreditsListResponseError;
+
+export const getAgentccManagedCreditsListUrl = (
+  params?: AgentccManagedCreditsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/?${stringifiedParams}`
+    : `/agentcc/managed-credits/`;
+};
+
+/**
+ * The org's managed credit: ledger totals, the gateway's live account,
+settings, and whether credits can be bought in this build.
+ */
+export const agentccManagedCreditsList = async (
+  params?: AgentccManagedCreditsListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsListResponse> => {
+  return apiMutator<agentccManagedCreditsListResponse>(
+    getAgentccManagedCreditsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsAdjustCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsAdjustCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsAdjustCreateResponseSuccess = (
+  | agentccManagedCreditsAdjustCreateResponse200
+  | agentccManagedCreditsAdjustCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsAdjustCreateResponseError = (
+  | agentccManagedCreditsAdjustCreateResponse400
+  | agentccManagedCreditsAdjustCreateResponse401
+  | agentccManagedCreditsAdjustCreateResponse403
+  | agentccManagedCreditsAdjustCreateResponse404
+  | agentccManagedCreditsAdjustCreateResponse409
+  | agentccManagedCreditsAdjustCreateResponse503
+  | agentccManagedCreditsAdjustCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsAdjustCreateResponse =
+  | agentccManagedCreditsAdjustCreateResponseSuccess
+  | agentccManagedCreditsAdjustCreateResponseError;
+
+export const getAgentccManagedCreditsAdjustCreateUrl = () => {
+  return `/agentcc/managed-credits/adjust/`;
+};
+
+/**
+ * Adjust credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsAdjustCreate = async (
+  managedCreditAdjustRequestApi: ManagedCreditAdjustRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsAdjustCreateResponse> => {
+  return apiMutator<agentccManagedCreditsAdjustCreateResponse>(
+    getAgentccManagedCreditsAdjustCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditAdjustRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse200 = {
+  data: AutoReloadTriggerResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse409 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseSuccess =
+  agentccManagedCreditsAutoReloadTriggerCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsAutoReloadTriggerCreateResponseError = (
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse400
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse401
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse403
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse404
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse409
+  | agentccManagedCreditsAutoReloadTriggerCreateResponse503
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsAutoReloadTriggerCreateResponse =
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseSuccess
+  | agentccManagedCreditsAutoReloadTriggerCreateResponseError;
+
+export const getAgentccManagedCreditsAutoReloadTriggerCreateUrl = () => {
+  return `/agentcc/managed-credits/auto-reload/trigger/`;
+};
+
+/**
+ * Queue one server-derived reload event; Owner or Admin, POST only.
+ */
+export const agentccManagedCreditsAutoReloadTriggerCreate = async (
+  autoReloadTriggerRequestApi: AutoReloadTriggerRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsAutoReloadTriggerCreateResponse> => {
+  return apiMutator<agentccManagedCreditsAutoReloadTriggerCreateResponse>(
+    getAgentccManagedCreditsAutoReloadTriggerCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(autoReloadTriggerRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse200 = {
+  data: ManagedCreditCheckoutResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponseSuccess =
+  agentccManagedCreditsCheckoutCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsCheckoutCreateResponseError = (
+  | agentccManagedCreditsCheckoutCreateResponse400
+  | agentccManagedCreditsCheckoutCreateResponse401
+  | agentccManagedCreditsCheckoutCreateResponse403
+  | agentccManagedCreditsCheckoutCreateResponse404
+  | agentccManagedCreditsCheckoutCreateResponse503
+  | agentccManagedCreditsCheckoutCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsCheckoutCreateResponse =
+  | agentccManagedCreditsCheckoutCreateResponseSuccess
+  | agentccManagedCreditsCheckoutCreateResponseError;
+
+export const getAgentccManagedCreditsCheckoutCreateUrl = () => {
+  return `/agentcc/managed-credits/checkout/`;
+};
+
+/**
+ * Start a Checkout session that tops up the org's managed credit.
+Owner or Admin only; 503 billing_unavailable without cloud billing.
+Starting a session credits nothing: fulfilment does, once paid.
+ */
+export const agentccManagedCreditsCheckoutCreate = async (
+  managedCreditCheckoutRequestApi: ManagedCreditCheckoutRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsCheckoutCreateResponse> => {
+  return apiMutator<agentccManagedCreditsCheckoutCreateResponse>(
+    getAgentccManagedCreditsCheckoutCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditCheckoutRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsCheckoutReadResponse200 = {
+  data: ManagedCreditCheckoutStatusResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsCheckoutReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsCheckoutReadResponseSuccess =
+  agentccManagedCreditsCheckoutReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsCheckoutReadResponseError = (
+  | agentccManagedCreditsCheckoutReadResponse400
+  | agentccManagedCreditsCheckoutReadResponse401
+  | agentccManagedCreditsCheckoutReadResponse403
+  | agentccManagedCreditsCheckoutReadResponse404
+  | agentccManagedCreditsCheckoutReadResponse503
+  | agentccManagedCreditsCheckoutReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsCheckoutReadResponse =
+  | agentccManagedCreditsCheckoutReadResponseSuccess
+  | agentccManagedCreditsCheckoutReadResponseError;
+
+export const getAgentccManagedCreditsCheckoutReadUrl = (
+  sessionId: string,
+  params?: AgentccManagedCreditsCheckoutReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/checkout/${sessionId}/?${stringifiedParams}`
+    : `/agentcc/managed-credits/checkout/${sessionId}/`;
+};
+
+/**
+ * Whether a Checkout session's top-up reached this org's ledger, after
+running cloud billing's landing-page fulfilment for it.
+ */
+export const agentccManagedCreditsCheckoutRead = async (
+  sessionId: string,
+  params?: AgentccManagedCreditsCheckoutReadParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsCheckoutReadResponse> => {
+  return apiMutator<agentccManagedCreditsCheckoutReadResponse>(
+    getAgentccManagedCreditsCheckoutReadUrl(sessionId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsEntriesListResponse200 = {
+  data: ManagedCreditEntriesResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsEntriesListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsEntriesListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsEntriesListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsEntriesListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsEntriesListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsEntriesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsEntriesListResponseSuccess =
+  agentccManagedCreditsEntriesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsEntriesListResponseError = (
+  | agentccManagedCreditsEntriesListResponse400
+  | agentccManagedCreditsEntriesListResponse401
+  | agentccManagedCreditsEntriesListResponse403
+  | agentccManagedCreditsEntriesListResponse404
+  | agentccManagedCreditsEntriesListResponse503
+  | agentccManagedCreditsEntriesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsEntriesListResponse =
+  | agentccManagedCreditsEntriesListResponseSuccess
+  | agentccManagedCreditsEntriesListResponseError;
+
+export const getAgentccManagedCreditsEntriesListUrl = (
+  params?: AgentccManagedCreditsEntriesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/entries/?${stringifiedParams}`
+    : `/agentcc/managed-credits/entries/`;
+};
+
+/**
+ * Ledger entries, newest first, cursor-paginated. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsEntriesList = async (
+  params?: AgentccManagedCreditsEntriesListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsEntriesListResponse> => {
+  return apiMutator<agentccManagedCreditsEntriesListResponse>(
+    getAgentccManagedCreditsEntriesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsGrantCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsGrantCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsGrantCreateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsGrantCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsGrantCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsGrantCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsGrantCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsGrantCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsGrantCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsGrantCreateResponseSuccess = (
+  | agentccManagedCreditsGrantCreateResponse200
+  | agentccManagedCreditsGrantCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsGrantCreateResponseError = (
+  | agentccManagedCreditsGrantCreateResponse400
+  | agentccManagedCreditsGrantCreateResponse401
+  | agentccManagedCreditsGrantCreateResponse403
+  | agentccManagedCreditsGrantCreateResponse404
+  | agentccManagedCreditsGrantCreateResponse409
+  | agentccManagedCreditsGrantCreateResponse503
+  | agentccManagedCreditsGrantCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsGrantCreateResponse =
+  | agentccManagedCreditsGrantCreateResponseSuccess
+  | agentccManagedCreditsGrantCreateResponseError;
+
+export const getAgentccManagedCreditsGrantCreateUrl = () => {
+  return `/agentcc/managed-credits/grant/`;
+};
+
+/**
+ * Returns 201 when written, or 200 when the idempotency key repeats an
+earlier grant of the same amount. Debt is repaid first, then any
+remainder becomes promotional credit; debt_repaid_usd reports the
+repayment recorded on this entry (also on an idempotent replay).
+ * @summary Grant credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsGrantCreate = async (
+  managedCreditGrantRequestApi: ManagedCreditGrantRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsGrantCreateResponse> => {
+  return apiMutator<agentccManagedCreditsGrantCreateResponse>(
+    getAgentccManagedCreditsGrantCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditGrantRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsRefundCreateResponse200 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsRefundCreateResponse201 = {
+  data: ManagedCreditWriteResponseApi;
+  status: 201;
+};
+
+export type agentccManagedCreditsRefundCreateResponse400 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsRefundCreateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsRefundCreateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsRefundCreateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsRefundCreateResponse409 = {
+  data: ManagedCreditContextErrorResponseApi;
+  status: 409;
+};
+
+export type agentccManagedCreditsRefundCreateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsRefundCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 503
+  >;
+};
+
+export type agentccManagedCreditsRefundCreateResponseSuccess = (
+  | agentccManagedCreditsRefundCreateResponse200
+  | agentccManagedCreditsRefundCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccManagedCreditsRefundCreateResponseError = (
+  | agentccManagedCreditsRefundCreateResponse400
+  | agentccManagedCreditsRefundCreateResponse401
+  | agentccManagedCreditsRefundCreateResponse403
+  | agentccManagedCreditsRefundCreateResponse404
+  | agentccManagedCreditsRefundCreateResponse409
+  | agentccManagedCreditsRefundCreateResponse503
+  | agentccManagedCreditsRefundCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsRefundCreateResponse =
+  | agentccManagedCreditsRefundCreateResponseSuccess
+  | agentccManagedCreditsRefundCreateResponseError;
+
+export const getAgentccManagedCreditsRefundCreateUrl = () => {
+  return `/agentcc/managed-credits/refund/`;
+};
+
+/**
+ * Refund one spend entry, by its own request_id (staff or the admin
+token). A request is refunded once; asking again for another amount
+is 409 already_refunded.
+ */
+export const agentccManagedCreditsRefundCreate = async (
+  managedCreditRefundRequestApi: ManagedCreditRefundRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsRefundCreateResponse> => {
+  return apiMutator<agentccManagedCreditsRefundCreateResponse>(
+    getAgentccManagedCreditsRefundCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditRefundRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsSettingsListResponse200 = {
+  data: ManagedCreditSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettingsListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsSettingsListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsSettingsListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsSettingsListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsSettingsListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsSettingsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsSettingsListResponseSuccess =
+  agentccManagedCreditsSettingsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettingsListResponseError = (
+  | agentccManagedCreditsSettingsListResponse400
+  | agentccManagedCreditsSettingsListResponse401
+  | agentccManagedCreditsSettingsListResponse403
+  | agentccManagedCreditsSettingsListResponse404
+  | agentccManagedCreditsSettingsListResponse503
+  | agentccManagedCreditsSettingsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsSettingsListResponse =
+  | agentccManagedCreditsSettingsListResponseSuccess
+  | agentccManagedCreditsSettingsListResponseError;
+
+export const getAgentccManagedCreditsSettingsListUrl = (
+  params?: AgentccManagedCreditsSettingsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/settings/?${stringifiedParams}`
+    : `/agentcc/managed-credits/settings/`;
+};
+
+/**
+ * The low-balance threshold and auto-reload preference.
+ */
+export const agentccManagedCreditsSettingsList = async (
+  params?: AgentccManagedCreditsSettingsListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettingsListResponse> => {
+  return apiMutator<agentccManagedCreditsSettingsListResponse>(
+    getAgentccManagedCreditsSettingsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse200 = {
+  data: ManagedCreditSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponseSuccess =
+  agentccManagedCreditsSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsSettingsUpdateResponseError = (
+  | agentccManagedCreditsSettingsUpdateResponse400
+  | agentccManagedCreditsSettingsUpdateResponse401
+  | agentccManagedCreditsSettingsUpdateResponse403
+  | agentccManagedCreditsSettingsUpdateResponse404
+  | agentccManagedCreditsSettingsUpdateResponse503
+  | agentccManagedCreditsSettingsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsSettingsUpdateResponse =
+  | agentccManagedCreditsSettingsUpdateResponseSuccess
+  | agentccManagedCreditsSettingsUpdateResponseError;
+
+export const getAgentccManagedCreditsSettingsUpdateUrl = () => {
+  return `/agentcc/managed-credits/settings/`;
+};
+
+/**
+ * Replace the low-balance threshold and auto-reload preference.
+Owner or Admin only.
+ */
+export const agentccManagedCreditsSettingsUpdate = async (
+  managedCreditSettingsRequestApi: ManagedCreditSettingsRequestApi,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsSettingsUpdateResponse> => {
+  return apiMutator<agentccManagedCreditsSettingsUpdateResponse>(
+    getAgentccManagedCreditsSettingsUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedCreditSettingsRequestApi),
+    },
+  );
+};
+
+export type agentccManagedCreditsStatementListResponse200 = {
+  data: ManagedCreditStatementResponseApi;
+  status: 200;
+};
+
+export type agentccManagedCreditsStatementListResponse400 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedCreditsStatementListResponse401 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 401;
+};
+
+export type agentccManagedCreditsStatementListResponse403 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 403;
+};
+
+export type agentccManagedCreditsStatementListResponse404 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 404;
+};
+
+export type agentccManagedCreditsStatementListResponse503 = {
+  data: ManagedCreditErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedCreditsStatementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccManagedCreditsStatementListResponseSuccess =
+  agentccManagedCreditsStatementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedCreditsStatementListResponseError = (
+  | agentccManagedCreditsStatementListResponse400
+  | agentccManagedCreditsStatementListResponse401
+  | agentccManagedCreditsStatementListResponse403
+  | agentccManagedCreditsStatementListResponse404
+  | agentccManagedCreditsStatementListResponse503
+  | agentccManagedCreditsStatementListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedCreditsStatementListResponse =
+  | agentccManagedCreditsStatementListResponseSuccess
+  | agentccManagedCreditsStatementListResponseError;
+
+export const getAgentccManagedCreditsStatementListUrl = (
+  params: AgentccManagedCreditsStatementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-credits/statement/?${stringifiedParams}`
+    : `/agentcc/managed-credits/statement/`;
+};
+
+/**
+ * The month's opening balance, credits by kind, spend by model and closing balance, rebuilt from ledger entries only. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsStatementList = async (
+  params: AgentccManagedCreditsStatementListParams,
+  options?: RequestInit,
+): Promise<agentccManagedCreditsStatementListResponse> => {
+  return apiMutator<agentccManagedCreditsStatementListResponse>(
+    getAgentccManagedCreditsStatementListUrl(params),
     {
       ...options,
       method: "GET",

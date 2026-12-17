@@ -35,9 +35,6 @@ const GATEWAY_MODELS_LOGS = gatewayException(
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
-const GATEWAY_BILLING_CREDITS = gatewayException(
-  "AI Gateway managed-credits billing summary route; dev does not serve /agentcc/managed-credits/ yet (tracked in #11757).",
-);
 const GATEWAY_CONSOLE_MODELS = gatewayException(
   "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
@@ -123,7 +120,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
-  "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
   "/model-hub/experiments/v2/{experiment_id}/run-control/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
