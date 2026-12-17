@@ -14348,6 +14348,172 @@
             },
             "parameters": []
         },
+        "/agentcc/mcp/approvals/": {
+            "get": {
+                "operationId": "agentcc_mcp_approvals_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalListResult"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/approvals/{approval_id}/": {
+            "get": {
+                "operationId": "agentcc_mcp_approvals_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalResult"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalNotFound"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "approval_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/approvals/{approval_id}/decision/": {
+            "post": {
+                "operationId": "agentcc_mcp_approvals_decision_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalDecision"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalResult"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalNotFound"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPApprovalMessage"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "approval_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/org-configs/": {
             "get": {
                 "operationId": "agentcc_org-configs_list",
@@ -148319,6 +148485,436 @@
                 },
                 "result": {
                     "$ref": "#/definitions/MCPRegistryDeleteResult"
+                }
+            }
+        },
+        "MCPApprovalPrincipal": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPApprovalArgument": {
+            "required": [
+                "name",
+                "value",
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "object",
+                        "array"
+                    ]
+                },
+                "non_ascii": {
+                    "title": "Non ascii",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPApprovalCall": {
+            "required": [
+                "recorded",
+                "reason",
+                "approvable"
+            ],
+            "type": "object",
+            "properties": {
+                "recorded": {
+                    "title": "Recorded",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "recorded",
+                        "not_recorded",
+                        "not_matched",
+                        "awaiting_record",
+                        "too_large"
+                    ]
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "fields"
+                    ]
+                },
+                "args_hash": {
+                    "title": "Args hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPApprovalArgument"
+                    }
+                },
+                "over_limit": {
+                    "title": "Over limit",
+                    "type": "boolean"
+                },
+                "approvable": {
+                    "title": "Approvable",
+                    "type": "boolean"
+                },
+                "size": {
+                    "title": "Size",
+                    "type": "integer"
+                },
+                "call_id": {
+                    "title": "Call id",
+                    "type": "integer"
+                }
+            }
+        },
+        "MCPApprovalRequester": {
+            "type": "object",
+            "properties": {
+                "key_name": {
+                    "title": "Key name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "key_owner": {
+                    "title": "Key owner",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_name": {
+                    "title": "Client name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPApprovalCallResult": {
+            "required": [
+                "call_id",
+                "outcome",
+                "recorded"
+            ],
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "title": "Call id",
+                    "type": "integer"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "recorded": {
+                    "title": "Recorded",
+                    "type": "boolean"
+                },
+                "message_id": {
+                    "title": "Message id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPApproval": {
+            "required": [
+                "approval_id",
+                "org_id",
+                "virtual_server_id",
+                "tool",
+                "args_hash",
+                "principal",
+                "status",
+                "requested_at",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "approval_id": {
+                    "title": "Approval id",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "org_id": {
+                    "title": "Org id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "args_hash": {
+                    "title": "Args hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "principal": {
+                    "$ref": "#/definitions/MCPApprovalPrincipal"
+                },
+                "end_user": {
+                    "title": "End user",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "approved",
+                        "denied",
+                        "used",
+                        "expired"
+                    ]
+                },
+                "requested_at": {
+                    "title": "Requested at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "decided_by": {
+                    "title": "Decided by",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "decided_at": {
+                    "title": "Decided at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "decided_by_name": {
+                    "title": "Decided by name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "call": {
+                    "$ref": "#/definitions/MCPApprovalCall"
+                },
+                "requested_by": {
+                    "$ref": "#/definitions/MCPApprovalRequester"
+                },
+                "used_call": {
+                    "$ref": "#/definitions/MCPApprovalCallResult"
+                }
+            }
+        },
+        "MCPApprovalListResult": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPApproval"
+                    }
+                }
+            }
+        },
+        "MCPApprovalMessage": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPApprovalResult": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/MCPApproval"
+                }
+            }
+        },
+        "MCPApprovalNotFound": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "MCPApprovalDecision": {
+            "required": [
+                "decision"
+            ],
+            "type": "object",
+            "properties": {
+                "decision": {
+                    "title": "Decision",
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "deny"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 1024
+                },
+                "args_hash": {
+                    "title": "Args hash",
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$",
+                    "minLength": 1
                 }
             }
         },
