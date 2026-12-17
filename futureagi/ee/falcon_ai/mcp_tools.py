@@ -17,7 +17,6 @@ from typing import Any
 
 import httpx
 from django.db import DatabaseError
-
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
 
@@ -509,8 +508,10 @@ def _caller_has_gateway_org_access(
     if not organization_membership_is_active(user_pk, org_id):
         return False
     if workspace is not None:
-        return workspace_access_allowed(
-            ToolContext(user, organization, workspace), workspace
+        return bool(
+            workspace_access_allowed(
+                ToolContext(user, organization, workspace), workspace
+            )
         )
     return True
 
@@ -706,7 +707,7 @@ class GatewayMCPToolWrapper(MCPToolWrapper):
             return denial
 
         auth_denial = await database_sync_to_async(self._authorize_execution)(context)
-        if auth_denial is not None:
+        if isinstance(auth_denial, ToolResult):
             return auth_denial
 
         guard = getattr(context, "background_analysis", None)
