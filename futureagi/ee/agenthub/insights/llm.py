@@ -50,11 +50,19 @@ def refused(exc: BaseException | None) -> bool:
 # Models that answered only once temperature was left out (newer thinking
 # models fix their own sampling). Later calls to them leave it out.
 _NO_TEMPERATURE: set[str] = set()
+_NO_TEMPERATURE_LOCK = threading.Lock()
+# Only these mean the request's parameters were refused. A 401, 403 or 404 is
+# about the credentials, a guardrail or the model, and the call may already
+# have been paid for.
+_PARAMETER_REFUSED_STATUSES = frozenset({400, 422})
 
 
 def refused_temperature(exc: BaseException | None) -> bool:
     """Whether the provider refused the call because it set temperature."""
-    return refused(exc) and "temperature" in str(exc).lower()
+    return (
+        getattr(exc, "status_code", None) in _PARAMETER_REFUSED_STATUSES
+        and "temperature" in str(exc).lower()
+    )
 
 
 # Why no model call can succeed until someone changes the setup, as a run's
@@ -432,14 +440,16 @@ def chat_json(
                 )
                 # Only a call that worked without it shows that temperature was
                 # the problem: leave it out of this model's later calls.
-                if model not in _NO_TEMPERATURE:
+                with _NO_TEMPERATURE_LOCK:
+                    first = model not in _NO_TEMPERATURE
+                    _NO_TEMPERATURE.add(model)
+                if first:
                     # Once per model and process, with the provider's words.
                     logger.warning(
                         "insight_model_refused_temperature",
                         model=model,
                         error=str(exc)[:300],
                     )
-                    _NO_TEMPERATURE.add(model)
             # A reply that isn't JSON was still paid for.
             if spend is not None:
                 spend.add(cost, prompt_tokens, completion_tokens)
