@@ -17234,7 +17234,6 @@ def test_discard_failed_chat_sandbox_without_minted_key_preserves_successor_key(
     from django.core.cache import cache
 
     from simulate.models import HostedHarnessConversationLease
-    from simulate.services import hosted_harness_gateway as gateway_module
     from simulate.services.hosted_harness_conversation import ensure_conversation
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
