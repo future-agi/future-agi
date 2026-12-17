@@ -398,3 +398,68 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("ToolRouterDrawer write-approval preview", () => {
+  it("previews held read-only tools on unreviewed servers and lets trusted read-only tools pass", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        result: [
+          {
+            server_id: "aws-knowledge",
+            upstream_name: "aws___list_regions",
+            name: "aws-knowledge__aws___list_regions",
+            annotations: { readOnlyHint: true, destructiveHint: false },
+          },
+          {
+            server_id: "docs",
+            upstream_name: "search_docs",
+            name: "docs__search_docs",
+            annotations: { readOnlyHint: true, destructiveHint: false },
+          },
+          {
+            server_id: "docs",
+            upstream_name: "update_page",
+            name: "docs__update_page",
+            annotations: { readOnlyHint: false, destructiveHint: false },
+          },
+        ],
+      },
+    });
+
+    const apps = [
+      {
+        id: "aws-knowledge",
+        name: "AWS Knowledge",
+        servers: [{ server_id: "aws-knowledge", trusted_annotations: false }],
+      },
+      {
+        id: "docs",
+        name: "Docs",
+        servers: [{ server_id: "docs", trusted_annotations: true }],
+      },
+    ];
+
+    renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={() => {}}
+        gatewayId="default"
+        apps={apps}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("bundle-approval-preview").textContent,
+      ).toContain("2 of 3 candidate tools will wait for approval");
+    });
+    expect(
+      screen.getByTestId("bundle-approval-preview-reads").textContent,
+    ).toContain("aws-knowledge/aws___list_regions");
+    expect(
+      screen.getByTestId("bundle-approval-preview-reads").textContent,
+    ).not.toContain("docs/search_docs");
+  });
+});

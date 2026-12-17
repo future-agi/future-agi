@@ -1903,6 +1903,12 @@ func DefaultConfig() *Config {
 // per usable CPU, and never fewer than 512. Without a gate, a burst past a few
 // thousand concurrent requests piles up on the Redis pool, and the auth and
 // quota lookups that time out there fail requests for valid keys.
+// DefaultRedisPoolSize scales the Redis connection pool with available CPUs
+// (at least 64) so high-concurrency standalone nodes avoid pool starvation.
+func DefaultRedisPoolSize() int {
+	return max(runtime.GOMAXPROCS(0)*16, 64)
+}
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
@@ -2445,6 +2451,10 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	if cfg.Redis.Enabled && cfg.Redis.PoolSize == 0 {
+		cfg.Redis.PoolSize = DefaultRedisPoolSize()
+	}
+	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
 	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v

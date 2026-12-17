@@ -42,6 +42,8 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- $mcpSecretOptional := ne (toString $v.secrets.existingSecret) "" -}}
+{{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_MCP_DJANGO_SECRET" "secret" $appSecret "key" "AGENTCC_MCP_DJANGO_SECRET" "optional" $mcpSecretOptional) -}}
 {{- /* code evals: the bearer token code-executor requires (secrets.extra adds it below when given there) */ -}}
 {{- if and $v.codeExecutor.enabled (not (hasKey ($v.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN")) -}}
 {{- $secretEnv = append $secretEnv (include "futureagi.codeExecutorTokenRef" $root | fromJson) -}}
@@ -427,6 +429,8 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- $mcpSecretOptional := ne (toString $v.secrets.existingSecret) "" -}}
+{{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_MCP_DJANGO_SECRET" "secret" $appSecret "key" "AGENTCC_MCP_DJANGO_SECRET" "optional" $mcpSecretOptional) -}}
 {{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $overrides)) -}}
 {{- $poolKeyOptional := and (not $gwCloud) (ne (toString $v.secrets.existingSecret) "") (eq (toString $v.secrets.gatewayPoolMasterKey) "") -}}
 {{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY" "optional" $poolKeyOptional) -}}

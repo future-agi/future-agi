@@ -23,6 +23,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -90,6 +91,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 }
 
 func main() {
+	applyAutoGOMEMLIMIT()
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
 	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
@@ -609,6 +611,8 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
+		// Days until each loaded price card goes stale, set on every card load.
+		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
 		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
 			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
 		}

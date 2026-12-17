@@ -76,6 +76,13 @@ class TestGatewayMCPStatus:
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": "server-a", "status": "configured"}],
+            "features": {
+                "approvals": True,
+                "virtual_servers": True,
+                "catalog": True,
+                "credential_vault": True,
+                "client_oauth": True,
+            },
         }
         mock_client.assert_not_called()
 
