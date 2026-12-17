@@ -47,9 +47,6 @@ from agentcc.serializers.org_config import (
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
 )
-from agentcc.services.managed_connector_catalog import (
-    mcp_managed_servers_write_error,
-)
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
@@ -70,6 +67,9 @@ from agentcc.services.guardrail_sync import (
     push_active_org_config,
     seed_preserved_secrets_for_rotation,
     strip_internal_check_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,

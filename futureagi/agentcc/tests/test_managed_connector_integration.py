@@ -202,7 +202,10 @@ def test_managed_readiness_requires_gateway_channel_and_platform_key(monkeypatch
     brave_record = {
         "id": "managed",
         "kind": "rest",
-        "transport": {"kind": "http", "url": "https://{connectorsHost}/brave-search/mcp"},
+        "transport": {
+            "kind": "http",
+            "url": "https://{connectorsHost}/brave-search/mcp",
+        },
         "auth": {"kind": "managed_vendor"},
         "lifecycle": {"status": "active"},
     }
@@ -469,12 +472,13 @@ def test_generic_mcp_write_routes_refuse_managed_flags_and_url_tampering(
         req.organization = org
         return req
 
-    with patch("agentcc.services.config_push.push_org_config", return_value=True), patch(
-        "agentcc.views.connector_catalog.push_org_config", return_value=True
-    ), patch.object(
-        AgentccOrgConfigViewSet, "_push_config_to_gateway", return_value=True
-    ), patch.object(
-        AgentccGatewayViewSet, "_push_current_config", return_value=True
+    with (
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+        patch("agentcc.views.connector_catalog.push_org_config", return_value=True),
+        patch.object(
+            AgentccOrgConfigViewSet, "_push_config_to_gateway", return_value=True
+        ),
+        patch.object(AgentccGatewayViewSet, "_push_current_config", return_value=True),
     ):
         # 1. org-configs create rejects managed_by_platform=True with arbitrary external URL
         for evil_entry in (
@@ -618,9 +622,7 @@ def test_generic_mcp_write_routes_refuse_managed_flags_and_url_tampering(
 
 
 @pytest.mark.django_db
-def test_resolve_gateway_managed_credential_fail_closed_security(
-    tmp_path, monkeypatch
-):
+def test_resolve_gateway_managed_credential_fail_closed_security(tmp_path, monkeypatch):
     """Security regression (Block #1b): resolve_gateway_managed_credential MUST fail
     closed unless org_id/server_id match an active managed server with matching
     catalog_ref and exact catalog-rendered canonical URL."""
@@ -664,7 +666,9 @@ def test_resolve_gateway_managed_credential_fail_closed_security(
         },
     ):
         resp = _call(bad)
-        assert resp.status_code in (403, 404), f"{bad} -> {resp.status_code} {resp.content}"
+        assert resp.status_code in (403, 404), (
+            f"{bad} -> {resp.status_code} {resp.content}"
+        )
         assert "tvly-platform-secret-001" not in resp.content.decode()
 
     # (ii) Inactive/old config version had managed server, active version does NOT -> 403/404
@@ -736,44 +740,56 @@ def test_resolve_gateway_managed_credential_fail_closed_security(
     assert active_v2.is_active is True
 
     # Old inactive server id -> 404
-    assert _call(
-        {
-            "vendor": "futureagi_managed",
-            "org_id": str(org.id),
-            "server_id": "tavily",
-            "app_id": "tavily",
-        }
-    ).status_code == 404
+    assert (
+        _call(
+            {
+                "vendor": "futureagi_managed",
+                "org_id": str(org.id),
+                "server_id": "tavily",
+                "app_id": "tavily",
+            }
+        ).status_code
+        == 404
+    )
 
     # Non-managed server -> 403
-    assert _call(
-        {
-            "vendor": "futureagi_managed",
-            "org_id": str(org.id),
-            "server_id": "tavily-byok",
-            "app_id": "tavily",
-        }
-    ).status_code == 403
+    assert (
+        _call(
+            {
+                "vendor": "futureagi_managed",
+                "org_id": str(org.id),
+                "server_id": "tavily-byok",
+                "app_id": "tavily",
+            }
+        ).status_code
+        == 403
+    )
 
     # (iii) catalog_ref app mismatch -> 403
-    assert _call(
-        {
-            "vendor": "futureagi_managed",
-            "org_id": str(org.id),
-            "server_id": "tavily-legit",
-            "app_id": "brave-search",
-        }
-    ).status_code == 403
+    assert (
+        _call(
+            {
+                "vendor": "futureagi_managed",
+                "org_id": str(org.id),
+                "server_id": "tavily-legit",
+                "app_id": "brave-search",
+            }
+        ).status_code
+        == 403
+    )
 
     # catalog_ref points to non-managed provider -> 403
-    assert _call(
-        {
-            "vendor": "futureagi_managed",
-            "org_id": str(org.id),
-            "server_id": "tavily-wrong-prov",
-            "app_id": "tavily",
-        }
-    ).status_code == 403
+    assert (
+        _call(
+            {
+                "vendor": "futureagi_managed",
+                "org_id": str(org.id),
+                "server_id": "tavily-wrong-prov",
+                "app_id": "tavily",
+            }
+        ).status_code
+        == 403
+    )
 
     # (iv) Tampered URL in active DB row -> 403
     r_tampered = _call(
@@ -889,9 +905,7 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
 
 
 @pytest.mark.django_db
-def test_connector_add_duplicate_conflict_409_and_delete_removal(
-    tmp_path, monkeypatch
-):
+def test_connector_add_duplicate_conflict_409_and_delete_removal(tmp_path, monkeypatch):
     """Polish (a) & (b): re-adding returns 409 Conflict without overwriting;
     DELETE on /agentcc/connectors/apps/<app_id>/add/ removes the server cleanly."""
     _configure_test_catalog(tmp_path, monkeypatch)
@@ -986,7 +1000,9 @@ def test_connector_add_calls_validate_org_config_before_saving(tmp_path, monkeyp
         resp = ConnectorAddView.as_view()(req, app_id="tavily")
         assert resp.status_code == 400
         assert mock_validate.call_count == 1
-        assert not AgentccOrgConfig.no_workspace_objects.filter(organization=org).exists()
+        assert not AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org
+        ).exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1048,7 +1064,9 @@ def test_real_django_add_gateway_probe_call_and_ledger_tavily_and_brave_search(
         org_id = str(org.id)
 
         rf = APIRequestFactory()
-        with patch("agentcc.views.connector_catalog.push_org_config", return_value=True):
+        with patch(
+            "agentcc.views.connector_catalog.push_org_config", return_value=True
+        ):
             for app_id in ("tavily", "brave-search"):
                 req = rf.post(
                     f"/agentcc/connectors/apps/{app_id}/add/",

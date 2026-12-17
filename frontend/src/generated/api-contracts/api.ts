@@ -404,8 +404,11 @@ import type {
   ConfigPlanListResponseApi,
   ConfigPlanResponseApi,
   ConnectedAgentResponseApi,
+  ConnectorAddRequestApi,
+  ConnectorAddResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
@@ -14643,6 +14646,198 @@ export const agentccBlocklistsRemoveWords = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccBlocklistApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsAddCreateResponse200 = {
+  data: ConnectorAddResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsAddCreateResponse201 = {
+  data: ConnectorAddResponseApi;
+  status: 201;
+};
+
+export type agentccConnectorsAppsAddCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsAddCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsAddCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsAddCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsAddCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsAddCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsAddCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsAddCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsAddCreateResponseSuccess = (
+  | agentccConnectorsAppsAddCreateResponse200
+  | agentccConnectorsAppsAddCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccConnectorsAppsAddCreateResponseError = (
+  | agentccConnectorsAppsAddCreateResponse400
+  | agentccConnectorsAppsAddCreateResponse401
+  | agentccConnectorsAppsAddCreateResponse403
+  | agentccConnectorsAppsAddCreateResponse404
+  | agentccConnectorsAppsAddCreateResponse409
+  | agentccConnectorsAppsAddCreateResponse502
+  | agentccConnectorsAppsAddCreateResponse503
+  | agentccConnectorsAppsAddCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsAddCreateResponse =
+  | agentccConnectorsAppsAddCreateResponseSuccess
+  | agentccConnectorsAppsAddCreateResponseError;
+
+export const getAgentccConnectorsAppsAddCreateUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/add/`;
+};
+
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const agentccConnectorsAppsAddCreate = async (
+  appId: string,
+  connectorAddRequestApi: ConnectorAddRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsAddCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsAddCreateResponse>(
+    getAgentccConnectorsAppsAddCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorAddRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsAddDeleteResponse200 = {
+  data: ConnectorRemoveResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsAddDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsAddDeleteResponseSuccess =
+  agentccConnectorsAppsAddDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsAddDeleteResponseError = (
+  | agentccConnectorsAppsAddDeleteResponse400
+  | agentccConnectorsAppsAddDeleteResponse401
+  | agentccConnectorsAppsAddDeleteResponse403
+  | agentccConnectorsAppsAddDeleteResponse404
+  | agentccConnectorsAppsAddDeleteResponse409
+  | agentccConnectorsAppsAddDeleteResponse502
+  | agentccConnectorsAppsAddDeleteResponse503
+  | agentccConnectorsAppsAddDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse =
+  | agentccConnectorsAppsAddDeleteResponseSuccess
+  | agentccConnectorsAppsAddDeleteResponseError;
+
+export const getAgentccConnectorsAppsAddDeleteUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/add/`;
+};
+
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const agentccConnectorsAppsAddDelete = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsAddDeleteResponse> => {
+  return apiMutator<agentccConnectorsAppsAddDeleteResponse>(
+    getAgentccConnectorsAppsAddDeleteUrl(appId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

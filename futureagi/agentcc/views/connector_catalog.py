@@ -797,7 +797,10 @@ def _build_byok_credential_secret(
             raw_value = supplied_cred
         elif isinstance(supplied_cred, dict):
             if "parts" in supplied_cred and supplied_cred["parts"] is not None:
-                if not isinstance(supplied_cred["parts"], dict) or not supplied_cred["parts"]:
+                if (
+                    not isinstance(supplied_cred["parts"], dict)
+                    or not supplied_cred["parts"]
+                ):
                     raise _CredentialPlacementError(
                         "credential.parts must be a non-empty object."
                     )
@@ -1064,14 +1067,12 @@ def _remove_org_mcp_servers(
 ) -> tuple[AgentccOrgConfig, bool, list[str], list[str]]:
     """Atomically remove all MCP servers belonging to ``canonical_app_id`` (and
     their virtual-server memberships), validate the new version, and push it."""
-    canonical_server_id = _SERVER_ID_CLEAN_RE.sub(
-        "-", canonical_app_id.lower()
-    ).strip("-_")
+    canonical_server_id = _SERVER_ID_CLEAN_RE.sub("-", canonical_app_id.lower()).strip(
+        "-_"
+    )
     raw_server_id = _SERVER_ID_CLEAN_RE.sub("-", raw_app_id.lower()).strip("-_")
     candidate_ids = {cid for cid in (canonical_server_id, raw_server_id) if cid}
-    ref_prefixes = tuple(
-        f"{aid}/" for aid in {canonical_app_id, raw_app_id} if aid
-    )
+    ref_prefixes = tuple(f"{aid}/" for aid in {canonical_app_id, raw_app_id} if aid)
 
     with transaction.atomic():
         lock_org_payload(org.id)
@@ -1090,9 +1091,7 @@ def _remove_org_mcp_servers(
         removed_servers: list[str] = []
         for sid, entry in list(servers.items()):
             catalog_ref = (
-                str(entry.get("catalog_ref") or "")
-                if isinstance(entry, dict)
-                else ""
+                str(entry.get("catalog_ref") or "") if isinstance(entry, dict) else ""
             )
             if sid in candidate_ids or any(
                 catalog_ref.startswith(prefix) for prefix in ref_prefixes
@@ -1116,7 +1115,9 @@ def _remove_org_mcp_servers(
                     continue
                 members = list(vs.get("members") or [])
                 kept = [m for m in members if m not in removed_set]
-                if vs_id != "default" and (vs_id in removed_set or (members and not kept)):
+                if vs_id != "default" and (
+                    vs_id in removed_set or (members and not kept)
+                ):
                     vservers.pop(vs_id, None)
                     removed_vservers.append(vs_id)
                 else:
@@ -1142,9 +1143,7 @@ def _remove_org_mcp_servers(
             cache=active_config.cache,
             rate_limiting=active_config.rate_limiting,
             budgets=active_config.budgets,
-            cost_tracking=normalize_cost_tracking_config(
-                active_config.cost_tracking
-            ),
+            cost_tracking=normalize_cost_tracking_config(active_config.cost_tracking),
             ip_acl=active_config.ip_acl,
             alerting=active_config.alerting,
             privacy=active_config.privacy,
@@ -1264,9 +1263,10 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
         requested_provider = (data.get("provider") or "").strip()
         # Use the card's effective default provider after readiness filtering
         # when the caller omits an explicit provider choice.
-        provider_id = requested_provider or str(
-            effective_app.get("default_provider") or ""
-        ).strip()
+        provider_id = (
+            requested_provider
+            or str(effective_app.get("default_provider") or "").strip()
+        )
         if not provider_id:
             unavailable_code = str(
                 effective_app.get("unavailable_reason") or "provider_unavailable"

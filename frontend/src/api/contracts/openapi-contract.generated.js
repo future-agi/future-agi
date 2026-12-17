@@ -6007,6 +6007,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/connectors/apps/{app_id}/add/": {
+      post: {
+        operationId: "agentcc_connectors_apps_add_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorAddRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorAddResponse",
+          },
+          201: {
+            $ref: "#/definitions/ConnectorAddResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_connectors_apps_add_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorRemoveResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/connectors/catalog/": {
       get: {
         operationId: "agentcc_connectors_catalog_list",
@@ -90338,6 +90417,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorAddRequest: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["agent", "user"],
+          default: "agent",
+        },
+        url_variables: {
+          title: "Url variables",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 253,
+            minLength: 1,
+          },
+          default: {},
+        },
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 253,
+            minLength: 1,
+          },
+          default: {},
+        },
+        credential: {
+          title: "Credential",
+          type: "object",
+          "x-nullable": true,
+        },
+        credential_parts: {
+          title: "Credential parts",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        connection_scope: {
+          title: "Connection scope",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        probe: {
+          title: "Probe",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    ConnectorAddResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorAddResult",
+        },
+      },
+    },
     ConnectorCatalogAppResponse: {
       required: ["status", "result"],
       type: "object",
@@ -90404,6 +90559,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         catalog: {
           $ref: "#/definitions/ConnectorCatalogMeta",
+        },
+      },
+    },
+    ConnectorRemoveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorRemoveResult",
         },
       },
     },
@@ -152554,6 +152722,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorAddResult: {
+      required: [
+        "server_id",
+        "app_id",
+        "provider",
+        "catalog_ref",
+        "url",
+        "managed_by_platform",
+        "billing_mode",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        app_id: {
+          title: "App id",
+          type: "string",
+          minLength: 1,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          minLength: 1,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        managed_by_platform: {
+          title: "Managed by platform",
+          type: "boolean",
+        },
+        billing_mode: {
+          title: "Billing mode",
+          type: "string",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        probe: {
+          title: "Probe",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+      },
+    },
     ConnectorCatalogMeta: {
       required: ["version", "sha256", "source_commit"],
       type: "object",
@@ -152569,6 +152803,53 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_commit: {
           title: "Source commit",
           type: "string",
+        },
+      },
+    },
+    ConnectorRemoveResult: {
+      required: [
+        "app",
+        "removed_servers",
+        "removed_virtual_servers",
+        "revoked_credentials",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        app: {
+          title: "App",
+          type: "string",
+          minLength: 1,
+        },
+        removed_servers: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        removed_virtual_servers: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        revoked_credentials: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
         },
       },
     },

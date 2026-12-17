@@ -397,11 +397,7 @@ def canonical_managed_provider_url(
     canonical_app_id = str(raw_app.get("id") or "")
     providers = raw_app.get("providers") or []
     provider = next(
-        (
-            p
-            for p in providers
-            if isinstance(p, Mapping) and p.get("id") == provider_id
-        ),
+        (p for p in providers if isinstance(p, Mapping) and p.get("id") == provider_id),
         None,
     )
     if provider is None or not is_managed_vendor_provider(provider):
@@ -456,9 +452,7 @@ def mcp_managed_server_entry_error(
 
     saved_managed = _is_saved_managed_entry(saved)
     has_managed_keys = any(k in submitted for k in _MANAGED_WRITE_KEYS)
-    has_camel_aliases = (
-        "managedByPlatform" in submitted or "billingMode" in submitted
-    )
+    has_camel_aliases = "managedByPlatform" in submitted or "billingMode" in submitted
     has_managed_cred_mode = _has_managed_credential_mode(submitted)
 
     if has_camel_aliases or has_managed_cred_mode:

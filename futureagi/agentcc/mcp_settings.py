@@ -143,9 +143,7 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
             saved_auth = saved.get("auth") if isinstance(saved, Mapping) else None
             restored = dict(auth)
             for key in sent_back:
-                prior = (
-                    saved_auth.get(key) if isinstance(saved_auth, Mapping) else None
-                )
+                prior = saved_auth.get(key) if isinstance(saved_auth, Mapping) else None
                 if not _holds_value(prior) or sent.get("url") != saved.get("url"):
                     message = (
                         f"Enter mcp.servers.{server_id}.auth.{key} again. A saved value "
@@ -166,9 +164,7 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
         changed = False
         if secret.get("value") == MCP_CREDENTIAL_PLACEHOLDER:
             prior = (
-                saved_secret.get("value")
-                if isinstance(saved_secret, Mapping)
-                else None
+                saved_secret.get("value") if isinstance(saved_secret, Mapping) else None
             )
             if not _holds_value(prior) or sent.get("url") != saved.get("url"):
                 raise MCPCredentialNotKept(

@@ -107,7 +107,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/siem/deliveries/{id}/discard/": GATEWAY_SIEM,
   "/agentcc/connectors/oauth-clients/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/oauth-clients/{credential_id}/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/apps/{app_id}/add/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/discovery/": GATEWAY_CONNECTORS,
