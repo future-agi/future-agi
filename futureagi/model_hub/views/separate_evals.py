@@ -152,6 +152,8 @@ from model_hub.services.eval_template_as_of import (
     COMPOSITE,
     counts_as_differing,
     differing_graded_fields,
+    resolve_version_model,
+    resolved_snapshot_values,
 )
 from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
@@ -4633,27 +4635,26 @@ class EvalTemplateVersionListView(APIView):
                         getattr(v.created_by, "name", "") or v.created_by.email
                     )
                 cs = v.config_snapshot or {}
+                resolved = resolved_snapshot_values(v)
                 items.append(
                     EvalVersionItem(
                         id=str(v.id),
                         version_number=v.version_number,
                         is_default=v.is_default,
                         criteria=v.criteria or "",
-                        model=v.model or "",
+                        model=resolve_version_model(v, normalize_legacy=True),
                         config_snapshot=cs,
                         jev_mapping=cs.get("jev_mapping"),
                         created_by_name=created_by_name,
                         created_at=v.created_at.isoformat() if v.created_at else "",
-                        # Column-level fields the FE reads directly.
                         prompt_messages=v.prompt_messages or [],
-                        output_type_normalized=v.output_type_normalized,
-                        pass_threshold=v.pass_threshold,
-                        choice_scores=v.choice_scores,
-                        error_localizer_enabled=v.error_localizer_enabled,
-                        multi_choice=v.multi_choice,
-                        eval_tags=list(v.eval_tags or []),
-                        # Derived; tolerate camelCase from older FE round-trips.
-                        choices=cs.get("choices") or [],
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        multi_choice=resolved["multi_choice"],
+                        eval_tags=list(resolved["eval_tags"] or []),
+                        choices=resolved["choices"],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
                     )
                 )
@@ -4948,26 +4949,23 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    resolved = resolved_snapshot_values(source_version)
                     new_version = EvalTemplateVersion.objects.create_version(
                         eval_template=template,
                         prompt_messages=source_version.prompt_messages or [],
                         config_snapshot=source_version.config_snapshot or {},
                         criteria=source_version.criteria or "",
-                        model=source_version.model or "",
+                        model=resolve_version_model(source_version),
                         user=request.user,
                         organization=organization,
                         workspace=getattr(template, "workspace", None),
-                        output_type_normalized=source_version.output_type_normalized,
-                        pass_threshold=source_version.pass_threshold,
-                        choice_scores=source_version.choice_scores,
-                        error_localizer_enabled=source_version.error_localizer_enabled,
-                        eval_tags=(
-                            list(source_version.eval_tags)
-                            if source_version.eval_tags is not None
-                            else None
-                        ),
-                        choices=copy.deepcopy(source_version.choices),
-                        multi_choice=source_version.multi_choice,
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        eval_tags=resolved["eval_tags"],
+                        choices=resolved["choices"],
+                        multi_choice=resolved["multi_choice"],
                         make_default=True,
                     )
 
@@ -5307,6 +5305,16 @@ class CompositeEvalCreateView(APIView):
             return self._gm.bad_request("Composite evaluation could not be created")
 
 
+def _validate_retained_pin(child_id: str, existing_pin: Any) -> None:
+    if existing_pin is not None and (
+        existing_pin.deleted or str(existing_pin.eval_template_id) != child_id
+    ):
+        raise ValueError(
+            f"Pinned version {existing_pin.id} is invalid "
+            f"for child template {child_id}."
+        )
+
+
 class CompositeEvalDetailView(APIView):
     """
     GET /model-hub/eval-templates/<id>/composite/
@@ -5407,6 +5415,10 @@ class CompositeEvalDetailView(APIView):
           aggregation_enabled, aggregation_function,
           child_template_ids (replaces the child list),
           child_weights (map of child_id -> weight).
+
+        Child pins merge per child: omitting child_pinned_versions, passing null or {},
+        or omitting a retained child keeps its live pin; mapping a child to null or ""
+        clears its pin; deleted or mismatched retained pins return 400.
         """
         import re
 
@@ -5567,7 +5579,7 @@ class CompositeEvalDetailView(APIView):
                     parent_update_fields.append("composite_child_axis")
 
                 # Replace child list if provided
-                links: list[CompositeEvalChild] | None = None
+                links: list[CompositeEvalChild]
                 if req.child_template_ids is not None:
                     # Verify all child templates are accessible
                     child_map = composite_versions.find_composite_children(
@@ -5600,14 +5612,44 @@ class CompositeEvalDetailView(APIView):
                     )
                     parent_update_fields.append("eval_type")
                     try:
-                        pinned_versions = (
-                            _resolve_child_pinned_versions(
-                                req.child_template_ids, req.child_pinned_versions
-                            )
-                            or {}
+                        resolved_pins = _resolve_child_pinned_versions(
+                            req.child_template_ids, req.child_pinned_versions
                         )
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
+
+                    explicit_pins = resolved_pins or {}
+                    uncovered_child_ids = [
+                        child_id
+                        for child_id in req.child_template_ids
+                        if child_id not in explicit_pins
+                    ]
+                    existing_pins: dict[str, EvalTemplateVersion | None] = {}
+                    if uncovered_child_ids:
+                        existing_pins = {
+                            str(link.child_id): link.pinned_version
+                            for link in CompositeEvalChild.objects.filter(
+                                parent=parent,
+                                deleted=False,
+                                child_id__in=uncovered_child_ids,
+                            ).select_related("pinned_version")
+                        }
+                        try:
+                            for child_id in uncovered_child_ids:
+                                _validate_retained_pin(
+                                    child_id, existing_pins.get(child_id)
+                                )
+                        except ValueError as ve:
+                            return self._gm.bad_request(str(ve))
+
+                    effective_pins = {
+                        child_id: (
+                            explicit_pins[child_id]
+                            if child_id in explicit_pins
+                            else existing_pins.get(child_id)
+                        )
+                        for child_id in req.child_template_ids
+                    }
 
                     # Soft-delete existing children links, then recreate
                     CompositeEvalChild.objects.filter(
@@ -5623,7 +5665,7 @@ class CompositeEvalDetailView(APIView):
                                 child=child_map[child_id],
                                 order=i,
                                 weight=weights.get(child_id, 1.0),
-                                pinned_version=pinned_versions.get(child_id),
+                                pinned_version=effective_pins.get(child_id),
                                 config=child_configs.get(child_id) or {},
                             )
                             for i, child_id in enumerate(req.child_template_ids)
@@ -5644,6 +5686,15 @@ class CompositeEvalDetailView(APIView):
                             [str(link.child_id) for link in existing_links],
                             req.child_pinned_versions,
                         )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                    explicit_pins = pinned_versions or {}
+                    try:
+                        for link in existing_links:
+                            cid = str(link.child_id)
+                            if cid not in explicit_pins:
+                                _validate_retained_pin(cid, link.pinned_version)
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
 
@@ -5671,15 +5722,21 @@ class CompositeEvalDetailView(APIView):
                             changed_links, sorted(update_fields)
                         )
                     links = existing_links
-
-                parent.save(update_fields=parent_update_fields)
-
-                if links is None:
+                else:
                     links = list(
                         CompositeEvalChild.objects.filter(parent=parent, deleted=False)
                         .select_related("child", "pinned_version")
                         .order_by("order")
                     )
+                    try:
+                        for link in links:
+                            _validate_retained_pin(
+                                str(link.child_id), link.pinned_version
+                            )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                parent.save(update_fields=parent_update_fields)
 
                 config_snapshot = composite_versions.composite_version_snapshot(
                     parent, links
