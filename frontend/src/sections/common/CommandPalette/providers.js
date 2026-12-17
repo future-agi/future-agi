@@ -119,11 +119,12 @@ export function useGlobalCommands(ctx) {
           paths.dashboard.annotations.queues,
           "solar:user-check-linear",
         ],
-        // The nav's Leaderboards: the page, its route and the workspace-scoped
-        // leaderboards API all exist, so every build offers it.
+        // Guard Leaderboards behind a registered dashboard route so the
+        // palette never navigates to an unmounted /dashboard/develop/leaderboards
+        // path that falls through to the :dataset wildcard route.
         [
           "Leaderboards",
-          `${paths.dashboard.develop}/leaderboards`,
+          paths.dashboard.leaderboards,
           "solar:cup-star-linear",
         ],
         ["Settings", "/dashboard/settings/profile-settings", "solar:settings-linear"],
