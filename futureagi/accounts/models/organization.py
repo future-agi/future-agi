@@ -18,6 +18,9 @@ class Organization(models.Model):
     require_2fa_grace_period_days = models.PositiveSmallIntegerField(default=7)
     require_2fa_enforced_at = models.DateTimeField(null=True, blank=True)
 
+    # Launch waitlist: set only at self-serve signup, cleared only by a grant.
+    waitlist_gated = models.BooleanField(default=False, db_default=False)
+
     def __str__(self):
         return self.name
 

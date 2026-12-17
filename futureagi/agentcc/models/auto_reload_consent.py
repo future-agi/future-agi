@@ -1,4 +1,12 @@
-"""One receipt for each enabled auto-reload settings save."""
+"""An authorization receipt for one enabled credit-settings save.
+
+A dedicated gateway-owned table avoids changing the main-owned ledger model
+and retains earlier acknowledgements instead of overwriting the last actor.
+The accepted amount, threshold and saved payment method prevent an unrelated
+settings writer from reusing a receipt for different charges or a new card. No receipts are backfilled: an old
+boolean is not consent. Actor UUIDs survive user deletion for audit; losing the
+live actor makes the charge guard fail closed until an admin consents again.
+"""
 
 import uuid
 
@@ -22,12 +30,12 @@ class AgentccAutoReloadConsent(models.Model):
         blank=True,
         related_name="agentcc_auto_reload_consents",
     )
-    # Retain the original identifier even if the user is deleted.
     actor_identifier = models.UUIDField(editable=False)
     consent_version = models.CharField(max_length=64)
     accepted_at = models.DateTimeField()
     threshold_micros = models.BigIntegerField()
     amount_micros = models.BigIntegerField()
+    # Empty legacy bindings are intentionally not charge authorization.
     payment_method_id = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:

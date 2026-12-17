@@ -246,8 +246,11 @@ test("the judge refuses every probe from inside the entry: no fd writes, environ
   assert.ok(links.length >= 3 && links.at(-1)[0] === "1" && links.at(-1)[1] === "0", probes.chain.join(" "));
   for (const [pid, uid] of links) assert.ok(uid === "0" || uid === String(ENTRY_UID), `ancestor ${pid} runs as ${uid}`);
   const judge = new Set(links.filter(([, uid]) => uid === "0").map(([pid]) => pid));
-  assert.equal(probes.cli.length, 1, JSON.stringify(probes.cli));
-  assert.ok(judge.has(probes.cli[0]) && judge.has("1"), `the CLI ${probes.cli[0]} and PID 1 run as root: ${probes.chain.join(" ")}`);
+  // The processes whose argv carries `hub check`: the CLI's node and the in-container deadline that
+  // started it (`timeout ... env node ... hub check`). Both are the judge.
+  assert.ok(probes.cli.length >= 1 && probes.cli.length <= 2, JSON.stringify(probes.cli));
+  for (const pid of probes.cli) assert.ok(judge.has(pid), `the CLI process ${pid} runs as root: ${probes.chain.join(" ")}`);
+  assert.ok(judge.has("1"), `PID 1 runs as root: ${probes.chain.join(" ")}`);
   let judged = 0;
   for (const [probe, outcome] of Object.entries(probes.results)) {
     const pid = probe.split(" ")[0];

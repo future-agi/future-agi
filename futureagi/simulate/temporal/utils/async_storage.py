@@ -35,8 +35,11 @@ _AUDIO_FORMAT_TO_EXTENSION = {
     "aac": "aac",
     "m4a": "m4a",
     "mp4": "m4a",
+    "mov": "m4a",
     "webm": "webm",
+    "matroska": "webm",
     "wma": "wma",
+    "asf": "wma",
     "aiff": "aiff",
     "au": "au",
 }
@@ -45,6 +48,72 @@ _AUDIO_FORMAT_TO_EXTENSION = {
 # use it as a fallback when the storage backend does not preserve content-type.
 _REHOST_AUDIO_EXTENSIONS = tuple(dict.fromkeys(_AUDIO_FORMAT_TO_EXTENSION.values()))
 _PROVIDER_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+_KNOWN_RECORDING_PROVIDERS = frozenset(
+    {
+        "vapi",
+        "retell",
+        "bland",
+        "eleven_labs",
+        "livekit",
+        "twilio",
+        "others",
+    }
+)
+
+
+class _UnsupportedAudioFormatError(ValueError):
+    """Raised when downloaded recording bytes have no supported audio container."""
+
+
+class _RecordingRehostSkipped(Exception):
+    """Raised internally when a recording artifact cannot be rehosted cleanly."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _safe_provider(provider: str | None) -> str:
+    return provider if provider in _KNOWN_RECORDING_PROVIDERS else "unknown"
+
+
+def _log_rehost_skipped(reason: str, url_type: str, provider: str | None) -> None:
+    logger.warning(
+        "recording_rehost_skipped",
+        reason=reason,
+        artifact_type=url_type,
+        provider=_safe_provider(provider),
+    )
+
+
+def _log_rehost_failure(exc: Exception, url_type: str, provider: str | None) -> None:
+    if isinstance(exc, _RecordingRehostSkipped):
+        _log_rehost_skipped(exc.reason, url_type, provider)
+        return
+    if isinstance(exc, _UnsupportedAudioFormatError):
+        _log_rehost_skipped("unsupported_format", url_type, provider)
+        return
+    if isinstance(exc, BodyTooLarge):
+        _log_rehost_skipped("too_large", url_type, provider)
+        return
+
+    from tracer.utils.vapi_recording import VapiArtifactHTTPError
+
+    status: int | None = None
+    if isinstance(exc, VapiArtifactHTTPError):
+        status = exc.status_code
+    elif isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        status = exc.response.status_code
+
+    # Do not log free-form provider values, exception text, or the response URL
+    # (which may contain a signature).
+    logger.error(
+        "recording_rehost_failed",
+        artifact_type=url_type,
+        provider=_safe_provider(provider),
+        status_code=status,
+        error_type=type(exc).__name__,
+    )
 
 
 def _validate_provider_call_id(value: object) -> str:
@@ -135,7 +204,9 @@ def _detected_audio_extension(audio_bytes: bytes) -> str:
         extension = _AUDIO_FORMAT_TO_EXTENSION.get(candidate.strip())
         if extension:
             return extension
-    raise ValueError(f"Unsupported or undetected audio format: {detected_format!r}")
+    raise _UnsupportedAudioFormatError(
+        f"Unsupported or undetected audio format: {detected_format!r}"
+    )
 
 
 async def download_audio_from_url_async(
@@ -260,7 +331,7 @@ async def _convert_audio_url_to_s3_async_with_size(
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
     provider_call_id: str | None = None,
-) -> tuple[str, int]:
+) -> tuple[str | None, int]:
     """Internal worker that does the download + upload and reports size.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
@@ -277,7 +348,8 @@ async def _convert_audio_url_to_s3_async_with_size(
     vapi_authenticated = VapiRecordingService.is_authenticated_download(
         provider, api_key, auth_call_id, artifact_type
     )
-    if not audio_url and not vapi_authenticated:
+    has_audio_url = isinstance(audio_url, str) and bool(audio_url.strip())
+    if not has_audio_url and not vapi_authenticated:
         return audio_url, 0
 
     # Only skip URLs verified as belonging to our configured storage. Provider
@@ -318,6 +390,8 @@ async def _convert_audio_url_to_s3_async_with_size(
             pinned=True,
             refuse_address=storage_endpoint_address,
         )
+        if not audio_bytes:
+            raise _RecordingRehostSkipped("empty_body")
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
         )
@@ -345,11 +419,7 @@ async def _convert_audio_url_to_s3_async_with_size(
         return s3_url, len(audio_bytes)
 
     except Exception as e:
-        logger.error(
-            "recording_rehost_failed",
-            artifact_type=url_type,
-            error_type=type(e).__name__,
-        )
+        _log_rehost_failure(e, url_type, provider)
         # Return original URL on failure
         return audio_url, 0
 
@@ -364,7 +434,7 @@ async def convert_audio_url_to_s3_async(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
-) -> str:
+) -> str | None:
     """
     Async version of convert_audio_url_to_s3.
 
@@ -405,7 +475,7 @@ async def convert_audio_url_to_s3_async_with_size(
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
     provider_call_id: str | None = None,
-) -> tuple[str, int]:
+) -> tuple[str | None, int]:
     """Like `convert_audio_url_to_s3_async` but also reports uploaded bytes.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
@@ -435,7 +505,7 @@ def convert_audio_url_to_s3_sync(
     vapi_call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     project_id: Optional[str] = None,
-) -> tuple[str, int]:
+) -> tuple[str | None, int]:
     """Sync mirror of ``_convert_audio_url_to_s3_async_with_size``.
 
     Downloads audio through the shared outbound URL guard and uploads to
@@ -452,7 +522,8 @@ def convert_audio_url_to_s3_sync(
         provider, api_key, auth_call_id, artifact_type
     )
 
-    if not audio_url and not vapi_authenticated:
+    has_audio_url = isinstance(audio_url, str) and bool(audio_url.strip())
+    if not has_audio_url and not vapi_authenticated:
         return audio_url, 0
 
     if _is_fagi_storage_url(audio_url):
@@ -476,23 +547,19 @@ def convert_audio_url_to_s3_sync(
             # Unauthenticated sync download via shared outbound URL guard with size limit
             from tfc.utils.storage_client import storage_endpoint_address
 
-            try:
-                response = safe_fetch(
-                    audio_url,
-                    method="GET",
-                    timeout=DOWNLOAD_TIMEOUT,
-                    follow_redirects=True,
-                    max_bytes=MAX_AUDIO_FILE_SIZE,
-                    refuse_address=storage_endpoint_address,
-                )
-            except BodyTooLarge as exc:
-                raise ValueError(
-                    f"Audio file exceeds maximum size of "
-                    f"{MAX_AUDIO_FILE_SIZE / (1024 * 1024):.1f}MB"
-                ) from exc
+            response = safe_fetch(
+                audio_url,
+                method="GET",
+                timeout=DOWNLOAD_TIMEOUT,
+                follow_redirects=True,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+                refuse_address=storage_endpoint_address,
+            )
             response.raise_for_status()
             audio_bytes = response.content
 
+        if not audio_bytes:
+            raise _RecordingRehostSkipped("empty_body")
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
         )
@@ -505,9 +572,5 @@ def convert_audio_url_to_s3_sync(
         return s3_url, len(audio_bytes)
 
     except Exception as e:
-        logger.error(
-            "recording_rehost_failed",
-            artifact_type=url_type,
-            error_type=type(e).__name__,
-        )
+        _log_rehost_failure(e, url_type, provider)
         return audio_url, 0

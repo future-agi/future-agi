@@ -21,6 +21,7 @@ from simulate.selectors.run_resume import (
     native_unfinished_calls,
 )
 from simulate.services.call_rerun import clear_call_for_rerun
+from simulate.services.credit_cap_migration import RUN_BUDGET_UNIT_USD
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
     credits_of,
@@ -188,7 +189,12 @@ def resume_native_voice_run(
                 voice=True,
                 org_id=org_id,
             )
-            budget["max_credits"] = resolved_limit
+            from simulate.services.harness_usage import json_credit_value
+
+            budget["max_credits"] = json_credit_value(resolved_limit)
+            # The raised limit is in $1.00 credits; tag it so the cap migrator
+            # never rescales it as a legacy $0.01 value.
+            budget["unit"] = RUN_BUDGET_UNIT_USD
             budget["limit_reached_at"] = None
         else:
             if stopped_by == "run_limit":

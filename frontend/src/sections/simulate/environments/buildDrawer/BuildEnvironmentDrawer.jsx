@@ -194,6 +194,7 @@ export default function BuildEnvironmentDrawer({
   const {
     items: availableItems,
     note: availabilityNote,
+    operatorHint: availabilityHint,
     pending: availabilityPending,
   } = useConnectWays();
   const {
@@ -601,6 +602,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
+        availabilityHint={availabilityHint}
         covered={!!top || resumingSetup}
         onPick={pick}
         onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
@@ -623,6 +625,7 @@ export default function BuildEnvironmentDrawer({
           <ConnectSection
             items={connectItemsFor(layer.modality, availableItems)}
             availabilityNote={availabilityNote}
+            availabilityHint={availabilityHint}
             channelNote={connectNoteFor(layer.modality, availableItems)}
             head={false}
             onPick={pickToConnect(layer)}
