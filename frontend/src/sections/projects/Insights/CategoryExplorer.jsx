@@ -63,6 +63,7 @@ import {
   sortNotable,
 } from "./insightsNotable";
 import { useReport } from "./reportContext";
+import { categoryReportBack } from "./reportSeedBanner";
 import {
   AttributePills,
   ErrorState,
@@ -1080,13 +1081,7 @@ export default function CategoryExplorer({
             source: reportName,
             // In the hub the new report says it came from this category,
             // with the way back to it.
-            ...(inHub && {
-              back: {
-                label: "Back to the report",
-                href: `${here.pathname}${here.search}`,
-                from: `From this report: ${category.name}`,
-              },
-            }),
+            ...(inHub && { back: categoryReportBack(here, category.name) }),
           },
           handoff,
         ),

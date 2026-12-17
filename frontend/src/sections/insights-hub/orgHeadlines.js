@@ -9,6 +9,22 @@ import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 // the answer for five minutes. It needs the topicsTab flag: with it off, or
 // while the read loads or fails, the cards show no measure.
 
+const HOUR_MS = 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
+
+/**
+ * The past week the read covers, to the hour: the server keeps an answer
+ * for five minutes under its exact window, so a window that moves with
+ * every request would never be read from its cache.
+ */
+export function headlineWindow(now = Date.now()) {
+  const end = Math.ceil(now / HOUR_MS) * HOUR_MS;
+  return {
+    start: new Date(end - WEEK_MS).toISOString(),
+    end: new Date(end).toISOString(),
+  };
+}
+
 /** "71%" for 0.71; null when there is no rate. */
 export function headlineText(value) {
   return Number.isFinite(value) ? `${Math.round(value * 100)}%` : null;
@@ -33,12 +49,13 @@ export function headlinesFrom(result) {
 }
 
 export function useOrgHeadlines(enabled) {
+  const range = headlineWindow();
   return useQuery({
-    queryKey: topicsKeys.org({ view: "headlines" }),
+    queryKey: topicsKeys.org({ view: "headlines", end: range.end }),
     queryFn: async ({ signal }) => {
       const response = await axios.get(
         apiPath("/tracer/topics/org-overview/"),
-        { signal },
+        { params: range, signal },
       );
       return headlinesFrom(response?.data?.result);
     },

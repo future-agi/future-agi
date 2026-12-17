@@ -32,6 +32,23 @@ function daysText(range) {
   return first === last ? first : `${first} – ${last}`;
 }
 
+// The page a hand-off leaves, as react-router's location gives it.
+const addressOf = (place) => `${place?.pathname || ""}${place?.search || ""}`;
+
+/** The way back a report from an Ask run's answers carries. */
+export const askReportBack = (place, question) => ({
+  label: "Back to the answers",
+  href: addressOf(place),
+  from: `From Ask: ${question}`,
+});
+
+/** The way back a report from one of a report's categories carries. */
+export const categoryReportBack = (place, category) => ({
+  label: "Back to the report",
+  href: addressOf(place),
+  from: `From this report: ${category}`,
+});
+
 /**
  * What a report from an explanation compares: "Prompt v2.4 with other
  * versions" where it splits by version, else the days after the change

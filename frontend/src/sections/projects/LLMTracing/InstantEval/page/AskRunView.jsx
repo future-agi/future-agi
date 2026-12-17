@@ -47,6 +47,7 @@ import {
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
 import { splitWindow } from "src/sections/projects/observeScope";
+import { askReportBack } from "src/sections/projects/Insights/reportSeedBanner";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -1370,11 +1371,7 @@ export default function AskRunView({
                     // In the hub the report says it came from these
                     // answers, with the way back to them.
                     ...(inHub && {
-                      back: {
-                        label: "Back to the answers",
-                        href: `${runPlace.pathname}${runPlace.search}`,
-                        from: `From Ask: ${question.question}`,
-                      },
+                      back: askReportBack(runPlace, question.question),
                     }),
                   },
                   inHub ? { target: HUB_TARGET } : undefined,

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { comparesText, seedBanner } from "../reportSeedBanner";
+import {
+  askReportBack,
+  categoryReportBack,
+  comparesText,
+  seedBanner,
+} from "../reportSeedBanner";
 
 // An explanation's report seed, as topics/why/whyApi.js reportSeed builds it.
 const explanation = (extra = {}) => ({
@@ -56,6 +61,30 @@ describe("the hub's New report banner", () => {
       text: "From Ask: Was it resolved?",
       label: "Back to the answers",
       href: "/dashboard/insights/p1/ask?run=r1",
+    });
+  });
+
+  // The ways back an Ask run's answers and a report's category hand over.
+  it("leads a report from Ask back to the answers", () => {
+    const place = { pathname: "/dashboard/insights/p1/ask", search: "?run=r1" };
+    const seed = { back: askReportBack(place, "Was it resolved?") };
+    expect(seedBanner(seed, "p1")).toEqual({
+      text: "From Ask: Was it resolved?",
+      label: "Back to the answers",
+      href: "/dashboard/insights/p1/ask?run=r1",
+    });
+  });
+
+  it("leads a report from a category back to the report", () => {
+    const place = {
+      pathname: "/dashboard/insights/p1/reports",
+      search: "?report=c1&category=refunds",
+    };
+    const seed = { back: categoryReportBack(place, "Refunds") };
+    expect(seedBanner(seed, "p1")).toEqual({
+      text: "From this report: Refunds",
+      label: "Back to the report",
+      href: "/dashboard/insights/p1/reports?report=c1&category=refunds",
     });
   });
 
