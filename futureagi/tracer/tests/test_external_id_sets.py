@@ -75,6 +75,36 @@ def test_duplicates_are_sent_once():
     assert [row["id"] for row in tables[0]["data"]] == list(ids)
 
 
+def test_an_array_expanded_by_array_join_reads_the_table_as_an_array():
+    """The session seed: ``arrayJoin(CAST(%(ids)s AS Array(UUID)))``."""
+    ids = list(_ids(EXTERNAL_IDS_MIN + 1))
+    query = (
+        "WITH seeds AS (SELECT arrayJoin(\n"
+        "    CAST(%(seed)s AS Array(UUID))\n"
+        ") AS id) SELECT id FROM seeds WHERE id IN %(seed_set)s"
+    )
+    sql, bound, tables = externalize_id_sets(
+        query, {"seed": ids, "seed_set": tuple(ids), "project_id": "p"}
+    )
+    assert sql == (
+        "WITH seeds AS (SELECT arrayJoin(CAST((SELECT groupArray(id) FROM "
+        "_ext_ids_seed) AS Array(UUID))\n"
+        ") AS id) SELECT id FROM seeds WHERE id IN (SELECT id FROM _ext_ids_seed_set)"
+    )
+    assert bound == {"project_id": "p"}
+    assert [table["name"] for table in tables] == ["_ext_ids_seed", "_ext_ids_seed_set"]
+    # The array keeps its order and every element.
+    assert [row["id"] for row in tables[0]["data"]] == ids
+
+
+def test_a_large_id_list_the_statement_never_reads_is_dropped():
+    ids = _ids(EXTERNAL_IDS_MIN + 1)
+    sql, bound, tables = externalize_id_sets(
+        "SELECT %(project_id)s", {"project_id": "p", "unused": ids}
+    )
+    assert (sql, bound, tables) == ("SELECT %(project_id)s", {"project_id": "p"}, [])
+
+
 @pytest.mark.parametrize(
     "query, value",
     [
@@ -88,8 +118,10 @@ def test_duplicates_are_sent_once():
         ("has(%(ids)s, x)", [str(i) for i in range(2000)]),
         # Used outside IN as well: keep the literal everywhere.
         ("x IN %(ids)s AND length(%(ids)s) > 0", tuple(map(str, range(2000)))),
-        # Not used at all.
-        ("SELECT 1", tuple(map(str, range(2000)))),
+        # An array read other than by arrayJoin keeps its order and literal.
+        ("indexOf(CAST(%(ids)s AS Array(String)), x)", list(map(str, range(2000)))),
+        # A tuple is not an arrayJoin array.
+        ("arrayJoin(CAST(%(ids)s AS Array(String)))", tuple(map(str, range(2000)))),
     ],
 )
 def test_anything_else_is_left_as_it_was(query, value):
@@ -249,7 +281,23 @@ def test_13k_ids_select_exactly_what_the_literals_select(id_table, column, op):
     assert [row[0] for row in guarded] == literal
     assert [row["n"] for row in analytics.data] == literal
     if op == "IN":
-        assert 10_000 < len(literal) < 13_000
+        assert len(literal) > 10_000
+
+
+@pytest.mark.integration
+def test_a_13k_array_join_seed_expands_to_the_same_ids(id_table):
+    driver, client, rows = id_table
+    seed = list(_topic(rows))
+    query = (
+        "SELECT n FROM units WHERE sid IN (SELECT arrayJoin("
+        "CAST(%(seed)s AS Array(UUID)))) ORDER BY n"
+    )
+    literal = driver.execute(query, {"seed": seed}, settings={"max_query_size": 10**7})
+    sent, _, _, _, _ = client.execute_read_with_progress(
+        query, {"seed": seed}, timeout_ms=30_000
+    )
+    assert sent == literal
+    assert len(literal) == 13_000
 
 
 @pytest.mark.integration

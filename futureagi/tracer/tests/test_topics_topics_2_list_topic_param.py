@@ -349,10 +349,14 @@ def test_the_session_list_statements_send_a_10k_topic_as_external_data():
         sent, bound, tables = externalize_id_sets(sql, params)
         assert tables, sql[:400]
         assert all(len(table["data"]) == len(ids) for table in tables)
-        assert not any(
-            isinstance(value, tuple | list) and len(value) > 100
-            for value in bound.values()
-        )
+        inlined = [
+            name
+            for name, value in bound.items()
+            if isinstance(value, tuple | list) and len(value) > 100
+        ]
+        assert inlined == [], [
+            sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
+        ]
         assert ids[0] not in sent and ids[-1] not in sent
         assert len(sent) < 200_000
 
