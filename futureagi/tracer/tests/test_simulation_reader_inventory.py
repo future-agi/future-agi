@@ -1073,6 +1073,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="UserAlertMonitor",
         ),
+        "reconcile_monitor_delivery_credentials.<locals>._pending_plaintext_count": (
+            filed(
+                NO_SPAN_TABLE,
+                why=(
+                    "counts the monitor rows whose slack_webhook_url or "
+                    "webhook_url is still plaintext when no key can encrypt them"
+                ),
+                table="UserAlertMonitor",
+            )
+        ),
     },
     "tracer.benchmarks.skills_cohort_summary_benchmark": {
         "seed": filed(

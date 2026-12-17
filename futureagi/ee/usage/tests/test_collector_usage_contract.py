@@ -194,7 +194,7 @@ def _drain():
 @requires_cloud_billing
 @pytest.mark.parametrize("first", ["deduped_storage", "raw_shadow"])
 def test_collector_repeated_event_id_is_billed_once_either_order(
-    billing_stream, organization, first
+    billing_stream, organization, first, django_capture_on_commit_callbacks
 ):
     """Two collector events for one event id (a re-poll answered under another
     billing basis while a rollout restarts pods) are logged and counted once:
@@ -211,7 +211,10 @@ def test_collector_repeated_event_id_is_billed_once_either_order(
         fields["org_id"] = str(organization.id)
         fields["event_id"] = event_id
         billing_stream.xadd(STREAM_KEY, fields)
-    _drain()
+    # The consumer pushes its Redis counter deltas on commit; the test
+    # transaction never commits, so run those callbacks as a real commit would.
+    with django_capture_on_commit_callbacks(execute=True):
+        _drain()
 
     rows = list(UsageEventLog.objects.filter(event_id=event_id))
     assert len(rows) == 1

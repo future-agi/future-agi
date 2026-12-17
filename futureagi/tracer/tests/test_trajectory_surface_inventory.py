@@ -336,6 +336,13 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "TrajectoryHydrationUnavailable refuse the capture (503 "
         "capture_unavailable); the NOT_READY statement is unchanged"
     ),
+    "model_hub/services/dataset_imports.py": (
+        "gap: trace_match_items copies each root span's stored input into the "
+        "imported row and can match rows on it, so an items_v1 row gives it "
+        "the preview, not the full input; recorded, not handled. The "
+        "collector's dormant-mode refusal (Config.RequireDormant) keeps every "
+        "row inline in this release, so no items_v1 row reaches it yet"
+    ),
     "tracer/services/clickhouse/cluster_rca_spans.py": (
         "trace and session root I/O project the pointers in one argMin tuple and "
         "_hydrate_rca_rows hydrates and raises on a missing side; the text "
