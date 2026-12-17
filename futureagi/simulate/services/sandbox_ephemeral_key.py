@@ -17,6 +17,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -74,9 +75,6 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
-    # Off by default: a gateway that loads its keys from the control plane
-    # creates only keys that name an org_id and a user_id, and a sandbox key
-    # names neither, so there the launch uses the shared harness key.
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
@@ -200,12 +198,19 @@ def issue_ephemeral_sandbox_key(
     *,
     run_id: str,
     models: Sequence[str],
+    organization_id: Any,
+    workspace_id: Any = None,
+    user_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
     extra_metadata: Mapping[str, str] | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
+    Every minted key is bound to ``organization_id`` (and ``workspace_id`` when
+    present) so the gateway resolves only that organization's providers. When
+    ``user_id`` is omitted, a non-UUID per-run identifier is stamped to satisfy
+    control-plane key ownership checks without claiming a person UUID identity.
     The key stops working at ``expires_at``, even if it is never revoked.
     Returns ``None`` when the key cannot be created and
     ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
@@ -218,6 +223,7 @@ def issue_ephemeral_sandbox_key(
     if not _ephemeral_keys_enabled():
         return None
 
+    run_id_str = str(run_id)
     client = _build_gateway_admin_client()
     if client is None:
         if _ephemeral_keys_required():
@@ -228,35 +234,65 @@ def issue_ephemeral_sandbox_key(
             )
         logger.warning(
             "sandbox_ephemeral_key_admin_token_missing",
-            run_id=str(run_id),
+            run_id=run_id_str,
         )
         return None
+
+    resolved_org_id = str(organization_id or "").strip()
+    if not resolved_org_id:
+        if _ephemeral_keys_required():
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_org_required",
+                "sandbox runs require an organization to issue a per-run ephemeral gateway key",
+                status_code=503,
+            )
+        logger.warning(
+            "sandbox_ephemeral_key_org_missing",
+            run_id=run_id_str,
+        )
+        return None
+
+    resolved_workspace_id = str(workspace_id or "").strip()
+    resolved_user_id = str(user_id or "").strip() or f"sandbox:{run_id_str[:200]}"
 
     scoped_models = _normalize_models(models)
     clamped_ttl = _clamp_ttl(ttl_seconds)
     spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
 
+    from agentcc.services.key_metadata import reserved_key_metadata_names
+
+    metadata: dict[str, str] = {}
+    if extra_metadata:
+        normalized_extra = {
+            str(raw_key or "").strip(): str(raw_value or "").strip()
+            for raw_key, raw_value in extra_metadata.items()
+        }
+        reserved = set(reserved_key_metadata_names(normalized_extra))
+        for key_str, val_str in normalized_extra.items():
+            if key_str and val_str and key_str not in reserved:
+                metadata[key_str] = val_str
+
     # budget_limit_usd + budget_period "grant" are the gateway's key budget
     # (keyscope): the key stops at spend_cap for its whole life. No "scopes"
     # entry: a scoped key could not reach /v1/messages, which the Claude
     # harness gateway (ALK_CLAUDE_GATEWAY_URL) calls with this key.
-    metadata = {
-        "budget_limit_usd": f"{spend_cap:.2f}",
-        "budget_period": "grant",
-        "scope": "simulate_sandbox",
-        "run_id": str(run_id),
-        "ephemeral": "true",
-        "expires_at": expires_at.isoformat(),
-        "ttl_seconds": str(clamped_ttl),
-        "max_spend_usd": f"{spend_cap:.2f}",
-    }
-    if extra_metadata:
-        for k, v in extra_metadata.items():
-            key_str = str(k or "").strip()
-            val_str = str(v or "").strip()
-            if key_str and val_str:
-                metadata[key_str] = val_str
+    metadata.update(
+        {
+            "budget_limit_usd": f"{spend_cap:.2f}",
+            "budget_period": "grant",
+            "scope": "simulate_sandbox",
+            "run_id": run_id_str,
+            "ephemeral": "true",
+            "expires_at": expires_at.isoformat(),
+            "ttl_seconds": str(clamped_ttl),
+            "max_spend_usd": f"{spend_cap:.2f}",
+            "org_id": resolved_org_id,
+            "user_id": resolved_user_id,
+        }
+    )
+    if resolved_workspace_id:
+        metadata["workspace_id"] = resolved_workspace_id
     try:
         resp = client.create_key(
             name=f"sandbox-{str(run_id)[:40]}",

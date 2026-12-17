@@ -16009,12 +16009,14 @@ class _FakeEphemeralGatewayAdminClient:
     def __init__(self) -> None:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
+        self.created_calls: list[dict] = []
         self._seq = 0
 
-    def create_key(self, **_kwargs):
+    def create_key(self, **kwargs):
         self._seq += 1
         key_id = f"ek-{self._seq}"
         self.minted_ids.append(key_id)
+        self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
     def revoke_key(self, key_id: str) -> None:
@@ -16023,6 +16025,7 @@ class _FakeEphemeralGatewayAdminClient:
     def reset_counts(self) -> None:
         self.minted_ids.clear()
         self.revoked_ids.clear()
+        self.created_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -16360,6 +16363,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
                 winner_key = issue_ephemeral_sandbox_key(
                     run_id=f"job-{job_race.id}",
                     models=["openai/gpt-4o-mini"],
+                    organization_id=job_race.organization_id,
                 )
                 assert winner_key is not None
                 winner_holder["key_id"] = winner_key.key_id
@@ -16486,6 +16490,9 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(
+                job.organization_id
+            )
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
 
             # 3. Non-capacity error during client.create -> error propagated, key revoked.
@@ -16505,6 +16512,9 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(
+                job.organization_id
+            )
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
     finally:
         _ACTIVE_KEY_IDS.clear()
@@ -16624,6 +16634,7 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
         assert client.deleted_refs == ["sbx-stale-1"]
         assert admin.minted_ids == ["ek-1"]
         assert admin.revoked_ids == ["key-stale-1"]
+        assert admin.created_calls[0]["metadata"]["org_id"] == str(organization.id)
         uploaded_env = json.loads(fresh_sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
         assert uploaded_env["AGENTCC_API_KEY"] == "sk-ek-1"
         assert uploaded_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ek-1"
