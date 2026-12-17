@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "msc-shipping-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "MSC Shipping MCP"
 description: "Retrieve MSC DCSA container events, vessel ETAs, and electronic bills of lading via MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developerportal.msc.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developerportal.msc.com/"

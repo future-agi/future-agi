@@ -4651,6 +4651,11 @@ export interface SdkUrlsApi {
   traces_url: string;
 }
 
+export interface OAuthProvidersApi {
+  google: boolean;
+  github: boolean;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   total_spend_budgets_enforced: boolean;
@@ -4659,6 +4664,7 @@ export interface DeploymentInfoResultApi {
   sdk_urls: SdkUrlsApi | null;
   public_signup_open?: boolean | null;
   account_exists?: boolean | null;
+  oauth_providers?: OAuthProvidersApi;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -6585,6 +6591,8 @@ export interface SkillListResponseApi {
   results: SkillListApi[];
 }
 
+export type SkillCreateApiExampleTrajectoriesItem = { [key: string]: string };
+
 export interface SkillCreateApi {
   /**
    * @minLength 1
@@ -6600,6 +6608,7 @@ export interface SkillCreateApi {
   /** @minLength 1 */
   instructions: string;
   tool_names?: string[];
+  example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
   trigger_phrases: string[];
 }
@@ -7269,6 +7278,7 @@ export interface MCPUsageTimelineApi {
   timestamp: string;
   call_count: number;
   error_count?: number;
+  rate_limited_count?: number;
   avg_latency_ms?: number;
 }
 
@@ -7280,6 +7290,7 @@ export interface MCPUsageSummaryApi {
   p95_latency_ms: number;
   error_count: number;
   error_rate: number;
+  rate_limited_count?: number;
   active_sessions: number;
   buckets: MCPUsageTimelineApi[];
 }
@@ -7334,6 +7345,7 @@ export interface MCPUsageToolBreakdownApi {
   call_count: number;
   avg_latency_ms: number;
   error_rate: number;
+  rate_limited_count?: number;
 }
 
 export interface MCPAnalyticsToolsResponseApi {
@@ -9356,6 +9368,26 @@ export interface ApiKeyRequestApi {
 export interface ApiKeySuccessResponseApi {
   status: boolean;
   result: ApiKeyResponseApi;
+}
+
+export type ApiKeyApiConfigJson = { [key: string]: unknown };
+
+export interface ApiKeyApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 50
+   */
+  provider: string;
+  /** @maxLength 2500 */
+  key?: string;
+  readonly organization?: string;
+  readonly masked_actual_key?: string;
+  config_json?: ApiKeyApiConfigJson;
+  readonly auth_failed_at?: string;
+  /** @minLength 1 */
+  readonly auth_error_class?: string;
+  readonly source?: string;
 }
 
 export type ModelParameterSliderApiDefault = { [key: string]: unknown };
@@ -11831,6 +11863,8 @@ export type DatasetRowDataRequestApiFiltersItem = {
   filter_config: DatasetRowDataRequestApiFiltersItemFilterConfig;
 };
 
+export type DatasetRowDataRequestApiSearch = { [key: string]: unknown };
+
 export type DatasetRowDataRequestApiSortItemType =
   (typeof DatasetRowDataRequestApiSortItemType)[keyof typeof DatasetRowDataRequestApiSortItemType];
 
@@ -11846,6 +11880,7 @@ export type DatasetRowDataRequestApiSortItem = {
 
 export interface DatasetRowDataRequestApi {
   filters?: DatasetRowDataRequestApiFiltersItem[];
+  search?: DatasetRowDataRequestApiSearch;
   /** @maxItems 1 */
   sort?: DatasetRowDataRequestApiSortItem[];
   row_id: string;
@@ -25202,6 +25237,68 @@ export const SDKCICDEvaluationRunsResultApiStatus = {
   completed: "completed",
 } as const;
 
+export type SDKCICDVerdictApiStatus =
+  (typeof SDKCICDVerdictApiStatus)[keyof typeof SDKCICDVerdictApiStatus];
+
+export const SDKCICDVerdictApiStatus = {
+  pass: "pass",
+  fail: "fail",
+  neutral: "neutral",
+} as const;
+
+export type SDKCICDVerdictCheckApiMetric =
+  (typeof SDKCICDVerdictCheckApiMetric)[keyof typeof SDKCICDVerdictCheckApiMetric];
+
+export const SDKCICDVerdictCheckApiMetric = {
+  pass_rate: "pass_rate",
+  average_score: "average_score",
+} as const;
+
+export interface SDKCICDVerdictCheckApi {
+  /** @minLength 1 */
+  eval_template: string;
+  metric: SDKCICDVerdictCheckApiMetric;
+  value: number;
+  min_value: number;
+  completed_count: number;
+  usable_count: number;
+  failed_count: number;
+  baseline_value: number;
+  delta: number;
+  max_regression: number;
+  passed: boolean;
+  reasons: string[];
+}
+
+export interface SDKCICDBaselineDiffChoiceApi {
+  value: number;
+  baseline_value: number;
+  delta: number;
+}
+
+export type SDKCICDBaselineDiffApiChoices = {
+  [key: string]: SDKCICDBaselineDiffChoiceApi;
+};
+
+export interface SDKCICDBaselineDiffApi {
+  /** @minLength 1 */
+  eval_template: string;
+  value?: number;
+  baseline_value?: number;
+  delta?: number;
+  choices?: SDKCICDBaselineDiffApiChoices;
+}
+
+export interface SDKCICDVerdictApi {
+  status: SDKCICDVerdictApiStatus;
+  passed: boolean;
+  checks: SDKCICDVerdictCheckApi[];
+  /** @minLength 1 */
+  baseline_version: string;
+  baseline_found: boolean;
+  baseline_diff: SDKCICDBaselineDiffApi[];
+}
+
 export type SDKCICDEvaluationRunSummaryApiResultsSummary = {
   [key: string]: string;
 };
@@ -25213,6 +25310,7 @@ export interface SDKCICDEvaluationRunSummaryApi {
   /** @minLength 1 */
   version: string;
   results_summary: SDKCICDEvaluationRunSummaryApiResultsSummary;
+  verdict?: SDKCICDVerdictApi;
 }
 
 export interface SDKCICDEvaluationRunsResultApi {
@@ -25239,12 +25337,29 @@ export interface CICDEvaluationItemApi {
   config?: CICDEvaluationItemApiConfig;
 }
 
+export interface CICDThresholdApi {
+  /** @minLength 1 */
+  eval_template: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  min_pass_rate?: number;
+  /** @minimum 0 */
+  min_average_score?: number;
+  /** @minimum 0 */
+  max_regression?: number;
+}
+
 export interface CICDJobApi {
   /** @minLength 1 */
   project_name: string;
   /** @minLength 1 */
   version: string;
   eval_data: CICDEvaluationItemApi[];
+  thresholds?: CICDThresholdApi[];
+  /** @minLength 1 */
+  baseline_version?: string;
 }
 
 export interface SDKCICDEvaluationRunAcceptedApi {
@@ -27003,7 +27118,7 @@ export interface AgentVersionCreateRequestApi {
    */
   agent_name?: string;
   agent_type?: AgentVersionCreateRequestApiAgentType;
-  description?: string | null;
+  description?: string;
   provider?: string | null;
   api_key?: string | null;
   assistant_id?: string | null;
@@ -28221,8 +28336,11 @@ export const FoundAgentApiConfidence = {
 } as const;
 
 export interface FoundAgentEstimatesApi {
+  /** @minimum 0 */
   readonly tools?: number;
+  /** @minimum 0 */
   readonly prompt_files?: number;
+  readonly tools_counted?: boolean;
 }
 
 export type FoundAgentApiInstrumentation =
@@ -31365,6 +31483,7 @@ export const HarnessPublicFailureApiActionsItem = {
   answer: "answer",
   edit_source: "edit_source",
   contact_support: "contact_support",
+  continue: "continue",
 } as const;
 
 export interface HarnessPublicFailureApi {
@@ -41956,11 +42075,152 @@ export const HarnessPreflightResponseApiState = {
   failed: "failed",
 } as const;
 
+export type HarnessPreflightResponseApiVerdict =
+  (typeof HarnessPreflightResponseApiVerdict)[keyof typeof HarnessPreflightResponseApiVerdict];
+
+export const HarnessPreflightResponseApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
 export type HarnessPreflightResponseApiResourceProfile = {
   [key: string]: unknown;
 };
 
 export type HarnessPreflightResponseApiSnapshot = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightIssueApiEvidenceItem = { [key: string]: unknown };
+
+export interface HarnessPreflightIssueApi {
+  /** @minLength 1 */
+  code: string;
+  message: string;
+  fix_suggestion?: string;
+  evidence?: HarnessPreflightIssueApiEvidenceItem[];
+}
+
+export interface HarnessPreflightMissingEnvPromptApi {
+  required?: string[];
+  either_or_groups?: string[][];
+  optional?: string[];
+  missing_required?: string[];
+  unsatisfied_groups?: string[][];
+  all_required?: string[];
+  all_optional?: string[];
+}
+
+export type HarnessPreflightPrebuildGateApiVerdict =
+  (typeof HarnessPreflightPrebuildGateApiVerdict)[keyof typeof HarnessPreflightPrebuildGateApiVerdict];
+
+export const HarnessPreflightPrebuildGateApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightGatePromptApiEvidenceItem = {
+  [key: string]: unknown;
+};
+
+export interface HarnessPreflightGatePromptApi {
+  has_prompt?: boolean;
+  text?: string;
+  prompt_text?: string;
+  files?: string[];
+  prompt_files?: string[];
+  prompt_source?: string;
+  evidence?: HarnessPreflightGatePromptApiEvidenceItem[];
+  confidence?: string;
+}
+
+export type HarnessPreflightGateEnvVarsApiEvidence = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HarnessPreflightGateEnvVarsApi {
+  required?: string[];
+  optional?: string[];
+  either_or_groups?: string[][];
+  all_names?: string[];
+  evidence?: HarnessPreflightGateEnvVarsApiEvidence;
+  confidence?: string;
+}
+
+export interface HarnessPreflightGateConfidenceApi {
+  overall?: string;
+  framework?: string;
+  tools?: string;
+  prompt?: string;
+  env_vars?: string;
+  run_mode?: string;
+}
+
+export interface HarnessPreflightGateSourceStatsApi {
+  /** @minimum 0 */
+  total_files?: number;
+  /** @minimum 0 */
+  total_bytes?: number;
+  /** @minimum 0 */
+  code_or_config_files?: number;
+  /** @minimum 0 */
+  skipped_oversized_files?: number;
+  subfolder?: string;
+}
+
+export interface HarnessPreflightGateComputeSavedApi {
+  sandbox_skipped?: boolean;
+  /** @minimum 0 */
+  sandbox_seconds?: number;
+  /** @minimum 0 */
+  estimated_credits?: number;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightPrebuildGateApiToolsItem = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessPreflightPrebuildGateApiEvidence = {
+  [key: string]: unknown;
+};
+
+export interface HarnessPreflightPrebuildGateApi {
+  verdict: HarnessPreflightPrebuildGateApiVerdict;
+  should_start_sandbox?: boolean;
+  agent_found?: boolean;
+  entrypoints?: string[];
+  framework?: string;
+  framework_version?: string;
+  secondary_frameworks?: string[];
+  tools?: HarnessPreflightPrebuildGateApiToolsItem[];
+  tool_names?: string[];
+  prompt?: HarnessPreflightGatePromptApi;
+  env_vars?: HarnessPreflightGateEnvVarsApi;
+  run_mode?: string;
+  install_command?: string;
+  install_family?: string;
+  start_command?: string;
+  confidence?: HarnessPreflightGateConfidenceApi;
+  /** Any valid JSON value. */
+  evidence?: HarnessPreflightPrebuildGateApiEvidence;
+  suggested_subfolders?: string[];
+  source_stats?: HarnessPreflightGateSourceStatsApi;
+  estimated_compute_saved?: HarnessPreflightGateComputeSavedApi;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+}
 
 export type HarnessPreflightCheckApiStatus =
   (typeof HarnessPreflightCheckApiStatus)[keyof typeof HarnessPreflightCheckApiStatus];
@@ -42005,6 +42265,15 @@ export interface HarnessPreflightCheckApi {
   evidence?: HarnessPreflightEvidenceApi[];
 }
 
+export type HarnessPreflightCredentialsApiVerdict =
+  (typeof HarnessPreflightCredentialsApiVerdict)[keyof typeof HarnessPreflightCredentialsApiVerdict];
+
+export const HarnessPreflightCredentialsApiVerdict = {
+  pass: "pass",
+  warn: "warn",
+  block: "block",
+} as const;
+
 export type HarnessPreflightCredentialsApiRequirementsItem = {
   [key: string]: unknown;
 };
@@ -42023,6 +42292,7 @@ export interface HarnessPreflightCredentialsApi {
   requirements: HarnessPreflightCredentialsApiRequirementsItem[];
   credential_choices: HarnessPreflightCredentialsApiCredentialChoicesItem[];
   probe: HarnessPreflightCredentialsApiProbeItem[];
+  verdict?: HarnessPreflightCredentialsApiVerdict;
 }
 
 export interface HarnessPreflightSourceApi {
@@ -42035,6 +42305,12 @@ export interface HarnessPreflightSourceApi {
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
+  verdict?: HarnessPreflightResponseApiVerdict;
+  warnings?: HarnessPreflightIssueApi[];
+  blocks?: HarnessPreflightIssueApi[];
+  info_notes?: HarnessPreflightIssueApi[];
+  missing_env_prompt?: HarnessPreflightMissingEnvPromptApi;
+  prebuild_gate?: HarnessPreflightPrebuildGateApi;
   checks: HarnessPreflightCheckApi[];
   credentials: HarnessPreflightCredentialsApi;
   parallelism_enabled: boolean;
@@ -45026,23 +45302,43 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
-export type RlAccessResponseApiSurface = { [key: string]: string };
+export type RlAccessResponseApiSurface = { [key: string]: string } | null;
 
 export interface RlAccessLockApi {
-  label?: string;
+  id: string;
+  label?: string | null;
+  locked_at: string;
+  stale: boolean;
+  changed_at: string | null;
   train_tasks: number;
   test_tasks: number;
   servable_train_tasks: number;
   unserved_count: number;
   served_to_trainers: boolean;
-  /** @minLength 1 */
-  env_name?: string;
-  /** @minLength 1 */
-  model_env_name?: string;
+  env_name?: string | null;
+  model_env_name?: string | null;
   /** @minLength 1 */
   base_url: string;
+  reward_version?: string | null;
+}
+
+export type RlAccessTrainerKeyApiScope =
+  (typeof RlAccessTrainerKeyApiScope)[keyof typeof RlAccessTrainerKeyApiScope];
+
+export const RlAccessTrainerKeyApiScope = {
+  environment: "environment",
+  workspace: "workspace",
+} as const;
+
+export interface RlAccessTrainerKeyApi {
+  id: string;
   /** @minLength 1 */
-  reward_version?: string;
+  name: string;
+  /** @minLength 1 */
+  api_key: string;
+  scope: RlAccessTrainerKeyApiScope;
+  created_at: string;
+  expires_at: string | null;
 }
 
 export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
@@ -45074,8 +45370,12 @@ export interface RlAccessSessionApi {
 export interface RlAccessResponseApi {
   environment_id: string;
   locked: boolean;
-  lock: RlAccessLockApi;
+  lock: RlAccessLockApi | null;
   surface?: RlAccessResponseApiSurface;
+  trainer_key: RlAccessTrainerKeyApi | null;
+  /** Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this. */
+  rl_available: boolean;
+  reason: string | null;
   sessions: RlAccessSessionApi[];
 }
 
@@ -45219,8 +45519,7 @@ export const RlUiCompareTrainingApiVerdict = {
  * The training change and its own call, whichever basis the headline takes.
  */
 export interface RlUiCompareTrainingApi {
-  /** Last run's training pass rate minus the first's; null when either has none scored. */
-  delta: number;
+  delta: number | null;
   /** A change of 10 points or more with 3 or more scored on each side is a call. */
   verdict: RlUiCompareTrainingApiVerdict;
 }
@@ -45230,7 +45529,7 @@ export interface RlUiCompareHeadlineApi {
   basis: string;
   /** @minLength 1 */
   baseline: string;
-  delta: number;
+  delta: number | null;
   /**
    * The call on ``delta``: "no_held_out" when the basis is training.
    * @minLength 1
@@ -45390,22 +45689,20 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   rounds: number;
-  /** @minLength 1 */
-  last_checkpoint: string;
+  last_checkpoint: string | null;
   attempts: number;
   scored: number;
   passed: number;
   not_scored: number;
-  training_pass_rate: number;
+  training_pass_rate: number | null;
   trend: number[];
-  /** @minLength 1 */
-  credits: string;
+  credits: string | null;
   credits_partial: boolean;
-  held_out: RlUiHeldOutSummaryApi;
+  held_out: RlUiHeldOutSummaryApi | null;
   started_at: string;
-  ended_at: string;
+  ended_at: string | null;
 }
 
 export interface RlUiRunListApi {
@@ -45462,7 +45759,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
-  lock: RlUiLockRefApi;
+  lock: RlUiLockRefApi | null;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -45567,7 +45864,7 @@ export interface RlUiHeldOutSupportApi {
 
 export interface RlUiSupportApi {
   locked: boolean;
-  lock: RlUiSupportLockApi;
+  lock: RlUiSupportLockApi | null;
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
@@ -45577,8 +45874,8 @@ export interface RlUiWorkspaceRunRowApi {
   environment_id: string;
   /** @minLength 1 */
   environment_name: string;
-  active_lock: RlUiLockRefApi;
-  run: RlUiRunRowApi;
+  active_lock: RlUiLockRefApi | null;
+  run: RlUiRunRowApi | null;
 }
 
 export interface RlUiWorkspaceRunListApi {
@@ -71335,11 +71632,13 @@ export type Saml2AuthAcsCreateBodyTwo = {
 export type Saml2AuthAuthCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthAuthReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthCompleteListParams = {

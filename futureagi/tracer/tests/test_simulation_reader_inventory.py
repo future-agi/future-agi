@@ -1180,6 +1180,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
         "error_messages_in_traces": _ROOT_CAUSE_AGENT_READ,
         "list_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
+        "search_sessions_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "timeline_trace_counts": _ROOT_CAUSE_AGENT_READ,
@@ -1428,6 +1429,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseFilterBuilder._scope_span_attr_inner": _FILTER_LEAF,
         "ClickHouseFilterBuilder._scoped_spans_subquery": _FILTER_LEAF,
         "ClickHouseFilterBuilder._score_side_candidate_filter": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._version_scoped_latest_span_subquery": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.query_builders.hourly_aggregate_states": {
         "hourly_aggregate_state_source": filed(
@@ -1759,6 +1761,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
+        "seeded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
     },
     "tracer.services.clickhouse.v2.physical_span_detail_reads": {
@@ -2139,7 +2142,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.ProjectVersion",
         ),
         "CHSpanReader.list_by_session": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_session_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.list_by_trace_bounded": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_root_spans_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.newest_span_projects": _READS_THE_IDS_IT_IS_GIVEN,
@@ -2270,6 +2275,26 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "previews candidate trace, session or span sources for one "
                 "visible project from project_queryset_for_request"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.value_recording_gate": {
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing span values across exact attribute "
+                "detail, system filter values, and dashboard breakdowns, read for "
+                "the authorized project ids passed in"
+            ),
+        ),
+        "_TAG_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing tag values for system filter values "
+                "and dashboard breakdowns, read for the authorized project ids "
+                "passed in"
             ),
         ),
     },
@@ -3161,7 +3186,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3169,7 +3195,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3204,6 +3231,7 @@ FILED: dict[str, Filing] = {
 # token adds its file here in the same commit; the case below is the prompt.
 TOKENS = re.compile(r"\bwith_simulation\b|\bsimulation_agent(?:__\w+)?\b")
 TOKEN_FILES = {
+    "tfc/utils/storage.py": "checks the owning organization of a recording's project",
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
     "tracer/services/falcon_analysis_scope.py": "excludes simulation projects when resolving a project by id for analysis",
@@ -3211,8 +3239,10 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/utils/eval.py": "verifies span trace project org parity across simulation projects as well",
     "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
+    "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

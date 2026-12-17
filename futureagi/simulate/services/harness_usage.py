@@ -62,6 +62,11 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+_ACTIVE_JOB_STATES = tuple(
+    state
+    for state in HostedHarnessJob.State.values
+    if state not in _TERMINAL_JOB_STATES
+)
 _SETTLED_EXECUTION_STATUSES = frozenset(
     {
         TestExecution.ExecutionStatus.COMPLETED,
@@ -260,6 +265,19 @@ def dimension_unit_usd(
 
         config = BillingConfig.get()
     return _paid_unit_usd(config, dimension)
+
+
+def rl_environment_credits_for_usd(usd: Decimal | int | float | None) -> float:
+    """Credits (100 per US dollar) that RL environment model spend uses, such as
+    harness authoring and agent readings, at the rate the billing catalog sets for
+    RL environment model usage. Without that rate, the plain AI credit conversion."""
+    from ee.usage.services.config import BillingConfig
+
+    cost = Decimal(str(usd or 0))
+    rate = _v2_dimension_unit_usd("rl_environment_model_usd")
+    if cost <= 0 or rate is None or rate <= 0:
+        return float(BillingConfig.get().calculate_ai_credits(cost))
+    return float(cost * rate / Decimal("0.01"))
 
 
 def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
@@ -929,7 +947,68 @@ def check_native_run_usage(
     return decision
 
 
-def check_harness_action(organization_id: str, action: str) -> dict:
+ORG_USAGE_ADMISSION_LOCK_PREFIX = "simulate.usage.org_admission:"
+
+
+def lock_org_usage_admission(organization_id: str) -> None:
+    """Acquire the shared per-org transaction advisory lock for simulation run starts."""
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    advisory_xact_lock(f"{ORG_USAGE_ADMISSION_LOCK_PREFIX}{organization_id}")
+
+
+def _per_call_amount(action: str) -> float:
+    """Return the configured per-call billing amount for *action* (default 1.0)."""
+    if is_oss():
+        return 1.0
+    try:
+        from ee.usage.config.billing_config import BillingConfig
+
+        cfg = BillingConfig.get().get_call_type(action)
+        if cfg.per_call is not None and float(cfg.per_call) > 0:
+            return float(cfg.per_call)
+    except (ImportError, KeyError, TypeError, ValueError):
+        return 1.0
+    return 1.0
+
+
+def _active_in_flight_runs_for_action(
+    organization_id: str,
+    action: str,
+    *,
+    exclude_job_id: Any = None,
+) -> int:
+    """Count non-terminal hosted harness call runs already admitted for *organization_id*
+    on the given call rail (``voice_call`` or ``text_call``) in one index-friendly query."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    qs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id=organization_id,
+            state__in=_ACTIVE_JOB_STATES,
+            environment_id__isnull=False,
+        )
+        .select_related("environment")
+        .only("id", "stage_outputs", "environment_id", "environment__stage_outputs")
+    )
+    if exclude_job_id is not None:
+        qs = qs.exclude(id=exclude_job_id)
+    count = 0
+    for active in qs:
+        target = active.environment if active.environment is not None else active
+        active_action = (
+            "voice_call"
+            if _resolve_scenario_modality(target, {}) == "voice"
+            else "text_call"
+        )
+        if active_action == action:
+            count += 1
+    return count
+
+
+def check_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> dict:
     if action not in _ACTIONS:
         raise HostedHarnessError(
             "usage_action_invalid", "Unsupported hosted harness usage action."
@@ -938,11 +1017,21 @@ def check_harness_action(organization_id: str, action: str) -> dict:
         return {"allowed": True}
     from ee.usage.services.metering import check_usage
 
+    if amount:
+        return check_usage(organization_id, action, amount=amount).model_dump(
+            mode="json"
+        )
     return check_usage(organization_id, action).model_dump(mode="json")
 
 
-def _require_harness_action(organization_id: str, action: str) -> None:
-    decision = check_harness_action(organization_id, action)
+def _require_harness_action(
+    organization_id: str, action: str, *, amount: float = 0
+) -> None:
+    decision = (
+        check_harness_action(organization_id, action, amount=amount)
+        if amount
+        else check_harness_action(organization_id, action)
+    )
     if decision["allowed"]:
         return
     from ee.usage.exceptions import UsageLimitExceeded
@@ -995,6 +1084,40 @@ def refuse_call_run_over_usage(job: HostedHarnessJob) -> None:
         if refusal is None:
             raise
         raise refusal from exc
+
+
+def admit_harness_call_run(
+    job: HostedHarnessJob,
+    *,
+    as_harness_error: bool = False,
+    exclude_job_id: Any = None,
+    lock_already_held: bool = False,
+) -> None:
+    """Serialize simulation call-run admission per organization and reserve
+    against in-flight runs so concurrent starts cannot overshoot the usage limit."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    org_id = str(job.organization_id)
+    if not lock_already_held:
+        lock_org_usage_admission(org_id)
+    action = (
+        "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
+    )
+    in_flight = _active_in_flight_runs_for_action(
+        org_id, action, exclude_job_id=exclude_job_id
+    )
+    try:
+        if in_flight == 0:
+            require_harness_call_usage(job)
+        else:
+            reserved_amount = (in_flight + 1) * _per_call_amount(action)
+            _require_harness_action(org_id, action, amount=reserved_amount)
+    except Exception as exc:
+        if as_harness_error:
+            refusal = usage_limit_error(exc)
+            if refusal is not None:
+                raise refusal from exc
+        raise
 
 
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
@@ -1379,7 +1502,6 @@ def _authoring_stage_record(item: dict) -> dict | None:
         calculate_total_cost,
     )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
-    from ee.usage.services.config import BillingConfig
 
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
@@ -1444,7 +1566,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
         "model": model,
         **counts,
         "cost_usd": cost["total_cost"],
-        "credits": BillingConfig.get().calculate_ai_credits(cost["total_cost"]),
+        "credits": rl_environment_credits_for_usd(cost["total_cost"]),
         "pricing_source": cost["pricing_source"],
     }
 
@@ -1648,18 +1770,16 @@ def _source_generation_records(
             records.append(record)
     if records:
         return records
-    from ee.usage.services.config import BillingConfig
-
     fallback_usd = _positive_finite_float(
         spend.get("total_usd") if isinstance(spend, dict) else None
     )
     if fallback_usd is not None:
         raw_usd = fallback_usd
-        credits = float(BillingConfig.get().calculate_ai_credits(raw_usd))
+        credits = rl_environment_credits_for_usd(raw_usd)
         pricing_source = "spend_total_usd"
     else:
         raw_usd = 0.0
-        credits = max(1.0, float(BillingConfig.get().calculate_ai_credits(0)))
+        credits = max(1.0, rl_environment_credits_for_usd(0))
         pricing_source = "fallback"
     logger.warning(
         "source_writer_spend_fallback generation_id=%s attempt_index=%s "
@@ -2100,7 +2220,8 @@ _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
 
 
 def billed_ai_usd(usd: Decimal) -> Decimal:
-    """What a model call bills the organization, in US dollars: its cost at the AI markup."""
+    """What a model call bills the organization, in US dollars: its cost as the billing
+    configuration rates AI usage."""
     if is_oss():
         return usd
     from ee.usage.services.config import BillingConfig

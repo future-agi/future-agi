@@ -752,7 +752,9 @@ export function resolveMatrixPlans(plansData) {
   }));
 }
 
-const HIDDEN_CUSTOMER_CATALOG_DIMENSIONS = new Set([
+// Usage billed in credits on the invoice, so the rate tables have no
+// per-unit row for it.
+const CREDIT_BILLED_DIMENSIONS = new Set([
   "rl_environment_model_usd",
 ]);
 
@@ -799,7 +801,7 @@ export function buildCatalogUsageRateRows(pricing) {
     if (
       keyLower.includes("seat") ||
       nameLower.includes("seat fee") ||
-      HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(keyLower)
+      CREDIT_BILLED_DIMENSIONS.has(keyLower)
     ) {
       continue;
     }
@@ -1713,7 +1715,7 @@ export default function PricingPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {canonicalEntries(customDetails.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).flatMap(
+                      {canonicalEntries(customDetails.pricing).filter(([dimKey]) => !CREDIT_BILLED_DIMENSIONS.has(String(dimKey || "").toLowerCase())).flatMap(
                         ([dimKey, dim]) =>
                           dim.tiers.map((tier, idx) => (
                             <TableRow key={`${dimKey}-${idx}`}>
@@ -2068,7 +2070,7 @@ export default function PricingPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {canonicalEntries(data.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).map(([dimKey, pricing]) => {
+                  {canonicalEntries(data.pricing).filter(([dimKey]) => !CREDIT_BILLED_DIMENSIONS.has(String(dimKey || "").toLowerCase())).map(([dimKey, pricing]) => {
                     const isSingleTier = pricing.tiers.length === 1;
                     return pricing.tiers.map((tier, i) => (
                       <TableRow key={`${dimKey}-${i}`}>

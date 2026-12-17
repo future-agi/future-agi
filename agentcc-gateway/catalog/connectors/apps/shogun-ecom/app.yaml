@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shogun-ecom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shogun"
 description: "Visual storefront page builder and A/B testing platform engineered for Shopify and BigCommerce."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.getshogun.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.getshogun.com/"

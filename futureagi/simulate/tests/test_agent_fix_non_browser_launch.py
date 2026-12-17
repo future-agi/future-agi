@@ -9,7 +9,6 @@ from rest_framework.test import APIClient
 from accounts.models import OrgApiKey
 from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import (
-    LaunchOptions,
     LaunchScenario,
     LaunchSuggested,
     Surface,
@@ -24,10 +23,10 @@ from simulate.tests.test_agent_fix_held_back_split import (  # noqa: F401 - fixt
 )
 from simulate.views.agent_fix import _expand_non_browser_suggested_targets
 
-BASE = "/simulate/agent-fix"
+BASE = "/simulate/api/agent-fix-runs"
 
 
-def _make_launch_options(keys: list[str]) -> LaunchOptions:
+def _make_launch_options(keys: list[str]) -> SimpleNamespace:
     scenarios = [
         LaunchScenario(
             key=key,
@@ -37,7 +36,7 @@ def _make_launch_options(keys: list[str]) -> LaunchOptions:
         )
         for key in keys
     ]
-    return LaunchOptions(
+    return SimpleNamespace(
         scenarios=scenarios,
         suggested=LaunchSuggested(
             target_scenario_keys=list(keys),
@@ -86,7 +85,7 @@ def test_non_browser_suggested_targets_reattach_hidden_held_back_cases():
 
 @pytest.mark.django_db
 def test_non_browser_api_key_launch_matches_browser_split_without_leaking_held_back(
-    user, workspace, request
+    user, workspace, auth_client, request
 ):
     environment = request.getfixturevalue("env_18")
     failing_12 = CASE_KEYS[:12]
@@ -110,8 +109,7 @@ def test_non_browser_api_key_launch_matches_browser_split_without_leaking_held_b
         HTTP_X_SECRET_KEY=key.secret_key,
     )
 
-    browser_client = APIClient()
-    browser_client.force_authenticate(user=user)
+    browser_client = auth_client
 
     with patch("simulate.views.agent_fix.check_ee_feature"):
         with patch("simulate.views.agent_fix.is_browser_session", return_value=True):
@@ -136,6 +134,11 @@ def test_non_browser_api_key_launch_matches_browser_split_without_leaking_held_b
                 format="json",
             )
             assert browser_created.status_code == 201, browser_created.data
+
+        # Finish the browser-launched run so the same environment admits a second run.
+        AgentFixRun.no_workspace_objects.filter(id=browser_created.data["id"]).update(
+            state=AgentFixRun.State.FAILED
+        )
 
         api_opts = api_client.get(
             f"{BASE}/launch-options/",

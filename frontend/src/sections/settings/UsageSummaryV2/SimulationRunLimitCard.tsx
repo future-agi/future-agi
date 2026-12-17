@@ -11,7 +11,13 @@ import {
   Typography,
 } from "@mui/material";
 import Section from "src/components/section";
-import { MAX_RUN_CREDITS } from "src/api/simulate-environments/runCost";
+import {
+  SIMULATION_CREDIT_RATE_LABEL,
+  creditLimitInputValue,
+  formatCreditLimit,
+  parseCreditLimitInput,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import {
   useSimulationRunPolicy,
   useUpdateSimulationRunPolicy,
@@ -49,8 +55,9 @@ export default function SimulationRunLimitCard() {
   const updatePolicy = useUpdateSimulationRunPolicy();
 
   const policy = policyQuery.data;
-  const serverValue =
-    policy?.max_run_credits != null ? String(policy.max_run_credits) : "";
+  // The limit is stored as a decimal, so it can arrive as "130.00"; it reads as 130.
+  const serverLimit = parseCredits(policy?.max_run_credits);
+  const serverValue = creditLimitInputValue(serverLimit);
 
   const [inputValue, setInputValue] = useState(serverValue);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -71,23 +78,11 @@ export default function SimulationRunLimitCard() {
     return null;
   }
 
-  const trimmed = inputValue.trim();
-  let validationError: string | null = null;
-  let parsedValue: number | null = null;
-  if (trimmed !== "") {
-    if (!/^\d+$/.test(trimmed)) {
-      validationError = "Enter a whole number of credits (1 or more).";
-    } else {
-      const num = Number(trimmed);
-      if (!Number.isSafeInteger(num) || num < 1 || num > MAX_RUN_CREDITS) {
-        validationError = "Enter a whole number of credits (1 or more).";
-      } else {
-        parsedValue = num;
-      }
-    }
-  }
+  const typed = parseCreditLimitInput(inputValue);
+  const validationError = typed.error;
+  const parsedValue = typed.value;
 
-  const unchanged = parsedValue === (policy.max_run_credits ?? null);
+  const unchanged = !validationError && parsedValue === serverLimit;
 
   const handleSave = () => {
     if (validationError || unchanged) return;
@@ -96,8 +91,8 @@ export default function SimulationRunLimitCard() {
       onSuccess: (updated) => {
         setSaveError(null);
         enqueueSnackbar(
-          updated.max_run_credits != null
-            ? `Max credits per run set to ${updated.max_run_credits.toLocaleString("en-US")}`
+          parseCredits(updated.max_run_credits) != null
+            ? `Max credits per run set to ${formatCreditLimit(updated.max_run_credits)}`
             : "Max credits per run cleared",
           { variant: "success" },
         );
@@ -154,7 +149,7 @@ export default function SimulationRunLimitCard() {
                 }}
                 error={Boolean(validationError || saveError)}
                 inputProps={{
-                  inputMode: "numeric",
+                  inputMode: "decimal",
                   "aria-label": "Max credits per run",
                   "data-testid": "run-policy-max-credits-input",
                 }}
@@ -206,8 +201,8 @@ export default function SimulationRunLimitCard() {
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {policy.max_run_credits != null
-                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits ($1/credit)`
+                {serverLimit != null
+                  ? `${formatCreditLimit(serverLimit)} credits (${SIMULATION_CREDIT_RATE_LABEL})`
                   : "No limit"}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

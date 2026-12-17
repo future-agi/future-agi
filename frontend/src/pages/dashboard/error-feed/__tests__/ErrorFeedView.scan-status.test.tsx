@@ -73,7 +73,7 @@ describe("ErrorFeedView scanning status empty states", () => {
       selectedErrorType: "",
       selectedFixLayer: "",
       selectedSource: "",
-      timeRange: "7",
+      timeRange: "30",
       page: 0,
     });
   });

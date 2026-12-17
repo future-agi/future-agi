@@ -336,8 +336,8 @@ describe("PricingPage", () => {
     );
   });
 
-  // The only rate factor a customer may see is the AI Gateway's "1.0×";
-  // any other "<n>×" / "<n.n>x" factor would disclose a private catalog rate.
+  // The only rate factor on the page is the AI Gateway's "1.0×"; RL
+  // Environments & Simulate are priced in credits, with no "<n>×" / "<n.n>x".
   const expectOnlyGatewayRateFactor = (text) => {
     const factors = (text.match(/\d+(?:\.\d+)?\s*×|\b\d+\.\d+x\b/gi) || []).map(
       (m) => m.replace(/\s+/g, "").toLowerCase(),
@@ -345,7 +345,7 @@ describe("PricingPage", () => {
     expect(factors.filter((f) => f !== "1.0×")).toEqual([]);
   };
 
-  it("renders RL Environments & Simulate pricing without any rate factor and keeps 0.0% markup scoped to AI Gateway", async () => {
+  it("renders RL Environments & Simulate pricing in credits and the AI Gateway row at 1.0×", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 

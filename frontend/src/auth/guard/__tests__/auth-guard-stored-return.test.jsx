@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => {
     replace,
     initialize,
     router: { replace, push },
+    mode: { isOSS: false },
+    auth: { authenticated: false, user: null },
+    postLoginPath: { current: "/dashboard/falcon-ai" },
   };
 });
 
@@ -30,9 +33,9 @@ vi.mock("src/routes/paths", () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     loading: false,
-    authenticated: false,
+    authenticated: mocks.auth.authenticated,
     method: "jwt",
-    user: null,
+    user: mocks.auth.user,
     initialize: mocks.initialize,
   }),
 }));
@@ -44,7 +47,8 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
-  usePostLoginPath: () => "/dashboard/falcon-ai",
+  useDeploymentMode: () => ({ isOSS: mocks.mode.isOSS, isSuccess: true }),
+  usePostLoginPath: () => mocks.postLoginPath.current,
 }));
 vi.mock("src/components/loading-screen", () => ({
   SplashScreen: () => <div>loading</div>,
@@ -63,6 +67,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const CURRENT_PATH = "/dashboard/develop";
+const SSO_SEARCH = "?sso_token=token-value";
 
 // The guard finishes the single sign-on round trip with a full page load
 // (window.location.href = ...), which jsdom cannot perform. A plain object
@@ -70,17 +75,21 @@ const CURRENT_PATH = "/dashboard/develop";
 let assigned;
 let origin;
 
-function stubLocation() {
+function stubLocation(
+  pathname = CURRENT_PATH,
+  search = SSO_SEARCH,
+  hash = "",
+) {
   assigned = [];
   const stub = {
     origin,
     protocol: new URL(origin).protocol,
     host: new URL(origin).host,
-    pathname: CURRENT_PATH,
-    search: "?sso_token=token-value",
-    hash: "",
+    pathname,
+    search,
+    hash,
     get href() {
-      return `${origin}${CURRENT_PATH}?sso_token=token-value`;
+      return `${origin}${pathname}${search}${hash}`;
     },
     set href(value) {
       assigned.push(value);
@@ -104,6 +113,10 @@ describe("auth guard stored return path after single sign-on", () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+    mocks.mode.isOSS = false;
+    mocks.auth.authenticated = false;
+    mocks.auth.user = null;
+    mocks.postLoginPath.current = "/dashboard/falcon-ai";
     origin = window.location.origin;
     stubLocation();
   });
@@ -144,5 +157,138 @@ describe("auth guard stored return path after single sign-on", () => {
     expect(localStorage.getItem("redirectUrl")).toBeNull();
     expect(localStorage.getItem("accessToken")).toBe("token-value");
     expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["/dashboard/falcon-ai", "/Dashboard/Falcon-AI/abc"])(
+    "drops a stored Falcon AI page on self-hosted (stored=%j)",
+    (stored) => {
+      mocks.mode.isOSS = true;
+      localStorage.setItem("redirectUrl", stored);
+
+      renderGuard();
+
+      expect(assigned).toEqual([CURRENT_PATH]);
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+      // initial-render stays unset, so the first-load redirect still picks
+      // the self-hosted default page.
+      expect(localStorage.getItem("initial-render")).toBeNull();
+      expect(localStorage.getItem("accessToken")).toBe("token-value");
+    },
+  );
+
+  it("returns to a stored Falcon AI page on cloud", () => {
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+
+    renderGuard();
+
+    expect(assigned).toEqual(["/dashboard/falcon-ai"]);
+    expect(localStorage.getItem("initial-render")).toBe("done");
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("accepts sso_token and is_new_user from the URL fragment", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(CURRENT_PATH, "", "#sso_token=fragment-token&is_new_user=true");
+
+    renderGuard();
+
+    expect(localStorage.getItem("accessToken")).toBe("fragment-token");
+    expect(localStorage.getItem("isNewOAuthSignup")).toBe("1");
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", CURRENT_PATH);
+    expect(assigned).toEqual([CURRENT_PATH]);
+    replaceStateSpy.mockRestore();
+  });
+
+  it("prefers fragment sso_token over query and strips both while keeping other params", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    stubLocation(
+      CURRENT_PATH,
+      "?sso_token=query-token&tab=runs",
+      "#sso_token=fragment-token",
+    );
+
+    renderGuard();
+
+    expect(localStorage.getItem("accessToken")).toBe("fragment-token");
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    expect(assigned).toEqual([CURRENT_PATH]);
+    replaceStateSpy.mockRestore();
+  });
+
+  it("strips fragment sso_token when already authenticated", () => {
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    mocks.auth.authenticated = true;
+    stubLocation(CURRENT_PATH, "?tab=runs", "#sso_token=fragment-token");
+
+    renderGuard();
+
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      null,
+      "",
+      `${CURRENT_PATH}?tab=runs`,
+    );
+    expect(assigned).toEqual([]);
+    replaceStateSpy.mockRestore();
+  });
+});
+
+describe("auth guard login redirect", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    mocks.mode.isOSS = false;
+    mocks.auth.authenticated = false;
+    mocks.auth.user = null;
+    mocks.postLoginPath.current = "/dashboard/falcon-ai";
+    origin = window.location.origin;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["/dashboard/falcon-ai", "/dashboard/settings/connectors"])(
+    "leaves out returnTo for a Falcon AI page on self-hosted (path=%j)",
+    (pathname) => {
+      mocks.mode.isOSS = true;
+      stubLocation(pathname, "");
+
+      renderGuard();
+
+      expect(mocks.replace).toHaveBeenCalledTimes(1);
+      expect(mocks.replace).toHaveBeenCalledWith("/auth/jwt/login");
+    },
+  );
+
+  it("keeps returnTo for another page on self-hosted", () => {
+    mocks.mode.isOSS = true;
+    stubLocation("/dashboard/observe", "?tab=runs");
+
+    renderGuard();
+
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(mocks.replace).toHaveBeenCalledWith(
+      `/auth/jwt/login?${new URLSearchParams({
+        returnTo: "/dashboard/observe?tab=runs",
+      })}`,
+    );
+  });
+
+  it("keeps returnTo for a Falcon AI page on cloud", () => {
+    stubLocation("/dashboard/falcon-ai", "");
+
+    renderGuard();
+
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(mocks.replace).toHaveBeenCalledWith(
+      `/auth/jwt/login?${new URLSearchParams({
+        returnTo: "/dashboard/falcon-ai",
+      })}`,
+    );
   });
 });

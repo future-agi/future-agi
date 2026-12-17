@@ -236,4 +236,4 @@ def test_unknown_model_none_cost_still_emits_cell_usage_event(billing_config):
     assert event.properties["count_is_runs"] is True
     assert event.properties["legacy_credits"] == "0.05"
     assert event.properties.get("pricing_source") == "unknown"
-    assert "raw_cost_usd" not in event.properties
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(0.0005)

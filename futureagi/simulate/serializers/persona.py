@@ -618,6 +618,14 @@ class PersonaDuplicateRequestSerializer(serializers.Serializer):
 
     name = serializers.CharField(max_length=255)
 
+    def validate_name(self, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise serializers.ValidationError(
+                "Name cannot be empty or just whitespace."
+            )
+        return stripped
+
 
 class PersonaDuplicateResponseSerializer(serializers.Serializer):
     """GeneralMethods success envelope returned by persona duplicate endpoints."""

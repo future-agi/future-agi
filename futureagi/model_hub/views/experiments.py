@@ -109,6 +109,7 @@ from model_hub.utils.eval_reasons import (
     is_reason_column_name,
 )
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -1241,6 +1242,21 @@ class DatasetExperimentsView(APIView):
             eval_metric_map: dict[str, UserEvalMetric] = {
                 str(m.id): m for m in eval_metrics_qs
             }
+            req_org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            has_global_access = bool(
+                req_org is not None
+                and hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(req_org)
+            )
+            deadline.before_query()
+            visible_template_ids = visible_eval_template_ids(
+                [m.template_id for m in eval_metric_map.values() if m.template_id],
+                getattr(req_org, "id", None),
+                getattr(request, "workspace", None),
+                has_global_workspace_access=has_global_access,
+            )
 
             # ── Build columnConfig for dataset_other_columns ──────────
             column_config = []
@@ -1279,9 +1295,15 @@ class DatasetExperimentsView(APIView):
                         em = eval_metric_map.get(eval_id)
                         if em and not em.deleted:
                             col_status = em.status
-                            choices_map = em.template.config.get("choices_map", {})
-                            eval_output_type = em.template.config.get("output", "score")
-                            eval_template_id = str(em.template.id)
+                            if (
+                                em.template_id
+                                and str(em.template_id) in visible_template_ids
+                            ):
+                                choices_map = em.template.config.get("choices_map", {})
+                                eval_output_type = em.template.config.get(
+                                    "output", "score"
+                                )
+                                eval_template_id = str(em.template.id)
 
                 column_config.append(
                     {
@@ -1484,10 +1506,20 @@ class DatasetExperimentsView(APIView):
                             em = eval_metric_map.get(eval_id) if eval_id else None
                             if em:
                                 col_status = em.status
-                                data_type = infer_eval_result_column_data_type(
-                                    em.template
+                                readable = bool(
+                                    em.template_id
+                                    and str(em.template_id) in visible_template_ids
                                 )
-                                choices_map = em.template.config.get("choices_map", {})
+                                data_type = (
+                                    infer_eval_result_column_data_type(em.template)
+                                    if readable
+                                    else column.data_type
+                                )
+                                choices_map = (
+                                    em.template.config.get("choices_map", {})
+                                    if readable
+                                    else {}
+                                )
                                 group = {
                                     "id": str(eval_id),
                                     "name": em.name,
@@ -1646,12 +1678,9 @@ class DatasetExperimentsView(APIView):
 
             if column_config_only:
                 # Determine experiment-level output format (uniform across all prompt configs)
-                try:
-                    experiment_output_format = (experiment.prompt_config or [{}])[
-                        0
-                    ].get("output_format", "text")
-                except Exception:
-                    experiment_output_format = "text"
+                experiment_output_format = _rows_output_format(
+                    experiment, is_v2, deadline
+                )
 
                 response_data = {
                     "column_config": column_config,
@@ -1666,12 +1695,7 @@ class DatasetExperimentsView(APIView):
             table_data = [cells_by_row[rid] for rid in row_ids_list]
 
             # Determine experiment-level output format (uniform across all prompt configs)
-            try:
-                experiment_output_format = (experiment.prompt_config or [{}])[0].get(
-                    "output_format", "text"
-                )
-            except Exception:
-                experiment_output_format = "text"
+            experiment_output_format = _rows_output_format(experiment, is_v2, deadline)
 
             deadline.before_query()
             descriptions = {
@@ -3585,6 +3609,15 @@ class AddExperimentEvalView(APIView):
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+                )
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,
@@ -3645,7 +3678,7 @@ class AddExperimentEvalView(APIView):
             selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                    selected_template.config, raw_config
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
             except ValueError as e:
@@ -4126,7 +4159,7 @@ class ExperimentsTableV2View(APIView):
 
         serializer = ExperimentDetailV2Serializer(
             experiment,
-            context={"organization_id": str(organization.id)},
+            context={"organization_id": str(organization.id), "request": request},
         )
         return self._gm.success_response(serializer.data)
 
@@ -4631,7 +4664,7 @@ class ExperimentsTableV2View(APIView):
 
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id)},
+                context={"organization_id": str(organization.id), "request": request},
             )
             return self._gm.success_response(exp_serializer.data)
 
@@ -5889,6 +5922,22 @@ def get_v2_output_format(experiment):
         experiment_dataset__deleted=False,
     ).first()
     return epc.output_format if epc else "string"
+
+
+def _rows_output_format(experiment, is_v2, deadline):
+    """Experiment-level output format reported by the rows view.
+
+    V2 experiments keep their configs in ExperimentPromptConfig and save the
+    deprecated ``prompt_config`` JSON as ``[]``, so reading that JSON reported
+    "text" for every V2 experiment and the Data tab never offered Show Diff.
+    """
+    if is_v2:
+        deadline.before_query()
+        return get_v2_output_format(experiment)
+    try:
+        return (experiment.prompt_config or [{}])[0].get("output_format", "text")
+    except Exception:
+        return "text"
 
 
 def get_working_dataset(experiment):

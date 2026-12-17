@@ -142,12 +142,14 @@ def _call_voice_calls(monkeypatch, events, deadline):
         "page_size": 30,
     }
     request.query_params = dict(request.validated_query_data)
+    project_scope = mock.MagicMock()
+    project_scope.filter.return_value.first.side_effect = lambda: (
+        events.append("postgres_scope") or object()
+    )
     monkeypatch.setattr(
         trace_view,
-        "_project_queryset_for_request",
-        lambda _request: SimpleNamespace(
-            get=lambda **_kwargs: events.append("postgres_scope") or object(),
-        ),
+        "request_project_queryset",
+        lambda _request, **_kwargs: project_scope,
     )
     monkeypatch.setattr(
         trace_view, "bind_request_my_annotations_principal", lambda _r, filters: filters
