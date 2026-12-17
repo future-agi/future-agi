@@ -785,12 +785,45 @@ const FILTER_ICON = "solar:filter-linear";
 // The same words as the Why link's tooltip on a filtered view.
 const UNFILTERED_TIP = "Uses all sessions. Your filter is not applied.";
 
+// A topic's explanation keeps only how many Topics filters it was asked
+// inside, never their values. The Topics page that started it hands their
+// words over (location.state.filterWords), so the person who set them sees
+// each named; anyone else sees how many there were.
+function topicFilterItems(explanation, filterWords) {
+  const count = Number(explanation?.request?.scope?.filter_count) || 0;
+  if (count <= 0) return [];
+  const words = Array.isArray(filterWords)
+    ? filterWords.filter((word) => typeof word === "string" && word.trim())
+    : [];
+  if (words.length === count) {
+    return words.map((word, index) => ({
+      key: `filter-${index}`,
+      tip: `${word.trim()} · only these sessions are counted`,
+      text: word.trim(),
+      icon: FILTER_ICON,
+      projectText: true,
+      focusable: true,
+    }));
+  }
+  return [
+    {
+      key: "filter-0",
+      tip: "Only the sessions inside the Topics filters it was asked with are counted.",
+      text: `${count} Topics filter${count === 1 ? "" : "s"}`,
+      icon: FILTER_ICON,
+      focusable: true,
+    },
+  ];
+}
+
 // The scope's chips: one per filter the explanation was asked inside, or
 // what the measure counts (scopeText); with filters on where the page was
 // opened from but none on the explanation, an "Unfiltered" chip says so.
 // Filter keys and values are the project's own text; a long one is cut
 // short, and its tooltip shows it whole.
-function scopeItems(explanation, filtered) {
+function scopeItems(explanation, filtered, filterWords = null) {
+  const topicFilters = topicFilterItems(explanation, filterWords);
+  if (topicFilters.length > 0) return topicFilters;
   const filters = scopeFilters(explanation);
   if (filters.length > 0) {
     return filters.map((filter, index) => ({
@@ -839,11 +872,12 @@ function ScopeRow({
   projectId,
   onAddMarker,
   filtered = false,
+  filterWords = null,
   link,
   onSaved,
 }) {
   const topic = isTopic(explanation);
-  const items = scopeItems(explanation, filtered).filter(
+  const items = scopeItems(explanation, filtered, filterWords).filter(
     // A topic's Scope is its own control.
     (item) => !(topic && item.key === "scope"),
   );
@@ -950,6 +984,8 @@ ScopeRow.propTypes = {
   onAddMarker: PropTypes.func,
   /** The page was opened from a view with filters on. */
   filtered: PropTypes.bool,
+  /** The Topics filters this explanation was started with, in words. */
+  filterWords: PropTypes.arrayOf(PropTypes.string),
   /** The page's own link, which Share copies. */
   link: PropTypes.string.isRequired,
   /** Called once Save keeps it in the project's changes, or stops. */
@@ -1528,6 +1564,11 @@ export default function WhyPage() {
       <ScopeRow
         explanation={explanation}
         filtered={openedFiltered(location.state)}
+        filterWords={
+          location.state?.scopeId === explanation.id
+            ? location.state?.filterWords
+            : null
+        }
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
         link={link}

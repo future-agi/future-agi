@@ -560,6 +560,13 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     found = _series(explanation, metric, start, end, bucket, now)
     last = now - explain.STEP[bucket]
     closed = [point for point in found["points"] if lanes.utc(point["t"]) <= last]
+    # What the bucket still filling holds, so an empty series can say its
+    # only readings are not closed yet.
+    pending = sum(
+        int(point.get("n") or 0)
+        for point in found["points"]
+        if lanes.utc(point["t"]) > last
+    )
     compare = explanation.request.get("compare") or {}
     same_weekday = compare.get("baseline", SAME_WEEKDAY) == SAME_WEEKDAY
     split_at = explanation.request.get("split_at")
@@ -577,6 +584,8 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     else:
         change = change_points.detect(closed, same_weekday=same_weekday)
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}
+    if pending:
+        kept["pending_n"] = pending
     _keep(explanation, SERIES, series=kept, change=change)
 
 
@@ -943,11 +952,34 @@ def decide(explanation_id: str) -> None:
     if scoped and not points and not zero_when_empty:
         found.update(_no_matching(found))
         if metric.get("type") == topic_series.TYPE:
-            message = "This topic has no readings in the selected window."
-            found["verdict"].update(headline="No topic readings", sentence=message)
+            headline, message = _no_topic_readings(explanation, kept, bucket)
+            found["verdict"].update(headline=headline, sentence=message)
             if found["checks"]:
                 found["checks"][0]["text"] = message
     _keep(explanation, EXPLAIN, **found)
+
+
+def _no_topic_readings(explanation: WhyExplanation, kept: dict, bucket: str):
+    """``(headline, sentence)`` for a topic with no closed reading in the
+    window. Sessions in the bucket still filling are not read yet, so a
+    topic whose only sessions inside its filters are from today says that,
+    not that it has none."""
+    unit = str((explanation.request.get("metric") or {}).get("unit") or "sessions")
+    pending = int(kept.get("pending_n") or 0)
+    if pending:
+        noun = unit if pending != 1 else unit.rstrip("s")
+        return (
+            "Too few readings yet",
+            f"The only {pending:,} {noun} of this topic in this window are from "
+            f"a {bucket} that has not closed yet, so there is nothing to compare. "
+            "Ask again once it has closed.",
+        )
+    if (explanation.request.get("scope") or {}).get("topic_filters"):
+        return (
+            "No topic readings",
+            f"No {unit} of this topic match these filters in the selected window.",
+        )
+    return "No topic readings", "This topic has no readings in the selected window."
 
 
 def _no_matching(found: dict) -> dict:

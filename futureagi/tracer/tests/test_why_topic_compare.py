@@ -292,6 +292,38 @@ def test_a_percentile_keeps_why_it_was_not_compared(story):
     assert explanation.result["compare_reason"] == explanations.METRIC_NOT_SUPPORTED
 
 
+@pytest.mark.parametrize(
+    ("pending", "filtered", "headline", "words"),
+    [
+        (3, True, "Too few readings yet", "The only 3 sessions of this topic"),
+        (1, False, "Too few readings yet", "The only 1 session of this topic"),
+        (0, True, "No topic readings", "match these filters"),
+        (0, False, "No topic readings", "has no readings in the selected window"),
+    ],
+)
+def test_a_topic_with_no_closed_reading_says_why(
+    story, pending, filtered, headline, words
+):
+    explanation = _stored(story, _prompt_event(story["new"]))
+    series = {"points": [], "unit": "%", "as_of": END.isoformat()}
+    if pending:
+        series["pending_n"] = pending
+    explanation.result = {
+        **explanation.result,
+        "series": series,
+        "change": {"onset": None, "segments": [], "is_noise": True},
+    }
+    if filtered:
+        scope = {**explanation.request["scope"], "topic_filters": [{"x": 1}]}
+        explanation.request = {**explanation.request, "scope": scope}
+    explanation.save(update_fields=["result", "request"])
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    verdict = explanation.result["verdict"]
+    assert verdict["headline"] == headline
+    assert words in verdict["sentence"]
+
+
 def test_sessions_are_sorted_into_groups_by_what_they_ran():
     assert topic_compare.side_of("v2", {"v2"}, {"v1"}) is True
     assert topic_compare.side_of("v1", {"v2"}, {"v1"}) is False

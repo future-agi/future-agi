@@ -1587,6 +1587,57 @@ const topicExplanation = (metric = {}) => {
   });
 };
 
+describe("A topic's filters", () => {
+  // Asked inside one Topics filter: the server keeps only how many.
+  const filteredTopic = () => {
+    const base = topicExplanation();
+    return {
+      ...base,
+      request: {
+        ...base.request,
+        scope: { topic_id: "refund-status", filter_count: 1 },
+      },
+    };
+  };
+
+  it("names each filter for the person who started it from Topics", async () => {
+    state.query = loaded(filteredTopic());
+    renderPage({
+      pathname: URL,
+      state: {
+        from: "topics",
+        scopeId: "e1",
+        filterWords: ["Status is ERROR"],
+      },
+    });
+    const chip = screen.getByTestId("why-scope-filter-0");
+    expect(chip).toHaveTextContent(/^Status is ERROR$/);
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Status is ERROR · only these sessions are counted",
+    );
+    expect(screen.queryByTestId("why-scope-unfiltered")).toBeNull();
+  });
+
+  it.each([
+    ["no words", URL],
+    [
+      "words for another explanation",
+      {
+        pathname: URL,
+        state: { scopeId: "e2", filterWords: ["Status is ERROR"] },
+      },
+    ],
+  ])("says how many filters it was asked inside with %s", (_label, entry) => {
+    state.query = loaded(filteredTopic());
+    renderPage(entry);
+    expect(screen.getByTestId("why-scope-filter-0")).toHaveTextContent(
+      /^1 Topics filter$/,
+    );
+    expect(screen.queryByText("Status is ERROR")).toBeNull();
+  });
+});
+
 const crumbs = () => {
   const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
   return within(nav)
