@@ -276,7 +276,7 @@ export default function AddOnsSection({
   else if (warmPoolState === "available" && !warmPoolPurchasable)
     warmPoolStatus = WARM_POOL_UNAVAILABLE_REASON;
   else if (warmPoolState === "active")
-    warmPoolStatus = `${poolCount} ${poolCount === 1 ? "pool" : "pools"} · ${warmPoolMicroVms} warm-pool microVMs · $${(
+    warmPoolStatus = `${poolCount} ${poolCount === 1 ? "pool" : "pools"} · ${warmPoolMicroVms} warm-pool isolated containers · $${(
       poolCount * warmPool.monthlyFeeUsd
     ).toLocaleString("en-US")}/mo`;
 
@@ -324,7 +324,7 @@ export default function AddOnsSection({
           testId="burst-pack-card"
           icon="solar:layers-linear"
           name={warmPool.name}
-          description={`Reserves ${warmPool.microVmsPerPool} warm-pool microVMs per pack · elastic burst concurrency is included on your plan ($0 slot fee)`}
+          description={`Reserves ${warmPool.microVmsPerPool} warm-pool isolated containers per pack · elastic burst concurrency is included on your plan ($0 slot fee)`}
           priceLabel={warmPool.priceLabel}
           state={warmPoolState}
           activeLabel={poolCount > 1 ? `Active × ${poolCount}` : "Active"}
@@ -396,14 +396,14 @@ export function AddOnDialog({
     const next = poolCount + 1;
     title = `Add ${warmPool.name} (${usd(warmPool.monthlyFeeUsd).replace(".00", "")}/mo)`;
     action = `Add for ${usd(warmPool.monthlyFeeUsd)}/mo`;
-    body = `Reserves ${warmPool.microVmsPerPool} warm-pool microVMs on your ${planName} plan (elastic burst concurrency is already included at $0 slot fee). You'll have ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs), ${usd(next * warmPool.monthlyFeeUsd)}/mo on your next invoice.`;
+    body = `Reserves ${warmPool.microVmsPerPool} warm-pool isolated containers on your ${planName} plan (elastic burst concurrency is already included at $0 slot fee). You'll have ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool isolated containers), ${usd(next * warmPool.monthlyFeeUsd)}/mo on your next invoice.`;
   } else {
     const next = Math.max(0, poolCount - 1);
     title = `Remove ${warmPool.name}?`;
     action = "Remove";
-    body = `Your dedicated warm pool drops by ${warmPool.microVmsPerPool} microVMs now (elastic burst concurrency remains included at $0 slot fee). ${
+    body = `Your dedicated warm pool drops by ${warmPool.microVmsPerPool} isolated containers now (elastic burst concurrency remains included at $0 slot fee). ${
       next > 0
-        ? `You'll keep ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs, ${usd(next * warmPool.monthlyFeeUsd)}/mo).`
+        ? `You'll keep ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool isolated containers, ${usd(next * warmPool.monthlyFeeUsd)}/mo).`
         : "No Dedicated Warm Pools will be on your next invoice."
     }`;
   }

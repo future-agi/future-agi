@@ -226,13 +226,13 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   ]),
 });
 
-// Dedicated Warm Pool add-on (50 warm-pool microVMs per pack), optional on Team & Business.
+// Dedicated Warm Pool add-on (50 warm-pool isolated containers per pack), optional on Team & Business.
 // Keeps BURST_PACK_ADDON and WARM_POOL_ADDON exports and API key aliases working while
-// accurately reflecting what the pack reserves (50 warm-pool microVMs, not concurrency slots).
+// accurately reflecting what the pack reserves (50 warm-pool isolated containers, not concurrency slots).
 export const BURST_PACK_ADDON = Object.freeze({
   key: "concurrency_burst_pack",
   warmPoolKey: "warm_pools",
-  name: "Dedicated Warm Pool (50 warm-pool microVMs)",
+  name: "Dedicated Warm Pool (50 warm-pool isolated containers)",
   shortName: "Dedicated Warm Pool",
   eligiblePlans: Object.freeze(["team", "business"]),
   monthlyFeeUsd: 200,
@@ -395,7 +395,7 @@ export function resolveCatalogAddons(pricingV2) {
     }),
     burstPack: Object.freeze({
       ...BURST_PACK_ADDON,
-      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool microVMs)`,
+      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool isolated containers)`,
       monthlyFeeUsd: burstMonthlyUsd,
       sandboxesPerPack,
       maxPacks,
