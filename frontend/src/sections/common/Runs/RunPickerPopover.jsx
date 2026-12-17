@@ -84,7 +84,7 @@ function NotRunHereAction({ search, datasetId, datasetName, fallback }) {
             size="small"
             variant="outlined"
             disabled
-            startIcon={<Iconify icon="mdi:plus" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
           >
             {miss.action}
           </Button>
@@ -98,7 +98,7 @@ function NotRunHereAction({ search, datasetId, datasetName, fallback }) {
           variant="outlined"
           component={RouterLink}
           to={miss.href}
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
         >
           {miss.action}
         </Button>
@@ -381,8 +381,8 @@ const RunPickerPopover = ({
               aria-describedby={room === 0 ? describedBy : undefined}
               onClick={begin}
               disabled={room === 0}
-              startIcon={<Iconify icon="mdi:plus" width={16} />}
-              sx={{ height: 32, px: 1.25, flexShrink: 0, whiteSpace: "nowrap" }}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              sx={{ px: 1.25, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <Typography typography="s1" fontWeight="fontWeightMedium">
                 {triggerLabel}
@@ -443,15 +443,18 @@ const RunPickerPopover = ({
                 onClick={() => setFiltersOpen((o) => !o)}
                 aria-expanded={filtersOpen}
                 data-testid="picker-filters"
-                startIcon={<Iconify icon="mdi:filter-variant" width={16} />}
+                startIcon={<Iconify icon="solar:filter-linear" width={16} />}
                 endIcon={
                   <Iconify
-                    icon={filtersOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
+                    icon={
+                      filtersOpen
+                        ? "solar:alt-arrow-up-linear"
+                        : "solar:alt-arrow-down-linear"
+                    }
                     width={16}
                   />
                 }
                 sx={{
-                  height: 26,
                   typography: "s2",
                   borderColor: "divider",
                   boxShadow: "none",
@@ -478,7 +481,7 @@ const RunPickerPopover = ({
                     setKind("all");
                     setFramework("all");
                   }}
-                  sx={{ height: 26, typography: "s2", ml: "auto" }}
+                  sx={{ typography: "s2", ml: "auto" }}
                 >
                   Clear
                 </Button>
@@ -537,7 +540,7 @@ const RunPickerPopover = ({
                             )
                           }
                           data-testid={`picker-preset-${preset.id}`}
-                          sx={{ height: 24, typography: "s2" }}
+                          sx={{ typography: "s2" }}
                         />
                       </span>
                     </CustomTooltip>
@@ -567,7 +570,7 @@ const RunPickerPopover = ({
                           <Chip
                             size="small"
                             icon={
-                              <Iconify icon="mdi:source-branch" width={14} />
+                              <Iconify icon="solar:git-branch-linear" width={14} />
                             }
                             label={label}
                             variant={on ? "filled" : "outlined"}
@@ -584,7 +587,7 @@ const RunPickerPopover = ({
                               )
                             }
                             data-testid="picker-preset-latest"
-                            sx={{ height: 24, typography: "s2" }}
+                            sx={{ typography: "s2" }}
                           />
                         </span>
                       </CustomTooltip>
@@ -614,7 +617,6 @@ const RunPickerPopover = ({
                     onClick={() => setKind(k)}
                     aria-pressed={selected}
                     sx={{
-                      height: 24,
                       typography: "s2",
                       fontVariantNumeric: "tabular-nums",
                     }}
@@ -655,7 +657,6 @@ const RunPickerPopover = ({
                       onClick={() => setFramework(f.name)}
                       aria-pressed={selected}
                       sx={{
-                        height: 24,
                         typography: "s2",
                         fontVariantNumeric: "tabular-nums",
                       }}

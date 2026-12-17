@@ -322,7 +322,7 @@ export const getMetricsListColumnDefs = (col) => {
         // No renderer for empty values
         return null;
       }
-      const column = params?.colDef?.col;
+      const column = params?.colDef?.context?.col ?? params?.colDef?.col;
       const colId = column?.id;
 
       if (RENDERER_CONFIG.nameColumns.includes(colId)) {

@@ -1,7 +1,7 @@
 # Optional Omega gateway overlay for the Distributed self-host install.
 # Never included in the default stack.
 #
-# Usage (OMEGA_GATEWAY_IMAGE is required):
+# Usage (builds the gateway from services/omega-gateway unless OMEGA_GATEWAY_IMAGE is set):
 #   docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.omega.distributed.yml --profile omega up -d
 #
 # See deploy/README.md ("Omega gateway (--profile omega, optional)") for the
@@ -16,9 +16,15 @@ services:
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
 
   omega-gateway:
-    # No omega-gateway image is published yet, so there is no default: set
-    # OMEGA_GATEWAY_IMAGE to one you built or can pull (deploy/README.md).
-    image: ${OMEGA_GATEWAY_IMAGE:?set OMEGA_GATEWAY_IMAGE to an omega-gateway image you can pull; none is published yet, see deploy/README.md}
+    # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
+    # Compose builds the gateway from this checkout's services/omega-gateway and
+    # tags it futureagi/omega-gateway:local; set OMEGA_GATEWAY_IMAGE to run an
+    # image you can pull instead (deploy/README.md). Paths are relative to the
+    # repository root, the directory of the first -f file.
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    build:
+      context: ./services/omega-gateway
+      dockerfile: Dockerfile
     profiles: ["omega"]
     env_file:
       - path: .env

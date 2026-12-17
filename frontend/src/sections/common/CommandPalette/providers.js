@@ -62,7 +62,7 @@ export function useGlobalCommands(ctx) {
               group: "Settings",
               label: "Show tips on this page",
               keywords: ["tip", "hint", "help", "learn", "guide"],
-              icon: "mdi:lightbulb-on-outline",
+              icon: "solar:lightbulb-linear",
               hint: "Brings back the tips you hid here",
               run: () => ctx.showTips(),
             },
@@ -73,7 +73,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Keyboard shortcuts",
         keywords: ["keys", "hotkeys", "help", "?"],
-        icon: "mdi:keyboard-outline",
+        icon: "solar:keyboard-linear",
         shortcut: "help",
         run: () => ctx.openSheet({ tab: "shortcuts" }),
       },
@@ -82,7 +82,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Glossary: what the words mean",
         keywords: ["terms", "jargon", "define", "meaning", "what does"],
-        icon: "mdi:book-open-variant",
+        icon: "solar:book-2-linear",
         run: () => ctx.openSheet({ tab: "glossary" }),
       },
       {
@@ -90,7 +90,7 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Copy link to this view",
         keywords: ["share", "url", "permalink"],
-        icon: "mdi:link-variant",
+        icon: "solar:link-linear",
         run: () => ctx.copy(viewLink(), "Link copied"),
       },
       {
@@ -98,7 +98,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: isDark ? "Switch to light mode" : "Switch to dark mode",
         keywords: ["dark", "light", "theme", "toggle dark mode"],
-        icon: isDark ? "mdi:white-balance-sunny" : "mdi:weather-night",
+        icon: isDark ? "solar:sun-linear" : "solar:moon-linear",
         run: () => ctx.toggleDark(),
       },
       {
@@ -106,27 +106,27 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Ask Falcon…",
         keywords: ["ai", "assistant", "chat", "help"],
-        icon: "mdi:creation-outline",
+        icon: "solar:magic-stick-3-linear",
         run: () => ctx.askFalcon(""),
       },
       ...[
-        ["Datasets", paths.dashboard.develop, "mdi:database-outline"],
-        ["Prompts", paths.dashboard.workbench, "mdi:message-text-outline"],
-        ["Evals", paths.dashboard.evals, "mdi:check-decagram-outline"],
-        ["Tracing", paths.dashboard.observe, "mdi:chart-timeline-variant"],
+        ["Datasets", paths.dashboard.develop, "solar:database-linear"],
+        ["Prompts", paths.dashboard.workbench, "solar:chat-round-line-linear"],
+        ["Evals", paths.dashboard.evals, "solar:check-circle-linear"],
+        ["Tracing", paths.dashboard.observe, "solar:chart-2-linear"],
         [
           "Annotation queues",
           paths.dashboard.annotations.queues,
-          "mdi:account-check-outline",
+          "solar:user-check-linear",
         ],
         // The nav's Leaderboards: the page, its route and the workspace-scoped
         // leaderboards API all exist, so every build offers it.
         [
           "Leaderboards",
           `${paths.dashboard.develop}/leaderboards`,
-          "mdi:podium",
+          "solar:cup-star-linear",
         ],
-        ["Settings", "/dashboard/settings/profile-settings", "mdi:cog-outline"],
+        ["Settings", "/dashboard/settings/profile-settings", "solar:settings-linear"],
       ]
         .filter(([, href]) => Boolean(href))
         .map(([label, href, icon]) => ({
@@ -168,7 +168,7 @@ export function useDatasetCommands(query, { enabled = true } = {}) {
         group: "Datasets",
         label: d.name,
         keywords: ["dataset", d.kind === "task_suite" ? "task suite" : ""],
-        icon: "mdi:database-outline",
+        icon: "solar:database-linear",
         href: `${paths.dashboard.develop}/${d.datasetId ?? d.id}`,
       })),
     [data],
@@ -218,7 +218,7 @@ export function useRunCommands(datasetId, { enabled = true } = {}) {
           "run",
         ].filter(Boolean),
         hint: r.experiment_name ?? undefined,
-        icon: "mdi:play-circle-outline",
+        icon: "solar:play-circle-linear",
         href: r.experiment_id
           ? `${paths.dashboard.develop}/experiment/${r.experiment_id}/data`
           : `${paths.dashboard.develop}/${datasetId}?tab=experiments&run=${r.run_id}`,
@@ -308,7 +308,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
       group: "Rows",
       label: head ? `${head}${text ? ` · ${text}` : ""}` : text || id,
       keywords: [q, head ?? "", "row", "task"].filter(Boolean),
-      icon: "mdi:table-row",
+      icon: "solar:table-linear",
       href: `${paths.dashboard.develop}/${datasetId}?tab=data&row=${id}`,
     };
     // L6: side by side is a hidden page in a launch build.
@@ -320,7 +320,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
         group: "Rows",
         label: `${head} · Compare runs side by side`,
         keywords: [q, head, "side by side", "compare", "task"],
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         href: taskCompareHref({ datasetId, rowId: id }),
       },
       open,
