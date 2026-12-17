@@ -1,4 +1,5 @@
 import axios from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 
 // The keys the Console frame receives: customer Omega assertions minted by
 // Future AGI's own backend (POST /accounts/omega/session-exchange/ with
@@ -14,7 +15,9 @@ import axios from "src/utils/axios";
 //
 // Every assertion is one-use and short-lived, so nothing here caches one.
 export const OMEGA_AUDIENCE = "omega-squad";
-export const SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange/";
+export const SESSION_EXCHANGE_PATH = uncontractedApiPath(
+  "/accounts/omega/session-exchange/",
+);
 // The most keys one exchange call may mint (MAX_BATCH in
 // futureagi/accounts/omega_session.py; `want` is at most 8 in the contract).
 export const MAX_KEYS_PER_MINT = 8;

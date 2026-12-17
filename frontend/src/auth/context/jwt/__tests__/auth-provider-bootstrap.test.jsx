@@ -283,6 +283,17 @@ describe("A support login in a tab that already shows an account", () => {
   });
 
   it("names the support session's account in a waiting socket's offer, never the earlier one", async () => {
+    // The /sos page redeems its one-time code for the support session's token.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ access: "support-access" }),
+        }),
+      ),
+    );
     let answerSupportRead;
     axios.get
       .mockResolvedValueOnce({
@@ -311,9 +322,7 @@ describe("A support login in a tab that already shows an account", () => {
           <Capture />
           {supportLogin ? (
             <MemoryRouter
-              initialEntries={[
-                "/sos?access=support-access&refresh=support-refresh",
-              ]}
+              initialEntries={["/sos?code=one-time-code-0123456789abcdefghijk"]}
             >
               <SOSLoginPage />
             </MemoryRouter>
@@ -327,12 +336,14 @@ describe("A support login in a tab that already shows an account", () => {
     await waitFor(() => expect(auth.user?.id).toBe("user-1"));
     expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBe("user-1");
 
-    // The support login stores its tokens, forgets the earlier account and
+    // The support login stores its token, forgets the earlier account and
     // reads the support session; a socket opened meanwhile waits.
     view.rerender(tree(true));
-    expect(localStorage.getItem("accessToken")).toBe("support-access");
+    await waitFor(() =>
+      expect(localStorage.getItem("accessToken")).toBe("support-access"),
+    );
     expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBeNull();
-    expect(axios.get).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
     const socket = openSocketWithToken(
       "ws://test/ws/connect/",
       "support-access",

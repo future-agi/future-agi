@@ -200,10 +200,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
                 # No unpublished image is pulled by default.
                 self.assertNotIn("futureagi/omega-gateway:latest", proc.stdout)
 
-    def test_overlays_build_the_gateway_from_source_without_an_image(self) -> None:
-        # OME-2644: no omega-gateway image is published, so the documented
-        # --profile omega path must not need one: unset, Compose builds the
-        # gateway from this checkout's services/omega-gateway.
+    def test_overlays_build_the_gateway_from_source_without_an_image_and_define_healthcheck(
+        self,
+    ) -> None:
         context = ROOT / "services/omega-gateway"
         self.assertTrue((context / "Dockerfile").is_file())
         for files in OVERLAY_FILES:
@@ -212,6 +211,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             self.assertEqual(gw["image"], LOCAL_GATEWAY_IMAGE, files)
             self.assertEqual(Path(gw["build"]["context"]), context, files)
             self.assertEqual(gw["build"].get("dockerfile", "Dockerfile"), "Dockerfile")
+            self.assertIn("healthcheck", gw, files)
+            hc_cmd = " ".join(str(x) for x in gw["healthcheck"].get("test", []))
+            self.assertIn("http://127.0.0.1:8088/healthz", hc_cmd, files)
             self.assertNotIn("futureagi/omega-gateway:latest", json.dumps(cfg))
             self._assert_gateway_files_mounted(gw)
 
@@ -283,6 +285,22 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("with no path", bad.stderr)
+
+    def test_frontend_entrypoint_toggles_vite_omega_console_at_runtime(self) -> None:
+        entrypoint = ROOT / "frontend/docker-entrypoint.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.js"
+            for mode in ("", "true", "false"):
+                for config_only in ("false", "true"):
+                    env = {
+                        "PATH": os.environ["PATH"],
+                        "CONFIG_PATH": str(cfg_path),
+                        "FRONTEND_CONFIG_ONLY": config_only,
+                        "VITE_OMEGA_CONSOLE": mode,
+                    }
+                    subprocess.run(["sh", str(entrypoint), "true"], env=env, check=True)
+                    js_text = cfg_path.read_text(encoding="utf-8")
+                    self.assertIn(f'VITE_OMEGA_CONSOLE: "{mode}"', js_text)
 
     def test_standalone_start_writes_balanced_omega_nginx_conf(self) -> None:
         fn_src = _start_fn_source()

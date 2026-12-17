@@ -95,12 +95,13 @@
   "standalone_install": {
     "app": "futureagi/standalone",
     "with": [
+      "futureagi/code-executor",
       "postgres:16",
       "clickhouse/clickhouse-server:25.3-alpine"
     ],
-    "budget_mb": 975,
-    "projected_mb": 954.1,
-    "measured_mb": 961.0,
-    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (+20 MB budget with -slim). Release 2026-12-11 (CI run 48958077494): measured amd64 954.1 MB (arm64 929.7 MB) with the refreshed standalone image and connector/gateway additions; budget moves 954 -> 965 MB. Current dev linux/amd64 fresh installs measure 961 MB; budget moves 965 -> 975 MB."
+    "budget_mb": 1200,
+    "projected_mb": 1139.1,
+    "measured_mb": 1141.6,
+    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (+20 MB budget with -slim). Release 2026-12-11 (CI run 48958077494): measured amd64 954.1 MB (arm64 929.7 MB) with the refreshed standalone image and connector/gateway additions; budget moves 954 -> 965 MB. Current dev linux/amd64 standalone installs measure 961.0 MB, and removing the sandbox profile adds futureagi/code-executor (180.6 MB compressed on linux/amd64; 961.0 + 180.6 = 1141.6 MB), moving the budget to 1200 MB."
   }
 }

@@ -9,6 +9,7 @@ import sys
 import structlog
 
 from .checkout import install_checkout_filters
+from .credential_scrub import scrub_credentials_processor
 from .processors import (
     add_otel_context,
     add_otel_context_from_record,
@@ -71,6 +72,8 @@ def get_processors():
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         scrub_ws_event,
+        # After the message and exception are formatted: always on.
+        scrub_credentials_processor,
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
         drop_user_email,
         redact_clickhouse_query_sql,
@@ -158,6 +161,8 @@ def get_logging_config(base_dir: str) -> dict:
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         scrub_ws_event,
+        # After the message and exception are formatted: always on.
+        scrub_credentials_processor,
         add_otel_context_from_record,  # Reads from LogRecord AND current span
         drop_user_email,
         redact_clickhouse_query_sql,

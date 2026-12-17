@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -410,11 +411,19 @@ type PGResolver struct {
 	// columns picks the key statement; nil behaves as "not checked yet", which
 	// reads keys without the agent column.
 	columns *routingColumns
+	// hashRetryAtUnixNano rate-limits probes for accounts_orgapikey.secret_key_hash
+	// before migration 0044 has been applied.
+	hashRetryAtUnixNano atomic.Int64
+	matcher             *secretMatcher
 }
 
 // NewPGResolver opens read and write connection pools.
 func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 	cfg.defaults()
+	matcher, err := newSecretMatcher(cfg.APISecretPepper, cfg.APISecretPeppersRetired)
+	if err != nil {
+		return nil, err
+	}
 
 	readCfg, err := pgxpool.ParseConfig(cfg.PGRead)
 	if err != nil {
@@ -444,7 +453,7 @@ func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 		}
 	}
 
-	return &PGResolver{read: readPool, write: writePool}, nil
+	return &PGResolver{read: readPool, write: writePool, matcher: matcher}, nil
 }
 
 // ReadPool returns the read connection pool.
@@ -458,10 +467,29 @@ func (r *PGResolver) Close() {
 	r.read.Close()
 }
 
-const validateKeyQuery = `
-		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
-		       w.id, w.organization_id, w.is_active, w.deleted,
-		       COALESCE(
+const encryptedSecretPrefix = "enc::"
+
+func isLowerHex(s string, expectedLen int) bool {
+	if len(s) != expectedLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *PGResolver) secretMatcher() *secretMatcher {
+	if r != nil && r.matcher != nil {
+		return r.matcher
+	}
+	return &secretMatcher{}
+}
+
+const ownerMemberActiveSQL = `COALESCE(
 		         k.user_id IS NULL
 		         OR (
 		           u.is_active = true
@@ -484,7 +512,47 @@ const validateKeyQuery = `
 		           )
 		         ),
 		         false
-		       ) AS owner_member_active
+		       ) AS owner_member_active`
+
+var validateKeyQuery = `
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       ` + ownerMemberActiveSQL + `,
+		       k.secret_key, COALESCE(k.secret_key_hash, '')
+		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
+		WHERE k.api_key = $1
+		  AND k.deleted = false
+		LIMIT 1`
+
+// validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
+// left joins so that unbound keys and system keys whose workspace is unusable
+// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
+// whose agent row was deleted is told apart from an invalid key.
+var validateKeyWithAgentQuery = `
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       ` + ownerMemberActiveSQL + `,
+		       k.simulation_agent_id, a.organization_id, a.deleted,
+		       k.secret_key, COALESCE(k.secret_key_hash, '')
+		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
+		LEFT JOIN simulate_agent_definition a
+		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
+		WHERE k.api_key = $1
+		  AND k.deleted = false
+		LIMIT 1`
+
+var validateKeyLegacyQuery = `
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       ` + ownerMemberActiveSQL + `
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_workspace w
 		  ON w.id = k.workspace_id
@@ -494,37 +562,10 @@ const validateKeyQuery = `
 		  AND k.deleted = false
 		LIMIT 1`
 
-// validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
-// left joins so that unbound keys and system keys whose workspace is unusable
-// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
-// whose agent row was deleted is told apart from an invalid key.
-const validateKeyWithAgentQuery = `
+var validateKeyLegacyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       w.id, w.organization_id, w.is_active, w.deleted,
-		       COALESCE(
-		         k.user_id IS NULL
-		         OR (
-		           u.is_active = true
-		           AND (
-		             EXISTS (
-		               SELECT 1 FROM accounts_organization_membership m
-		               WHERE m.user_id = k.user_id
-		                 AND m.organization_id = k.organization_id
-		                 AND m.is_active = true
-		                 AND m.deleted = false
-		             )
-		             OR (
-		               u.organization_id = k.organization_id
-		               AND NOT EXISTS (
-		                 SELECT 1 FROM accounts_organization_membership m2
-		                 WHERE m2.user_id = k.user_id
-		                   AND m2.organization_id = k.organization_id
-		               )
-		             )
-		           )
-		         ),
-		         false
-		       ) AS owner_member_active,
+		       ` + ownerMemberActiveSQL + `,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_workspace w
@@ -554,12 +595,33 @@ const systemKeyFounderQuery = `
 // Do not filter enabled in SQL: auto-disabled expired keys retain their error.
 func (r *PGResolver) ValidateKey(ctx context.Context, apiKey, secretKey string) (*ResolveResult, error) {
 	withAgent := r.columns.state() == columnsPresent
-	res, err := r.validateKey(ctx, apiKey, secretKey, withAgent)
-	if withAgent && isUndefinedColumn(err) {
-		// A migration was rolled back since the last check: do not fail every
-		// uncached key until the next one.
-		r.columns.set(columnsMissing)
-		return r.validateKey(ctx, apiKey, secretKey, false)
+	withHash := time.Now().UnixNano() >= r.hashRetryAtUnixNano.Load()
+	res, err := r.validateKey(ctx, apiKey, secretKey, withAgent, withHash)
+	if !isUndefinedColumn(err) {
+		return res, err
+	}
+	if withAgent {
+		res, err = r.validateKey(ctx, apiKey, secretKey, false, withHash)
+		if !isUndefinedColumn(err) {
+			// A migration was rolled back since the last check: do not fail every
+			// uncached key until the next one.
+			r.columns.set(columnsMissing)
+			return res, err
+		}
+	}
+	if withHash {
+		// Pre-migration database or test schema without secret_key_hash:
+		// retry with the legacy equality query and re-probe after a short window.
+		res, err = r.validateKey(ctx, apiKey, secretKey, withAgent, false)
+		if !isUndefinedColumn(err) {
+			r.hashRetryAtUnixNano.Store(time.Now().Add(columnRetryInterval).UnixNano())
+			return res, err
+		}
+		if withAgent {
+			r.columns.set(columnsMissing)
+			r.hashRetryAtUnixNano.Store(time.Now().Add(columnRetryInterval).UnixNano())
+			return r.validateKey(ctx, apiKey, secretKey, false, false)
+		}
 	}
 	return res, err
 }
@@ -578,8 +640,9 @@ func (r *PGResolver) credentialPool() *pgxpool.Pool {
 	return r.read
 }
 
-func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
+func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent, withHash bool) (*ResolveResult, error) {
 	var orgID, keyType string
+	var rowSecret, rowSecretHash string
 	var workspaceID, userID *string
 	var wsRowID, wsOrgID *string
 	var wsActive, wsDeleted *bool
@@ -591,21 +654,36 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 
 	pool := r.credentialPool()
 	var err error
-	if withAgent {
-		err = pool.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+	switch {
+	case withHash && withAgent:
+		err = pool.QueryRow(ctx, validateKeyWithAgentQuery, apiKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive,
+			&agentID, &agentOrgID, &agentDeleted, &rowSecret, &rowSecretHash)
+	case withHash && !withAgent:
+		err = pool.QueryRow(ctx, validateKeyQuery, apiKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive,
+			&rowSecret, &rowSecretHash)
+	case !withHash && withAgent:
+		err = pool.QueryRow(ctx, validateKeyLegacyWithAgentQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive,
 			&agentID, &agentOrgID, &agentDeleted)
-	} else {
-		err = pool.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
+	default:
+		err = pool.QueryRow(ctx, validateKeyLegacyQuery, apiKey, secretKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
+			r.secretMatcher().dummyVerify(secretKey)
 			return nil, nil // invalid key
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
+	}
+	if withHash && !r.secretMatcher().verify(rowSecret, rowSecretHash, secretKey) {
+		return nil, nil
 	}
 	// A coding agent's or RL trainer's key reads as an invalid key here, whichever
 	// statement read it.

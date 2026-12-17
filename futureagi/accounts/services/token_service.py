@@ -12,6 +12,7 @@ from accounts.models.auth_token import (
     PASSWORD_RESET_ORIGIN,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
     SOS_ORIGIN,
+    SOS_SESSION_LIFETIME_MINUTES,
     AuthToken,
     AuthTokenType,
 )
@@ -174,30 +175,18 @@ def issue_tokens(
 
 
 @transaction.atomic
-def issue_sos_tokens(user):
-    """Issue a support pair without changing other sessions or pending invites.
+def issue_sos_access_token(user):
+    """Issue a support session's access token, with no refresh token.
 
-    Both rows carry ``SOS_ORIGIN``, so the session is never taken for the
-    user's own sign-in.
+    The row carries ``SOS_ORIGIN``, so the session is never taken for the
+    user's own sign-in, and it changes no other session or pending invite.
+    ``decode_token`` refuses it ``SOS_SESSION_LIFETIME_MINUTES`` after it was
+    minted; with no refresh token, nothing renews it.
     """
     user = lock_current_user(user)
-    family = uuid.uuid4()
-    refresh_token, refresh_row = _mint_with_row(
-        user,
-        AuthTokenType.REFRESH,
-        REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
-        auth_origin=SOS_ORIGIN,
-        refresh_family=family,
-    )
-    access_token = _mint(
+    return _mint(
         user,
         AuthTokenType.ACCESS,
-        AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+        SOS_SESSION_LIFETIME_MINUTES * 60,
         auth_origin=SOS_ORIGIN,
-        extra_claims={"refresh_id": str(refresh_row.pk)},
-        refresh_family=family,
     )
-    return {
-        "refresh": refresh_token,
-        "access": access_token,
-    }

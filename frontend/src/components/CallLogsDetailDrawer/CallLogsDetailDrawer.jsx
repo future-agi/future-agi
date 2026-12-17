@@ -1,4 +1,4 @@
-import { Box, Drawer, Grid, Typography, Tab } from "@mui/material";
+import { Box, Grid, Typography, Tab } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import React, { useMemo, useState } from "react";
 
@@ -19,16 +19,13 @@ import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { buildVoiceCallAnnotationSources } from "src/components/voiceAnnotationSources";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 // import ErrorAnalysis from "src/sections/traceDetailDrawer/ErrorAnalysis";
 
 const CallLogSideDrawerChild = ({ data }) => {
   const { currentLeftTab, setCurrentLeftTab } = useCallLogsSideDrawerStore();
   const [annotationSidebarOpen, setAnnotationSidebarOpen] = useState(false);
   const [addLabelDrawerOpen, setAddLabelDrawerOpen] = useState(false);
-  const annotationCovered = useDrawerCovered(annotationSidebarOpen, {
-    overlay: true,
-  });
   const queryClient = useQueryClient();
   const { agentDefinitionId: urlAgentDefinitionId, observeId } = useParams();
   const resolvedProjectId = observeId || data?.projectId;
@@ -227,13 +224,13 @@ const CallLogSideDrawerChild = ({ data }) => {
         </Grid>
       </Grid>
 
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
+        overlay
         open={annotationSidebarOpen}
         onClose={() => setAnnotationSidebarOpen(false)}
-        sx={coveredDrawerSx(annotationCovered)}
         PaperProps={{
-          sx: { width: 480, zIndex: 20 },
+          sx: { zIndex: 20 },
         }}
         ModalProps={{
           BackdropProps: {
@@ -257,7 +254,7 @@ const CallLogSideDrawerChild = ({ data }) => {
             });
           }}
         />
-      </Drawer>
+      </SideDrawer>
 
       <AddLabelDrawer
         open={addLabelDrawerOpen}
@@ -284,21 +281,17 @@ CallLogSideDrawerChild.propTypes = {
 const CallLogDetailDrawer = () => {
   const { callLogsSideDrawerData, setCallLogsSideDrawerData } =
     useCallLogsSideDrawerStore();
-  const covered = useDrawerCovered(!!callLogsSideDrawerData);
-
   return (
-    <Drawer
+    <SideDrawer
+      size="lg"
       open={!!callLogsSideDrawerData}
       onClose={() => setCallLogsSideDrawerData(null)}
-      anchor="right"
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
+          width: "90vw",
           height: "100vh",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
           display: "flex",
         },
       }}
@@ -312,7 +305,7 @@ const CallLogDetailDrawer = () => {
       }}
     >
       <CallLogSideDrawerChild data={callLogsSideDrawerData} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
