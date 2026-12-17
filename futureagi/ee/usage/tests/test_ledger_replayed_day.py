@@ -34,6 +34,7 @@ import pytest
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
 from ee.usage.models.billing_ledger import UsageEventRecord, UsageEventRefusal
 from ee.usage.models.managed_credits import ManagedCreditEntry
 from ee.usage.models.usage import CreditBalance, UsageEventLog
@@ -266,10 +267,7 @@ def _counts(org):
 
 @pytest.mark.django_db(transaction=True)
 def test_replayed_day(schema_current):
-    consent_version = pytest.importorskip(
-        "agentcc.auto_reload_terms"
-    ).AUTO_RELOAD_CONSENT_VERSION
-    pytest.importorskip("agentcc.services.auto_reload_consent")
+    consent_version = AUTO_RELOAD_CONSENT_VERSION
     org = Organization.objects.create(name="Replayed day org")
     from tfc.constants.roles import OrganizationRoles
 

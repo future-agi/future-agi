@@ -72,9 +72,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        "seal_org_api_keys",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
@@ -288,6 +290,27 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _seal_org_api_keys_read_only(options: list[str]) -> bool:
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
+    if not any(tok in {"--status", "--dry-run"} for tok in options):
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"--status", "--dry-run"}:
+            index += 1
+        elif (
+            token in {"--database", "--batch-size"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def _harness_backfill_check_only(options: list[str]) -> bool:
     """The read-only ``harness_versions_backfill --check`` form, and nothing else.
 
@@ -320,6 +343,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
+        return None
+    if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]

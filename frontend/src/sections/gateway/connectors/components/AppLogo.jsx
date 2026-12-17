@@ -1,55 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { alpha, useTheme } from "@mui/material/styles";
-
-import { hashColor, tagBg } from "src/components/traceDetail/tagUtils";
+import { useTheme } from "@mui/material/styles";
 
 import { LogoMark } from "../../components/frame";
 import { APP_LOGOS } from "../app-logos.generated";
-
-const CATEGORY_TONES = {
-  developer: "primary",
-  ai: "primary",
-  communication: "info",
-  data: "info",
-  analytics: "info",
-  productivity: "success",
-  scheduling: "success",
-  finance: "warning",
-  marketing: "warning",
-  crm: "warning",
-  security: "error",
-  research: "secondary",
-  hr: "secondary",
-};
-
-// The initials tile: a soft tint of the category's colour with full-contrast
-// letters. In dark mode the letters are white (the dark palette's `light`
-// shades render dark, so tinted letters read about 1.5:1 on the tint); in
-// light mode they take the colour's dark shade.
-function categoryPalette(app, theme) {
-  const isDark = theme.palette.mode === "dark";
-  const category = app?.ee_category || app?.categories?.[0];
-  const tone = category && CATEGORY_TONES[category];
-  const paletteColor = tone ? theme.palette[tone] : null;
-  if (paletteColor?.main) {
-    return {
-      tint: alpha(paletteColor.main, isDark ? 0.22 : 0.1),
-      tintColor: isDark
-        ? theme.palette.common.white
-        : theme.palette.text.primary,
-      tintBorder: alpha(paletteColor.main, isDark ? 0.4 : 0.24),
-    };
-  }
-  const key = app?.id || app?.name || "";
-  return {
-    tint: key ? tagBg(hashColor(key), isDark) : undefined,
-    tintColor: isDark
-      ? theme.palette.common.white
-      : theme.palette.text.primary,
-    tintBorder: undefined,
-  };
-}
 
 // Logos drawn dark on their own white square (Notion's mark). Their dark
 // variant fills the whole mark white, so on a dark page it reads as a blank
@@ -188,15 +142,11 @@ function appInitials(name) {
 export default function AppLogo({ app, size = 32 }) {
   const theme = useTheme();
   const mode = theme.palette.mode;
-  const { tint, tintColor, tintBorder } = categoryPalette(app, theme);
   const lightTile = mode === "dark" && LIGHT_TILE_LOGOS.has(app?.id);
   return (
     <LogoMark
       name={app?.name}
       initials={appInitials(app?.name)}
-      tint={tint}
-      tintColor={tintColor}
-      tintBorder={tintBorder}
       src={appLogoSrc(app, mode)}
       surface={lightTile ? "common.white" : undefined}
       size={size}

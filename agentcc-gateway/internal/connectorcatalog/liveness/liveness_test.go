@@ -399,3 +399,90 @@ func TestClassifyDNSErrorTransientIgnoredWhenFlagFalse(t *testing.T) {
 		t.Fatalf("expected 0 findings when FailOnDNSError=false, got %+v", report.Findings)
 	}
 }
+
+func TestCheckTwoResolverAgreement(t *testing.T) {
+	cat := &manifest.Catalog{
+		Apps: []*manifest.App{
+			{
+				ID: "agreed-dead", DefaultProvider: "p", Lifecycle: manifest.Lifecycle{Status: "active"},
+				Providers: []*manifest.Provider{{
+					App: "agreed-dead", ID: "p", Kind: manifest.KindVendorMCP, Lifecycle: manifest.ProviderLifecycle{Status: "active"},
+					Transport: manifest.Transport{Kind: "http", URL: "https://mcp.agreed-dead.example/mcp"},
+				}},
+			},
+			{
+				ID: "disagreed", DefaultProvider: "p", Lifecycle: manifest.Lifecycle{Status: "active"},
+				Providers: []*manifest.Provider{{
+					App: "disagreed", ID: "p", Kind: manifest.KindVendorMCP, Lifecycle: manifest.ProviderLifecycle{Status: "active"},
+					Transport: manifest.Transport{Kind: "http", URL: "https://mcp.disagreed.example/mcp"},
+				}},
+			},
+			{
+				ID: "transient-split", DefaultProvider: "p", Lifecycle: manifest.Lifecycle{Status: "active"},
+				Providers: []*manifest.Provider{{
+					App: "transient-split", ID: "p", Kind: manifest.KindVendorMCP, Lifecycle: manifest.ProviderLifecycle{Status: "active"},
+					Transport: manifest.Transport{Kind: "http", URL: "https://mcp.transient-split.example/mcp"},
+				}},
+			},
+		},
+	}
+	r8 := &fakeResolver{results: map[string]func(int) ([]string, error){
+		"mcp.agreed-dead.example": func(int) ([]string, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "mcp.agreed-dead.example", IsNotFound: true}
+		},
+		"mcp.disagreed.example": func(int) ([]string, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "mcp.disagreed.example", IsNotFound: true}
+		},
+		"mcp.transient-split.example": func(int) ([]string, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "mcp.transient-split.example", IsNotFound: true}
+		},
+	}}
+	r1 := &fakeResolver{results: map[string]func(int) ([]string, error){
+		"mcp.agreed-dead.example": func(int) ([]string, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "mcp.agreed-dead.example", IsNotFound: true}
+		},
+		"mcp.disagreed.example": func(int) ([]string, error) {
+			return []string{"198.51.100.77"}, nil
+		},
+		"mcp.transient-split.example": func(int) ([]string, error) {
+			return nil, &net.DNSError{Err: "i/o timeout", Name: "mcp.transient-split.example", IsTimeout: true}
+		},
+	}}
+
+	report, err := Check(context.Background(), cat, Options{
+		Resolvers:     []DNSResolver{r8, r1},
+		ResolverNames: DefaultResolverAddresses,
+		Retries:       0,
+		Timeout:       time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Check error: %v", err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Host != "mcp.agreed-dead.example" {
+		t.Fatalf("expected only agreed-dead finding, got %+v", report.Findings)
+	}
+	if !strings.Contains(report.Findings[0].Detail, "8.8.8.8:53") || !strings.Contains(report.Findings[0].Detail, "1.1.1.1:53") {
+		t.Fatalf("expected two-resolver detail, got %q", report.Findings[0].Detail)
+	}
+
+	df := BuildDeadHostsFile(report, DefaultResolverAddresses, false)
+	encoded, err := EncodeDeadHostsFile(df)
+	if err != nil {
+		t.Fatalf("EncodeDeadHostsFile: %v", err)
+	}
+	parsed, err := ParseDeadHostsFile(encoded)
+	if err != nil {
+		t.Fatalf("ParseDeadHostsFile: %v", err)
+	}
+	offline := ReportFromDeadHosts(cat, parsed, true)
+	if len(offline.Findings) != 1 || offline.Findings[0].Host != "mcp.agreed-dead.example" {
+		t.Fatalf("ReportFromDeadHosts findings = %+v", offline.Findings)
+	}
+	filtered, summary := FilterReachable(cat, offline)
+	if len(summary.ComingSoonApps) != 1 || summary.ComingSoonApps[0] != "agreed-dead" {
+		t.Fatalf("ComingSoonApps = %v, want [agreed-dead]", summary.ComingSoonApps)
+	}
+	if filtered.App("disagreed") == nil || filtered.App("transient-split") == nil {
+		t.Fatal("disagreed and transient-split apps should survive")
+	}
+}

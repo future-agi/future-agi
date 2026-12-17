@@ -94,6 +94,28 @@ export function sampleRateEnvValue(rate) {
   return found ? found.envValue : "1.0";
 }
 
+export function readScaleContract(deployment) {
+  const scale = deployment?.scale;
+  if (
+    !scale ||
+    typeof scale !== "object" ||
+    !Number.isSafeInteger(scale.min) ||
+    scale.min < 0 ||
+    !Number.isSafeInteger(scale.max) ||
+    scale.max < 1 ||
+    scale.max < scale.min ||
+    !Number.isSafeInteger(scale.generation) ||
+    scale.generation < 0
+  ) {
+    return null;
+  }
+  return {
+    min: scale.min,
+    max: scale.max,
+    generation: scale.generation,
+  };
+}
+
 export function normalizeScaling(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
   // EE's deployment detail sends `scale: {min, max, generation}`; the FA form
@@ -192,8 +214,8 @@ export function maxConcurrentCalls(scaling) {
 }
 
 export function capacityRateSummary(scaling) {
-  const calls = maxConcurrentCalls(scaling);
-  return `Up to ${calls.toLocaleString("en-US")} concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
+  const s = normalizeScaling(scaling);
+  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
 }
 
 export function warmReplicaEstimateCopy(minReplicas) {
