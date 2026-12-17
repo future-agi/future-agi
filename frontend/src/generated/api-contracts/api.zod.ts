@@ -166511,12 +166511,24 @@ export const TracerTraceUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceUpdateTagsBodyTagsMax = 50;
+
 export const TracerTraceUpdateTagsBody = zod.object({
-  tags: zod.array(zod.string().min(1)),
+  tags: zod
+    .array(
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+    )
+    .max(tracerTraceUpdateTagsBodyTagsMax),
 });
 
+export const tracerTraceUpdateTagsResponseTagsMax = 50;
+
 export const TracerTraceUpdateTagsResponse = zod.object({
-  tags: zod.array(zod.string().min(1)),
+  tags: zod
+    .array(
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+    )
+    .max(tracerTraceUpdateTagsResponseTagsMax),
 });
 
 export const TracerUserAlertLogsListQueryParams = zod.object({

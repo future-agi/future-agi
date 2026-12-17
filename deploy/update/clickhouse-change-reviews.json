@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "8df73a59a7cf70e80c6d4479beffb44b8a6991d7b60bc6679de38a6169c1f654",
-      "after_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
+      "before_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
+      "after_sha256": "83ccf269fc9ee4b0735868f5a61e36fd23074b5abd03fab56e3f3e4300598c55",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -83,11 +83,12 @@
           "clickhouse:list_current_user_activity",
           "clickhouse:tables",
           "clickhouse:columns",
-          "clickhouse:storage_policies"
+          "clickhouse:storage_policies",
+          "clickhouse:saved_tags"
         ],
-        "mitigation": "No statement changes. Incompatible native dictionary/table/view errors now carry the BootstrapError detail and _check_view_columns failures raise NativeBootstrapError; DDL text, order and targets are unchanged.",
+        "mitigation": "Adds 041 saved_tags as the last native CREATE TABLE IF NOT EXISTS, with TTL stripped like the other native tables. An install whose only missing objects are the additive tables (saved_tags, and trajectory_items once 040 joins the bootstrap) is no longer refused over retained rows; any other missing object still refuses. No existing table, dictionary or view statement changes; nothing is dropped, altered, mutated or backfilled. trajectory_items is not a native definition today, so that part of the exemption is inert. Rehearsed on ClickHouse 25.3.14 over 2,000,000 retained spans rows: with only saved_tags missing the bootstrap created saved_tags alone in 2.1 s (spans rows and active parts unchanged, 0 mutations); with saved_tags and a dictionary missing it refused and created nothing. Rollback: turn FI_SAVED_TAGS_ENABLED off; drop saved_tags only if the stored tag edits may be discarded.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "review": "https://github.com/future-agi/future-agi/pull/10824#discussion_r4961812140",
         "large_volume_rehearsal": true
       }
     },
@@ -1227,6 +1228,24 @@
         "mitigation": "Adds one CREATE DATABASE IF NOT EXISTS for the target v2 database, run on a client bound to no database before the bound client connects, skipped for default. The name must match ^[A-Za-z_][A-Za-z0-9_]*$ and is backtick-quoted; in replicated mode it runs ON CLUSTER with the cluster name SchemaTopology already validated. No table DDL, data write, mutation, lock or scan: existing tables and schema_versions rows are untouched, so volume does not matter. A failed create (no grant on a pre-provisioned database) is logged and the bound client then fails loudly if the database is missing. Reverting the code is the rollback; at most an empty database was created.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/12493#discussion_r4962240544",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/041_saved_tags.sql",
+      "before_sha256": null,
+      "after_sha256": "44e10248616b4cc2c53caef12ad194e7467d5784675d929ef164fcc256bc425d",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:saved_tags"
+        ],
+        "mitigation": "One statement: CREATE TABLE IF NOT EXISTS saved_tags, a new, empty ReplacingMergeTree(version, is_deleted) ordered by (project_id, entity_type, entity_id), with no TTL and no partition. No ALTER, DROP, INSERT or mutation on any existing table and no backfill; apply time does not depend on spans or traces volume and a re-run is a no-op. FI_SAVED_TAGS_ENABLED is off by default and nothing reads or writes the table while it is off; hosted clusters apply 041 alone (ch25_apply_schema --files 041_saved_tags.sql, plus --replicated --cluster when replicated) before turning the flag on, as deploy/README.md says. Rehearsed on ClickHouse 25.3.14: the CREATE took 0.28 s and a re-run 0.006 s; ch25_apply_schema applied 1 statement and the second run skipped it as already applied. Rollback: turn the flag off; drop the table only if the stored tag edits may be discarded.",
+        "review": "https://github.com/future-agi/future-agi/pull/10824#discussion_r4961812128",
+        "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     }
