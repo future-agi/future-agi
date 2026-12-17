@@ -38832,6 +38832,185 @@
                 }
             ]
         },
+        "/model-hub/experiments/v2/{experiment_id}/schedule/": {
+            "get": {
+                "operationId": "experiment_schedule_read",
+                "description": "Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentScheduleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "experiment_schedule_write",
+                "description": "Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentScheduleWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentScheduleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "experiment_schedule_delete",
+                "description": "Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentScheduleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "experiment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/experiments/v2/{experiment_id}/stats/": {
             "get": {
                 "operationId": "model-hub_experiments_v2_stats_list",
@@ -179188,6 +179367,151 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ExperimentTableRowsResult"
+                }
+            }
+        },
+        "ExperimentSchedule": {
+            "required": [
+                "frequency",
+                "time",
+                "weekday",
+                "timezone",
+                "threshold",
+                "notification_emails",
+                "webhook_url",
+                "next_run_at",
+                "last_run_at"
+            ],
+            "type": "object",
+            "properties": {
+                "frequency": {
+                    "title": "Frequency",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                    ]
+                },
+                "time": {
+                    "title": "Time",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "weekday": {
+                    "title": "Weekday",
+                    "type": "integer",
+                    "maximum": 6,
+                    "minimum": 0
+                },
+                "timezone": {
+                    "title": "Timezone",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "threshold": {
+                    "title": "Threshold",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "notification_emails": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "email",
+                        "minLength": 1
+                    }
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "next_run_at": {
+                    "title": "Next run at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_run_at": {
+                    "title": "Last run at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentScheduleResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentSchedule"
+                }
+            }
+        },
+        "ExperimentScheduleWrite": {
+            "required": [
+                "frequency"
+            ],
+            "type": "object",
+            "properties": {
+                "frequency": {
+                    "title": "Frequency",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "daily",
+                        "weekly"
+                    ]
+                },
+                "time": {
+                    "title": "Time",
+                    "type": "string",
+                    "default": "09:00",
+                    "minLength": 1
+                },
+                "weekday": {
+                    "title": "Weekday",
+                    "type": "integer",
+                    "default": 0,
+                    "maximum": 6,
+                    "minimum": 0
+                },
+                "timezone": {
+                    "title": "Timezone",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "threshold": {
+                    "title": "Threshold",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "notification_emails": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "email",
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },

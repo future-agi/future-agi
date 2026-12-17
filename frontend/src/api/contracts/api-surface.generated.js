@@ -641,6 +641,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/experiments/v2/{experiment_id}/rerun-cells/": ["post"],
       "/model-hub/experiments/v2/{experiment_id}/rows/": ["get"],
       "/model-hub/experiments/v2/{experiment_id}/rows/{row_id}/": ["get"],
+      "/model-hub/experiments/v2/{experiment_id}/schedule/": [
+        "delete",
+        "get",
+        "put",
+      ],
       "/model-hub/experiments/v2/{experiment_id}/stats/": ["get"],
       "/model-hub/experiments/v2/{experiment_id}/stop/": ["post"],
       "/model-hub/experiments/{experiment_id}/": ["get"],
@@ -2790,6 +2795,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/experiments/v2/{experiment_id}/rerun-cells/": ["post"],
   "/model-hub/experiments/v2/{experiment_id}/rows/": ["get"],
   "/model-hub/experiments/v2/{experiment_id}/rows/{row_id}/": ["get"],
+  "/model-hub/experiments/v2/{experiment_id}/schedule/": [
+    "delete",
+    "get",
+    "put",
+  ],
   "/model-hub/experiments/v2/{experiment_id}/stats/": ["get"],
   "/model-hub/experiments/v2/{experiment_id}/stop/": ["post"],
   "/model-hub/experiments/{experiment_id}/": ["get"],

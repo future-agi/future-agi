@@ -101,6 +101,7 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -1349,6 +1350,11 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/derived-variables/",
         ExperimentDerivedVariablesView.as_view(),
         name="experiments-v2-derived-variables",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/schedule/",
+        ExperimentScheduleView.as_view(),
+        name="experiment-schedule",
     ),
     # Experiment V2 Feedback
     path(

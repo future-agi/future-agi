@@ -28107,6 +28107,134 @@ export const ModelHubExperimentsV2RowsReadResponse = zod.object({
 });
 
 /**
+ * Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const ExperimentScheduleReadParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleReadResponseResultWeekdayMin = 0;
+export const experimentScheduleReadResponseResultWeekdayMax = 6;
+
+export const experimentScheduleReadResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleReadResponseResultWeekdayMin)
+      .max(experimentScheduleReadResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleReadResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.
+ */
+export const ExperimentScheduleWriteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleWriteBodyTimeDefault = `09:00`;
+
+export const experimentScheduleWriteBodyWeekdayDefault = 0;
+export const experimentScheduleWriteBodyWeekdayMin = 0;
+export const experimentScheduleWriteBodyWeekdayMax = 6;
+
+export const experimentScheduleWriteBodyThresholdDefault = 0;
+export const experimentScheduleWriteBodyThresholdMin = 0;
+
+export const experimentScheduleWriteBodyNotificationEmailsDefault = [];
+export const experimentScheduleWriteBodyNotificationEmailsMax = 10;
+
+export const ExperimentScheduleWriteBody = zod.object({
+  frequency: zod.enum(["off", "daily", "weekly"]),
+  time: zod.string().min(1).default(experimentScheduleWriteBodyTimeDefault),
+  weekday: zod
+    .number()
+    .min(experimentScheduleWriteBodyWeekdayMin)
+    .max(experimentScheduleWriteBodyWeekdayMax)
+    .default(experimentScheduleWriteBodyWeekdayDefault),
+  timezone: zod.string().min(1).optional(),
+  threshold: zod
+    .number()
+    .min(experimentScheduleWriteBodyThresholdMin)
+    .default(experimentScheduleWriteBodyThresholdDefault),
+  notification_emails: zod
+    .array(zod.email().min(1))
+    .max(experimentScheduleWriteBodyNotificationEmailsMax)
+    .default(experimentScheduleWriteBodyNotificationEmailsDefault),
+  webhook_url: zod.string().optional(),
+});
+
+export const experimentScheduleWriteResponseResultWeekdayMin = 0;
+export const experimentScheduleWriteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleWriteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleWriteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultWeekdayMin)
+      .max(experimentScheduleWriteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const ExperimentScheduleDeleteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleDeleteResponseResultWeekdayMin = 0;
+export const experimentScheduleDeleteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleDeleteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultWeekdayMin)
+      .max(experimentScheduleDeleteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
  * Stats view for V2 experiments that read from snapshot_dataset.
  */
 export const ModelHubExperimentsV2StatsListParams = zod.object({

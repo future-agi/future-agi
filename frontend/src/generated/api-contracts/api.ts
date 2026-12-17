@@ -659,6 +659,8 @@ import type {
   ExperimentRerunStartResponseApi,
   ExperimentRowDiffResponseApi,
   ExperimentRunStartResponseApi,
+  ExperimentScheduleResponseApi,
+  ExperimentScheduleWriteApi,
   ExperimentStatsResponseApi,
   ExperimentStopResponseApi,
   ExperimentStringResultResponseApi,
@@ -46669,6 +46671,231 @@ export const modelHubExperimentsV2RowsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type experimentScheduleReadResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleReadResponseSuccess =
+  experimentScheduleReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleReadResponseError = (
+  | experimentScheduleReadResponse400
+  | experimentScheduleReadResponse403
+  | experimentScheduleReadResponse404
+  | experimentScheduleReadResponse409
+  | experimentScheduleReadResponse500
+  | experimentScheduleReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleReadResponse =
+  | experimentScheduleReadResponseSuccess
+  | experimentScheduleReadResponseError;
+
+export const getExperimentScheduleReadUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const experimentScheduleRead = async (
+  experimentId: string,
+  options?: RequestInit,
+): Promise<experimentScheduleReadResponse> => {
+  return apiMutator<experimentScheduleReadResponse>(
+    getExperimentScheduleReadUrl(experimentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type experimentScheduleWriteResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleWriteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleWriteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleWriteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleWriteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleWriteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleWriteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleWriteResponseSuccess =
+  experimentScheduleWriteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleWriteResponseError = (
+  | experimentScheduleWriteResponse400
+  | experimentScheduleWriteResponse403
+  | experimentScheduleWriteResponse404
+  | experimentScheduleWriteResponse409
+  | experimentScheduleWriteResponse500
+  | experimentScheduleWriteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleWriteResponse =
+  | experimentScheduleWriteResponseSuccess
+  | experimentScheduleWriteResponseError;
+
+export const getExperimentScheduleWriteUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.
+ */
+export const experimentScheduleWrite = async (
+  experimentId: string,
+  experimentScheduleWriteApi: ExperimentScheduleWriteApi,
+  options?: RequestInit,
+): Promise<experimentScheduleWriteResponse> => {
+  return apiMutator<experimentScheduleWriteResponse>(
+    getExperimentScheduleWriteUrl(experimentId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentScheduleWriteApi),
+    },
+  );
+};
+
+export type experimentScheduleDeleteResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleDeleteResponseSuccess =
+  experimentScheduleDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleDeleteResponseError = (
+  | experimentScheduleDeleteResponse400
+  | experimentScheduleDeleteResponse403
+  | experimentScheduleDeleteResponse404
+  | experimentScheduleDeleteResponse409
+  | experimentScheduleDeleteResponse500
+  | experimentScheduleDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleDeleteResponse =
+  | experimentScheduleDeleteResponseSuccess
+  | experimentScheduleDeleteResponseError;
+
+export const getExperimentScheduleDeleteUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const experimentScheduleDelete = async (
+  experimentId: string,
+  options?: RequestInit,
+): Promise<experimentScheduleDeleteResponse> => {
+  return apiMutator<experimentScheduleDeleteResponse>(
+    getExperimentScheduleDeleteUrl(experimentId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
