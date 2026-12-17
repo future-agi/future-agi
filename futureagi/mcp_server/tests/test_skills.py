@@ -288,9 +288,20 @@ def test_skills_openapi_has_all_routes_and_errors():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
+    # A label move's consequence and one-step rollback, with the receipt read by operation key.
+    rollback_operations = {
+        "/model-hub/skills/{skill_id}/labels/{label}/rollback/": {"get", "post"},
+        "/model-hub/skills/{skill_id}/labels/{label}/rollback/receipts/{operation_key}/": {
+            "get"
+        },
+    }
+    for path, allowed in rollback_operations.items():
+        assert {"get", "post", "put", "patch", "delete"}.intersection(
+            legacy_paths[path]
+        ) == allowed, path
     # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
-    assert len(legacy_paths) == 51
-    assert len(paths) == 158
+    assert len(legacy_paths) == 53
+    assert len(paths) == 160
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -302,7 +313,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 27
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 63
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 66
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )
