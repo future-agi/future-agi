@@ -16,6 +16,7 @@ import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { useResponsive } from "src/hooks/use-responsive";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import {
   GatewayEmptyState,
   GatewayFilterBar,
@@ -53,7 +54,9 @@ import {
 } from "../compare/CompareControls";
 import { withCompareSelection } from "../compare/compareColumns";
 
-const ROW_HEIGHT = 52;
+// Name, id and an optional status note stack in the cell: the two-line row
+// (48 px) holds all three on 14 px note lines.
+const CATALOG_ROW_HEIGHT = ROW_HEIGHT.twoLine;
 const CATALOG_COL_DEF = { cellStyle: CENTRED };
 const activeFacets = (f) =>
   f.type.length +
@@ -116,13 +119,7 @@ export default function ModelCatalogPage() {
   );
   const { canEdit: canWrite } = useGatewayAdmin();
   const data = useCatalogRows();
-  const {
-    status,
-    catalog,
-    providers,
-    providerAccessState,
-    rows,
-  } = data;
+  const { status, catalog, providers, providerAccessState, rows } = data;
   const {
     filters,
     sort,
@@ -131,7 +128,7 @@ export default function ModelCatalogPage() {
     setSort,
     openModel,
     gridEvents,
-  } = useCatalogBrowse(CATALOG_LAYOUT_KEY, ROW_HEIGHT);
+  } = useCatalogBrowse(CATALOG_LAYOUT_KEY, CATALOG_ROW_HEIGHT);
   const compact = useResponsive("down", "md");
   // Below 640 px each model is a stacked card, never a sideways grid.
   const stacked = useCardLayout();
@@ -252,7 +249,9 @@ export default function ModelCatalogPage() {
         facets={facets}
         filters={filters}
         onChange={setFilter}
-        onClear={isFiltered(filters) ? clearFilters : undefined}
+        // The toolbar has Clear filters beside the grid; the drawer (narrow
+        // screens) covers it, so only the drawer carries its own.
+        onClear={compact && isFiltered(filters) ? clearFilters : undefined}
         onClose={compact ? () => setFacetsOpen(false) : undefined}
       />
     );
@@ -495,7 +494,7 @@ export default function ModelCatalogPage() {
               columnDefs={columns}
               stateKey={CATALOG_LAYOUT_KEY}
               getRowId={(p) => p.data.id}
-              rowHeight={ROW_HEIGHT}
+              rowHeight={CATALOG_ROW_HEIGHT}
               defaultColDef={CATALOG_COL_DEF}
               // Below 1280 px the columns run past the grid's right edge.
               scrollCue
@@ -568,6 +567,7 @@ export default function ModelCatalogPage() {
                   severity="warning"
                   action={
                     <Button
+                      variant="outlined"
                       color="inherit"
                       size="small"
                       disabled={status.isFetching}
@@ -586,6 +586,7 @@ export default function ModelCatalogPage() {
                   severity="warning"
                   action={
                     <Button
+                      variant="outlined"
                       color="inherit"
                       size="small"
                       disabled={catalog.isFetching}
@@ -607,6 +608,7 @@ export default function ModelCatalogPage() {
                   action={
                     providerAccessState === "error" ? (
                       <Button
+                        variant="outlined"
                         color="inherit"
                         size="small"
                         disabled={providers.isFetching}

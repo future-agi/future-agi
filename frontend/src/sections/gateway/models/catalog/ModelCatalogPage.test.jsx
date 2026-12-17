@@ -222,10 +222,7 @@ describe("Models catalog page", () => {
       "audio",
     ]);
     await userEvent.click(
-      within(screen.getByRole("region", { name: "Filters" })).getByRole(
-        "button",
-        { name: "Clear filters" },
-      ),
+      screen.getByRole("button", { name: "Clear filters" }),
     );
     expect(visibleIds()).toHaveLength(3);
     expect(new URLSearchParams(location.search).getAll("parameter")).toEqual(
@@ -457,11 +454,16 @@ describe("Models catalog page", () => {
     expect(count("Provider", "OpenAI")).toBe(1);
     expect(count("Provider", "Google")).toBe(0);
 
-    await userEvent.click(
-      within(screen.getByRole("region", { name: "Filters" })).getByRole(
+    // On desktop Clear filters lives once, in the toolbar beside the grid;
+    // the facet panel does not repeat it.
+    expect(
+      within(screen.getByRole("region", { name: "Filters" })).queryByRole(
         "button",
         { name: "Clear filters" },
       ),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear filters" }),
     );
     expect(visibleIds()).toHaveLength(11);
     expect(option("Provider", "Google")).not.toBeChecked();
@@ -477,9 +479,9 @@ describe("Models catalog page", () => {
     await waitFor(() =>
       expect(screen.getByText("No models match")).toBeInTheDocument(),
     );
-    // The filter bar's chip and the empty state's button both clear.
+    // The toolbar's button and the empty state's button both clear.
     const clear = screen.getAllByRole("button", { name: "Clear filters" });
-    expect(clear).toHaveLength(3);
+    expect(clear).toHaveLength(2);
     await userEvent.click(clear.at(-1));
     await waitForRows();
     expect(visibleIds()).toHaveLength(11);

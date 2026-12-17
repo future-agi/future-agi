@@ -40,8 +40,8 @@ export default function ConnectedAccountModelsStrip() {
       data-testid="connected-account-models-strip"
       sx={{
         p: 1.5,
-        borderRadius: "8px",
-        border: "1px solid",
+        borderRadius: 1,
+        border: 1,
         borderColor: "divider",
         bgcolor: "background.paper",
       }}
@@ -53,13 +53,18 @@ export default function ConnectedAccountModelsStrip() {
           justifyContent="space-between"
           spacing={1}
         >
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="m3" fontWeight={600}>
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
+            <Typography component="h2" variant="m3">
               Connected account models
             </Typography>
             <Chip
               size="small"
-              color={pooledModels.length > 0 ? "success" : "default"}
               variant="outlined"
               label={
                 pooledModels.length > 0
@@ -67,18 +72,22 @@ export default function ConnectedAccountModelsStrip() {
                   : "No connected accounts yet"
               }
             />
-            <Typography variant="s3" color="text.secondary" data-testid="models-last-synced">
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              data-testid="models-last-synced"
+            >
               Last synced: {formattedSync}
             </Typography>
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               component={RouterLink}
               href={paths.dashboard.gateway.accounts}
             >
-              Manage Connected Accounts
+              Manage connected accounts
             </Button>
           </Stack>
         </Stack>
@@ -89,9 +98,8 @@ export default function ConnectedAccountModelsStrip() {
               <Chip
                 key={`${m.provider}-${m.id}`}
                 size="small"
-                color="primary"
                 variant="outlined"
-                label={`${m.id} · Available via Connected Account`}
+                label={m.id}
               />
             ))}
           </Stack>
