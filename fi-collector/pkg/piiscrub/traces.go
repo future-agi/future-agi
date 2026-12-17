@@ -191,7 +191,7 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			idCap += c.byCap - cap
 			dropIdentity = dropIdentity || drop
 		case event || isScrubbedAttributeKey(k):
-			st.Unscannable += valueScrubSelectedAttr(v, c, k, !event)
+			st.Unscannable += valueScrubSelected(v, c, k)
 		}
 		if !oversized {
 			scrubName(k)

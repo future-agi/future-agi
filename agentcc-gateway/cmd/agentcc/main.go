@@ -654,12 +654,13 @@ func main() {
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
-	srv.SetTelemetryDropSources(
-		func() int64 { return loggingPlugin.Dropped() },
-		func() int64 { return otelPlugin.Dropped() },
-	)
+	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
 	if metricsRegistry != nil {
-		metricsRegistry.SetCollector("telemetry_drops", srv.TelemetryDropFamilies)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_log_flusher_dropped_records_total",
+			"Total request log records dropped by the webhook log flusher",
+			func() int64 { return loggingPlugin.Dropped() },
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	if redisDurability != nil {

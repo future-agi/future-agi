@@ -182,8 +182,7 @@ const (
 	contentScan scanPurpose = iota
 	idScan
 	idContentPhones
-	metadataName   // content rules, except where an email address ends
-	identifierScan // all recognizers except the unvalidated phone shape matcher
+	metadataName // content rules, except where an email address ends
 )
 
 // id reports an end-user ID scan, which protects emitted tokens and UUIDs.
@@ -194,14 +193,6 @@ func (purpose scanPurpose) id() bool { return purpose == idScan || purpose == id
 // there is no further candidate.
 func (b *FindingBudget) Redact(text string) (string, Limit) {
 	return b.redactContent(text, contentScan)
-}
-
-// RedactWithoutPhones is Redact without the phone recognizer. Every other
-// recognizer runs and charges the budget as in Redact. It is for identifier
-// values such as dated model ids, whose date digits form a phone shape that
-// the reference matcher rejects as an invalid number.
-func (b *FindingBudget) RedactWithoutPhones(text string) (string, Limit) {
-	return b.redactContent(text, identifierScan)
 }
 
 // RedactMetadataName is Redact for the suffix of a flattened metadata
@@ -416,9 +407,6 @@ func (purpose scanPurpose) collectCandidates(text string, admit func() bool) ([]
 	}
 	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
 		return nil, false
-	}
-	if purpose == identifierScan {
-		return out, true
 	}
 	return purpose.collectPhones(text, out, admit)
 }
