@@ -1,0 +1,523 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Alert,
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  LinearProgress,
+  Radio,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { enqueueSnackbar } from "notistack";
+import Iconify from "src/components/iconify";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import {
+  capitalised,
+  errorMessage,
+  unitWords,
+  useCreateLens,
+  useLensGroupsPreview,
+  useLensPreview,
+  useSetupPreview,
+} from "../../api/configApi";
+import { useLiveRead } from "../liveApi";
+import CustomizeDrawer from "./CustomizeDrawer";
+import { CountBars, InfoTip, StepHeading } from "./customizeParts";
+import {
+  GROUPING_PICKS,
+  PREVIEW_SAMPLE,
+  createdText,
+  groupingName,
+  previewGroups,
+} from "./lensModel";
+
+// New grouping: (1) what to group by, a starting pick or your own words,
+// (2) whether Topics finds the groups or uses your list, (3) a preview on a
+// sample of the project's units, with real examples on demand. Create
+// grouping adds it to Group by and sorts this week first, then the rest of
+// the last 30 days. A preview reads units with the model and shares an
+// hourly limit, so it runs when asked, never as you type.
+
+const MAX_LABELS = 20;
+const MAX_LABEL = 60;
+// How the groups are found: Topics names them, or they are your list.
+const modes = (many) => [
+  {
+    id: "auto",
+    label: "Find groups for me",
+    note: `Topics reads ${many} and names the groups.`,
+  },
+  {
+    id: "list",
+    label: "Use my list",
+    note: "You type the groups. Anything else goes to Other.",
+  },
+];
+const card = (on) => ({
+  display: "flex",
+  alignItems: "center",
+  gap: 1,
+  px: 1.5,
+  py: 1,
+  border: 1,
+  borderRadius: "8px",
+  borderColor: on ? "text.secondary" : "divider",
+  bgcolor: on ? "action.selected" : "transparent",
+  textAlign: "left",
+  justifyContent: "flex-start",
+  typography: "s1",
+});
+
+function ChipBox({ chips, onChange, many }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const label = draft.trim().slice(0, MAX_LABEL);
+    if (!label || chips.length >= MAX_LABELS) return;
+    if (!chips.some((c) => c.toLowerCase() === label.toLowerCase()))
+      onChange([...chips, label]);
+    setDraft("");
+  };
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 0.75,
+        p: 1,
+        border: 1,
+        borderColor: "divider",
+        borderRadius: "8px",
+      }}
+      title={`Each group becomes a topic. ${many} that match none of them go to Other.`}
+    >
+      {chips.map((chip) => (
+        <Chip
+          key={chip}
+          size="small"
+          variant="outlined"
+          label={chip}
+          onDelete={() => onChange(chips.filter((c) => c !== chip))}
+        />
+      ))}
+      <Box
+        component="input"
+        value={draft}
+        placeholder={
+          chips.length
+            ? "Add a group and press Enter"
+            : "Type a group name and press Enter"
+        }
+        aria-label="Add a group"
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if ((event.key === "Enter" || event.key === ",") && draft.trim()) {
+            event.preventDefault();
+            add();
+          } else if (event.key === "Backspace" && !draft && chips.length) {
+            onChange(chips.slice(0, -1));
+          }
+        }}
+        sx={{
+          flex: 1,
+          minWidth: 160,
+          border: 0,
+          outline: 0,
+          bgcolor: "transparent",
+          color: "text.primary",
+          typography: "s1",
+        }}
+      />
+    </Box>
+  );
+}
+ChipBox.propTypes = {
+  chips: PropTypes.arrayOf(PropTypes.string).isRequired,
+  onChange: PropTypes.func.isRequired,
+  many: PropTypes.string.isRequired,
+};
+
+export default function NewGroupingDrawer({
+  projectId,
+  config,
+  onCreated,
+  onClose,
+}) {
+  const units = unitWords(config);
+  const [pick, setPick] = useState(null);
+  const [own, setOwn] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [name, setName] = useState("");
+  const [mode, setMode] = useState("auto");
+  const [chips, setChips] = useState([]);
+  const [previewId, setPreviewId] = useState(null);
+  const [previewError, setPreviewError] = useState("");
+  const [examples, setExamples] = useState(null);
+  const [error, setError] = useState("");
+  const groups = useLensGroupsPreview();
+  const sample = useLensPreview();
+  const create = useCreateLens();
+  const preview = useSetupPreview(previewId);
+  const pricing = useLiveRead("pricing", { project_id: projectId });
+  const asked = question.trim();
+  const listEmpty = mode === "list" && !chips.length;
+  const ready = Boolean(asked) && !listEmpty;
+  const title = name.trim() || groupingName(asked);
+  const body = (extra = {}) => ({
+    project_id: projectId,
+    question: asked,
+    mode,
+    labels: mode === "list" ? chips : [],
+    ...extra,
+  });
+  const runPreview = async (next = {}) => {
+    const q = (next.question ?? asked).trim();
+    const m = next.mode ?? mode;
+    const list = next.chips ?? chips;
+    const labels = m === "list" ? list : [];
+    if (!q || (m === "list" && !labels.length)) return;
+    setPreviewError("");
+    setExamples(null);
+    try {
+      const started = await groups.mutateAsync({
+        project_id: projectId,
+        name: (next.name ?? title) || groupingName(q),
+        question: q,
+        mode: m,
+        labels,
+      });
+      if (!started?.preview_id) throw new Error("No preview was returned.");
+      setPreviewId(started.preview_id);
+    } catch (err) {
+      setPreviewError(errorMessage(err, "Could not start the preview."));
+    }
+  };
+  const choose = (item) => {
+    setPick(item.id);
+    setOwn(false);
+    setQuestion(item.question);
+    setName(item.name);
+    runPreview({ question: item.question, name: item.name });
+  };
+  const showExamples = async () => {
+    try {
+      const result = await sample.mutateAsync(body({ sample_size: 5 }));
+      setExamples(result?.rows ?? []);
+    } catch (err) {
+      setPreviewError(errorMessage(err, "Could not read examples."));
+    }
+  };
+  const submit = async () => {
+    if (!ready || create.isPending) return;
+    setError("");
+    try {
+      const result = await create.mutateAsync({
+        project_id: projectId,
+        name: title,
+        question: asked,
+        mode,
+        labels: mode === "list" ? chips : [],
+      });
+      enqueueSnackbar(createdText(title), { variant: "success" });
+      onCreated?.(result?.lens_id ?? null);
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err, "Could not create the grouping."));
+    }
+  };
+  const found = previewGroups(preview.data);
+  const running =
+    groups.isPending || (previewId && preview.data?.status === "running");
+  const billed = Boolean(pricing.data?.billed);
+  const startCredits = preview.data?.estimate?.credits_30_days;
+  const per1k = pricing.data?.per_1k?.topics?.fast;
+  const createTip = ready
+    ? `Adds “${title}” to Group by`
+    : "Pick a grouping first";
+
+  let shown;
+  if (!asked && mode === "auto")
+    shown = (
+      <Typography variant="s1" color="text.secondary">
+        Pick a grouping to preview
+      </Typography>
+    );
+  else if (listEmpty)
+    shown = (
+      <Typography variant="s1" color="text.secondary">
+        Add a group to preview
+      </Typography>
+    );
+  else if (previewError || preview.data?.status === "failed")
+    shown = (
+      <Alert severity="warning">
+        {previewError || "The preview could not finish. Try again."}
+      </Alert>
+    );
+  else if (running)
+    shown = (
+      <Stack gap={1} role="status">
+        <Typography variant="s1">
+          {`Reading a sample of ${PREVIEW_SAMPLE} ${units.many}…`}
+        </Typography>
+        <LinearProgress aria-label="Reading a sample" />
+      </Stack>
+    );
+  else if (!previewId)
+    shown = (
+      <Typography variant="s1" color="text.secondary">
+        Preview the groups on a sample before you create it.
+      </Typography>
+    );
+  else
+    shown = (
+      <Stack gap={1.5}>
+        <Box sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={1}
+            sx={{ px: 1.5, pt: 1.25, pb: 1 }}
+          >
+            <Typography variant="s1" sx={{ fontWeight: 500 }}>
+              {`${title} · ${found.length} groups`}
+            </Typography>
+            <Box sx={{ flex: 1 }} />
+            <Typography variant="s3" color="text.secondary">
+              {`${formatCount(preview.data?.sampled ?? 0)} ${units.many}`}
+            </Typography>
+          </Stack>
+          <Box sx={{ px: 1.5, pb: 1.5 }}>
+            <CountBars
+              items={found.map((g) => ({ label: g.name, value: g.sessions }))}
+            />
+          </Box>
+        </Box>
+        {examples && (
+          <Stack
+            component="ul"
+            gap={1}
+            sx={{
+              m: 0,
+              p: 1.5,
+              listStyle: "none",
+              border: 1,
+              borderColor: "divider",
+              borderRadius: "8px",
+            }}
+          >
+            {examples.map((row) => (
+              <Stack
+                component="li"
+                key={row.session_id}
+                direction="row"
+                alignItems="center"
+                gap={1}
+              >
+                <Typography variant="s1" noWrap sx={{ flex: 1, minWidth: 0 }}>
+                  “{row.excerpt}”
+                </Typography>
+                <Iconify icon="solar:arrow-right-linear" width={14} />
+                <Chip size="small" label={row.label || "Other"} />
+              </Stack>
+            ))}
+            {!examples.length && (
+              <Typography variant="s1" color="text.secondary">
+                No examples in the sample
+              </Typography>
+            )}
+          </Stack>
+        )}
+      </Stack>
+    );
+
+  return (
+    <CustomizeDrawer
+      title="New grouping"
+      subtitle="Each group becomes a topic."
+      width={640}
+      onClose={onClose}
+      footer={
+        <>
+          {billed && Number.isFinite(startCredits) && (
+            <Stack direction="row" alignItems="center" gap={0.5}>
+              <Typography variant="s1" color="text.secondary">
+                {`~${formatCount(Math.ceil(startCredits))} credits to start`}
+              </Typography>
+              <InfoTip
+                title={`A new Group by option. Sorts the last 30 days, then every new ${units.one}.${Number.isFinite(per1k) ? ` About ${formatCount(per1k)} credits per 1,000 ${units.many}.` : ""}`}
+              />
+            </Stack>
+          )}
+          <Box sx={{ flex: 1 }} />
+          <Button color="inherit" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={!ready || create.isPending}
+            title={createTip}
+            onClick={submit}
+          >
+            {create.isPending ? "Creating…" : "Create grouping"}
+          </Button>
+        </>
+      }
+    >
+      <Stack gap={3}>
+        <Box component="section" aria-label="Group by">
+          <StepHeading
+            n={1}
+            title="Group by"
+            help={`A grouping sorts every ${units.one} into groups, such as product area or language. You see a preview before anything is created.`}
+          />
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: { xs: "1fr", sm: "repeat(3,1fr)" },
+              gap: 1,
+            }}
+          >
+            {GROUPING_PICKS.map((item) => (
+              <ButtonBase
+                key={item.id}
+                aria-pressed={pick === item.id}
+                onClick={() => choose(item)}
+                sx={card(pick === item.id)}
+                title={item.question}
+              >
+                <Iconify icon="solar:widget-4-linear" width={14} />
+                <span>{item.name}</span>
+              </ButtonBase>
+            ))}
+          </Box>
+          {own ? (
+            <Stack gap={1.5} sx={{ mt: 1.5 }}>
+              <TextField
+                size="small"
+                label="Your own grouping"
+                placeholder="e.g. which product area it is about"
+                value={question}
+                autoFocus
+                onChange={(event) => {
+                  setQuestion(event.target.value);
+                  setPick(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") runPreview();
+                }}
+                helperText={`Topics reads ${units.many} and finds the groups. Press Enter to preview.`}
+                inputProps={{ maxLength: 500 }}
+              />
+              <TextField
+                size="small"
+                label="Name"
+                placeholder={groupingName(asked) || "e.g. Product area"}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                inputProps={{ maxLength: 80 }}
+              />
+            </Stack>
+          ) : (
+            <Button
+              size="small"
+              color="inherit"
+              startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+              onClick={() => setOwn(true)}
+              sx={{ mt: 1 }}
+            >
+              Write your own
+            </Button>
+          )}
+        </Box>
+        <Box component="section" aria-label="Groups">
+          <StepHeading n={2} title="Groups" />
+          <Stack
+            role="radiogroup"
+            aria-label="How to find groups"
+            direction={{ xs: "column", sm: "row" }}
+            gap={1}
+          >
+            {modes(units.many).map(({ id, label, note }) => (
+              <ButtonBase
+                key={id}
+                role="radio"
+                aria-checked={mode === id}
+                title={note}
+                onClick={() => {
+                  setMode(id);
+                  setPreviewId(null);
+                }}
+                sx={{ ...card(mode === id), flex: 1 }}
+              >
+                <Radio
+                  size="small"
+                  checked={mode === id}
+                  tabIndex={-1}
+                  inputProps={{ "aria-hidden": true }}
+                  sx={{ p: 0 }}
+                />
+                <span>{label}</span>
+              </ButtonBase>
+            ))}
+          </Stack>
+          {mode === "list" && (
+            <Box sx={{ mt: 1.25 }}>
+              <ChipBox
+                chips={chips}
+                many={capitalised(units.many)}
+                onChange={(next) => {
+                  setChips(next);
+                  setPreviewId(null);
+                }}
+              />
+            </Box>
+          )}
+        </Box>
+        <Box component="section" aria-label="Preview">
+          <StepHeading
+            n={3}
+            title="Preview"
+            help={`The groups it finds in a sample, then 5 real ${units.many} and the group each one got.`}
+          >
+            {previewId && preview.data?.status === "done" && (
+              <Button
+                size="small"
+                color="inherit"
+                disabled={sample.isPending}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                onClick={showExamples}
+              >
+                {examples ? "More examples" : "Show examples"}
+              </Button>
+            )}
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!ready || running}
+              onClick={() => runPreview()}
+            >
+              Preview
+            </Button>
+          </StepHeading>
+          {shown}
+        </Box>
+        {error && <Alert severity="error">{error}</Alert>}
+      </Stack>
+    </CustomizeDrawer>
+  );
+}
+
+NewGroupingDrawer.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  config: PropTypes.object.isRequired,
+  // Called with the new grouping's id once it is created.
+  onCreated: PropTypes.func,
+  onClose: PropTypes.func.isRequired,
+};

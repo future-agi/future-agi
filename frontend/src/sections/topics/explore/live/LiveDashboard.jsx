@@ -79,6 +79,13 @@ import { propertyFromSuggestion } from "../api/splitApi";
 import EditTopics from "./customize/EditTopics";
 import TopicHistory from "./customize/TopicHistory";
 import { POSITION_SORT, doneText, sortChoices } from "./customize/editModel";
+import NewGroupingDrawer from "./customize/NewGroupingDrawer";
+import LensSorting from "./customize/LensSorting";
+import {
+  ADD_GROUPING,
+  groupByOptions,
+  useLensReady,
+} from "./customize/lensModel";
 
 // A suggested split ({key, label}) as the split it starts: attribute keys
 // read raw, as the picker lists them.
@@ -565,6 +572,8 @@ function ReadyDashboard({
   // Edit topics (the list in edit mode) and the topic list's history.
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
+  // The New grouping drawer.
+  const [adding, setAdding] = useState(false);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
@@ -797,11 +806,19 @@ function ReadyDashboard({
       }
       return next;
     });
+  // Someone who may change the workspace adds groupings from Group by; a
+  // new one says when its first sort is done, with Show it.
+  const canAddGrouping = Boolean(canWrite) && config.status === "live";
+  useLensReady(config, (id) => change({ lens: id, measure: null, map: null }));
   // Group by, and a map panel's link to the paired grouping: "did" is the
   // map-only What the AI did.
   const chooseGrouping = (id) => {
     if (id === "did") {
       change({ map: "did" });
+      return;
+    }
+    if (id === ADD_GROUPING) {
+      setAdding(true);
       return;
     }
     setSplit(null);
@@ -1132,7 +1149,11 @@ function ReadyDashboard({
           {lens && (
             <Choice
               label="Group by"
-              options={map ? mapGroupings(lenses, config) : lenses}
+              options={
+                map
+                  ? mapGroupings(lenses, config)
+                  : groupByOptions(lenses, canAddGrouping)
+              }
               value={mapDid ? "did" : lens.id}
               onSelect={chooseGrouping}
             />
@@ -1256,7 +1277,18 @@ function ReadyDashboard({
         canWrite={canWrite}
         onSettings={onSettings}
       />
+      {lens && !map && (
+        <LensSorting lens={lens} empty={Boolean(source) && !topics.length} />
+      )}
       {body}
+      {adding && (
+        <NewGroupingDrawer
+          projectId={projectId}
+          config={config}
+          onCreated={(id) => id && chooseGrouping(id)}
+          onClose={() => setAdding(false)}
+        />
+      )}
       {review && (
         <LiveReview projectId={projectId} onClose={() => setReview(false)} />
       )}
