@@ -857,12 +857,19 @@ class MCPConnectorProxy:
         deadline = time.monotonic() + self._background_timeout(timeout)
         url = connector.server_url
         check_connector_call_address(url)
-        stream_headers = {**headers, "Accept": "text/event-stream"}
+        stream_headers = {
+            **headers,
+            "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
+        }
         stream_headers.pop("Content-Type", None)
+        # Replies arrive on the event stream; a message POST's own reply is
+        # never read, only its status.
+        post_headers = {**headers, "Accept-Encoding": "identity"}
         with outbound.client(self._background_timeout(timeout)) as client:
             with client.stream("GET", url, headers=stream_headers) as stream:
                 stream.raise_for_status()
-                events = self._sse_events(stream.iter_lines(), deadline)
+                events = self._sse_events(outbound.iter_lines(stream), deadline)
                 endpoint = next((d for n, d in events if n == "endpoint"), None)
                 if not endpoint:
                     raise ValueError("No message endpoint in the event stream")
@@ -872,8 +879,10 @@ class MCPConnectorProxy:
                 check_connector_call_address(endpoint)
 
                 def send(message):
-                    response = client.post(endpoint, json=message, headers=headers)
-                    response.raise_for_status()
+                    with client.stream(
+                        "POST", endpoint, json=message, headers=post_headers
+                    ) as response:
+                        response.raise_for_status()
 
                 def reply(request_id):
                     for name, data in events:

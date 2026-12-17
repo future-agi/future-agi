@@ -15,9 +15,11 @@ sent with a content encoding is refused before any of it is read: one
 compressed chunk could expand past any limit before it is counted.
 ``status_of`` checks a URL's status without reading any body. ``status_of``
 and ``get_json`` follow at most ``MAX_REDIRECTS`` redirects themselves and
-never read a redirect's body.
+never read a redirect's body. A legacy event stream is read line by line with
+``iter_lines``, which stops once the stream has carried ``MAX_RESPONSE_BYTES``.
 """
 
+import codecs
 import json
 import os
 import re
@@ -81,6 +83,9 @@ MAX_RESPONSE_BYTES = 25 * 1024 * 1024
 
 # Content-Encoding values under which a body is read as sent.
 _UNENCODED = frozenset({"", "identity"})
+
+# Line ends in an event stream: CRLF, LF or CR.
+_LINE_END = re.compile(r"\r\n|\r|\n")
 
 # Redirects ``status_of`` and ``get_json`` follow before they give up.
 MAX_REDIRECTS = 5
@@ -267,6 +272,33 @@ async def aread_body(response: httpx.Response) -> bytes:
             raise ResponseTooLarge()
         body.extend(chunk)
     return bytes(body)
+
+
+def iter_lines(response: httpx.Response):
+    """The lines of an event stream opened with ``client(...).stream(...)``.
+
+    Refuses encoded replies before reading. Raises ``ResponseTooLarge`` once
+    the stream has carried more than ``MAX_RESPONSE_BYTES``, counted as the
+    bytes arrive, so neither a long stream nor one endless line is held.
+    """
+    limit = MAX_RESPONSE_BYTES
+    _check_body_headers(response, limit)
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    received = 0
+    pending = ""
+    for chunk in response.iter_bytes():
+        received += len(chunk)
+        if received > limit:
+            raise ResponseTooLarge()
+        pending += decoder.decode(chunk)
+        # A trailing CR may be the first half of a CRLF still in transit.
+        held = "\r" if pending.endswith("\r") else ""
+        lines = _LINE_END.split(pending[: len(pending) - len(held)])
+        pending = lines.pop() + held
+        yield from lines
+    pending += decoder.decode(b"", final=True)
+    if pending:
+        yield from _LINE_END.split(pending.removesuffix("\r"))
 
 
 class RPCError(Exception):

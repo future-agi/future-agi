@@ -65,6 +65,7 @@ def legacy_server(monkeypatch):
             return httpx.Response(202, text="Accepted")
         return httpx.Response(405 if path == "/sse" else 404)
 
+    server.handler = handler
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(MCPConnectorProxy, "_session_cache", {})
     monkeypatch.setattr(
@@ -149,3 +150,92 @@ def test_a_streamable_http_connector_opens_no_event_stream(legacy_server):
 
     assert result["is_error"] is True
     assert all(r.method == "POST" for r in legacy_server.requests)
+
+
+class _Counted(httpx.SyncByteStream):
+    """A streamed body that counts the chunks the client pulls from it."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.pulled = 0
+
+    def __iter__(self):
+        for chunk in self.chunks:
+            self.pulled += 1
+            yield chunk
+
+
+def _serve_stream(monkeypatch, legacy_server, stream, headers=None):
+    """Answer the GET with ``stream``; message POSTs still queue replies."""
+    handler = legacy_server.handler
+    monkeypatch.setattr(outbound, "MAX_RESPONSE_BYTES", 256)
+
+    def handle(request):
+        if request.method == "GET":
+            legacy_server.requests.append(request)
+            sse = {"content-type": "text/event-stream", **(headers or {})}
+            return httpx.Response(200, headers=sse, stream=stream)
+        return handler(request)
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(
+        outbound, "client", lambda timeout: httpx.Client(transport=transport)
+    )
+
+
+def test_message_post_replies_are_not_read(legacy_server, monkeypatch):
+    handler = legacy_server.handler
+    bodies = []
+
+    def handle(request):
+        response = handler(request)
+        if request.method != "POST":
+            return response
+        body = _Counted([b"x" * 16] * 100)
+        bodies.append(body)
+        headers = {"content-encoding": "gzip"}
+        return httpx.Response(response.status_code, headers=headers, stream=body)
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(
+        outbound, "client", lambda timeout: httpx.Client(transport=transport)
+    )
+
+    result = MCPConnectorProxy().execute_tool_sync(_connector(), "lookup", {})
+
+    assert result == {"content": REPLY, "is_error": False}
+    assert bodies and all(body.pulled == 0 for body in bodies)
+    legacy = [r for r in legacy_server.requests if r.url.path != "/mcp"]
+    assert legacy and all(
+        r.headers["accept-encoding"] == "identity" for r in legacy
+    )
+
+
+def test_an_event_stream_past_the_limit_is_refused(legacy_server, monkeypatch):
+    first = f"event: endpoint\ndata: {legacy_server.endpoint}\n\n".encode()
+    stream = _Counted([first] + [b"data: " + b"x" * 10] * 1000)
+    _serve_stream(monkeypatch, legacy_server, stream)
+
+    result = MCPConnectorProxy().execute_tool_sync(_connector(), "lookup", {})
+
+    assert result["is_error"] is True
+    assert outbound.RESPONSE_TOO_LARGE in result["content"]
+    assert 0 < stream.pulled <= 1 + 256 // 16 + 1
+
+
+def test_an_encoded_event_stream_is_refused_unread(legacy_server, monkeypatch):
+    stream = _Counted([b"unread"])
+    _serve_stream(monkeypatch, legacy_server, stream, {"content-encoding": "gzip"})
+
+    result = MCPConnectorProxy().execute_tool_sync(_connector(), "lookup", {})
+
+    assert result["is_error"] is True
+    assert outbound.RESPONSE_ENCODED in result["content"]
+    assert stream.pulled == 0
+
+
+def test_event_stream_lines_split_on_every_line_end_across_chunks():
+    chunks = [b"a\r", b"\nb\rc", b"\n\n", "é".encode()[:1], "é".encode()[1:]]
+    response = httpx.Response(200, stream=_Counted(chunks))
+
+    assert list(outbound.iter_lines(response)) == ["a", "b", "c", "", "é"]
