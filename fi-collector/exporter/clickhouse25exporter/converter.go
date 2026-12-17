@@ -607,6 +607,14 @@ func spanToRow(
 			model = saved.Model()
 			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
 		}
+		// Price at the span's own time: its start, else its end, else none
+		// (the pricer then reads the clock). Test the raw timestamp: a zero
+		// one reads as 1970 through AsTime, which would pick the oldest row.
+		if span.StartTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.StartTimestamp().AsTime())
+		} else if span.EndTimestamp() != 0 {
+			ctx = pricingname.WithPricedAt(ctx, span.EndTimestamp().AsTime())
+		}
 		var c float64
 		var ok bool
 		if viaOpenRouter {
