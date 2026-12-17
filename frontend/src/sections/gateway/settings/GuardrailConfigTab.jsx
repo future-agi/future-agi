@@ -40,6 +40,7 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import { PII_REMEDIATION_FIELD } from "./guardrailChecks";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -80,6 +81,10 @@ export const GUARDRAIL_CHECKS = [
     label: "PII detection",
     icon: "solar:shield-user-linear",
     ...builtInSettings("pii-detection"),
+    fields: [
+      ...(builtInSettings("pii-detection").fields || []),
+      PII_REMEDIATION_FIELD,
+    ],
   },
   {
     name: "content-moderation",
@@ -998,6 +1003,17 @@ const GuardrailConfigTab = ({
   };
 
   const handleToggleCheck = (checkName, enabled, meta) => {
+    // A built-in check that cannot run without its settings (no topics, no
+    // scripts, no keywords) opens them instead of being turned on as it is.
+    if (
+      enabled &&
+      !meta?.provider &&
+      meta?.fields &&
+      needsSetup(meta, checks[checkName] || {})
+    ) {
+      handleEdit(checkName, meta);
+      return;
+    }
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,
