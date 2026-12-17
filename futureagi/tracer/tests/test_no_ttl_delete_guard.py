@@ -229,9 +229,9 @@ MUTATION_ALLOWLIST = {
         "confirmation prompt text, :166 the drop); gated on "
         "CH25_DROP_LEGACY_CDC_CHAIN, a clean reader audit and confirmation",
     ),
-    "futureagi/accounts/migrations/0044_auth_scope_revision.py": (
+    "futureagi/accounts/migrations/0047_auth_scope_revision.py": (
         {_DROP_TABLE: 1},
-        "Owner: Accounts team (pending owner review). "
+        "Owner: Accounts team (migration review signed off in PR 10676). "
         "PostgreSQL rollback removes accounts_authscoperevision created by "
         "this migration after uninstalling its triggers and functions",
     ),

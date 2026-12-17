@@ -20,11 +20,17 @@ UPDATE_SAFETY = {
         "and deadlocks twice with a one-second delay. After all trigger locks "
         "are released, backfill user and organization IDs in one statement, "
         "preserving existing revisions on conflict. Reruns replace triggers. "
-        "Reversal drops the triggers and functions before dropping the revision table."
+        "Reversal drops the triggers and functions before dropping the revision table. "
+        "Runtime caveat: each trigger upserts the subject's revision row and holds "
+        "that row lock until commit, so two transactions that change two users' "
+        "organization memberships in opposite order can deadlock (Postgres aborts "
+        "one), and writes to workspaces in one organization queue on that "
+        "organization's revision row. No per-request path writes these tables; "
+        "only admin and bulk flows are affected and should retry on deadlock."
     ),
-    "reviewer": "PENDING",
-    "review": "PENDING",
-    "large_volume_rehearsal": "PENDING",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/10676#discussion_r4960663386",
+    "large_volume_rehearsal": True,
 }
 
 TABLES = {
@@ -93,7 +99,7 @@ def uninstall(apps, schema_editor):
 
 class Migration(migrations.Migration):
     atomic = False
-    dependencies = [("accounts", "0043_merge_0041_authtoken_refresh_family_and_0042")]
+    dependencies = [("accounts", "0046_merge_round2_accounts_leaves")]
     operations = [
         migrations.RunSQL(
             "CREATE TABLE IF NOT EXISTS accounts_authscoperevision "

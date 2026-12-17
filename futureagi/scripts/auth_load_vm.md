@@ -1,6 +1,6 @@
 # TH-14726 VM checks
 
-Run from `futureagi/` on the review VM with its configured database and cache. Apply `accounts/0044_auth_scope_revision` before deploying the cache reader or starting the timing endpoint.
+Run from `futureagi/` on the review VM with its configured database and cache. Apply `accounts/0047_auth_scope_revision` before deploying the cache reader or starting the timing endpoint.
 
 ```sh
 .venv/bin/pytest -q accounts/tests/test_rest_auth_cache.py accounts/tests/test_token_cache_fallback.py accounts/tests/test_session_security.py accounts/tests/test_multi_org_auth.py accounts/tests/test_workspace_write_guards.py accounts/tests/test_rbac_regressions.py saml2_auth/tests/test_session.py

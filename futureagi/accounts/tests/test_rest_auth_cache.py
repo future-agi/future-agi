@@ -30,8 +30,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_scope_migration_retries_and_commits_before_backfill(monkeypatch):
-    module = import_module("accounts.migrations.0044_auth_scope_revision")
-    migration = module.Migration("0044_auth_scope_revision", "accounts")
+    module = import_module("accounts.migrations.0047_auth_scope_revision")
+    migration = module.Migration("0047_auth_scope_revision", "accounts")
     attempts = []
     backfills = []
     with connection.schema_editor(atomic=migration.atomic) as editor:
