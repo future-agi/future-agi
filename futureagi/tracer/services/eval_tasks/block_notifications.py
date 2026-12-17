@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -143,14 +143,11 @@ def _rollout_cutoff() -> datetime | None:
     raw = getattr(settings, "EVAL_BLOCK_EMAIL_CUTOFF", None)
     if not raw:
         return None
-    if isinstance(raw, datetime):
-        dt = raw
-    else:
-        dt = parse_datetime(str(raw))
+    dt: datetime | None = raw if isinstance(raw, datetime) else parse_datetime(str(raw))
     if dt is None:
         return None
     if timezone.is_naive(dt):
-        dt = timezone.make_aware(dt, timezone.utc)
+        dt = timezone.make_aware(dt, UTC)
     return dt
 
 
@@ -415,6 +412,8 @@ def check_and_notify_blocked_continuous_evals(
     workspaces_by_id: dict[UUID, Workspace] = {}
     for task in continuous_tasks:
         ws = task.project.workspace
+        if ws is None:
+            continue
         workspaces_by_id[ws.id] = ws
         tasks_by_workspace[ws.id][str(task.id)] = task
 
@@ -484,10 +483,10 @@ def check_and_notify_blocked_continuous_evals(
                 lambda: defaultdict(list)
             )
             for entry in candidates:
-                cause = classify_eval_logger_block(entry)
-                if cause is None or cause not in eligible_bounds:
+                entry_cause = classify_eval_logger_block(entry)
+                if entry_cause is None or entry_cause not in eligible_bounds:
                     continue
-                bound, strictly_after = eligible_bounds[cause]
+                bound, strictly_after = eligible_bounds[entry_cause]
                 ts = entry.updated_at
                 if strictly_after:
                     if ts <= bound:
@@ -495,13 +494,13 @@ def check_and_notify_blocked_continuous_evals(
                 else:
                     if ts < bound:
                         continue
-                blocked_by_cause[cause][str(entry.eval_task_id)].append(ts)
+                blocked_by_cause[entry_cause][str(entry.eval_task_id)].append(ts)
 
             workspace_name = (
                 workspace.display_name or workspace.name or str(workspace.id)
             )
 
-            for cause, entries_by_task in blocked_by_cause.items():
+            for blocked_cause, entries_by_task in blocked_by_cause.items():
                 if not entries_by_task:
                     continue
                 task_summaries, creator_ids = _build_task_summaries(
@@ -513,20 +512,20 @@ def check_and_notify_blocked_continuous_evals(
                         logger.info(
                             "continuous_eval_block_no_recipients",
                             workspace_id=str(workspace_id),
-                            cause=cause,
+                            cause=blocked_cause,
                         )
                         continue
 
-                    bound, _ = eligible_bounds[cause]
+                    bound, _ = eligible_bounds[blocked_cause]
                     limit_summary = (
                         _format_rate_limit_summary(
                             org.id, workspace_id, bound, plan_label
                         )
-                        if cause == EvalBlockCause.RATE_LIMIT
+                        if blocked_cause == EvalBlockCause.RATE_LIMIT
                         else None
                     )
                     total_blocked = sum(t.blocked_count for t in task_summaries)
-                    subject = _subject_for(workspace_name, cause)
+                    subject = _subject_for(workspace_name, blocked_cause)
                     preheader = (
                         f"{total_blocked} continuous eval(s) in {workspace_name} "
                         f"were blocked."
@@ -538,7 +537,7 @@ def check_and_notify_blocked_continuous_evals(
                         {
                             "subject": subject,
                             "preheader": preheader,
-                            "cause": cause,
+                            "cause": blocked_cause,
                             "workspace_name": workspace_name,
                             "total_blocked": total_blocked,
                             "limit_summary": limit_summary,
@@ -551,7 +550,7 @@ def check_and_notify_blocked_continuous_evals(
                     if delivered and delivered > 0:
                         WorkspaceEvalBlockNotification.objects.update_or_create(
                             workspace_id=workspace_id,
-                            cause=cause,
+                            cause=blocked_cause,
                             defaults={
                                 "last_notified_at": now,
                                 "pending_since": None,
@@ -563,9 +562,9 @@ def check_and_notify_blocked_continuous_evals(
                     logger.exception(
                         "continuous_eval_block_notify_failed",
                         workspace_id=str(workspace_id),
-                        cause=cause,
+                        cause=blocked_cause,
                     )
-                    state = existing_state.get((workspace_id, cause))
+                    state = existing_state.get((workspace_id, blocked_cause))
                     if state is None or state.last_notified_at is None:
                         earliest = min(t.first_blocked_at for t in task_summaries)
                         pending = (
@@ -576,14 +575,14 @@ def check_and_notify_blocked_continuous_evals(
                         try:
                             WorkspaceEvalBlockNotification.objects.update_or_create(
                                 workspace_id=workspace_id,
-                                cause=cause,
+                                cause=blocked_cause,
                                 defaults={"pending_since": pending},
                             )
                         except Exception:
                             logger.exception(
                                 "continuous_eval_block_pending_persist_failed",
                                 workspace_id=str(workspace_id),
-                                cause=cause,
+                                cause=blocked_cause,
                             )
         except Exception:
             summary["errors"] += 1

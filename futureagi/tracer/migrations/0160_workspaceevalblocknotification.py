@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tracer", "0157_errorfeedalertrule_db_defaults"),
+        ("tracer", "0159_merge_20261217_0525"),
     ]
 
     operations = [

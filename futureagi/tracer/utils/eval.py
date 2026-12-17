@@ -2327,7 +2327,7 @@ def _run_failure_text(error: BaseException) -> str:
     ):
         status = str(error.args[1]).lower()
         if "rate_limited" in status or "insufficient_credits" in status:
-            return get_error_for_api_status(status)
+            return str(get_error_for_api_status(status))
     return failed_evaluation_reason(error)
 
 
