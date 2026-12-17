@@ -350,6 +350,25 @@ describe("A topic's toolbar", () => {
     expect(within(menu).queryByText(/All topics/)).toBeNull();
   });
 
+  it("reads the lens's topics as the page opens, so the menu lists them at once", async () => {
+    renderMenus();
+    // Before the menu is opened, the read has already started.
+    expect(state.reads).toContainEqual(
+      expect.objectContaining({
+        kind: "overview",
+        params: expect.objectContaining({ lens: "want" }),
+        enabled: true,
+      }),
+    );
+    fireEvent.click(scopeButton());
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    expect(within(menu).queryByText("Loading topics")).toBeNull();
+    // Why there is no choice across every topic.
+    expect(within(menu).getByTestId("why-scope-per-topic")).toHaveTextContent(
+      "This number is read per topic, so pick one.",
+    );
+  });
+
   it("filters the lens's topics by what is typed in its search box", async () => {
     renderMenus();
     fireEvent.click(scopeButton());

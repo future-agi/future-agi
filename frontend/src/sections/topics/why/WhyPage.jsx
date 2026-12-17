@@ -817,8 +817,7 @@ function topicFilterItems(explanation, filterWords) {
   return [
     {
       key: "filter-0",
-      tip:
-        "Only the sessions inside the Topics filters it was asked with are counted.",
+      tip: "Only the sessions inside the Topics filters it was asked with are counted.",
       text: `${count} Topics filter${count === 1 ? "" : "s"}`,
       icon: FILTER_ICON,
       focusable: true,

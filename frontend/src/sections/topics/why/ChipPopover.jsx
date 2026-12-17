@@ -23,6 +23,7 @@ import {
   STATE,
   STATE_WORD,
   comparisonFor,
+  compactNames,
   eventById,
   formatAmount,
   formatPart,
@@ -151,24 +152,6 @@ function groupLine(row, unit, noun) {
   ]
     .filter(Boolean)
     .join(" · ");
-}
-
-// A version's own name at the end of a prompt change's label: "v2.4" from
-// "Prompt v2.4" or "support-agent system prompt v2.4"; null when the label
-// ends in no version.
-const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
-
-/**
- * The bars' one-word names in a row that already names the change: a
- * prompt version's own version ("v2.4") beside "Earlier" (the template's
- * other versions), else "With" and "Without".
- */
-export function compactNames(lane, label) {
-  const version =
-    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
-  return version
-    ? { with: version[1], without: "Earlier" }
-    : { with: "With", without: "Without" };
 }
 
 // The with bar's colour: the change's own direction when it is known.

@@ -1642,8 +1642,9 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // A daily point reads as its day, and each line by its own name.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
+    expect(readout).toHaveTextContent("Nov 26 · After");
     const rows = within(readout).getAllByTestId("why-fork-readout-row");
     // With the day's share on the new setting, from both groups' traces.
     expect(rows.map((row) => row.dataset.row)).toEqual([
@@ -1655,10 +1656,10 @@ describe("Each version's days", () => {
     for (const row of rows) {
       expect(wordsIn(row)).toBeLessThanOrEqual(6);
     }
-    expect(rows[1]).toHaveTextContent("This change56%");
+    expect(rows[1]).toHaveTextContent("Prompt v2.456%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%, Share on the new setting 83%",
+      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Other versions 90%, Share on the new setting 83%",
     );
   });
 
@@ -1683,12 +1684,13 @@ describe("Each version's days", () => {
     expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
   });
 
-  it("keeps the change's own label out of the series and the readout", () => {
+  it("keeps the change's own label out of the series, and writes it as text in the readout", () => {
     const hostile = "<img src=x onerror=alert(1)>";
     const result = withDays(DAYS, hostile);
     const model = forkChartModel(result, { bucket: "day" });
+    // The readout names each group as its end label does.
     expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
-      "This change",
+      hostile,
       "Other versions",
     ]);
     const { container } = renderDaily(result);
@@ -1704,9 +1706,9 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // As text, never as markup.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(within(readout).queryByText(hostile)).toBeNull();
-    expect(readout).not.toHaveTextContent("onerror");
+    expect(within(readout).getByText(hostile)).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
   });
 });

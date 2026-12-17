@@ -544,7 +544,14 @@ function inUnit(value, unit, write) {
 }
 
 // Units whose values are never below zero; a rate is never above 100.
-const NON_NEGATIVE_UNITS = new Set(["%", "ms", "USD", "spans", "count", "score"]);
+const NON_NEGATIVE_UNITS = new Set([
+  "%",
+  "ms",
+  "USD",
+  "spans",
+  "count",
+  "score",
+]);
 
 /**
  * A normal range `{ lo, hi }` held to what the unit can read: never below
@@ -2464,6 +2471,23 @@ const RULED_OUT = [STATE.NOT_IT, STATE.AFTER];
  * The snapshot keeps one row per lane, not a role per change, so a second
  * change in the same lane is not listed.
  */
+// A version's own name at the end of a prompt change's label: "v2.4" from
+// "Prompt v2.4" or "support-agent system prompt v2.4".
+const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
+
+/**
+ * The paired bars' one-word names in a row that already names the change:
+ * a prompt version's own version ("v2.4") beside "Earlier" (the template's
+ * other versions), else "With" and "Without".
+ */
+export function compactNames(lane, label) {
+  const version =
+    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
+  return version
+    ? { with: version[1], without: "Earlier" }
+    : { with: "With", without: "Without" };
+}
+
 /**
  * Why a compared change is not it, from its same-days comparison: "On the
  * same days: 0.8% with it, 1.2% for other versions. It does not show the

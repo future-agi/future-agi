@@ -1015,11 +1015,16 @@ describe("The fork chart", () => {
   });
 
   it.each([
-    ["hour", ["Overall64%", "Share on the new setting10%"]],
-    ["day", ["Overall64%"]],
+    [
+      "hour",
+      ["Overall64%", "Share on the new setting10%"],
+      "Nov 25, 00:00 UTC",
+    ],
+    // A daily point is its day, with no time of day.
+    ["day", ["Overall64%"], "Nov 25 ·"],
   ])(
     "reads the share measured at midnight for a %s point only when the points are hours",
-    (bucket, rows) => {
+    (bucket, rows, when) => {
       // The ramp measured midnight at 10%; a daily point holds that whole
       // day, so it is not paired with one hour's share.
       const base = explanation();
@@ -1061,7 +1066,7 @@ describe("The fork chart", () => {
         clientX: (48 / 72) * 360,
       });
       const readout = screen.getByTestId("why-fork-readout");
-      expect(readout).toHaveTextContent("Nov 25, 00:00 UTC");
+      expect(readout).toHaveTextContent(when);
       expect(
         within(readout)
           .getAllByTestId("why-fork-readout-row")
@@ -1702,7 +1707,21 @@ describe("A topic's filters and groups", () => {
   });
 
   it("counts a topic's groups in its own unit in the bars' tooltip", async () => {
-    state.query = loaded(topicExplanation({ unit: "sessions" }));
+    // The prompt change measured as the cause, on a topic.
+    const base = breakdownExplanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+      unit: "sessions",
+    };
+    state.query = loaded({
+      ...base,
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
     renderPage();
     fireEvent.mouseOver(screen.getByTestId("why-paired-bars"));
     const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
@@ -3248,11 +3267,13 @@ describe("A strip chip's way to its change", () => {
     expect(notes).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("offers no link for a lane with no change", () => {
+  it("offers no link to a change for a lane with none, only where to connect it", () => {
     renderPage();
     fireEvent.click(chipOf("kb"));
     const popover = screen.getByTestId("why-chip-popover");
-    expect(within(popover).queryByRole("link")).toBeNull();
+    expect(within(popover).getAllByRole("link")).toEqual([
+      within(popover).getByRole("link", { name: "Connect in Knowledge base" }),
+    ]);
   });
 });
 
