@@ -13230,6 +13230,65 @@ export interface CompositeEvalCreateResponseApi {
   result: CompositeEvalCreateResponseResultApi;
 }
 
+export type DagCreateRequestApiOutputType =
+  (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
+
+export const DagCreateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagCreateRequestApiDag = { [key: string]: unknown };
+
+export type DagCreateRequestApiMapping = { [key: string]: string };
+
+export interface DagCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagCreateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag: DagCreateRequestApiDag;
+  mapping?: DagCreateRequestApiMapping;
+  /** @maxLength 255 */
+  model?: string;
+}
+
+export interface DagCreatedApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  eval_type: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagCreateResponseApi {
+  result: DagCreatedApi;
+}
+
+export interface DagErrorResponseApi {
+  status?: boolean;
+  /** @minLength 1 */
+  type?: string;
+  /** @minLength 1 */
+  code?: string;
+  /** @minLength 1 */
+  detail?: string;
+  errors: string[];
+  /** @minLength 1 */
+  error?: string;
+}
+
 export type EvalTemplateCreateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -13350,6 +13409,68 @@ export interface EvalTemplateCreateResponseApi {
   result: EvalTemplateCreateResponseResultApi;
 }
 
+export type DagExecuteRequestApiDag = { [key: string]: unknown };
+
+export type DagExecuteRequestApiMapping = { [key: string]: string };
+
+export type DagExecuteRequestApiValues = { [key: string]: string };
+
+export interface DagExecuteRequestApi {
+  dag: DagExecuteRequestApiDag;
+  /** @maxLength 20000 */
+  output: string;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  mapping?: DagExecuteRequestApiMapping;
+  values?: DagExecuteRequestApiValues;
+}
+
+export type DagExecutionApiPath = { [key: string]: unknown };
+
+export type DagExecutionApiLeaf = { [key: string]: unknown };
+
+export interface DagExecutionApi {
+  value: number;
+  passed: boolean;
+  score: number;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  reason: string;
+  path: DagExecutionApiPath;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+  leaf: DagExecutionApiLeaf;
+  judge_calls: number;
+  judge_cost_usd: number;
+  latency_ms: number;
+}
+
+export interface DagExecuteResponseApi {
+  result: DagExecutionApi;
+}
+
+export type DagInputsRequestApiDag = { [key: string]: unknown };
+
+export interface DagInputsRequestApi {
+  dag: DagInputsRequestApiDag;
+}
+
+export interface DagInputsApi {
+  required_keys: string[];
+}
+
+export interface DagInputsResponseApi {
+  result: DagInputsApi;
+}
+
 export interface EvalTemplateListChartsRequestApi {
   template_ids: string[];
 }
@@ -13435,6 +13556,7 @@ export const EvalListFiltersApiEvalTypeItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
 } as const;
 
 export type EvalListFiltersApiEvalTypeNotItem =
@@ -13444,6 +13566,7 @@ export const EvalListFiltersApiEvalTypeNotItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
 } as const;
 
 export type EvalListFiltersApiOutputTypeItem =
@@ -13664,6 +13787,142 @@ export interface CompositeEvalExecuteRequestApi {
   session_context?: CompositeEvalExecuteRequestApiSessionContext;
   call_context?: CompositeEvalExecuteRequestApiCallContext;
   row_context?: CompositeEvalExecuteRequestApiRowContext;
+}
+
+export type DagDetailApiDag = { [key: string]: unknown };
+
+export type DagDetailApiMapping = { [key: string]: unknown };
+
+export interface DagDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  output_type: string;
+  pass_threshold: number;
+  dag: DagDetailApiDag;
+  mapping: DagDetailApiMapping;
+  instructions: string;
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagDetailResponseApi {
+  result: DagDetailApi;
+}
+
+export type DagUpdateRequestApiOutputType =
+  (typeof DagUpdateRequestApiOutputType)[keyof typeof DagUpdateRequestApiOutputType];
+
+export const DagUpdateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagUpdateRequestApiDag = { [key: string]: unknown };
+
+export type DagUpdateRequestApiMapping = { [key: string]: string };
+
+export interface DagUpdateRequestApi {
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagUpdateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag?: DagUpdateRequestApiDag;
+  mapping?: DagUpdateRequestApiMapping;
+}
+
+export interface DagUpdatedApi {
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  instructions: string;
+}
+
+export interface DagUpdateResponseApi {
+  result: DagUpdatedApi;
+}
+
+export interface DagPathRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export interface DagPathGroupApi {
+  /** @minLength 1 */
+  path_key: string;
+  label: string;
+  rows: string[];
+  /** @minimum 0 */
+  n: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  mean: number;
+}
+
+export interface DagPathsApi {
+  template_id: string;
+  /** @minLength 1 */
+  name: string;
+  runs: DagPathRunApi[];
+  experiment_id: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  dataset_id: string;
+  /** @minimum 0 */
+  n: number;
+  paths: DagPathGroupApi[];
+}
+
+export interface DagPathsResponseApi {
+  result: DagPathsApi;
+}
+
+export type DagRunRequestApiMapping = { [key: string]: string };
+
+export interface DagRunRequestApi {
+  dataset_id: string;
+  mapping: DagRunRequestApiMapping;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  limit?: number;
+}
+
+export interface DagRunRowApi {
+  row_id: string;
+  value: number;
+  passed: boolean;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+}
+
+export interface DagRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  n: number;
+  rows: DagRunRowApi[];
+}
+
+export interface DagRunResponseApi {
+  result: DagRunApi;
 }
 
 export type EvalTemplateDetailResponseResultApiJevMapping = {
@@ -70935,6 +71194,10 @@ export type ModelHubEvalGroupsList200 = {
 
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
+};
+
+export type ModelHubEvalTemplatesDagPathsListParams = {
+  run_id?: string;
 };
 
 export type ModelHubEvalTemplatesJudgeAgreementListParams = {

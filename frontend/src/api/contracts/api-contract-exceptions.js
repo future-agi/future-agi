@@ -65,7 +65,7 @@ const MODEL_HUB_DATASETS = modelHubException(
   "Dataset classification, schema, transfer, trace-runs, and result-review routes not yet in backend Swagger.",
 );
 const MODEL_HUB_EVALS = modelHubException(
-  "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
+  "Eval mapping preview and composite jury config/report routes not yet in backend Swagger.",
 );
 const MODEL_HUB_ENDPOINTS = modelHubException(
   "Run source endpoint test route not yet in backend Swagger.",
@@ -145,7 +145,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
   "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/config/":
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,

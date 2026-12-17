@@ -1533,6 +1533,19 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
     },
+    w7: {
+      // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
+      createDag: apiPath("/model-hub/eval-templates/create-dag/"),
+      dag: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/dag/", {
+          template_id: templateId,
+        }),
+      dagExecuteAdhoc: apiPath("/model-hub/eval-templates/dag/execute-adhoc/"),
+      dagPaths: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
+          template_id: templateId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),
