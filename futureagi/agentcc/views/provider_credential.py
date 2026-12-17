@@ -897,6 +897,7 @@ class AgentccProviderCredentialViewSet(
         api_path_prefix = None
         cred = None
         saved_models = []
+        organization = None
 
         if provider_name:
             organization = getattr(request, "organization", None)
@@ -929,7 +930,7 @@ class AgentccProviderCredentialViewSet(
                 logger.warning(
                     "provider_credential_decrypt_failed",
                     provider_name=provider_name,
-                    organization_id=str(organization.id),
+                    organization_id=str(organization.id) if organization is not None else "",
                     **error_log_fields(e),
                 )
                 return self._gm.bad_request(
