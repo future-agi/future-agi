@@ -1175,3 +1175,36 @@ def test_boxd_isolation_probe_failure_is_not_a_sent_command(boxd):
         )
     # The entrypoint itself never ran.
     assert not any("setsid nohup" in s.command for s in boxd.streams)
+
+
+_SANDBOX_BLOCKERS = {"sandbox_sdk_missing", "sandbox_provider_not_configured"}
+
+
+def _preflight_codes(installed=True):
+    from unittest.mock import patch
+
+    from simulate.services.hosted_harness_ingress import (
+        hosted_runner_preflight_blockers,
+    )
+
+    found = object() if installed else None
+    with patch("importlib.util.find_spec", return_value=found):
+        return {blocker["code"] for blocker in hosted_runner_preflight_blockers()}
+
+
+def test_boxd_configured_is_a_ready_hosted_runner(boxd, settings):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
+
+    # The run dialog and agent connect ask this before any hosted run.
+    assert not _preflight_codes() & _SANDBOX_BLOCKERS
+    assert "sandbox_sdk_missing" in _preflight_codes(installed=False)
+
+
+@pytest.mark.parametrize(
+    "missing", ["BOXD_API_KEY", "ALK_BOXD_SNAPSHOT", "ALK_BOXD_SNAPSHOT_DIGEST"]
+)
+def test_boxd_preflight_names_a_missing_setting(boxd, settings, missing):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
+    setattr(settings, missing, " ")
+
+    assert "sandbox_provider_not_configured" in _preflight_codes()

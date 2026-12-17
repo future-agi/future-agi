@@ -164,6 +164,13 @@ def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
                 or str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "").strip()
             )
         )
+    elif provider == "boxd":
+        sdk_installed = importlib.util.find_spec("boxd") is not None
+        configured = bool(
+            str(getattr(settings, "BOXD_API_KEY", "") or "").strip()
+            and str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or "").strip()
+            and str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or "").strip()
+        )
     else:
         sdk_installed = True
         configured = False
