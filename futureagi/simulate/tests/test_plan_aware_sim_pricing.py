@@ -30,27 +30,23 @@ def _install_fake_v2_billing(
     org_plans: dict[str, str],
     voice_plan_usd: dict[str, float],
     text_usd: float = 0.000002,
-    rl_simulate_markup: float | None = None,
 ):
     """Install lightweight fake ee.cloud.billing modules for unit/DB verification."""
     voice_rate = SimpleNamespace(
         plan_usd=voice_plan_usd,
         usd=None,
         tiers=None,
-        rl_simulate_markup=None,
     )
     text_rate = SimpleNamespace(
         plan_usd=None,
         usd=text_usd,
         tiers=None,
-        rl_simulate_markup=rl_simulate_markup,
     )
     catalog = SimpleNamespace(
         usage_rates={
             "voice_sim_minutes": voice_rate,
             "simulate_text_tokens": text_rate,
         },
-        rl_simulate_markup=rl_simulate_markup,
     )
 
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
@@ -106,8 +102,8 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
     monkeypatch, organization, workspace, user
 ):
     """provisional_sim_usd, provisional_sim_usd_batch, and native_sim_usd share
-    dimension_unit_usd so Developer ($0.25/min), Business ($0.20/min), and
-    Founder's 1.2x RL/Simulate pricing all price identically across gates."""
+    dimension_unit_usd so Developer ($0.25/min) and Business ($0.20/min) voice and
+    the catalog's text-token rate price identically across gates."""
     from accounts.models import Organization, Workspace
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -130,7 +126,6 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
         },
         voice_plan_usd={"developer": 0.25, "team": 0.25, "business": 0.20},
         text_usd=0.000002,
-        rl_simulate_markup=1.2,
     )
 
     dev_job = HostedHarnessJob.no_workspace_objects.create(
@@ -186,9 +181,10 @@ def test_provisional_batch_and_native_sim_usd_use_org_plan_aware_v2_rates(
         },
     )
 
-    # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 * 1.2 ($0.24) = $0.7400
+    # Developer: 2 * $0.25 ($0.50) + 100_000 * $0.000002 ($0.20) = $0.7000.
+    # The text-token rate is the catalog's, as listed.
     dev_usd, _ = harness_usage.provisional_sim_usd(dev_job)
-    assert dev_usd == Decimal("0.7400")
+    assert dev_usd == Decimal("0.7000")
 
     # Business: 2 * $0.20 = $0.4000
     biz_usd, _ = harness_usage.provisional_sim_usd(biz_job)
@@ -321,7 +317,6 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         },
         voice_plan_usd={"developer": 0.25, "team": 0.25, "business": 0.20},
         text_usd=0.000002,
-        rl_simulate_markup=1.2,
     )
 
     dev_job = HostedHarnessJob.no_workspace_objects.create(
@@ -337,7 +332,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         organization=organization,
         workspace=workspace,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=45,
+        max_credits=Decimal("0.45"),  # $1 simulation credits (V2)
         payload={},
     )
     dev_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -362,7 +357,7 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
         organization=business_org,
         workspace=business_ws,
         state=HostedHarnessJob.State.RUNNING,
-        max_credits=45,
+        max_credits=Decimal("0.45"),  # $1 simulation credits (V2)
         payload={},
     )
     biz_attempt = HostedHarnessAttempt.no_workspace_objects.create(
@@ -377,15 +372,15 @@ def test_check_harness_usage_admission_and_inflight_cap_are_plan_aware(
     dev_decision = harness_usage.check_harness_usage(dev_attempt, "voice_call")
     assert dev_decision["allowed"] is False
     assert dev_decision["error_code"] == "RUN_CREDIT_LIMIT"
-    assert dev_decision["current_usage"] == 50.0
+    assert dev_decision["current_usage"] == 0.5
 
     biz_decision = harness_usage.check_harness_usage(biz_attempt, "voice_call")
     assert biz_decision["allowed"] is True
 
-    # Verify Founder's 1.2x RL/Simulate pricing remains intact on text_sim_tokens
+    # FA reports the catalog's text-token rate as listed.
     assert harness_usage.dimension_unit_usd(
         "text_sim_tokens", org_id=str(organization.id)
-    ) == Decimal("0.000002") * Decimal("1.2")
+    ) == Decimal("0.000002")
 
 
 @pytest.mark.django_db
@@ -427,5 +422,5 @@ def test_run_cost_and_native_run_budget_forward_org_id(
     spent = native_run_budget._native_spent_credits(
         uuid.uuid4(), {"eval_cost_usd": "0"}, org_id=str(organization.id)
     )
-    assert spent == 40.0
+    assert spent == 0.4  # $0.40 in $1 simulation credits (V2)
     assert native_calls[0][1] == str(organization.id)

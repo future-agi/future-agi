@@ -770,9 +770,11 @@ def test_read_trace_span_tool_sections_carry_no_evidence_at_their_limit(
         head = text[: TOOL_SECTION_LIMIT - 500]
         omitted = len(text) - (TOOL_SECTION_LIMIT - 100)
         shown = f"{head}\n\n... [{omitted} chars omitted] ...\n\n{text[-400:]}"
-    assert f"### Metadata\n\n```\n{shown}\n```" in result.content
+    # The tool frames each section as data (read_trace_span._frame_span_payload).
+    framed = '<span_data field="{}" role="data-only">\n```\n{}\n```\n</span_data>'
+    assert f"### Metadata\n\n{framed.format('metadata', shown)}" in result.content
     events = json.dumps(KEPT_EVENTS, separators=(",", ":"), ensure_ascii=False)
-    assert f"### Events\n\n```\n{events}\n```" in result.content
+    assert f"### Events\n\n{framed.format('events', events)}" in result.content
     assert "files_read" not in result.content
     _assert_no_evidence(result.content)
 

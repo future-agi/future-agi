@@ -24,12 +24,34 @@ import SandboxErrorState from "../components/SandboxErrorState";
 import SandboxIcon from "../components/SandboxIcon";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
-import { formatDateTime, shortId, timeAgo } from "../lib/format";
+import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 
 const mono = { fontFamily: "monospace", fontSize: 12 };
+
+function retentionLine(snapshot) {
+  const parts = [];
+  if (snapshot.mode === "full") parts.push("Memory + filesystem");
+  else if (snapshot.mode === "filesystem") parts.push("Files only");
+  const until = snapshot.expiresAt || snapshot.retainedUntil;
+  if (until) {
+    const exact = formatDateTime(until);
+    if (exact && exact !== "—") parts.push(`Retained until ${exact}`);
+  } else if (
+    typeof snapshot.retentionSeconds === "number" &&
+    snapshot.retentionSeconds > 0
+  ) {
+    parts.push(`Retention ${formatDuration(snapshot.retentionSeconds)}`);
+  } else if (
+    typeof snapshot.retentionDays === "number" &&
+    snapshot.retentionDays > 0
+  ) {
+    parts.push(`Retained ${snapshot.retentionDays}d`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
 
 function RestoreDialog({ sandbox, snapshot, onClose }) {
   const navigate = useNavigate();
@@ -255,6 +277,15 @@ export default function SnapshotsTab({ sandbox }) {
                     12,
                   )}
                 </Typography>
+                {retentionLine(snapshot) && (
+                  <Typography
+                    typography="s3"
+                    color="text.secondary"
+                    data-testid="snapshot-retention"
+                  >
+                    {retentionLine(snapshot)}
+                  </Typography>
+                )}
               </Box>
               <Button
                 size="small"

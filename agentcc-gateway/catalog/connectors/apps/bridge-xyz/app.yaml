@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bridge-xyz"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bridge"
 description: "Stablecoin API bridging USD/EUR bank rails with USDC/USDT virtual accounts and payouts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.bridge.xyz/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.bridge.xyz/docs"

@@ -58,3 +58,60 @@ func TestBytePlusPollErrorRedactsCredentialsAndKeepsCode(t *testing.T) {
 		t.Errorf("Message contains repeated placeholder: %q", obs.Error.Message)
 	}
 }
+
+func TestBytePlusUpstreamAndPollErrorsRedactOwnAPIKey(t *testing.T) {
+	const ownKey = "bp-own-credential-918273645"
+
+	t.Run("poll error message", func(t *testing.T) {
+		payload, err := json.Marshal(map[string]any{
+			"id":     "cgt-ownkey-1",
+			"status": "failed",
+			"error": map[string]any{
+				"code":    "auth_failed",
+				"message": "rejected credential " + ownKey + " at upstream",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := testAdapter(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(payload)
+		})
+		a.cfg.Provider.APIKey = ownKey
+
+		obs, err := a.Poll(context.Background(), video.ProviderRef{ProviderJobID: "cgt-ownkey-1"})
+		if err != nil {
+			t.Fatalf("Poll error: %v", err)
+		}
+		if obs.Error == nil {
+			t.Fatal("expected observation error")
+		}
+		if strings.Contains(obs.Error.Message, ownKey) {
+			t.Errorf("poll error leaked own API key: %q", obs.Error.Message)
+		}
+	})
+
+	t.Run("upstream HTTP error body", func(t *testing.T) {
+		a := testAdapter(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"upstream failed for ` + ownKey + `"}`))
+		})
+		a.cfg.Provider.APIKey = ownKey
+
+		_, err := a.Poll(context.Background(), video.ProviderRef{ProviderJobID: "cgt-ownkey-2"})
+		if err == nil {
+			t.Fatal("expected upstream error")
+		}
+		upErr, ok := err.(*video.UpstreamError)
+		if !ok {
+			t.Fatalf("expected *video.UpstreamError, got %T: %v", err, err)
+		}
+		if upErr.Code != "provider_unavailable" {
+			t.Fatalf("Code = %q, want provider_unavailable", upErr.Code)
+		}
+		if strings.Contains(string(upErr.Body), ownKey) {
+			t.Errorf("UpstreamError.Body leaked own API key: %q", string(upErr.Body))
+		}
+	})
+}

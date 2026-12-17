@@ -130,6 +130,7 @@ def test_yaml_bodies_run_through_the_local_code_eval_sandbox(monkeypatch):
     """Exercise the production code-eval path, not only direct ``exec``."""
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *args, **kwargs: None)
     monkeypatch.setattr(settings, "CODE_EXECUTOR_LOCAL_FALLBACK", True)
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(settings, "CLOUD_DEPLOYMENT", "")
 
     for name in ("word_info_lost", "word_info_preserved"):

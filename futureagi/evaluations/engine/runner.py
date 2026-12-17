@@ -43,6 +43,7 @@ class EvalRequest:
     runtime_config: dict | None = None  # Per-run config overrides
     organization_id: str | None = None
     workspace_id: str | None = None
+    actor_user_id: str | None = None
     version_number: int | None = None  # Specific template version
     use_working_copy: bool = (
         False  # Grade from live template row without resolving a version
@@ -61,6 +62,13 @@ class EvalRequest:
     # Both paths use Protect models and call_type, so those cannot distinguish
     # runtime verdicts from evaluation grades.
     protect_runtime: bool = False
+
+    # Internal caller context for the agent evaluator's Data Injection
+    # handling. Eval tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is
+    # off, so the evaluator keeps its earlier context handling: toggled
+    # contexts load only when the prompt references none, and a requested but
+    # absent context is skipped without a note. Other evaluators ignore it.
+    agent_context_evidence: bool = True
 
     def __post_init__(self) -> None:
         if self.use_working_copy and self.version_number is not None:
@@ -238,6 +246,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         runtime_config=request.runtime_config,
         organization_id=request.organization_id,
         workspace_id=request.workspace_id,
+        actor_user_id=request.actor_user_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
         use_working_copy=request.use_working_copy,
@@ -281,6 +290,12 @@ def run_eval(request: EvalRequest) -> EvalResult:
 
     # 4. Execute. Caller context chooses an explicit entry point; it never
     # becomes a mapped input or an override on a reusable evaluator instance.
+    # The instance is new for this request, so the setting cannot leak into
+    # another run.
+    if not request.agent_context_evidence and hasattr(
+        eval_instance, "context_evidence"
+    ):
+        eval_instance.context_evidence = False
     start_time = time.time()
     if eval_type_id == "AgentEvaluator" and request.protect_runtime:
         raw_result = eval_instance.run_protect_runtime(run_params)

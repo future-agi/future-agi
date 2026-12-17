@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "turbopuffer"
-version: "1.0.0"
+version: "1.0.1"
 name: "turbopuffer"
 description: "Serverless vector and BM25 full-text search engine built on object storage."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://turbopuffer.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://turbopuffer.com/docs"

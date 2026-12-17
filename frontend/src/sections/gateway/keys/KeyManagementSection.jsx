@@ -78,6 +78,7 @@ import {
   KEY_TIME_COLUMN_MIN_WIDTH,
   accessCount,
   accessLabel,
+  effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
   keyPrefixLabel,
@@ -162,13 +163,17 @@ NameCell.propTypes = {
 };
 
 function StatusCell({ data }) {
-  const status = KEY_STATUS[data.status];
+  const effectiveStatus = effectiveKeyStatus(data);
+  const status = KEY_STATUS[effectiveStatus];
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       {status ? (
         <GatewayStatusChip tone={status.tone} label={status.label} />
-      ) : data.status ? (
-        <GatewayStatusChip tone="neutral" label={sentenceCase(data.status)} />
+      ) : effectiveStatus && effectiveStatus !== "unknown" ? (
+        <GatewayStatusChip
+          tone="neutral"
+          label={sentenceCase(effectiveStatus)}
+        />
       ) : null}
     </Box>
   );
@@ -307,7 +312,8 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
-  if (!["active", "pending", "failed"].includes(data.status)) {
+  const effectiveStatus = effectiveKeyStatus(data);
+  if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
@@ -349,7 +355,7 @@ function ActionsCell({ data, context }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {data.status === "active" && (
+        {effectiveStatus === "active" && (
           <MenuItem
             disabled={!context.canWrite}
             onClick={run(context.canWrite, context.onEdit)}
@@ -516,9 +522,46 @@ export default function KeyManagementSection() {
   useEffect(() => {
     if (isReady && !canCreate) closeCreate();
   }, [canCreate, closeCreate, isReady]);
+  const prevScopeRef = useRef({
+    gatewayId,
+    organizationId: currentOrganizationId,
+  });
   useEffect(() => {
+    const prev = prevScopeRef.current;
+    if (
+      prev.gatewayId === gatewayId &&
+      prev.organizationId === currentOrganizationId
+    ) {
+      return;
+    }
+    prevScopeRef.current = { gatewayId, organizationId: currentOrganizationId };
     setCreateOpen(false);
-  }, [currentOrganizationId]);
+    setReveal(null);
+    rotateMutation.reset?.();
+    // rotateMutation.reset is stable; only clear when scope actually changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gatewayId, currentOrganizationId]);
+
+  // A sign-in or sign-out in another tab invalidates the session that issued
+  // the one-time secret; drop any revealed key immediately.
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key !== null && event.key !== "accessToken") return;
+      setReveal(null);
+      setCreateOpen(false);
+      rotateMutation.reset?.();
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const scopedReveal =
+    reveal &&
+    reveal.issuedScope?.gatewayId === gatewayId &&
+    reveal.issuedScope?.organizationId === currentOrganizationId
+      ? reveal
+      : null;
 
   const keys = keysQuery.data;
   const rows = useMemo(() => {
@@ -526,7 +569,7 @@ export default function KeyManagementSection() {
     return liveKeysFirst(
       keys.filter(
         (key) =>
-          (!statusFilter || key.status === statusFilter) &&
+          (!statusFilter || effectiveKeyStatus(key) === statusFilter) &&
           matchesKeySearch(key, search),
       ),
     );
@@ -660,6 +703,7 @@ export default function KeyManagementSection() {
             requestedProviders,
           requestedModels,
           requestedProviders,
+          issuedScope: { gatewayId, organizationId: currentOrganizationId },
           ...rotationFeedback(result),
         });
       },
@@ -1017,7 +1061,13 @@ export default function KeyManagementSection() {
       <CreateKeyDialog
         open={createShown}
         onClose={closeCreate}
-        onCreated={(created) => setReveal({ ...created, notes: [] })}
+        onCreated={(created) =>
+          setReveal({
+            ...created,
+            notes: [],
+            issuedScope: { gatewayId, organizationId: currentOrganizationId },
+          })
+        }
         gatewayId={gatewayId}
         organizationId={currentOrganizationId}
       />
@@ -1068,7 +1118,7 @@ export default function KeyManagementSection() {
       />
 
       <OneTimeKeyReveal
-        reveal={reveal}
+        reveal={scopedReveal}
         // The confirmed public address, or the marked placeholder: never a
         // loopback, in-cluster or unconfirmed address as the base URL.
         baseUrl={requestEndpoint.url}
