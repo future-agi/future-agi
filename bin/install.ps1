@@ -239,7 +239,11 @@ if ($NoTelemetry) {
   } catch {
     Die "$($_.Exception.Message)"
   }
-  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env"
+  $shellTelemetryDisabled = [Environment]::GetEnvironmentVariable('FUTURE_AGI_TELEMETRY_DISABLED')
+  if ($null -ne $shellTelemetryDisabled -and $shellTelemetryDisabled.Trim() -notmatch '^(1|true|yes|on)$') {
+    Die "FUTURE_AGI_TELEMETRY_DISABLED is exported in your shell and overrides .env for Docker Compose containers, so deployment telemetry would stay on. Run 'Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED' (and remove it wherever your profile or system settings set it), then re-run -NoTelemetry."
+  }
+  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
 }
 # .env files made from an older .env.example turned this on.
 if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
