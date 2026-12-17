@@ -707,9 +707,7 @@ def _write_span_rows_and_cells(
     rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
 
     unavailable_ids = {
-        str(span["id"])
-        for span in observation_spans
-        if content_unavailable_sides(span)
+        str(span["id"]) for span in observation_spans if content_unavailable_sides(span)
     }
     if unavailable_ids:
         if rejected is None:

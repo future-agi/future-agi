@@ -650,6 +650,7 @@ def trace_ids_with_simulator_call_execution_id(
         found.update(str(row[0]) for row in rows)
     return found
 
+
 def spans_by_eval_attribute_call_execution_ids(
     project_id: str,
     call_execution_ids: Iterable[str],

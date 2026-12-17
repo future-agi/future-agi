@@ -268,6 +268,7 @@ class TestSimulatorTraceLookup:
         assert_guarded_read(mock_ch, max_result_rows=100_000)
         mock_ch.execute.assert_not_called()
 
+
 def test_the_v1_column_lookups_are_gone():
     # Reads columns the v2 spans table does not have and has no live caller.
     assert not hasattr(span_attribute_lookups, "span_id_by_provider_log_id")
