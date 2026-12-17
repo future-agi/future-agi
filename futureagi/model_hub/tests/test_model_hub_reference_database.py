@@ -15,7 +15,7 @@ from model_hub.models.score import Score
 
 def _load_programs():
     scripts = Path(__file__).resolve().parents[3] / "scripts"
-    return runpy.run_path(str(scripts / "update_rehearsal_shipping.py"))
+    return runpy.run_path(str(scripts / "update_rehearsal_model_hub_reference.py"))
 
 
 def _exec_program(programs, name, args):
