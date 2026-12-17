@@ -1446,7 +1446,7 @@ def publish_investigation(
                 ),
                 failure=failure,
             )
-        if simulation:
+        if simulation and job.generation == attempt.generation:
             from tracer.services.simulation_investigation import retry_unread_call_once
 
             retry_unread_call_once(job, now)
