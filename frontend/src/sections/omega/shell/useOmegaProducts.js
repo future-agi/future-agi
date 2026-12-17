@@ -1,7 +1,9 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useCapabilities } from "src/hooks/useCapabilities";
 
+import { isDeploymentsOff } from "../deployments/lib/engineHint";
 import { isOmegaConsoleEnabled } from "./flags";
 
 import {
@@ -22,6 +24,20 @@ const SELF_HOSTED_MODES = new Set(["oss", "oss_locked", "enterprise"]);
 const isNotAdmitted = (feature) =>
   feature?.allowed === false && feature.reason_code === "PRODUCT_NOT_ADMITTED";
 
+function hasDeploymentsEngineMissing(queryClient) {
+  const listQueries = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: ["omega-deployments"] })
+    .filter((query) => query.queryKey[2] === "list");
+  if (listQueries.some((query) => query.state.status === "success")) {
+    return false;
+  }
+  return listQueries.some(
+    (query) =>
+      query.state.status === "error" && isDeploymentsOff(query.state.error),
+  );
+}
+
 /**
  * Product admission and hosted-withheld sidebar information share one cached
  * /api/capabilities/ observation. The informational rows never change
@@ -32,6 +48,20 @@ export function useOmegaProducts() {
   const { data, isLoading, isError } = useCapabilities({
     staleTime: isOmegaConsoleEnabled() ? ROLLOUT_STALE_MS : Infinity,
   });
+  const queryClient = useQueryClient();
+  const subscribeDeployments = useCallback(
+    (onStoreChange) => queryClient.getQueryCache().subscribe(onStoreChange),
+    [queryClient],
+  );
+  const getDeploymentsMissing = useCallback(
+    () => hasDeploymentsEngineMissing(queryClient),
+    [queryClient],
+  );
+  const deploymentsEngineMissing = useSyncExternalStore(
+    subscribeDeployments,
+    getDeploymentsMissing,
+    () => false,
+  );
   return useMemo(() => {
     const statuses = Object.fromEntries(
       OMEGA_PRODUCTS.map((product) => [
@@ -66,8 +96,12 @@ export function useOmegaProducts() {
         Boolean(HOSTED_PART[product]) &&
         isNotAdmitted(data?.features?.[HOSTED_PART[product]]) &&
         isNotAdmitted(data?.features?.[capabilityIdFor(product)]),
+      needsSetup: (product) =>
+        isSelfHosted &&
+        product === OMEGA_PRODUCT.DEPLOYMENTS &&
+        deploymentsEngineMissing,
     };
-  }, [data, isLoading, isError]);
+  }, [data, isLoading, isError, deploymentsEngineMissing]);
 }
 
 export function useOmegaProductStatus(product) {

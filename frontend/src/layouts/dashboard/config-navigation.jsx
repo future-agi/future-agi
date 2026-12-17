@@ -405,7 +405,10 @@ export function useNavData() {
       sections,
       omegaEnabled,
       omegaProducts.listed,
-      { hostedWithheld: omegaProducts.hostedWithheld },
+      {
+        hostedWithheld: omegaProducts.hostedWithheld,
+        needsSetup: omegaProducts.needsSetup,
+      },
     );
   }, [
     isOwner,
@@ -421,6 +424,7 @@ export function useNavData() {
     omegaEnabled,
     omegaProducts.listed,
     omegaProducts.hostedWithheld,
+    omegaProducts.needsSetup,
   ]);
   return data;
 }
