@@ -1422,7 +1422,8 @@ def _build(
         _island_mixes(clusters, pts, islands)
     _neighbours(clusters)
     color_indexes(clusters)
-    _cluster_links(project, lens, base, clusters, members, resolve, this_start, end)
+    totals = {key: entry["this"] for key, entry in counts.items()}
+    _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end)
     if lens == "feel":
         _feel_parts(project, clusters, pts)
     if topic_id:
@@ -1854,11 +1855,12 @@ def _stories(clusters: list[dict], fallback: str | None) -> tuple[list[str], dic
     return keys[:STORY_KEYS_MAX], values
 
 
-def _cluster_links(project, lens, base, clusters, members, resolve, this_start, end):
+def _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end):
     """Each cluster's top 3 groups in the paired lens, by share of its units
     this week (exact). What users want also pairs with What the AI did (its
     links follow, marked ``lens: "did"``), counted the same way as What the
-    AI did's own links back, so both directions agree."""
+    AI did's own links back, so both directions agree. ``totals`` holds each
+    cluster's units this week."""
     other_lens = LINK_LENS.get(lens)
     if not other_lens:
         return
@@ -1866,32 +1868,41 @@ def _cluster_links(project, lens, base, clusters, members, resolve, this_start, 
     for cluster in clusters:
         cluster["links"] = []
     for paired_lens in pairs:
-        links = _links_to(project, base, resolve, paired_lens, this_start, end)
+        links = _links_to(base, resolve, paired_lens, this_start, end, totals)
         for cluster in clusters:
             if cluster["size"]:
                 cluster["links"].extend(links.get(cluster["id"], []))
 
 
-def _links_to(project, base, resolve, other_lens, this_start, end) -> dict:
-    from tracer.models.topics import Topic, TopicAssignment
+def _links_to(base, resolve, other_lens, this_start, end, totals) -> dict:
+    """{cluster id: its top links in ``other_lens``}. One grouped read that
+    joins each unit's assignment in the other grouping (one per unit); the
+    units with none there are Other, except in Where it falls short, where
+    a unit with no shortfall has no link."""
+    from tracer.models.topics import Topic
 
-    paired = TopicAssignment.no_workspace_objects.filter(
-        project=project, lens=other_lens, fact_id=OuterRef("fact_id")
-    ).values("topic_id")[:1]
     rows = (
         base.filter(started_at__gte=this_start, started_at__lt=end)
-        .annotate(paired=Subquery(paired))
+        .filter(fact__assignments__lens=other_lens, fact__assignments__deleted=False)
         .order_by()
-        .values("topic_id", "paired")
+        .values("topic_id", "fact__assignments__topic_id")
         .annotate(n=Count("id"))
     )
     table: dict[str, Counter] = defaultdict(Counter)
+    matched: Counter = Counter()
     for row in rows:
         own = resolve(str(row["topic_id"])) if row["topic_id"] else OTHER
-        target = str(row["paired"]) if row["paired"] else None
+        paired = row["fact__assignments__topic_id"]
+        matched[own] += row["n"]
+        target = str(paired) if paired else None
         if target is None and other_lens == "short":
             continue
         table[own][target or OTHER] += row["n"]
+    if other_lens != "short":
+        for own, total in (totals or {}).items():
+            unpaired = total - matched[own]
+            if unpaired > 0:
+                table[own][OTHER] += unpaired
     ids = {tid for counter in table.values() for tid in counter if tid != OTHER}
     names = {
         str(k): v
