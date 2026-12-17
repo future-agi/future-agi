@@ -59,7 +59,7 @@ def test_startup_tighten_protects_existing_bundled_bucket(monkeypatch):
     client = MagicMock()
     client.bucket_exists.return_value = True
     client.get_bucket_policy.return_value = '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject"],"Resource":["arn:aws:s3:::startup-bucket/*"]}]}'
-    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+    monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
 
     assert (
         storage_client.tighten_bundled_bucket_policy_on_startup("startup-bucket")
@@ -70,23 +70,31 @@ def test_startup_tighten_protects_existing_bundled_bucket(monkeypatch):
 
 
 def _unreachable_storage_errors():
+    from xml.etree import ElementTree as ET
+
     import urllib3
+    from minio.error import InvalidResponseError, ServerError
     from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
 
     pool = urllib3.HTTPConnectionPool("127.0.0.1", port=9005)
     refused = NewConnectionError(pool, "Failed to establish a new connection")
-    return [
-        MaxRetryError(pool, "/futureagi", refused),
-        refused,
-        ReadTimeoutError(pool, "/futureagi", "Read timed out"),
-    ]
+    return {
+        "max-retries": MaxRetryError(pool, "/futureagi", refused),
+        "refused": refused,
+        "read-timeout": ReadTimeoutError(pool, "/futureagi", "Read timed out"),
+        "proxy-502-page": ServerError("proxy error", 502),
+        "html-instead-of-xml": InvalidResponseError(502, "text/html", "<html>"),
+        "cut-xml": ET.ParseError("no element found: line 1, column 0"),
+    }
 
 
-@pytest.mark.parametrize("error_index", [0, 1, 2])
-def test_startup_tighten_survives_unreachable_storage(monkeypatch, error_index):
+@pytest.mark.parametrize("kind", sorted(_unreachable_storage_errors()))
+def test_startup_tighten_survives_unreachable_storage(monkeypatch, kind):
     """Offline callers (the update rehearsal's loader runs django.setup() with no
-    network) reach storage that is not there. The startup tighten never raises: urllib3
-    reports a refused connection as MaxRetryError, which is not an OSError."""
+    network) reach storage that is not there, or answered by something that is not
+    storage. The startup tighten never raises: urllib3 reports a refused connection as
+    MaxRetryError (not an OSError), and minio raises MinioException subclasses other
+    than S3Error, or ElementTree's ParseError, for a non-XML answer."""
     from unittest.mock import MagicMock
 
     from tfc.utils import storage_client
@@ -96,13 +104,93 @@ def test_startup_tighten_survives_unreachable_storage(monkeypatch, error_index):
     monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
 
     client = MagicMock()
-    client.bucket_exists.side_effect = _unreachable_storage_errors()[error_index]
-    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+    error = _unreachable_storage_errors()[kind]
+    client.bucket_exists.side_effect = error
+    monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
+    monkeypatch.setattr(storage_client, "logger", MagicMock())
 
     assert (
         storage_client.tighten_bundled_bucket_policy_on_startup("offline-bucket")
         is False
     )
+    client.bucket_exists.assert_called_once_with("offline-bucket")
+    storage_client.logger.warning.assert_called_once_with(
+        "storage_bucket_policy_startup_tighten_failed",
+        bucket="offline-bucket",
+        error=str(error),
+    )
     # Not marked checked, so the next startup with storage up still tightens it.
     assert "offline-bucket" not in storage_client._checked_bucket_policies
     client.set_bucket_policy.assert_not_called()
+
+
+def test_startup_tighten_uses_its_own_bounded_transport(monkeypatch):
+    """The cached client waits up to 300 s per request and retries five times, so a
+    storage that never answers would hold django.setup() past any caller's own
+    deadline. The startup check builds a short-lived client with a short wait, no
+    retries, and closes its connections after."""
+    from unittest.mock import MagicMock
+
+    from tfc.utils import storage_client
+
+    storage_client._checked_bucket_policies.discard("bounded-bucket")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+    monkeypatch.setattr(storage_client, "_client", None)
+
+    built = {}
+    transport = MagicMock()
+
+    def make_transport(timeout=None, retries=None):
+        built["timeout"], built["retries"] = timeout, retries
+        return transport
+
+    client = MagicMock()
+    client.bucket_exists.return_value = False
+    monkeypatch.setattr(storage_client, "storage_http_client", make_transport)
+    monkeypatch.setattr(
+        storage_client,
+        "build_storage_client",
+        lambda http: built.update(http=http) or client,
+    )
+    monkeypatch.setattr(
+        storage_client,
+        "get_storage_client",
+        lambda: pytest.fail("the startup check must not use the cached client"),
+    )
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("bounded-bucket")
+        is False
+    )
+    assert built["http"] is transport
+    assert built["timeout"].connect_timeout <= 5
+    assert built["timeout"].read_timeout <= 10
+    assert built["retries"].total == 0
+    transport.clear.assert_called_once_with()
+    assert storage_client._client is None
+
+
+def test_startup_tighten_closes_its_transport_when_storage_fails(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from tfc.utils import storage_client
+
+    storage_client._checked_bucket_policies.discard("closing-bucket")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+    transport = MagicMock()
+    client = MagicMock()
+    client.bucket_exists.side_effect = OSError("down")
+    monkeypatch.setattr(
+        storage_client,
+        "storage_http_client",
+        lambda timeout=None, retries=None: transport,
+    )
+    monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("closing-bucket")
+        is False
+    )
+    transport.clear.assert_called_once_with()

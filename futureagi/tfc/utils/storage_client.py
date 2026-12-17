@@ -21,13 +21,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from urllib.parse import SplitResult, unquote, urlparse, urlsplit
+from xml.etree import ElementTree as ET
 
 import certifi
 import idna
 import structlog
 import urllib3
 from minio import Minio
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 from requests.utils import (
     get_auth_from_url,
     get_environ_proxies,
@@ -780,6 +781,24 @@ PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 # Buckets whose anonymous policy this process has already checked.
 _checked_bucket_policies: set[str] = set()
 
+# What a bucket-policy call can raise besides an S3 answer: a refused or timed-out
+# connection is urllib3's MaxRetryError (not an OSError); an answer that is not
+# storage (a proxy's error page, a cut-off body) is a MinioException other than
+# S3Error, or ElementTree's ParseError.
+_STORAGE_POLICY_ERRORS = (
+    MinioException,
+    OSError,
+    RuntimeError,
+    ValueError,
+    urllib3.exceptions.HTTPError,
+    ET.ParseError,
+)
+
+# The startup check waits this long for storage that may not be there (offline
+# callers such as the update rehearsal's loader) instead of the cached client's
+# 300 s waits and five retries.
+_STARTUP_STORAGE_TIMEOUT = (2, 5)
+
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
     """Anyone may download an object by its URL, and do nothing else.
@@ -936,7 +955,7 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
         }
         try:
             client.set_bucket_policy(bucket_name, json.dumps(policy))
-        except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+        except _STORAGE_POLICY_ERRORS as exc:
             logger.warning(
                 "storage_bucket_policy_create_failed",
                 bucket=bucket_name,
@@ -964,26 +983,28 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
     target_bucket = bucket_name or os.getenv("S3_BUCKET", "futureagi")
     if not target_bucket or target_bucket in _checked_bucket_policies:
         return False
+    http_client = None
     try:
-        client = get_storage_client()
+        # Its own short-lived client: the cached one would wait up to 300 s a
+        # request and retry five times, holding django.setup() past a caller's deadline.
+        connect, read = _STARTUP_STORAGE_TIMEOUT
+        http_client = storage_http_client(
+            timeout=urllib3.Timeout(connect=connect, read=read),
+            retries=urllib3.Retry(total=0),
+        )
+        client = build_storage_client(http_client)
         if not client.bucket_exists(target_bucket):
             return False
         if _tighten_existing_bucket_policy(client, target_bucket):
             _checked_bucket_policies.add(target_bucket)
             return True
-    except (
-        S3Error,
-        OSError,
-        RuntimeError,
-        ValueError,
-        # A refused or timed-out connection reaches here as urllib3's MaxRetryError
-        # (not an OSError). Offline callers hit this: the update rehearsal's loader
-        # runs django.setup() with no network and no storage.
-        urllib3.exceptions.HTTPError,
-    ) as exc:
+    except _STORAGE_POLICY_ERRORS as exc:
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
             bucket=target_bucket,
             error=str(exc),
         )
+    finally:
+        if http_client is not None:
+            http_client.clear()
     return False
