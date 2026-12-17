@@ -6,6 +6,7 @@ import {
 } from "./insights-telemetry";
 import { dropOnExcludedPage } from "./sentry-replay-routes";
 import { scrubReplayLinkEvent } from "./replay-link-events";
+import { isSensitiveReplayPath } from "./sessionReplayPolicy";
 
 // Attributes Replay records with every character but spaces replaced by "*".
 // Replay applies this list only with maskAllText. The recorder writes src,
@@ -44,6 +45,16 @@ export function createSentryReplay() {
     // (insights-telemetry.js and saml-telemetry-urls.js event processors);
     // this drops the Custom events made there before Replay stops.
     beforeAddRecordingEvent: (event) => {
+      // Custom events passed to this hook while a sensitive route (one that
+      // shows a signing secret) is open are dropped, and kept again after SPA
+      // navigation away from it. That page's DOM is covered by its
+      // data-sentry-block elements, not by this hook.
+      if (
+        typeof window !== "undefined" &&
+        isSensitiveReplayPath(window.location.pathname)
+      ) {
+        return null;
+      }
       if (dropOnExcludedPage(event) === null) return null;
       const kept = filterReplayRecordingEvent(event);
       if (kept === null) return null;

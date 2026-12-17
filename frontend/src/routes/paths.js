@@ -83,6 +83,7 @@ export const paths = {
       reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      webhooks: `${ROOTS.DASHBOARD}/skills/webhooks`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
       contextRollout: (id) =>
         `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
