@@ -154428,6 +154428,374 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/agentcc/mcp/connect/": {
+            "get": {
+                "operationId": "agentcc_mcp_connect_list",
+                "description": "The member's own accounts on the org's per-person MCP servers.",
+                "parameters": [
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "description": "Only this MCP server's row.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPOwnConnectionListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/connect/{server_id}/": {
+            "delete": {
+                "operationId": "agentcc_mcp_connect_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    },
+                    {
+                        "name": "mode",
+                        "in": "query",
+                        "description": "user: your own account; shared: the organization's account (Owner/Admin only).",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "user",
+                            "shared"
+                        ],
+                        "default": "user"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPDisconnectResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/connect/{server_id}/start/": {
+            "get": {
+                "operationId": "agentcc_mcp_connect_start_list",
+                "description": "GET sends a connect link to the console; POST starts the connect.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "post": {
+                "operationId": "agentcc_mcp_connect_start_create",
+                "description": "GET sends a connect link to the console; POST starts the connect.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPConnectStartRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPConnectStartResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/connect/{server_id}/tools/": {
+            "get": {
+                "operationId": "agentcc_mcp_connect_tools_list",
+                "description": "The tools on the member's own account at a per-person MCP server.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPAccountToolsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/keys/{key_id}/personal/": {
+            "post": {
+                "operationId": "agentcc_mcp_keys_personal_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPPersonalKeyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPPersonalKeyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "key_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         }
     },
     "definitions": {
@@ -364748,6 +365116,393 @@
                         "only"
                     ],
                     "default": "exclude"
+                }
+            }
+        },
+        "MCPOwnConnectionStart": {
+            "required": [
+                "state",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "state": {
+                    "title": "State",
+                    "description": "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
+                    "type": "string",
+                    "enum": [
+                        "ready",
+                        "needs_admin",
+                        "unknown",
+                        "unavailable"
+                    ]
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+                    "type": "string",
+                    "enum": [
+                        "org_oauth_app",
+                        "platform_oauth_app",
+                        "org_oauth_app_required",
+                        "oauth_client_unreadable",
+                        "client_not_confirmed",
+                        "mcp_off",
+                        "per_user_channel_off",
+                        "server_changed",
+                        "sign_in_not_served",
+                        "server_disabled",
+                        "cleanup_pending",
+                        "microsoft_coming_soon"
+                    ]
+                }
+            }
+        },
+        "MCPOwnConnection": {
+            "required": [
+                "server_id",
+                "connected",
+                "status",
+                "cleanup_pending",
+                "upstream_revocation",
+                "connected_at",
+                "rotated_at",
+                "start",
+                "start_url",
+                "disconnect_url"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "connected": {
+                    "title": "Connected",
+                    "description": "Whether the gateway uses your account on this server for your calls.",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Your connection's state; null when you never connected one.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "expired",
+                        "needs_reauth",
+                        "revoked"
+                    ],
+                    "x-nullable": true
+                },
+                "cleanup_pending": {
+                    "title": "Cleanup pending",
+                    "description": "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
+                    "type": "boolean"
+                },
+                "upstream_revocation": {
+                    "title": "Upstream revocation",
+                    "description": "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "confirmed",
+                        "unconfirmed",
+                        "revocation_not_supported"
+                    ],
+                    "x-nullable": true
+                },
+                "connected_at": {
+                    "title": "Connected at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "start": {
+                    "$ref": "#/definitions/MCPOwnConnectionStart"
+                },
+                "start_url": {
+                    "title": "Start url",
+                    "description": "Where the console POSTs to start your sign-in; only when start.state is ready.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "disconnect_url": {
+                    "title": "Disconnect url",
+                    "description": "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPOwnConnectionListResult": {
+            "required": [
+                "connections"
+            ],
+            "type": "object",
+            "properties": {
+                "connections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPOwnConnection"
+                    }
+                }
+            }
+        },
+        "MCPOwnConnectionListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPOwnConnectionListResult"
+                }
+            }
+        },
+        "MCPDisconnectResult": {
+            "required": [
+                "server_id",
+                "disconnected",
+                "gateway_synced",
+                "upstream_revocation",
+                "cleanup_pending"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "disconnected": {
+                    "title": "Disconnected",
+                    "type": "boolean"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "upstream_revocation": {
+                    "title": "Upstream revocation",
+                    "description": "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "confirmed",
+                        "unconfirmed",
+                        "revocation_not_supported"
+                    ],
+                    "x-nullable": true
+                },
+                "cleanup_pending": {
+                    "title": "Cleanup pending",
+                    "description": "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPDisconnectResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPDisconnectResult"
+                }
+            }
+        },
+        "MCPConnectStartRequest": {
+            "type": "object",
+            "properties": {
+                "binding": {
+                    "title": "Binding",
+                    "description": "The sealed binding of a gateway connect link, when the connect comes from one.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "description": "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "shared"
+                    ],
+                    "default": "user"
+                }
+            }
+        },
+        "MCPConnectStartResult": {
+            "required": [
+                "authorize_url",
+                "expires_in"
+            ],
+            "type": "object",
+            "properties": {
+                "authorize_url": {
+                    "title": "Authorize url",
+                    "description": "Open in this browser to sign in to the server's account.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "description": "Seconds the sign-in may take before it must start again.",
+                    "type": "integer"
+                }
+            }
+        },
+        "MCPConnectStartResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPConnectStartResult"
+                }
+            }
+        },
+        "MCPAccountTool": {
+            "required": [
+                "name",
+                "title",
+                "description",
+                "read_only",
+                "destructive"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "description": "The tool's name on the app.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "destructive": {
+                    "title": "Destructive",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPAccountToolsResult": {
+            "required": [
+                "server_id",
+                "tools"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPAccountTool"
+                    }
+                }
+            }
+        },
+        "MCPAccountToolsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPAccountToolsResult"
+                }
+            }
+        },
+        "MCPPersonalKeyRequest": {
+            "required": [
+                "personal"
+            ],
+            "type": "object",
+            "properties": {
+                "personal": {
+                    "title": "Personal",
+                    "description": "Whether the key acts as you on MCP servers that connect each member's own account.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPPersonalKeyResult": {
+            "required": [
+                "key_id",
+                "personal"
+            ],
+            "type": "object",
+            "properties": {
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "personal": {
+                    "title": "Personal",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPPersonalKeyResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPPersonalKeyResult"
                 }
             }
         }

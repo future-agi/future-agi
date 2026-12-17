@@ -4742,6 +4742,210 @@ export interface MCPRunGuardStateApi {
   paused: boolean;
 }
 
+export type MCPOwnConnectionApiStatus =
+  (typeof MCPOwnConnectionApiStatus)[keyof typeof MCPOwnConnectionApiStatus];
+
+export const MCPOwnConnectionApiStatus = {
+  active: "active",
+  expired: "expired",
+  needs_reauth: "needs_reauth",
+  revoked: "revoked",
+} as const;
+
+/**
+ * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
+ */
+export type MCPOwnConnectionApiUpstreamRevocation =
+  (typeof MCPOwnConnectionApiUpstreamRevocation)[keyof typeof MCPOwnConnectionApiUpstreamRevocation];
+
+export const MCPOwnConnectionApiUpstreamRevocation = {
+  pending: "pending",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  revocation_not_supported: "revocation_not_supported",
+} as const;
+
+/**
+ * ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.
+ */
+export type MCPOwnConnectionStartApiState =
+  (typeof MCPOwnConnectionStartApiState)[keyof typeof MCPOwnConnectionStartApiState];
+
+export const MCPOwnConnectionStartApiState = {
+  ready: "ready",
+  needs_admin: "needs_admin",
+  unknown: "unknown",
+  unavailable: "unavailable",
+} as const;
+
+/**
+ * Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
+ */
+export type MCPOwnConnectionStartApiReason =
+  (typeof MCPOwnConnectionStartApiReason)[keyof typeof MCPOwnConnectionStartApiReason];
+
+export const MCPOwnConnectionStartApiReason = {
+  org_oauth_app: "org_oauth_app",
+  platform_oauth_app: "platform_oauth_app",
+  org_oauth_app_required: "org_oauth_app_required",
+  oauth_client_unreadable: "oauth_client_unreadable",
+  client_not_confirmed: "client_not_confirmed",
+  mcp_off: "mcp_off",
+  per_user_channel_off: "per_user_channel_off",
+  server_changed: "server_changed",
+  sign_in_not_served: "sign_in_not_served",
+  server_disabled: "server_disabled",
+  cleanup_pending: "cleanup_pending",
+  microsoft_coming_soon: "microsoft_coming_soon",
+} as const;
+
+export interface MCPOwnConnectionStartApi {
+  /** ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here. */
+  state: MCPOwnConnectionStartApiState;
+  /** Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
+  reason: MCPOwnConnectionStartApiReason;
+}
+
+export interface MCPOwnConnectionApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** Whether the gateway uses your account on this server for your calls. */
+  connected: boolean;
+  /** Your connection's state; null when you never connected one. */
+  status: MCPOwnConnectionApiStatus;
+  /** Retry Disconnect to finish upstream revocation or gateway cache eviction. */
+  cleanup_pending: boolean;
+  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
+  upstream_revocation: MCPOwnConnectionApiUpstreamRevocation;
+  connected_at: string;
+  rotated_at: string;
+  start: MCPOwnConnectionStartApi;
+  /**
+   * Where the console POSTs to start your sign-in; only when start.state is ready.
+   * @minLength 1
+   */
+  start_url: string;
+  /**
+   * Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.
+   * @minLength 1
+   */
+  disconnect_url: string;
+}
+
+export interface MCPOwnConnectionListResultApi {
+  connections: MCPOwnConnectionApi[];
+}
+
+export interface MCPOwnConnectionListResponseApi {
+  status: boolean;
+  result: MCPOwnConnectionListResultApi;
+}
+
+/**
+ * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
+ */
+export type MCPDisconnectResultApiUpstreamRevocation =
+  (typeof MCPDisconnectResultApiUpstreamRevocation)[keyof typeof MCPDisconnectResultApiUpstreamRevocation];
+
+export const MCPDisconnectResultApiUpstreamRevocation = {
+  pending: "pending",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  revocation_not_supported: "revocation_not_supported",
+} as const;
+
+export interface MCPDisconnectResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  disconnected: boolean;
+  gateway_synced: boolean;
+  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
+  upstream_revocation: MCPDisconnectResultApiUpstreamRevocation;
+  /** Local revocation is recorded, but upstream or cache cleanup still needs retry. */
+  cleanup_pending: boolean;
+}
+
+export interface MCPDisconnectResponseApi {
+  status: boolean;
+  result: MCPDisconnectResultApi;
+}
+
+/**
+ * user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.
+ */
+export type MCPConnectStartRequestApiMode =
+  (typeof MCPConnectStartRequestApiMode)[keyof typeof MCPConnectStartRequestApiMode];
+
+export const MCPConnectStartRequestApiMode = {
+  user: "user",
+  shared: "shared",
+} as const;
+
+export interface MCPConnectStartRequestApi {
+  /**
+   * The sealed binding of a gateway connect link, when the connect comes from one.
+   * @minLength 1
+   * @maxLength 4096
+   */
+  binding?: string;
+  /** user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding. */
+  mode?: MCPConnectStartRequestApiMode;
+}
+
+export interface MCPConnectStartResultApi {
+  /**
+   * Open in this browser to sign in to the server's account.
+   * @minLength 1
+   */
+  authorize_url: string;
+  /** Seconds the sign-in may take before it must start again. */
+  expires_in: number;
+}
+
+export interface MCPConnectStartResponseApi {
+  status: boolean;
+  result: MCPConnectStartResultApi;
+}
+
+export interface MCPAccountToolApi {
+  /**
+   * The tool's name on the app.
+   * @minLength 1
+   */
+  name: string;
+  title: string;
+  description: string;
+  read_only: boolean;
+  destructive: boolean;
+}
+
+export interface MCPAccountToolsResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  tools: MCPAccountToolApi[];
+}
+
+export interface MCPAccountToolsResponseApi {
+  status: boolean;
+  result: MCPAccountToolsResultApi;
+}
+
+export interface MCPPersonalKeyRequestApi {
+  /** Whether the key acts as you on MCP servers that connect each member's own account. */
+  personal: boolean;
+}
+
+export interface MCPPersonalKeyResultApi {
+  /** @minLength 1 */
+  key_id: string;
+  personal: boolean;
+}
+
+export interface MCPPersonalKeyResponseApi {
+  status: boolean;
+  result: MCPPersonalKeyResultApi;
+}
+
 export interface MCPRunStopRequestApi {
   /**
    * @minLength 1
@@ -95135,6 +95339,30 @@ export const AgentccMcpRevisionsListStatus = {
   rejected: "rejected",
   superseded: "superseded",
   all: "all",
+} as const;
+
+export type AgentccMcpConnectListParams = {
+  /**
+   * Only this MCP server's row.
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+};
+
+export type AgentccMcpConnectDeleteParams = {
+  /**
+   * user: your own account; shared: the organization's account (Owner/Admin only).
+   */
+  mode?: AgentccMcpConnectDeleteMode;
+};
+
+export type AgentccMcpConnectDeleteMode =
+  (typeof AgentccMcpConnectDeleteMode)[keyof typeof AgentccMcpConnectDeleteMode];
+
+export const AgentccMcpConnectDeleteMode = {
+  user: "user",
+  shared: "shared",
 } as const;
 
 export type AgentccMcpCredentialsListParams = {
