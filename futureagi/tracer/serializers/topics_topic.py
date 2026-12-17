@@ -228,6 +228,8 @@ class TopicSeriesPointSerializer(serializers.Serializer):
     date = serializers.CharField()
     sessions = serializers.IntegerField()
     measure = serializers.FloatField(allow_null=True)
+    # The units that ended badly that day; null on a day with none read.
+    ended_badly = serializers.IntegerField(allow_null=True, required=False)
 
 
 class TopicMarkerSerializer(serializers.Serializer):

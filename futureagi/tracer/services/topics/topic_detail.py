@@ -964,25 +964,49 @@ def _metrics(ctx, row: dict) -> list[dict]:
 
 
 # ─── Series, markers, alert ──────────────────────────────────────────────────
+def _bad_count(point: dict) -> int | None:
+    """The units that ended badly on a day: its Ended badly share times its
+    units (None on a day with no reading)."""
+    share = point.get("measure")
+    if share is None:
+        return None
+    return round(float(share) * int(point.get("sessions") or 0))
+
+
 def _series(ctx) -> list[dict]:
+    """The 14 days to the window's end: units, the measure, and how many
+    units ended badly that day (the transcript's "Ended badly · N this week"
+    card), read from the same daily aggregate on Ended badly, so a second
+    read only when the page's measure is another one."""
     analytics = _optional("analytics")
     if analytics is None:
         return []
     end = ctx.window[1]
-    daily = analytics.daily(
-        ctx.project,
-        ctx.lens,
-        [ctx.tid],
-        window=(end - timedelta(days=SERIES_DAYS), end),
-        measure_id=ctx.measure_id,
-        unit_ids=ctx.unit_ids,
-    )
-    points = (daily or {}).get(ctx.tid) or []
+    span = (end - timedelta(days=SERIES_DAYS), end)
+
+    def daily(measure_id):
+        found = analytics.daily(
+            ctx.project,
+            ctx.lens,
+            [ctx.tid],
+            window=span,
+            measure_id=measure_id,
+            unit_ids=ctx.unit_ids,
+        )
+        return (found or {}).get(ctx.tid) or []
+
+    points = daily(ctx.measure_id)
+    if ctx.measure_id == ENDED_BADLY:
+        bad_points = points
+    else:
+        bad_points = _safe("series_ended_badly", [], daily, ENDED_BADLY)
+    bad = {_iso(point.get("date")): _bad_count(point) for point in bad_points}
     return [
         {
             "date": _iso(point.get("date")),
             "sessions": int(point.get("sessions") or 0),
             "measure": _r4(point.get("measure")),
+            "ended_badly": bad.get(_iso(point.get("date"))),
         }
         for point in points
     ]

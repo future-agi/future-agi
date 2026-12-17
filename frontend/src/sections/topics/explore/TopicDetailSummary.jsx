@@ -182,11 +182,14 @@ function dayChange(point, before) {
   return `${sign}${Math.abs(points)} pts vs the day before`;
 }
 
-const pointLabel = ({ day, resolution, sessions }, before) =>
+const pointLabel = ({ day, resolution, sessions }, before, lineName) =>
   [
     dayLabel(day),
     `${formatCount(sessions)} ${sessions === 1 ? "session" : "sessions"}`,
-    resolution != null && `${formatPercent(resolution)} resolved`,
+    resolution != null &&
+      (lineName
+        ? `${lineName} ${formatPercent(resolution)}`
+        : `${formatPercent(resolution)} resolved`),
     dayChange({ resolution }, before),
   ]
     .filter(Boolean)
@@ -261,7 +264,15 @@ TipRow.propTypes = {
  * the left of the crosshair in the chart's right half. The slider's value
  * text says the same to a screen reader.
  */
-function PointTip({ point, before, marker, left, stroke, rate }) {
+function PointTip({
+  point,
+  before,
+  marker,
+  left,
+  stroke,
+  rate,
+  lineName = "Resolved",
+}) {
   const theme = useTheme();
   const change = dayChange(point, before);
   return (
@@ -302,7 +313,7 @@ function PointTip({ point, before, marker, left, stroke, rate }) {
                 sx={{ width: 12, height: 2, borderRadius: 1, bgcolor: stroke }}
               />
             }
-            name="Resolved"
+            name={lineName}
             value={formatPercent(point.resolution)}
           />
         )}
@@ -328,6 +339,7 @@ PointTip.propTypes = {
   left: PropTypes.number.isRequired,
   stroke: PropTypes.string.isRequired,
   rate: PropTypes.bool,
+  lineName: PropTypes.string,
 };
 
 /**
@@ -336,7 +348,10 @@ PointTip.propTypes = {
  * ({from, to, worse, tip}: the compared period's rate, this period's and
  * whether the change is a clear worsening, true, or improvement, false),
  * `fit` fits the rate axis to the readings and `smooth` draws a smooth line
- * with a dot only where it is read.
+ * with a dot only where it is read. Any other rate draws the same way:
+ * `title` heads it ("Ended badly over time") and `lineName` names its line
+ * ("Ended"). `threshold` ({value, label}) draws an alert's dashed line
+ * ("Alert below 85%").
  */
 export function DetailChart({
   series,
@@ -346,6 +361,9 @@ export function DetailChart({
   period,
   fit = false,
   smooth = false,
+  title,
+  lineName,
+  threshold,
 }) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
@@ -358,10 +376,12 @@ export function DetailChart({
   const rate = valid.length > 0;
   const periodShown =
     Number.isFinite(period?.from) && Number.isFinite(period?.to);
+  const line = Number.isFinite(threshold?.value) ? threshold : null;
   const axis = rateAxis(
     [
       ...valid.map((p) => p.resolution),
       ...(periodShown ? [period.from, period.to] : []),
+      ...(line ? [line.value] : []),
     ],
     fit && rate,
   );
@@ -413,7 +433,10 @@ export function DetailChart({
       setHover(Math.max(0, Math.min(series.length - 1, point)));
   };
   const marks = axis.marks;
-  const lineLabel = rate ? "Resolution rate over time" : "Sessions over time";
+  const lineLabel = rate
+    ? title || "Resolution rate over time"
+    : "Sessions over time";
+  const legend = lineName || "Resolved";
   return (
     <Box sx={{ ...area, p: 2 }} component="section" aria-label={lineLabel}>
       <Stack
@@ -473,7 +496,7 @@ export function DetailChart({
               sx={{ width: 14, height: 2, bgcolor: stroke }}
             />
             <Typography variant="s1" color="text.secondary">
-              Resolved
+              {legend}
             </Typography>
           </Stack>
         )}
@@ -538,6 +561,34 @@ export function DetailChart({
             </Typography>
           </Box>
         ))}
+        {line && rate && (
+          <Box
+            data-testid="detail-chart-threshold"
+            sx={{
+              position: "absolute",
+              insetInline: 0,
+              bottom: `${share(line.value) * 100}%`,
+              borderTop: "1px dashed",
+              borderColor: "error.main",
+              zIndex: 1,
+              pointerEvents: "none",
+            }}
+          >
+            <Typography
+              variant="s3"
+              color="error.main"
+              sx={{
+                position: "absolute",
+                right: 0,
+                bottom: 2,
+                bgcolor: "background.paper",
+                px: 0.5,
+              }}
+            >
+              {line.label}
+            </Typography>
+          </Box>
+        )}
         {marks.map((mark) => (
           <Box
             key={mark}
@@ -672,7 +723,11 @@ export function DetailChart({
           aria-valuemin={1}
           aria-valuemax={series.length}
           aria-valuenow={cursor + 1}
-          aria-valuetext={pointLabel(series[cursor], series[cursor - 1])}
+          aria-valuetext={pointLabel(
+            series[cursor],
+            series[cursor - 1],
+            lineName,
+          )}
           tabIndex={0}
           onPointerMove={inspect}
           onPointerDown={inspect}
@@ -713,6 +768,7 @@ export function DetailChart({
             left={x(hover)}
             stroke={stroke}
             rate={rate}
+            lineName={legend}
           />
         )}
       </Box>
@@ -840,6 +896,12 @@ DetailChart.propTypes = {
   }),
   fit: PropTypes.bool,
   smooth: PropTypes.bool,
+  title: PropTypes.string,
+  lineName: PropTypes.string,
+  threshold: PropTypes.shape({
+    value: PropTypes.number,
+    label: PropTypes.string,
+  }),
 };
 
 export default function TopicDetailSummary({ topic, run }) {

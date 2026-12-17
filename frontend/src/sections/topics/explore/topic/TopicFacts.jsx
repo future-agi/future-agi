@@ -41,7 +41,10 @@ export const isSorting = (topic) =>
 export const alertOn = (alert) =>
   Boolean(alert) && (alert.status ?? "on") === "on";
 
-export function headerChips(topic, alert) {
+// `silentTip` words the No errors chip from what users did ("No errors in
+// Error Feed, but 38% of users asked again"); without one it keeps the
+// general words.
+export function headerChips(topic, alert, { silentTip = null } = {}) {
   const chips = topic?.chips ?? [];
   const has = (id) =>
     chips.includes(id) ||
@@ -53,7 +56,13 @@ export function headerChips(topic, alert) {
     const since = Number.isFinite(Date.parse(topic.first_seen_at))
       ? `First seen ${shortDay(topic.first_seen_at)}`
       : null;
-    found.push({ id, label, tip: id === "new" ? since : tip });
+    const words =
+      id === "new"
+        ? since
+        : id === "silent_failure" && silentTip
+          ? `${silentTip}. Silent failure: ${tip.charAt(0).toLowerCase()}${tip.slice(1)}.`
+          : tip;
+    found.push({ id, label, tip: words });
   }
   if (isSorting(topic)) {
     found.push({
@@ -93,7 +102,7 @@ export default function TopicFacts({
     facts.push({
       id: "live",
       label: "Live",
-      tip: "New sessions are sorted in a few minutes after they end",
+      tip: `Live: new ${units} land within ~10 min`,
       live: true,
     });
   if (topic.sessions > 0) {

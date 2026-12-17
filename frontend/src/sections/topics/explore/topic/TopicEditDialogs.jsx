@@ -328,7 +328,7 @@ export function SplitDialog({
       <DialogContent>
         <Stack spacing={1} pt={0.5}>
           <Typography variant="s1" color="text.secondary">
-            Along its sub-topics
+            From its sub-topics
           </Typography>
           {subtopics.map((sub) => (
             <Box

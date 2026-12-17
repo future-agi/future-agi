@@ -135,4 +135,23 @@ describe("DetailChart", () => {
     expect(path).toMatch(/^M/);
     expect(path).not.toMatch(/C/);
   });
+
+  it("names any rate it draws, and an alert's dashed line", () => {
+    draw({
+      period,
+      fit: true,
+      title: "Ended badly over time",
+      lineName: "Ended",
+      threshold: { value: 0.45, label: "Alert below 45%" },
+    });
+    expect(
+      screen.getByRole("region", { name: "Ended badly over time" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Ended")).toBeInTheDocument();
+    expect(screen.getByTestId("detail-chart-threshold")).toHaveTextContent(
+      "Alert below 45%",
+    );
+    // The fitted axis reaches down to the alert's line.
+    expect(screen.getByText("40%")).toBeInTheDocument();
+  });
 });
