@@ -193114,6 +193114,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           "x-nullable": true,
         },
+        attribution: {
+          title: "Attribution",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
       },
     },
     SkillsContextRuntimeConfiguration: {
