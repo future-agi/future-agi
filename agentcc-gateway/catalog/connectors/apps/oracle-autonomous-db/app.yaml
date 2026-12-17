@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oracle-autonomous-db"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oracle Autonomous Database"
 description: "Automate Oracle Autonomous Transaction Processing and Data Warehouse databases, clones, and wallets."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"

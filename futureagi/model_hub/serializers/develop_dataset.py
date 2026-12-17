@@ -173,7 +173,10 @@ class SecretSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_at", "updated_at"]
         extra_kwargs = {
-            "key": {"write_only": True}  # Key will not be included in responses
+            "key": {
+                "write_only": True,
+                "max_length": 2500,
+            }  # Key will not be included in responses
         }
 
     def create(self, validated_data):

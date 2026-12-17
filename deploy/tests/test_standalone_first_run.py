@@ -723,8 +723,9 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
                 api["environment"],
                 'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/appuser"',
             )
-            # Only [program:api] changes; [program:sandbox] keeps --workers 1.
-            self.assertIn("--workers 1 ", generated["program:sandbox"]["command"])
+            # Only [program:api] changes; every other program stays unchanged.
+            self.assertNotIn("program:sandbox", generated)
+            self.assertEqual(generated["program:gateway"], stock["program:gateway"])
 
             worker = generated["program:worker"]
             self.assertEqual(

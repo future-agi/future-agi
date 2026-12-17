@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lepton-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Lepton AI"
 description: "Cloud-native AI model deployment using lightweight Photon serverless runtimes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.lepton.ai/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.lepton.ai/docs"

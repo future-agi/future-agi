@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,5 +281,67 @@ func TestHandleStreamMidStreamClientCancelMarksOutcome(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("post-plugin did not run on mid-stream cancel")
+	}
+}
+
+// A metadata key over 64 characters or a value over 8 KiB is refused with
+// 400 invalid_metadata on both the header and the body path; keys and values
+// at the bounds pass, and so does a large agent-context object.
+func TestEnforceCallerMetadataLimits_KeyLengthAndValueSize(t *testing.T) {
+	handler := enforceCallerMetadataLimits(1 << 20)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	send := func(header string, metadata any) *httptest.ResponseRecorder {
+		body := map[string]any{"model": "gpt-4o"}
+		if metadata != nil {
+			body["metadata"] = metadata
+		}
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		if header != "" {
+			req.Header.Set("x-agentcc-metadata", header)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	headerOf := func(m any) string {
+		raw, _ := json.Marshal(m)
+		return string(raw)
+	}
+	maxKey := strings.Repeat("k", MaxCallerMetadataKeyLength)
+	longKey := strings.Repeat("k", MaxCallerMetadataKeyLength+1)
+	maxVal := strings.Repeat("v", MaxCallerMetadataValueBytes)
+	bigVal := strings.Repeat("v", 10<<10)
+	bigAgent := map[string]any{"agent": map[string]any{"id": "a1", "note": bigVal}}
+
+	for _, tc := range []struct {
+		name   string
+		header string
+		body   any
+		want   int
+	}{
+		{"body key and value at the bounds", "", map[string]string{maxKey: maxVal}, http.StatusOK},
+		{"header key and value at the bounds", headerOf(map[string]string{maxKey: maxVal}), nil, http.StatusOK},
+		{"body 65-char key", "", map[string]string{longKey: "ok"}, http.StatusBadRequest},
+		{"header 65-char key", headerOf(map[string]string{longKey: "ok"}), nil, http.StatusBadRequest},
+		{"body 10 KB value", "", map[string]string{"big": bigVal}, http.StatusBadRequest},
+		{"header 10 KB value", headerOf(map[string]string{"big": bigVal}), nil, http.StatusBadRequest},
+		{"body 10 KB non-string value", "", map[string]any{"big": []string{bigVal}}, http.StatusBadRequest},
+		{"body agent-context object", "", bigAgent, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := send(tc.header, tc.body)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.want, rec.Body.String())
+			}
+			if tc.want == http.StatusBadRequest {
+				var errResp models.ErrorResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp.Error.Code != "invalid_metadata" {
+					t.Fatalf("got %s, want error code invalid_metadata", rec.Body.String())
+				}
+			}
+		})
 	}
 }

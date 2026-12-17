@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -71,24 +72,42 @@ func captureErrorLogs(t *testing.T, messages ...string) func(message string) []s
 	}
 }
 
-// failingStreamTranslator is the Anthropic translator with a stream
-// conversion that reports err and sends no events.
+// failingStreamTranslator is a translator whose stream conversion reports err
+// and optionally emits a caller-facing error event using the received rc.
 type failingStreamTranslator struct {
 	translation.InboundTranslator
-	err error
+	err        error
+	emitEvent  func(ctx context.Context, rc *models.RequestContext, err error) []byte
+	gotRC      **models.RequestContext
+	gotMapping *bool
 }
 
-func (f failingStreamTranslator) StreamEventsFromCanonical(_ context.Context, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
-	events := make(chan []byte)
+func (f failingStreamTranslator) StreamEventsFromCanonical(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
+	if f.gotRC != nil {
+		*f.gotRC = rc
+	}
+	events := make(chan []byte, 1)
 	errs := make(chan error, 1)
 	go func() {
 		for range chunks { // keep the usage tee moving
 		}
 	}()
-	errs <- f.err
-	close(errs)
+	if f.emitEvent != nil {
+		events <- f.emitEvent(ctx, rc, f.err)
+	}
+	if f.err != nil {
+		errs <- f.err
+	}
 	close(events)
+	close(errs)
 	return events, errs
+}
+
+func (f failingStreamTranslator) StreamEventsFromCanonicalWithMapping(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk, _ map[string]string) (<-chan []byte, <-chan error) {
+	if f.gotMapping != nil {
+		*f.gotMapping = true
+	}
+	return f.StreamEventsFromCanonical(ctx, rc, chunks)
 }
 
 func firstTestChunk() models.StreamChunk {
@@ -280,4 +299,193 @@ func TestConfigureVideoRegistersVideoCredentials(t *testing.T) {
 	if !strings.Contains(got, "upstream said invalid key") || !strings.Contains(got, "storage said bad signature") {
 		t.Errorf("the diagnosis was lost: %q", strings.NewReplacer(providerKey, "<key>", s3Secret, "<secret>").Replace(got))
 	}
+}
+
+// Organization provider credentials recorded on rc are replaced in every
+// caller-facing SSE error event on translated Anthropic and Gemini streams
+// (mid-stream provider errors and translator error events alike), while
+// diagnostic text and caller key-shaped tokens remain intact.
+func TestTranslatedStreamErrorEventsOmitRequestCredentials(t *testing.T) {
+	orgKey := "org-translated-stream-key-" + strings.Repeat("4", 16)
+	callerKey := "sk-proj-" + strings.Repeat("Mn8", 10)
+	anthropic, ok := translation.InboundFor("anthropic")
+	if !ok {
+		t.Fatal("anthropic translator not registered")
+	}
+	gemini, ok := translation.InboundFor("google")
+	if !ok {
+		t.Fatal("google translator not registered")
+	}
+
+	t.Run("anthropic mid-stream provider error", func(t *testing.T) {
+		h, p := reconciliationHandler(t)
+		p.stream = func(ctx context.Context) (<-chan models.StreamChunk, <-chan error) {
+			chunks := make(chan models.StreamChunk)
+			errs := make(chan error)
+			go func() {
+				defer close(chunks)
+				defer close(errs)
+				select {
+				case chunks <- firstTestChunk():
+				case <-ctx.Done():
+					return
+				}
+				select {
+				case errs <- &models.APIError{
+					Status:  http.StatusUnauthorized,
+					Type:    models.ErrTypeAuthentication,
+					Code:    "provider_authentication_error",
+					Message: "invalid x-api-key " + orgKey + "; caller " + callerKey,
+				}:
+				case <-ctx.Done():
+				}
+			}()
+			return chunks, errs
+		}
+		rc := reconciliationRC(t)
+		rc.IsStream = true
+		rc.AddLogSecrets(orgKey)
+		w := httptest.NewRecorder()
+		h.handleAnthropicStreamViaCanonical(context.Background(), w, rc, p, anthropic, &models.ChatCompletionRequest{Model: "m", Stream: true})
+
+		body := w.Body.String()
+		if strings.Contains(body, orgKey) {
+			t.Errorf("anthropic stream error event kept the organization credential")
+		}
+		if !strings.Contains(body, "event: error") || !strings.Contains(body, "invalid x-api-key REDACTED") {
+			t.Errorf("anthropic stream error event missing redacted message: %s", body)
+		}
+		if !strings.Contains(body, callerKey) {
+			t.Errorf("anthropic stream error event rewrote caller key-shaped token: %s", body)
+		}
+	})
+
+	t.Run("anthropic translator receives rc with mapping", func(t *testing.T) {
+		h, p := reconciliationHandler(t)
+		p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
+			chunks := make(chan models.StreamChunk, 1)
+			errs := make(chan error)
+			chunks <- firstTestChunk()
+			close(chunks)
+			close(errs)
+			return chunks, errs
+		}
+		var receivedRC *models.RequestContext
+		var usedMapping bool
+		tr := failingStreamTranslator{
+			InboundTranslator: anthropic,
+			err:               errors.New("converting stream: invalid x-api-key " + orgKey),
+			gotRC:             &receivedRC,
+			gotMapping:        &usedMapping,
+			emitEvent: func(ctx context.Context, rc *models.RequestContext, err error) []byte {
+				redact := models.CallerRedactor(ctx, rc)
+				data, _ := json.Marshal(map[string]any{
+					"type":  "error",
+					"error": map[string]string{"type": "api_error", "message": redact(err.Error())},
+				})
+				return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)
+			},
+		}
+		rc := reconciliationRC(t)
+		rc.IsStream = true
+		rc.AddLogSecrets(orgKey)
+		req := &models.ChatCompletionRequest{
+			Model:  "m",
+			Stream: true,
+			Extra:  map[string]json.RawMessage{"tool_name_mapping": json.RawMessage(`{"short":"original_long_tool_name"}`)},
+		}
+		w := httptest.NewRecorder()
+		h.handleAnthropicStreamViaCanonical(context.Background(), w, rc, p, tr, req)
+
+		if !usedMapping {
+			t.Error("expected StreamEventsFromCanonicalWithMapping to be called")
+		}
+		if receivedRC != rc {
+			t.Error("translator did not receive the request context")
+		}
+		body := w.Body.String()
+		if strings.Contains(body, orgKey) {
+			t.Error("anthropic translator stream error event kept the organization credential")
+		}
+		if !strings.Contains(body, "invalid x-api-key REDACTED") {
+			t.Errorf("anthropic translator stream error event missing redacted message: %s", body)
+		}
+	})
+
+	t.Run("genai mid-stream provider error", func(t *testing.T) {
+		h, p := reconciliationHandler(t)
+		p.stream = func(ctx context.Context) (<-chan models.StreamChunk, <-chan error) {
+			chunks := make(chan models.StreamChunk)
+			errs := make(chan error)
+			go func() {
+				defer close(chunks)
+				defer close(errs)
+				select {
+				case chunks <- firstTestChunk():
+				case <-ctx.Done():
+					return
+				}
+				select {
+				case errs <- &models.APIError{
+					Status:  http.StatusUnauthorized,
+					Type:    models.ErrTypeAuthentication,
+					Code:    "provider_authentication_error",
+					Message: "API key not valid " + orgKey + "; caller " + callerKey,
+				}:
+				case <-ctx.Done():
+				}
+			}()
+			return chunks, errs
+		}
+		rc := reconciliationRC(t)
+		rc.IsStream = true
+		rc.AddLogSecrets(orgKey)
+		w := httptest.NewRecorder()
+		h.handleGenAIStreamViaCanonical(context.Background(), w, rc, p, gemini, &models.ChatCompletionRequest{Model: "m", Stream: true})
+
+		body := w.Body.String()
+		if strings.Contains(body, orgKey) {
+			t.Error("genai stream error event kept the organization credential")
+		}
+		if !strings.Contains(body, "API key not valid REDACTED") {
+			t.Errorf("genai stream error event missing redacted message: %s", body)
+		}
+		if !strings.Contains(body, callerKey) {
+			t.Errorf("genai stream error event rewrote caller key-shaped token: %s", body)
+		}
+	})
+
+	t.Run("genai translator error and received rc", func(t *testing.T) {
+		h, p := reconciliationHandler(t)
+		p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
+			chunks := make(chan models.StreamChunk, 1)
+			errs := make(chan error)
+			chunks <- firstTestChunk()
+			close(chunks)
+			close(errs)
+			return chunks, errs
+		}
+		var receivedRC *models.RequestContext
+		tr := failingStreamTranslator{
+			InboundTranslator: gemini,
+			err:               errors.New("API key not valid " + orgKey),
+			gotRC:             &receivedRC,
+		}
+		rc := reconciliationRC(t)
+		rc.IsStream = true
+		rc.AddLogSecrets(orgKey)
+		w := httptest.NewRecorder()
+		h.handleGenAIStreamViaCanonical(context.Background(), w, rc, p, tr, &models.ChatCompletionRequest{Model: "m", Stream: true})
+
+		if receivedRC != rc {
+			t.Error("gemini translator did not receive the request context")
+		}
+		body := w.Body.String()
+		if strings.Contains(body, orgKey) {
+			t.Error("genai translator stream error event kept the organization credential")
+		}
+		if !strings.Contains(body, "API key not valid REDACTED") {
+			t.Errorf("genai translator stream error event missing redacted message: %s", body)
+		}
+	})
 }

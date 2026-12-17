@@ -88,6 +88,7 @@ class ExperimentTableRowsColumnConfigSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True
     )
     source_id = serializers.CharField(required=False, allow_blank=True)
+    metadata = serializers.JSONField(required=False)
     is_agent = serializers.BooleanField(required=False)
     is_final = serializers.BooleanField(required=False)
 

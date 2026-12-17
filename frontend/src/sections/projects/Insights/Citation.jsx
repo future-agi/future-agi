@@ -62,7 +62,10 @@ function CitationCard({ n, unitId }) {
   const report = useReport();
   const known = report?.previews?.get(unitId) || {};
   const needsUnit = !known.summary;
-  const unit = useRunUnit(report?.runId, unitId, { enabled: needsUnit });
+  const unit = useRunUnit(report?.runId, unitId, {
+    enabled: needsUnit,
+    unitsUrl: report?.unitsUrl,
+  });
   const data = unit.data;
   const quote =
     known.quote || data?.facets?.evidence?.find((e) => e?.quote)?.quote || "";

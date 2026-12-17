@@ -230,6 +230,25 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
+def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
+    """The ``total_cost`` of a cost dict as a number billing can add to.
+
+    A model with no known price reports ``total_cost: None``. Its run is still
+    billed (per-run fee on top of 0) and the unknown price is logged so
+    operators can price the model, instead of the arithmetic raising and the
+    usage event being dropped.
+    """
+    cost = cost or {}
+    total = cost.get("total_cost")
+    if total is None and "total_cost" in cost:
+        logger.warning(
+            "eval_cost_unknown",
+            pricing_source=cost.get("pricing_source"),
+            **log_fields,
+        )
+    return total or 0
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,

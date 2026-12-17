@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import ResultGroupHeader from "../results/headers/ResultGroupHeader";
 
 // Results grid groups (PRODUCT-SPEC §3.10.7) pass `resultGroup`; the
@@ -16,6 +17,7 @@ const CustomExperimentGroupHeader = (props) =>
 
 const LegacyGroupHeader = ({
   group,
+  col,
   displayName,
   api: _api,
   columnGroup: _columnGroup,
@@ -40,9 +42,9 @@ const LegacyGroupHeader = ({
   const renderIcon = () => {
     if (group.origin === "Evaluation" || group.origin === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col ?? group}
+          defaultIcon="solar:check-circle-linear"
         />
       );
     } else if (group.origin === "run_prompt") {
@@ -147,6 +149,7 @@ CustomExperimentGroupHeader.propTypes = {
 LegacyGroupHeader.propTypes = {
   displayName: PropTypes.string,
   group: PropTypes.object,
+  col: PropTypes.object,
   api: PropTypes.object,
   columnGroup: PropTypes.object,
   showColumnMenu: PropTypes.func,
