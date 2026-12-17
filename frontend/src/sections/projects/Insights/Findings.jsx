@@ -65,7 +65,12 @@ const withLead = (finding) => {
   return { ...finding, headline, detail: rest };
 };
 
-function Finding({ finding: given, index, expandable = false }) {
+function Finding({
+  finding: given,
+  index,
+  expandable = false,
+  renderActions,
+}) {
   const report = useReport();
   const [open, setOpen] = useState(false);
   // In the hub the bold line is all a collapsed finding shows.
@@ -194,6 +199,7 @@ function Finding({ finding: given, index, expandable = false }) {
             </Typography>
           </Tooltip>
         )}
+        {renderActions?.(finding)}
       </Stack>
       {expandable && (
         <Box sx={{ height: 22, display: "flex", alignItems: "center" }}>
@@ -226,10 +232,15 @@ Finding.propTypes = {
   finding: PropTypes.object.isRequired,
   index: PropTypes.number.isRequired,
   expandable: PropTypes.bool,
+  renderActions: PropTypes.func,
 };
 
-/** The executive summary: numbered, scannable findings with their citations. */
-export default function Findings({ summary, engine }) {
+/**
+ * The executive summary: numbered, scannable findings with their citations.
+ * `renderActions(finding)`, when given, adds a finding's next steps under its
+ * categories (the simulation run page's Improve agent and Debug).
+ */
+export default function Findings({ summary, engine, renderActions }) {
   const { inHub } = useInsightsHub();
   if (!summary || summary.error)
     return (
@@ -265,6 +276,7 @@ export default function Findings({ summary, engine }) {
             finding={finding}
             index={index}
             expandable={inHub}
+            renderActions={renderActions}
           />
         ))}
       </Box>
@@ -306,4 +318,8 @@ export default function Findings({ summary, engine }) {
   );
 }
 
-Findings.propTypes = { summary: PropTypes.object, engine: PropTypes.object };
+Findings.propTypes = {
+  summary: PropTypes.object,
+  engine: PropTypes.object,
+  renderActions: PropTypes.func,
+};

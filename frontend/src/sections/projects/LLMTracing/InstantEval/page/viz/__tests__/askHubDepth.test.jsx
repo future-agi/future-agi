@@ -697,9 +697,10 @@ describe("AskHeatmap in the hub", () => {
     expect(screen.queryByRole("combobox", { name: /Colour/ })).toBeNull();
   });
 
-  it("scales and totals Count over the 31 days it shows", () => {
-    // A row a day for 31 days, and 10 in one hour on a day before them: a
-    // grid of the last 31 days leaves that busy day out.
+  it("scales and totals Count over all populated days in 3-hour blocks and handles partial grids", () => {
+    // 31 single-row days plus an earlier 10-row busy day across a 45-day
+    // window: empty days are not padded past 31, while every populated day
+    // stays in the grid so the busy day scales the ramp.
     const records = [
       ...Array.from({ length: 31 }, (_, k) =>
         rowAt(new Date(2026, 9, 14 - k, 10), `day-${k}`),
@@ -717,15 +718,31 @@ describe("AskHeatmap in the hub", () => {
       ],
     });
     pickCount();
-    // 31 days of so few rows are drawn in 3-hour blocks.
+    // 32 populated days of so few rows are drawn in 3-hour blocks.
     const svg = screen.getByRole("img", {
-      name: `Sessions by day and 3-hour block, 31 shown of 41. ${KEYS}`,
+      name: `Sessions by day and 3-hour block, 41 in all. ${KEYS}`,
     });
-    // Each shown cell holds the most any shown cell does: the deepest step,
-    // not a pale one under the hidden day's 10.
+    // The busy day's 10-row cell takes the deepest step and the 1-row days
+    // take the palest non-zero step.
     const fills = fillsOf(svg);
     expect(fills).toContain(neutral[neutral.length - 1]);
-    expect(fills).not.toContain(neutral[1]);
+    expect(fills).toContain(neutral[1]);
+
+    // When a grid displays a subset of cells, countStats scales peak and
+    // marks partial over the shown rows × columns only.
+    const shownRows = Array.from({ length: 31 }, (_, k) => ({ key: `d-${k}` }));
+    const columns = [{ key: "9" }];
+    const cells = new Map(shownRows.map((row) => [`${row.key}|9`, { n: 1 }]));
+    cells.set("hidden|9", { n: 10 });
+    const partial = countStats({
+      rows: shownRows,
+      columns,
+      cells,
+      overall: { n: 41 },
+    });
+    expect(partial.all).toBe(31);
+    expect(partial.partial).toBe(true);
+    expect(partial.peak).toBe(1);
   });
 
   it("scales Count over a wide Model × Day grid without a value per cell", () => {

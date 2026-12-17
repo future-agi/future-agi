@@ -1,20 +1,29 @@
 """OAuth-only Connected Accounts proxy & Codex OAuth views (`/agentcc/account-pools*`)."""
 
+import hmac
 import json
 import re
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import structlog
+from django.conf import settings
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.http import HttpResponseRedirect
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.utils import get_request_organization
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
     AccountPoolMutationResponseSerializer,
+    AccountPoolOAuthCallbackQuerySerializer,
+    AccountPoolOAuthCallbackResponseSerializer,
+    AccountPoolOAuthClientConfigListResponseSerializer,
     AccountPoolOAuthClientConfigRequestSerializer,
     AccountPoolOAuthClientConfigResponseSerializer,
     AccountPoolOAuthExchangeRequestSerializer,
@@ -24,6 +33,10 @@ from agentcc.serializers.account_pools import (
     AccountPoolPolicyResponseSerializer,
     AccountPoolsHealthResponseSerializer,
     AccountPoolsListResponseSerializer,
+    AccountPoolsModelsRefreshResponseSerializer,
+    AccountPoolsModelsResponseSerializer,
+    AccountPoolTestRequestSerializer,
+    AccountPoolTestResponseSerializer,
     AccountPoolUpdateRequestSerializer,
 )
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
@@ -43,6 +56,7 @@ from agentcc.services.account_pool_persistence import (
     update_persisted_account,
 )
 from agentcc.services.gateway_client import GatewayClientError
+from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
@@ -60,10 +74,14 @@ _NON_OAUTH_CREDENTIAL_KEYS = frozenset(
     {"api_key", "apikey", "key", "secret_key", "client_secret"}
 )
 _OAUTH_TOKEN_KEYS = ("access_token", "refresh_token")
+OAUTH_COOKIE_NAME = "_fa_ap_oauth"
+OAUTH_COOKIE_SALT = "agentcc.account_pools.oauth.v1"
+OAUTH_COOKIE_MAX_AGE = 600
+OAUTH_RETURN_PATH = "/dashboard/gateway/accounts"
 
 
 def _pool_error(http_status, code, message):
-    return Response(
+    resp = Response(
         {
             "type": "api_error",
             "code": code,
@@ -72,6 +90,8 @@ def _pool_error(http_status, code, message):
         },
         status=http_status,
     )
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
 
 
 def _verified_caller_context(request):
@@ -87,22 +107,22 @@ def _verified_caller_context(request):
             "missing_organization",
             "Active organization context is required.",
         )
-    membership = (
-        OrganizationMembership.no_workspace_objects.filter(
-            organization=org, user=user, deleted=False
-        )
-        .values("role")
-        .first()
-    )
-    raw_role = membership["role"] if membership is not None else ""
-    role = (
-        str(raw_role or getattr(user, "organization_role", "") or "member")
-        .strip()
-        .lower()
-    )
-    if role in ("org_admin", "organization_admin"):
-        role = "admin"
-    return (str(org.id), str(user.id), role), None
+    # The same level the other gateway settings read: the active membership's
+    # level, or for an account from before memberships, its organization role.
+    level = user.get_membership_level(org) or 0
+    return (str(org.id), str(user.id), _pool_role(level)), None
+
+
+def _pool_role(level):
+    """The account-pool role the gateway is told for an organization level:
+    "owner" or "admin" for an organization Owner or Admin, else "member". A
+    workspace role string such as "workspace_admin" reads as an organization
+    Member (OrganizationMembership.level_or_legacy)."""
+    if level >= Level.OWNER:
+        return "owner"
+    if level >= Level.ADMIN:
+        return "admin"
+    return "member"
 
 
 def _proxy_headers(org_id, user_id, role):
@@ -110,6 +130,8 @@ def _proxy_headers(org_id, user_id, role):
         "X-Org-ID": str(org_id),
         "X-User-ID": str(user_id),
         "X-User-Role": str(role),
+        "X-Account-Pool-User-Id": str(user_id),
+        "X-Account-Pool-Role": str(role),
     }
 
 
@@ -255,11 +277,18 @@ def _enrich_owner_names(org_id, accounts):
     return out
 
 
+def _account_scope(scope):
+    """The scope sent to the gateway: a blank or missing scope is "personal".
+    The gateway reads a blank scope as "workspace_pool", so it is never sent
+    blank."""
+    return str(scope or "").strip().lower() or "personal"
+
+
 def _codex_workspace_sharing_error(org_id, provider, scope):
     """Block sharing one personal Codex (ChatGPT) login org-wide until an admin opts in."""
     if not _is_codex_provider(provider):
         return None
-    if str(scope or "personal").strip().lower() == "personal":
+    if _account_scope(scope) == "personal":
         return None
     if get_persisted_pool_policy(org_id).get(CODEX_SHARING_POLICY_KEY) is True:
         return None
@@ -420,6 +449,7 @@ class AccountPoolsCollectionView(APIView):
         if _is_codex_provider(payload.get("provider")):
             payload["provider"] = "openai-codex"
             payload.setdefault("oauth_provider", "openai-codex")
+        payload["scope"] = _account_scope(payload.get("scope"))
         blocked = _codex_workspace_sharing_error(
             org_id, payload.get("provider"), payload.get("scope")
         )
@@ -575,11 +605,7 @@ class AccountPoolsPolicyView(APIView):
         merged = effective if effective is not None else (body or {})
         return Response({**merged, **codex_sharing}, status=gw_status)
 
-    @validated_request(
-        request_serializer=AccountPoolPolicyRequestSerializer,
-        responses={200: AccountPoolPolicyResponseSerializer},
-    )
-    def put(self, request):
+    def _update_policy(self, request):
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
@@ -598,7 +624,7 @@ class AccountPoolsPolicyView(APIView):
             )
         if data or not local_only:
             gw_status, body = _forward_gateway(
-                "PUT", "/-/account-pools/policy", caller, json_body=data
+                "POST", "/-/account-pools/policy", caller, json_body=data
             )
         else:
             gw_status, body = status.HTTP_200_OK, {}
@@ -606,6 +632,69 @@ class AccountPoolsPolicyView(APIView):
             persist_pool_policy(org_id, {**data, **local_only})
             body = {**(body if isinstance(body, dict) else {}), **local_only}
         return Response(body or {}, status=gw_status)
+
+    @validated_request(
+        request_serializer=AccountPoolPolicyRequestSerializer,
+        responses={200: AccountPoolPolicyResponseSerializer},
+    )
+    def put(self, request):
+        return self._update_policy(request)
+
+    @validated_request(
+        request_serializer=AccountPoolPolicyRequestSerializer,
+        responses={200: AccountPoolPolicyResponseSerializer},
+    )
+    def post(self, request):
+        return self._update_policy(request)
+
+
+def _frontend_origin() -> str | None:
+    """The origin (scheme://host[:port]) of the configured frontend, or None."""
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").strip()
+    parts = urlsplit(base)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _oauth_cookie_samesite() -> Literal["Lax", "Strict", "None"]:
+    raw = str(getattr(settings, "FI_REFRESH_COOKIE_SAMESITE", "Lax") or "Lax")
+    if raw == "Strict":
+        return "Strict"
+    if raw == "None":
+        return "None"
+    return "Lax"
+
+
+def _oauth_start_response(request, gw_status, body, caller):
+    resp = Response(body or {}, status=gw_status)
+    if gw_status == status.HTTP_200_OK and isinstance(body, dict):
+        oauth_state = body.get("state")
+        if isinstance(oauth_state, str) and oauth_state:
+            signer = signing.TimestampSigner(salt=OAUTH_COOKIE_SALT)
+            cookie_val = signer.sign_object(
+                {
+                    "state": oauth_state,
+                    "org_id": caller[0],
+                    "user_id": caller[1],
+                }
+            )
+            samesite = _oauth_cookie_samesite()
+            secure = (
+                samesite == "None"
+                or request.is_secure()
+                or not getattr(settings, "DEBUG", False)
+            )
+            resp.set_cookie(
+                OAUTH_COOKIE_NAME,
+                cookie_val,
+                max_age=OAUTH_COOKIE_MAX_AGE,
+                path="/agentcc/account-pools/oauth/callback",
+                httponly=True,
+                secure=secure,
+                samesite=samesite,
+            )
+    return resp
 
 
 class AccountPoolsOAuthStartView(APIView):
@@ -625,6 +714,7 @@ class AccountPoolsOAuthStartView(APIView):
             data.setdefault("auth_url", CODEX_OAUTH_DEFAULTS["auth_url"])
             data.setdefault("token_url", CODEX_OAUTH_DEFAULTS["token_url"])
             data.setdefault("scopes", CODEX_OAUTH_DEFAULTS["scopes"])
+        data["scope"] = _account_scope(data.get("scope"))
         blocked = _codex_workspace_sharing_error(
             caller[0], data.get("provider"), data.get("scope")
         )
@@ -654,11 +744,11 @@ class AccountPoolsOAuthStartView(APIView):
                         "POST", "/-/account-pools/oauth/start", caller, json_body=data
                     )
                     if gw_status < status.HTTP_400_BAD_REQUEST:
-                        return Response(body or {}, status=gw_status)
+                        return _oauth_start_response(request, gw_status, body, caller)
                     friendly = _friendly_oauth_start_error(gw_status, body)
             if friendly is not None:
                 return friendly
-        return Response(body or {}, status=gw_status)
+        return _oauth_start_response(request, gw_status, body, caller)
 
 
 class AccountPoolOAuthExchangeView(APIView):
@@ -743,10 +833,18 @@ class AccountPoolsOAuthClientConfigView(APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
-        request_serializer=AccountPoolOAuthClientConfigRequestSerializer,
-        responses={200: AccountPoolOAuthClientConfigResponseSerializer},
+        responses={200: AccountPoolOAuthClientConfigListResponseSerializer},
     )
-    def put(self, request):
+    def get(self, request):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        gw_status, body = _forward_gateway(
+            "GET", "/-/account-pools/oauth/client-config", caller
+        )
+        return Response(body or {}, status=gw_status)
+
+    def _save_config(self, request):
         caller, err = _verified_caller_context(request)
         if err is not None:
             return err
@@ -777,8 +875,225 @@ class AccountPoolsOAuthClientConfigView(APIView):
             scopes=data.get("scopes") if isinstance(data.get("scopes"), list) else [],
         )
         gw_status, body = _forward_gateway(
-            "PUT", "/-/account-pools/oauth/client-config", caller, json_body=data
+            "POST", "/-/account-pools/oauth/client-config", caller, json_body=data
         )
         return Response(
             body or {"provider": provider, "client_id": client_id}, status=gw_status
         )
+
+    @validated_request(
+        request_serializer=AccountPoolOAuthClientConfigRequestSerializer,
+        responses={200: AccountPoolOAuthClientConfigResponseSerializer},
+    )
+    def put(self, request):
+        return self._save_config(request)
+
+    @validated_request(
+        request_serializer=AccountPoolOAuthClientConfigRequestSerializer,
+        responses={200: AccountPoolOAuthClientConfigResponseSerializer},
+    )
+    def post(self, request):
+        return self._save_config(request)
+
+
+class AccountPoolsModelsView(APIView):
+    """GET /agentcc/account-pools/models[/]"""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={200: AccountPoolsModelsResponseSerializer},
+    )
+    def get(self, request):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        gw_status, body = _forward_gateway("GET", "/-/account-pools/models", caller)
+        if isinstance(body, dict) and "models" in body and body["models"] is None:
+            body = {**body, "models": [], "data": body.get("data") or []}
+        return Response(body or {}, status=gw_status)
+
+
+class AccountPoolsModelsRefreshView(APIView):
+    """POST /agentcc/account-pools/models/refresh[/]"""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=AgentccEmptyRequestSerializer,
+        responses={200: AccountPoolsModelsRefreshResponseSerializer},
+    )
+    def post(self, request):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        gw_status, body = _forward_gateway(
+            "POST", "/-/account-pools/models/refresh", caller, json_body={}
+        )
+        return Response(body or {}, status=gw_status)
+
+
+class AccountPoolsTestView(APIView):
+    """POST /agentcc/account-pools/test[/]"""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=AccountPoolTestRequestSerializer,
+        responses={200: AccountPoolTestResponseSerializer},
+    )
+    def post(self, request):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        data = dict(request.data) if isinstance(request.data, dict) else {}
+        gw_status, body = _forward_gateway(
+            "POST",
+            "/-/account-pools/test",
+            caller,
+            json_body=data,
+            timeout=20.0,
+        )
+        return Response(body or {}, status=gw_status)
+
+
+def _resolve_oauth_cookie_caller(request, state_param):
+    """Verify the signed browser OAuth callback cookie and live Django DB membership."""
+    raw_cookie = request.COOKIES.get(OAUTH_COOKIE_NAME, "")
+    if not raw_cookie or not state_param:
+        return None
+    signer = signing.TimestampSigner(salt=OAUTH_COOKIE_SALT)
+    try:
+        payload = signer.unsign_object(raw_cookie, max_age=OAUTH_COOKIE_MAX_AGE)
+    except (signing.BadSignature, signing.SignatureExpired, ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    expected_state = payload.get("state")
+    org_id = payload.get("org_id")
+    user_id = payload.get("user_id")
+    if (
+        not isinstance(expected_state, str)
+        or not isinstance(org_id, str)
+        or not isinstance(user_id, str)
+        or not hmac.compare_digest(expected_state, state_param)
+    ):
+        return None
+
+    from accounts.models import Organization, User  # noqa: PLC0415
+
+    try:
+        user = User.objects.filter(pk=user_id, is_active=True).first()
+        org = Organization.objects.filter(pk=org_id).first()
+    except (ValueError, TypeError, ValidationError):
+        return None
+    if user is None or org is None:
+        return None
+    level = user.get_membership_level(org)
+    if level is None:
+        return None
+    return str(org.id), str(user.pk), _pool_role(level)
+
+
+class _BrowserOAuthCallbackRenderer(JSONRenderer):
+    """Allow browser `Accept: text/html` redirects through DRF content negotiation."""
+
+    media_type = "text/html"
+    format = "html"
+
+
+class AccountPoolsOAuthCallbackView(APIView):
+    """GET /agentcc/account-pools/oauth/callback[/]"""
+
+    permission_classes = [AllowAny]
+    renderer_classes = [JSONRenderer, _BrowserOAuthCallbackRenderer]
+
+    @validated_request(
+        query_serializer=AccountPoolOAuthCallbackQuerySerializer,
+        responses={200: AccountPoolOAuthCallbackResponseSerializer},
+    )
+    def get(self, request):
+        params = {
+            k: request.query_params.get(k)
+            for k in ("state", "code", "error")
+            if request.query_params.get(k)
+        }
+        is_browser_redirect = (
+            not request.headers.get("Authorization")
+            and "text/html" in request.headers.get("Accept", "")
+            and "application/json" not in request.headers.get("Accept", "")
+        )
+
+        if getattr(getattr(request, "user", None), "is_authenticated", False):
+            caller, err = _verified_caller_context(request)
+            if err is not None:
+                return err
+        else:
+            caller = _resolve_oauth_cookie_caller(request, params.get("state", ""))
+            if caller is None:
+                return _pool_error(
+                    status.HTTP_401_UNAUTHORIZED,
+                    "unauthorized",
+                    "Authentication or valid OAuth session cookie is required.",
+                )
+
+        org_id, user_id, _ = caller
+        gw_status, body = _forward_gateway(
+            "GET",
+            "/-/account-pools/oauth/callback",
+            caller,
+            params=params or None,
+        )
+        if 200 <= gw_status < 300 and isinstance(body, dict):
+            raw_acc = body.get("account")
+            acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
+            acc_id = str(acc.get("id") or "").strip()
+            if acc_id:
+                exchanged_creds = acc.get("credentials") or body.get("credentials")
+                persist_account_record(
+                    org_id,
+                    acc_id,
+                    owner_user_id=user_id,
+                    provider=acc.get("provider") or body.get("provider", ""),
+                    label=acc.get("label") or "",
+                    auth_type=acc.get("auth_type") or "oauth",
+                    scope=acc.get("scope") or "personal",
+                    credentials=exchanged_creds
+                    if isinstance(exchanged_creds, dict)
+                    else None,
+                    models_list=acc.get("models"),
+                    discovered_models=acc.get("discovered_models"),
+                    models_verified=acc.get("models_verified"),
+                    oauth_provider=acc.get("oauth_provider")
+                    or body.get("provider", ""),
+                )
+
+        samesite = _oauth_cookie_samesite()
+        if is_browser_redirect:
+            outcome = (
+                "connected"
+                if 200 <= gw_status < status.HTTP_300_MULTIPLE_CHOICES
+                else "error"
+            )
+            origin = _frontend_origin()
+            target_path = (
+                f"{origin}{OAUTH_RETURN_PATH}" if origin else OAUTH_RETURN_PATH
+            )
+            sep = "&" if "?" in target_path else "?"
+            redirect_resp = HttpResponseRedirect(f"{target_path}{sep}oauth={outcome}")
+            redirect_resp["Cache-Control"] = "no-store"
+            redirect_resp["Referrer-Policy"] = "no-referrer"
+            redirect_resp.delete_cookie(
+                OAUTH_COOKIE_NAME,
+                path="/agentcc/account-pools/oauth/callback",
+                samesite=samesite,
+            )
+            return redirect_resp
+
+        resp = Response(body or {}, status=gw_status)
+        resp.delete_cookie(
+            OAUTH_COOKIE_NAME,
+            path="/agentcc/account-pools/oauth/callback",
+            samesite=samesite,
+        )
+        return resp

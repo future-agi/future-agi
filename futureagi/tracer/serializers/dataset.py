@@ -30,24 +30,26 @@ class ObserveDatasetSerializer(serializers.ModelSerializer):
 class AddToNewDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
     trace_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    session_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        max_length=MAX_DATASET_SESSION_IDS,
+    )
     mapping_config = serializers.ListField(child=serializers.DictField(), required=True)
     new_dataset_name = serializers.CharField(required=True)
     select_all = serializers.BooleanField(required=False)
+    bulk_sync = serializers.BooleanField(required=False, default=False)
+    source_kind = serializers.ChoiceField(
+        choices=["trace", "span", "session"], required=False
+    )
     # With select_all: the grid's list filters (time window included). The
     # server resolves exactly the rows the grid counted, minus the ids sent
     # as exclusions. Omitted means the legacy whole-project select-all.
     filters = serializers.ListField(child=serializers.DictField(), required=False)
-    # A trace/span already belongs to exactly one project, so the view
-    # derives `project` from trace_ids / span_ids when the client doesn't
-    # send one. Still required for `select_all` (it's the scope bound).
+    # A trace/span/session belongs to a project, so the view derives `project`
+    # when the client doesn't send one. Still required for `select_all` (it's
+    # the scope bound).
     project = serializers.UUIDField(required=False)
-    # Sessions picked by id: every trace in them becomes one row (its root
-    # span). The sessions are read inside `project`, so it is required here.
-    session_ids = serializers.ListField(
-        child=serializers.UUIDField(),
-        required=False,
-        max_length=MAX_DATASET_SESSION_IDS,
-    )
 
     def validate_mapping_config(self, value):
         if not value or len(value) == 0:
@@ -60,22 +62,24 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"session_ids": "Session ids cannot be sent with select all."}
             )
-        if attrs.get("session_ids"):
-            if attrs.get("trace_ids") or attrs.get("span_ids"):
-                raise serializers.ValidationError(
-                    {"session_ids": "Send session ids without trace or span ids."}
-                )
-            if not attrs.get("project"):
-                raise serializers.ValidationError(
-                    {"project": "A project is required with session ids."}
-                )
+        if attrs.get("session_ids") and attrs.get("trace_ids"):
+            raise serializers.ValidationError(
+                {"session_ids": "Send session ids without trace ids."}
+            )
         return attrs
 
 
 class AddToExistingDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
     trace_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    session_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255), required=False
+    )
     select_all = serializers.BooleanField(required=False)
+    bulk_sync = serializers.BooleanField(required=False, default=False)
+    source_kind = serializers.ChoiceField(
+        choices=["trace", "span", "session"], required=False
+    )
     # See AddToNewDatasetObserveSerializer.filters.
     filters = serializers.ListField(child=serializers.DictField(), required=False)
     project = serializers.UUIDField(required=False)

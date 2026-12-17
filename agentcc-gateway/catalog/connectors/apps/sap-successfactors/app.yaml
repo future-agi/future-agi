@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sap-successfactors"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAP SuccessFactors"
 description: "Enterprise cloud HCM for Employee Central, requisitions, goals, and leave."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api.sap.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.sap.com"

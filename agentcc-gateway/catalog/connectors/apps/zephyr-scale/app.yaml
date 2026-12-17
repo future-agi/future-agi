@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zephyr-scale"
-version: "1.0.0"
+version: "1.0.1"
 name: "SmartBear Zephyr Scale"
 description: "Automate SmartBear Zephyr Scale test cases, cycles, executions, and QA traceability folders."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.smartbear.com/zephyr-scale-cloud/api-docs/"

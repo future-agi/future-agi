@@ -82,8 +82,8 @@ export const countLevel = (n, peak) =>
   n > 0 ? shareLevel(n / Math.max(1, peak)) : 0;
 
 /**
- * A Count grid's totals and scale over the rows × columns it shows (a long
- * run shows its last 31 days): each row's and column's total, their sum
+ * A Count grid's totals and scale over the rows × columns it shows:
+ * each row's and column's total, their sum
  * (`all`), whether cells not shown hold more (`partial`), and the busiest
  * shown cell (`peak`, at least 1). One pass, the peak kept as it goes: a
  * Model × Day grid of thousands of models is mostly empty cells, too many to
@@ -417,8 +417,7 @@ function CountGrid({ grid, onSelect, unit, sample }) {
     theme.palette.mode,
   );
   const { rows, columns, cells, overall } = grid;
-  // Totals and the scale cover the cells shown (a long run shows its last 31
-  // days), and say so when some are not.
+  // Totals and the scale cover the cells shown, and say so when some are not.
   const stats = useMemo(
     () => countStats({ rows, columns, cells, overall }),
     [rows, columns, cells, overall],

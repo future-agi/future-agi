@@ -180,7 +180,9 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
-        reason = extra_config_secret_error(value) or extra_config_value_error(value)
+        # Value checks first: they refuse text UTF-8 cannot hold before the
+        # secret check names any key path.
+        reason = extra_config_value_error(value) or extra_config_secret_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
@@ -1096,8 +1098,10 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         # secret-named key a row saved earlier. It means "keep" (the view puts
         # the saved value back), so only a secret sent in plain text is
         # refused.
-        reason = extra_config_secret_error(with_saved_secrets(value, None))
-        reason = reason or extra_config_value_error(value)
+        # Value checks run first so text UTF-8 cannot hold is refused before
+        # the secret check names any key path.
+        reason = extra_config_value_error(value)
+        reason = reason or extra_config_secret_error(with_saved_secrets(value, None))
         if reason:
             raise serializers.ValidationError(reason)
         return value
@@ -1145,3 +1149,25 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                         "with a valid explicit base URL. Add an API key before changing it."
                     )
         return attrs
+
+
+PROVIDER_CONNECTION_TEST_OUTCOMES = (
+    "connected",
+    "refused",
+    "timeout",
+    "error",
+    "not_tested",
+)
+
+
+class ProviderConnectionTestResultSerializer(serializers.Serializer):
+    """What a saved credential's connection test found; never a key or model."""
+
+    outcome = serializers.ChoiceField(choices=PROVIDER_CONNECTION_TEST_OUTCOMES)
+    message = serializers.CharField(allow_blank=True)
+    code = serializers.CharField(allow_null=True)
+
+
+class ProviderConnectionTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ProviderConnectionTestResultSerializer()

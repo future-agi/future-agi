@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from contextlib import AsyncExitStack, ExitStack
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.queries.tts_voices import resolve_voice_id
@@ -39,6 +40,10 @@ from model_hub.utils.custom_model_credentials import (
     service_account_info,
     vertex_location,
     vertex_token_exchange_error,
+)
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
 )
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
@@ -91,8 +96,10 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
+    is_provider_auth_error,
     litellm_try_except,
 )
 
@@ -126,7 +133,14 @@ def _handler_failure_cause(handler_response):
     error = getattr(handler_response, "error", None)
     if not isinstance(error, BaseException):
         return None
-    return find_provider_auth_error(error)
+    if isinstance(error, CustomModelCredentialError):
+        return error
+    auth_error = find_provider_auth_error(error)
+    if auth_error is not None:
+        return auth_error
+    if is_provider_auth_error(error):
+        return error
+    return None
 
 
 class RunPrompt:
@@ -348,7 +362,7 @@ class RunPrompt:
                                 total_frames += frame.samples
                         duration_seconds = total_frames / float(audio_stream.rate)
                 container.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Unable to estimate audio duration: {str(e)}")
 
         s3_url = upload_audio_to_s3(audio_data_to_upload)
@@ -626,7 +640,12 @@ class RunPrompt:
 
         # Call litellm image_generation
         try:
-            response = litellm.image_generation(**image_params, drop_params=True)
+            with guarded_litellm_client(
+                image_params, provider=provider, operation="image_generation"
+            ) as client_kwargs:
+                response = litellm.image_generation(
+                    **image_params, drop_params=True, **client_kwargs
+                )
         except Exception as e:
             logger.error(f"Image generation failed: {str(e)}")
             raise
@@ -643,7 +662,7 @@ class RunPrompt:
                 # Upload provider URL to our S3 for consistency
                 try:
                     image_url = upload_image_to_s3(image_data.url)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning(
                         f"Failed to upload image URL to S3, using original URL: {e}"
                     )
@@ -797,7 +816,9 @@ class RunPrompt:
             pass
 
         # Normalize audio input using shared utility
-        audio_bytes = audio_bytes_from_url_or_base64(audio_input)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_input, organization_id=getattr(self, "organization_id", None)
+        )
 
         try:
             logger.info(f"[STT] Normalized bytes length={len(audio_bytes)}")
@@ -1178,10 +1199,14 @@ class RunPrompt:
 
         # Buffer for accumulating chunks before sending
         chunk_buffer = ""
+        guard_stack = ExitStack()
         try:
+            client_kwargs = guard_stack.enter_context(guarded_litellm_client(payload))
             response = None
             with litellm_try_except():
-                response = litellm.completion(**payload, drop_params=True)
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             tool_calls = []
             tool_calls_str = ""
@@ -1410,7 +1435,9 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            guard_stack.close()
 
         # Send any remaining buffered chunks
         if chunk_buffer:
@@ -1505,8 +1532,8 @@ class RunPrompt:
             return response_content, value_info
 
         response = None
-        with litellm_try_except():
-            response = litellm.completion(**payload, drop_params=True)
+        with litellm_try_except(), guarded_litellm_client(payload) as client_kwargs:
+            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
 
         # Validate that response is not None
         if response is None:
@@ -2130,9 +2157,14 @@ class RunPrompt:
                                     ]
 
                         completion_response = None
-                        with litellm_try_except():
+                        with (
+                            litellm_try_except(),
+                            guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs,
+                        ):
                             completion_response = litellm.completion(
-                                **fallback_payload, drop_params=True
+                                **fallback_payload, drop_params=True, **client_kwargs
                             )
 
                         audio_data = completion_response.choices[0].message.audio.data
@@ -2197,9 +2229,16 @@ class RunPrompt:
 
                             # Call completion endpoint
                             completion_response = None
-                            with litellm_try_except():
+                            with (
+                                litellm_try_except(),
+                                guarded_litellm_client(
+                                    fallback_payload, provider=provider
+                                ) as client_kwargs,
+                            ):
                                 completion_response = litellm.completion(
-                                    **fallback_payload, drop_params=True
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
                                 )
 
                             # Extract audio data from the correct location in the response (OpenAI)
@@ -2268,11 +2307,11 @@ class RunPrompt:
             except Exception as retry_error:
                 # If retry fails, use error handler on the retry error
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_old(
         self,
@@ -2578,9 +2617,12 @@ class RunPrompt:
                                         {"type": "text", "text": content}
                                     ]
 
-                        completion_response = await litellm.acompletion(
-                            **fallback_payload, drop_params=True
-                        )
+                        async with async_guarded_litellm_client(
+                            fallback_payload, provider=provider
+                        ) as client_kwargs:
+                            completion_response = await litellm.acompletion(
+                                **fallback_payload, drop_params=True, **client_kwargs
+                            )
 
                         audio_data = completion_response.choices[0].message.audio.data
                         response, value_info = await sync_to_async(
@@ -2692,9 +2734,14 @@ class RunPrompt:
                                     ]
 
                             # Call completion endpoint
-                            completion_response = await litellm.acompletion(
-                                **fallback_payload, drop_params=True
-                            )
+                            async with async_guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs:
+                                completion_response = await litellm.acompletion(
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
+                                )
 
                             # Extract audio data from the correct location in the response (OpenAI)
                             audio_data = completion_response.choices[
@@ -2847,15 +2894,11 @@ class RunPrompt:
                         )
             except Exception as retry_error:
                 concise_error = handle_api_error(retry_error, logger, context)
-                if find_provider_auth_error(retry_error) is not None:
-                    raise Exception(concise_error) from None
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            if find_provider_auth_error(e) is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _streaming_response_async(
         self, payload, template_id, version, index, max_index, type
@@ -2918,8 +2961,14 @@ class RunPrompt:
         payload["stream_options"] = {"include_usage": True}
 
         chunk_buffer = ""
+        guard_stack = AsyncExitStack()
         try:
-            response = await litellm.acompletion(**payload, drop_params=True)
+            client_kwargs = await guard_stack.enter_async_context(
+                async_guarded_litellm_client(payload)
+            )
+            response = await litellm.acompletion(
+                **payload, drop_params=True, **client_kwargs
+            )
             tool_calls = []
             tool_calls_str = ""
 
@@ -3146,9 +3195,9 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            if find_provider_auth_error(e) is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            await guard_stack.aclose()
 
         if chunk_buffer:
             await ws_manager.send_running_message(
@@ -3307,6 +3356,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3321,6 +3372,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3338,14 +3390,14 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
-                record_auth_failure(key_entry, auth_error.__class__.__name__)
+                record_auth_failure(key_entry, (auth_error or e).__class__.__name__)
                 raise ProviderKeyRejectedError(provider) from None
-            if auth_error is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_new(
         self,
@@ -3425,6 +3477,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3439,6 +3493,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3456,16 +3511,16 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 await sync_to_async(record_auth_failure)(
-                    key_entry, auth_error.__class__.__name__
+                    key_entry, (auth_error or e).__class__.__name__
                 )
                 raise ProviderKeyRejectedError(provider) from None
-            if auth_error is not None:
-                raise Exception(concise_error) from None
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     # =========================================================================
     # PUBLIC API - WRAPPER METHODS THAT TOGGLE BETWEEN OLD AND NEW

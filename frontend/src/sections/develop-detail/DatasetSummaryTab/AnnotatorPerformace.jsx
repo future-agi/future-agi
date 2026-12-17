@@ -18,7 +18,7 @@ const AnnotatorPerformace = ({ annotatorList = [] }) => {
       }}
     >
       <Typography typography={"s1"} fontWeight={"fontWeightMedium"}>
-        Annotator perfomance
+        Annotator performance
       </Typography>
       <Box display="flex" gap={2} flexWrap={"wrap"}>
         {annotatorList.map((item, index) => {

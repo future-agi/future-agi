@@ -9,19 +9,19 @@ const ticketFailures = new Map();
 const resumeListeners = new Set();
 let hiddenAt = null;
 
-const refused = (retryable = false) => Object.assign(
-  new Error("Socket ticket refused"), { retryable },
+const refused = (retryable = false, authRefused = false) => Object.assign(
+  new Error("Socket ticket refused"), { retryable, authRefused },
 );
 
 export async function withSocketTicketRetry(token, request) {
   let state = ticketFailures.get(token);
   if (!state) {
-    state = { failures: 0, blocked: false, warned: false };
+    state = { failures: 0, blocked: false, authRefused: false, warned: false };
     ticketFailures.set(token, state);
     // Retain only a few recent sessions, not a history of browser credentials.
     if (ticketFailures.size > 8) ticketFailures.delete(ticketFailures.keys().next().value);
   }
-  if (state.blocked) throw refused();
+  if (state.blocked) throw refused(false, state.authRefused);
   try {
     const result = await request();
     // Another concurrent request may have received an authentication refusal.
@@ -29,13 +29,23 @@ export async function withSocketTicketRetry(token, request) {
     return result;
   } catch (error) {
     state.failures += 1;
-    state.blocked ||= [401, 403].includes(error?.status) || state.failures >= MAX_SOCKET_FAILURES;
+    const isAuthRefusal = [401, 403].includes(error?.status);
+    state.authRefused ||= isAuthRefusal;
+    state.blocked ||= isAuthRefusal || state.failures >= MAX_SOCKET_FAILURES;
     if (!state.warned) {
       state.warned = true;
       logger.warn("Live updates are unavailable. Socket ticket requests are limited; they can resume after a session change or returning to this tab after a pause. You are still signed in.");
     }
     // Do not expose response bodies, credentials or upstream exception text.
-    throw refused(!state.blocked);
+    throw refused(!state.blocked, state.authRefused);
+  }
+}
+
+export function resetTransientTicketFailures() {
+  for (const [token, state] of ticketFailures.entries()) {
+    if (!state.authRefused) {
+      ticketFailures.delete(token);
+    }
   }
 }
 

@@ -97,8 +97,8 @@ export default function VerdictBar({
       >
         <Button
           size="small"
-          variant={current ? "contained" : "outlined"}
-          color={current ? "primary" : "inherit"}
+          variant="outlined"
+          color="inherit"
           onClick={(e) => setRateAnchor(e.currentTarget)}
           aria-haspopup="menu"
           aria-expanded={Boolean(rateAnchor)}
@@ -109,11 +109,15 @@ export default function VerdictBar({
             px: 1,
             py: 0.125,
             typography: "s2",
-            borderColor: "divider",
+            borderColor: current ? "text.primary" : "divider",
             whiteSpace: "nowrap",
             flexShrink: 1,
             maxWidth: 320,
             overflow: "hidden",
+            ...(current && {
+              bgcolor: "action.selected",
+              color: "text.primary",
+            }),
           }}
         >
           <Box

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "smile-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Smile.io"
 description: "Ecommerce loyalty, points, VIP tier, and referral rewards platform for online brands."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.smile.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.smile.io/"

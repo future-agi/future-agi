@@ -31,7 +31,10 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 import { enqueueSnackbar } from "notistack";
 import { ACCOUNT_WAIT_INTERVAL_MS } from "src/components/websocket/open-authenticated-socket";
 import { WS_CLOSE_CODES } from "src/utils/constants";
-import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import {
+  SS_KEY_USER_ID,
+  SS_KEY_WS_UID_SUPPORTED,
+} from "src/utils/sessionKeys";
 import {
   ACCOUNT_SWITCHED_MESSAGE,
   authFailMessage,
@@ -183,6 +186,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
     // previous token.
     localStorage.setItem("accessToken", "stored-token==");
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
 
     openRun("stale-context-token");
 
@@ -199,6 +203,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
 
   it("falls back to the given token when none is stored", () => {
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
 
     openRun("context-token");
 
@@ -219,6 +224,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
       expect(sockets).toHaveLength(0);
 
       sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+      sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
       vi.advanceTimersByTime(ACCOUNT_WAIT_INTERVAL_MS);
       expect(sockets).toHaveLength(1);
       expect(sockets[0].protocols).toEqual([
@@ -255,6 +261,7 @@ describe("runPromptOverSocket — end-to-end auth-fail close handling", () => {
       // This tab shows account A; the stored token is whatever the last
       // sign-in in any tab wrote.
       sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+      sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
       localStorage.setItem("accessToken", "token-b");
     });
 

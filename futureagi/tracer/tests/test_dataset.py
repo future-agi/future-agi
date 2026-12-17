@@ -2532,26 +2532,19 @@ class TestAddToNewDatasetBySessionAPI:
             ),
             (
                 {"trace_ids": ["6a3c3b1e-1d36-4d1c-9a49-0b3a3f8a6d10"]},
-                "Send session ids without trace or span ids.",
+                "Send session ids without trace ids.",
             ),
-            (
-                {"span_ids": ["some_span_id"]},
-                "Send session ids without trace or span ids.",
-            ),
-            ({"project": None}, "A project is required with session ids."),
         ],
         ids=[
             "with_select_all",
             "empty_with_select_all",
             "with_trace_ids",
-            "with_span_ids",
-            "no_project",
         ],
     )
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset._root_span_ids_for_session_ids")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
-    def test_session_ids_refuse_other_selections_and_need_a_project(
+    def test_session_ids_refuse_conflicting_selections(
         self,
         mock_check_allowed,
         mock_resolve,
@@ -2729,6 +2722,7 @@ class TestRootSpanIdsForSessionIds:
         monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
 
         span_ids = dataset_views._root_span_ids_for_session_ids(
+            None,
             [uuid.UUID(other), uuid.UUID(merged_b), uuid.UUID(merged_a)],
             project_id=project_id,
         )
@@ -2751,7 +2745,7 @@ class TestRootSpanIdsForSessionIds:
 
         with pytest.raises(ValueError, match="could not be found"):
             dataset_views._root_span_ids_for_session_ids(
-                [found, missing], project_id=uuid.uuid4()
+                None, [found, missing], project_id=uuid.uuid4()
             )
 
     def test_a_root_id_shared_with_another_trace_is_refused(self, monkeypatch):
@@ -2766,7 +2760,7 @@ class TestRootSpanIdsForSessionIds:
 
         with pytest.raises(ValueError, match="could not be added"):
             dataset_views._root_span_ids_for_session_ids(
-                [session], project_id=uuid.uuid4()
+                None, [session], project_id=uuid.uuid4()
             )
 
     def test_no_sessions_reads_nothing(self, monkeypatch):
@@ -2775,7 +2769,9 @@ class TestRootSpanIdsForSessionIds:
         reader = _FakeSessionReader([])
         monkeypatch.setattr(dataset_views, "get_reader", lambda: reader)
 
-        assert dataset_views._root_span_ids_for_session_ids([], project_id="p") == []
+        assert (
+            dataset_views._root_span_ids_for_session_ids(None, [], project_id="p") == []
+        )
         assert reader.calls == []
 
 

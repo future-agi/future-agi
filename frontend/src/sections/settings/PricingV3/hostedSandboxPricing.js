@@ -1,5 +1,5 @@
 /**
- * Unified Master Pricing V2 — Single Source of Truth across Future AGI & Omega 2.0.
+ * Unified Master Pricing V2 — Single Source of Truth across Future AGI & Omega.
  *
  * - Single 4-plan $0/seat ladder: Developer ($0), Team ($29/mo min, $26/mo yr),
  *   Business ($150/mo min, $135/mo yr, optional $250/mo Security Pack),
@@ -8,7 +8,7 @@
  *   (1 credit = $1; zero recurring monthly credit grants).
  * - Active-only Sandbox/Deployment compute ($0.048/vCPU-h + $0.015/GiB-h;
  *   $0 paused/hibernated/approval-wait) + 9 GPU tiers (T4 $0.50 -> B200 $6.49).
- * - AI Gateway 0.0% model markup + optional Log Storage toggle + MCP ~20% below Composio.
+ * - AI Gateway 0.0% model markup + optional Log Storage toggle + Managed MCP.
  * - Living Memory (BAR-Mem v4): $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
  */
 
@@ -158,7 +158,7 @@ export const UNIFIED_PLANS = Object.freeze({
       "1,000 concurrent sandboxes (elastic burst to 2,500, $0 slot fee) · 32 GPUs · 24h max session",
       "25 GB Living Memory · Cryptographic ACLs + TrajectDB Compiler",
       "Voice Sim at $0.20/min (all AI included) · 90d retention",
-      "Optional +$250/mo Security Pack (SAML, SCIM, HIPAA BAA, PII masking, audit export)",
+      "Optional +$250/mo Security Pack (SAML SSO, HIPAA BAA, PII masking, audit export)",
     ]),
   }),
   enterprise: Object.freeze({
@@ -191,12 +191,12 @@ export const UNIFIED_PLANS = Object.freeze({
     cardFeatures: Object.freeze([
       "10,000+ sandboxes, custom GPUs, unlimited sessions",
       "VPC, BYOC or self-hosted",
-      "SSO, SCIM and HIPAA included",
+      "SAML SSO and HIPAA included",
       "1-year+ trace history · 99.95% SLA",
     ]),
     highlights: Object.freeze([
       "10,000+ concurrent sandboxes · Custom GPUs · unlimited sessions",
-      "Security Pack included (SAML, SCIM, HIPAA BAA, ZDR, SIEM)",
+      "Security Pack included (SAML SSO, HIPAA BAA, ZDR, SIEM)",
       "Dedicated 10,000+ QPS Gateway · AWS PrivateLink / GCP PSC",
       "VPC / BYOC / Air-Gapped Self-Hosted EE deployment",
       "Dedicated Slack channel + Forward-Deployed Engineer + SLA",
@@ -219,7 +219,7 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   priceLabel: "+$250/mo",
   tagline: "Optional add-on for Business (included in Enterprise).",
   bullets: Object.freeze([
-    "SAML SSO, SCIM & Custom RBAC roles",
+    "SAML SSO & Custom RBAC roles",
     "HIPAA BAA & cryptographic ZDR attestation",
     "Inline PII/PHI vault masking & IP allow-list",
     "Audit-log export & scheduled SIEM / data-lake export",
@@ -361,7 +361,7 @@ export function resolveCatalogPlans(pricingV2) {
 
 /**
  * Overlay live backend `data.pricing_v2.addons` onto static add-on defaults
- * while keeping the truthful Sandbox Burst Pack label.
+ * while keeping the truthful Dedicated Warm Pool label.
  */
 export function resolveCatalogAddons(pricingV2) {
   const addons = Array.isArray(pricingV2?.addons) ? pricingV2.addons : [];
@@ -580,7 +580,7 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   }),
   Object.freeze({
     key: "mcp_connectors",
-    label: "Connectors & Managed MCP (~20% below Composio)",
+    label: "Connectors & Managed MCP",
     rateDisplay: "$0.24 / 1K BYO MCP · $1.50 / 1K Managed OAuth · $0.15 / 1K triggers",
     allowanceDisplay: "20K free calls/mo Dev (100K Team+) · $0 auth event fee · 0% markup on 3rd-party paid tools",
   }),
@@ -620,7 +620,7 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
 export const COMPETITOR_PRICING_BENCHMARKS = Object.freeze({
   checkedAt: "2026-12-08",
   omega: Object.freeze({
-    name: "Omega 2.0 (Future AGI)",
+    name: "Omega (Future AGI)",
     cpuUsdPerVcpuHour: 0.048,
     ramUsdPerGibHour: 0.015,
     referenceContainerHourUsd: 0.156,
@@ -670,7 +670,7 @@ export const WHY_OMEGA_PILLARS = Object.freeze([
   }),
   Object.freeze({
     key: "gateway",
-    title: "0% Model Markup & MCP 20% below Composio",
+    title: "0% Model Markup & Managed MCP",
     detail:
       "0.0% markup on Managed & BYOK model traffic, $0/req unlogged proxy, optional Log Storage toggle ($0.50/GB raw / $1.00/GB indexed), and $0.24/1K BYO MCP.",
   }),
@@ -685,7 +685,7 @@ export const WHY_OMEGA_PILLARS = Object.freeze([
 export const HOSTED_SANDBOX_COPY = Object.freeze({
   sectionTitle: "Active-Only Sandboxes, GPUs & Full-Stack Platform Rates",
   sectionDescription:
-    "One unified credit wallet (1 credit = $1 USD) across Future AGI & Omega 2.0 surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; AI Gateway 0%-markup model credits sit outside the minimum.",
+    "One unified credit wallet (1 credit = $1 USD) across Future AGI & Omega surfaces. Eligible usage draws directly from your Team ($29/mo) or Business ($150/mo) minimum; AI Gateway 0%-markup model credits sit outside the minimum.",
   plansHeading: "Unified platform plans",
   ratesHeading: "Active-only sandbox & storage rates",
   gpuHeading: "On-demand GPU rates (9 tiers · T4 to B200)",
@@ -937,7 +937,7 @@ export const GATEWAY_LOG_MODES = Object.freeze([
 ]);
 
 export const MCP_MODES = Object.freeze([
-  Object.freeze({ id: "byo", label: "BYO / custom", usdPer1k: 0.24, caption: "$0.24 / 1K calls · 20% below Composio" }),
+  Object.freeze({ id: "byo", label: "BYO / custom", usdPer1k: 0.24, caption: "$0.24 / 1K calls" }),
   Object.freeze({ id: "managed", label: "Managed OAuth", usdPer1k: 1.5, caption: "$1.50 / 1K calls · $0 auth events" }),
 ]);
 
@@ -1082,8 +1082,8 @@ export const GATEWAY_RATE_ROWS = Object.freeze([
 ]);
 
 export const MCP_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "BYO / custom MCP calls", rate: "$0.24 / 1K", note: "20% below Composio ($0.30)" }),
-  Object.freeze({ label: "Managed OAuth connectors", rate: "$1.50 / 1K", note: "25% below Composio ($2.00) · $0 auth events" }),
+  Object.freeze({ label: "BYO / custom MCP calls", rate: "$0.24 / 1K", note: "Standard BYO MCP execution rate" }),
+  Object.freeze({ label: "Managed OAuth connectors", rate: "$1.50 / 1K", note: "$0 auth events · transparent metered execution" }),
   Object.freeze({ label: "Webhook & event triggers", rate: "$0.15 / 1K", note: "50K free / mo" }),
   Object.freeze({ label: "Free tool calls", rate: "100K / mo", note: "Team+ (25K managed) · Developer 20K (5K managed)" }),
   Object.freeze({ label: "3rd-party paid tools", rate: "0% markup", note: "Upstream list price + $0.24 / 1K execution" }),
