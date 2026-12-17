@@ -259,6 +259,9 @@ export function useRefreshPoolModels() {
 
 export default function useAccountPoolsState() {
   const [accounts, setAccounts] = useState([]);
+  const [oauthProviders, setOAuthProviders] = useState([]);
+  const [codexSubscriptionEnabled, setCodexSubscriptionEnabled] = useState(false);
+  const [codexOAuthConfigured, setCodexOAuthConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -268,6 +271,9 @@ export default function useAccountPoolsState() {
     try {
       const { data } = await axios.get(apiPath("/agentcc/account-pools/"));
       setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
+      setOAuthProviders(Array.isArray(data?.oauth_providers) ? data.oauth_providers : []);
+      setCodexSubscriptionEnabled(data?.codex_subscription_enabled === true);
+      setCodexOAuthConfigured(data?.codex_oauth_configured === true);
     } catch (err) {
       setError(err?.error?.message || err?.message || "Failed to load connected accounts.");
     } finally {
@@ -342,6 +348,9 @@ export default function useAccountPoolsState() {
 
   return {
     accounts,
+    oauthProviders,
+    codexSubscriptionEnabled,
+    codexOAuthConfigured,
     loading,
     error,
     refetch: fetchAccounts,

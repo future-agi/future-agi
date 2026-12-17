@@ -27,21 +27,25 @@ const (
 	DefaultMaxPendingPerWorkspace = 50
 	DefaultMaxPendingGlobal       = 2000
 
-	// Official OpenAI Codex CLI public OAuth2 PKCE S256 client defaults.
-	DefaultOpenAICodexClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
+	// Official OpenAI Codex OAuth2 endpoints.
 	OpenAICodexAuthURL            = "https://auth.openai.com/oauth/authorize"
 	OpenAICodexTokenURL           = "https://auth.openai.com/oauth/token"
 	OpenAICodexDefaultRedirectURI = "http://localhost:1455/auth/callback"
 )
 
 // OpenAICodexClientID returns the configured OpenAI Codex OAuth client_id
-// (overridable via AGENTCC_OPENAI_CODEX_CLIENT_ID), defaulting to OpenAI's
-// official public Codex CLI PKCE client.
+// from AGENTCC_OPENAI_CODEX_CLIENT_ID, or empty string when unset so OAuth
+// start and exchange fail cleanly with ErrOAuthClientNotConfigured.
 func OpenAICodexClientID() string {
-	if v := strings.TrimSpace(os.Getenv("AGENTCC_OPENAI_CODEX_CLIENT_ID")); v != "" {
-		return v
+	return strings.TrimSpace(os.Getenv("AGENTCC_OPENAI_CODEX_CLIENT_ID"))
+}
+
+func isCodexOAuthTarget(provider, oauthProvider string) bool {
+	if IsExplicitCodexProvider(provider, oauthProvider) {
+		return true
 	}
-	return DefaultOpenAICodexClientID
+	return NormalizeOAuthProviderID(provider) == "openai-codex" ||
+		NormalizeOAuthProviderID(oauthProvider) == "openai-codex"
 }
 
 // OAuthProviderSpec defines a documented official OAuth2 / OIDC provider configuration.
@@ -211,22 +215,24 @@ func NormalizeOAuthProviderID(raw string) string {
 
 // OAuthStartRequest initiates an official OAuth2 PKCE (or device-code) authorization flow.
 type OAuthStartRequest struct {
-	Provider      string   `json:"provider"`
-	Label         string   `json:"label,omitempty"`
-	Scope         Scope    `json:"scope,omitempty"`
-	ClientID      string   `json:"client_id,omitempty"`
-	ClientSecret  string   `json:"client_secret,omitempty"`
-	RedirectURI   string   `json:"redirect_uri,omitempty"`
-	AuthURL       string   `json:"auth_url,omitempty"`
-	TokenURL      string   `json:"token_url,omitempty"`
-	Scopes        []string `json:"scopes,omitempty"`
-	Models        []string `json:"models,omitempty"`
-	Priority      int      `json:"priority,omitempty"`
-	Weight        int      `json:"weight,omitempty"`
-	DailyTokenCap int64    `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap float64  `json:"monthly_usd_cap,omitempty"`
-	Strategy      Strategy `json:"strategy,omitempty"`
-	Flow          string   `json:"flow,omitempty"` // "pkce" (default) or "device_code"
+	Provider       string   `json:"provider"`
+	OAuthProvider  string   `json:"oauth_provider,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Scope          Scope    `json:"scope,omitempty"`
+	SimplifiedFlow bool     `json:"simplified_flow,omitempty"`
+	ClientID       string   `json:"client_id,omitempty"`
+	ClientSecret   string   `json:"client_secret,omitempty"`
+	RedirectURI    string   `json:"redirect_uri,omitempty"`
+	AuthURL        string   `json:"auth_url,omitempty"`
+	TokenURL       string   `json:"token_url,omitempty"`
+	Scopes         []string `json:"scopes,omitempty"`
+	Models         []string `json:"models,omitempty"`
+	Priority       int      `json:"priority,omitempty"`
+	Weight         int      `json:"weight,omitempty"`
+	DailyTokenCap  int64    `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap  float64  `json:"monthly_usd_cap,omitempty"`
+	Strategy       Strategy `json:"strategy,omitempty"`
+	Flow           string   `json:"flow,omitempty"` // "pkce" (default) or "device_code"
 }
 
 // OAuthStartResponse returns the authorization URL, CSRF state, and PKCE S256 challenge.
@@ -245,9 +251,12 @@ type OAuthStartResponse struct {
 
 // OAuthExchangeRequest completes a PKCE flow via pasted callback_url or explicit state + code.
 type OAuthExchangeRequest struct {
-	State       string `json:"state,omitempty"`
-	Code        string `json:"code,omitempty"`
-	CallbackURL string `json:"callback_url,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	OAuthProvider string `json:"oauth_provider,omitempty"`
+	Scope         Scope  `json:"scope,omitempty"`
+	State         string `json:"state,omitempty"`
+	Code          string `json:"code,omitempty"`
+	CallbackURL   string `json:"callback_url,omitempty"`
 }
 
 // OpenAICodexClaims holds non-authoritative display & routing metadata extracted
@@ -457,13 +466,17 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
-	if IsDisallowedOAuthProvider(req.Provider) {
+	if IsDisallowedOAuthProvider(req.Provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
 		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	provKey := NormalizeOAuthProviderID(req.Provider)
+	if provKey == "" && strings.TrimSpace(req.OAuthProvider) != "" {
+		provKey = NormalizeOAuthProviderID(req.OAuthProvider)
+	}
 	if IsDisallowedOAuthProvider(provKey) {
 		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
+	isCodex := isCodexOAuthTarget(req.Provider, req.OAuthProvider)
 	m.mu.Lock()
 	spec, ok := m.providers[provKey]
 	m.mu.Unlock()
@@ -513,12 +526,29 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	}
 	needsManualCallback := false
 
+	scope, err := NormalizeScope(req.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if isCodex && scope != ScopePersonal {
+		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+	}
+	if scope == ScopeWorkspacePool && !caller.IsAdmin {
+		return nil, ErrForbidden
+	}
+	if isCodex && !CodexSubscriptionEnabled() {
+		return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+	}
+
 	if provKey == "openai-codex" {
 		defaultCodexClientID := OpenAICodexClientID()
 		if clientID == "" {
 			clientID = defaultCodexClientID
 		}
-		isOfficialCodexPublic := clientID == defaultCodexClientID && clientSecret == ""
+		if clientID == "" {
+			return nil, fmt.Errorf("%w: %s", ErrOAuthClientNotConfigured, provKey)
+		}
+		isOfficialCodexPublic := defaultCodexClientID != "" && clientID == defaultCodexClientID && clientSecret == ""
 		if isOfficialCodexPublic && redirectURI == "" {
 			redirectURI = OpenAICodexDefaultRedirectURI
 		}
@@ -533,14 +563,6 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 
 	if clientID == "" && provKey != "openrouter-oauth" {
 		return nil, fmt.Errorf("%w: %s", ErrOAuthClientNotConfigured, provKey)
-	}
-
-	scope, err := NormalizeScope(req.Scope)
-	if err != nil {
-		return nil, err
-	}
-	if scope == ScopeWorkspacePool && !caller.IsAdmin {
-		return nil, ErrForbidden
 	}
 	if req.Priority < 0 {
 		return nil, fmt.Errorf("%w: priority must be >= 0", ErrInvalidInput)
@@ -609,8 +631,10 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 		}
 		if provKey == "openai-codex" {
 			q.Set("id_token_add_organizations", "true")
-			q.Set("codex_cli_simplified_flow", "true")
-			q.Set("originator", "codex_cli_rs")
+			if req.SimplifiedFlow {
+				q.Set("codex_cli_simplified_flow", "true")
+			}
+			q.Set("originator", DefaultCodexOriginator)
 		}
 	}
 	u.RawQuery = q.Encode()
@@ -730,6 +754,23 @@ func (m *OAuthManager) ExchangeCallback(ctx context.Context, caller Caller, req 
 	if !caller.Valid() {
 		return nil, CredentialMaterial{}, ErrUnauthenticated
 	}
+	if IsDisallowedOAuthProvider(req.Provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
+	isCodexReq := (strings.TrimSpace(req.Provider) != "" || strings.TrimSpace(req.OAuthProvider) != "") &&
+		isCodexOAuthTarget(req.Provider, req.OAuthProvider)
+	if req.Scope != "" {
+		scope, err := NormalizeScope(req.Scope)
+		if err != nil {
+			return nil, CredentialMaterial{}, err
+		}
+		if isCodexReq && scope != ScopePersonal {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+		}
+	}
+	if isCodexReq && !CodexSubscriptionEnabled() {
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+	}
 	state := strings.TrimSpace(req.State)
 	code := strings.TrimSpace(req.Code)
 	rawURL := strings.TrimSpace(req.CallbackURL)
@@ -817,6 +858,17 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 	if IsDisallowedOAuthProvider(pending.Provider) {
 		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
+	if IsExplicitCodexProvider(pending.TargetProv, pending.Provider) || pending.Provider == "openai-codex" {
+		if pending.Scope != ScopePersonal {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+		}
+		if !CodexSubscriptionEnabled() {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+		}
+		if strings.TrimSpace(pending.ClientID) == "" && OpenAICodexClientID() == "" {
+			return nil, CredentialMaterial{}, fmt.Errorf("%w: %s", ErrOAuthClientNotConfigured, pending.Provider)
+		}
+	}
 	if !VerifyPKCES256(pending.CodeVerifier, pending.CodeChallenge) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
@@ -861,8 +913,15 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		if p.RedirectURI != "" {
 			form.Set("redirect_uri", p.RedirectURI)
 		}
-		if p.ClientID != "" {
-			form.Set("client_id", p.ClientID)
+		clientID := strings.TrimSpace(p.ClientID)
+		if clientID == "" && (p.Provider == "openai-codex" || IsExplicitCodexProvider(p.TargetProv, p.Provider)) {
+			clientID = OpenAICodexClientID()
+			if clientID == "" {
+				return CredentialMaterial{}, fmt.Errorf("%w: %s", ErrOAuthClientNotConfigured, p.Provider)
+			}
+		}
+		if clientID != "" {
+			form.Set("client_id", clientID)
 		}
 		if p.ClientSecret != "" {
 			form.Set("client_secret", p.ClientSecret)

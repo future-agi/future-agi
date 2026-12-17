@@ -188,6 +188,7 @@ export default function AccountPoolRow({
   busy,
   canMutate = true,
   canToggleScope = true,
+  scopeLockedPersonal = false,
   onToggleScope,
   onTogglePause,
   onRemove,
@@ -197,7 +198,9 @@ export default function AccountPoolRow({
   onReconnect,
 }) {
   const isWorkspace =
-    account.scope === "workspace_pool" || account.scope === "workspace";
+    !scopeLockedPersonal &&
+    (account.scope === "workspace_pool" || account.scope === "workspace");
+  const effectiveCanToggleScope = canToggleScope && !scopeLockedPersonal;
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team Pool" : "Only Me";
   const health = getLiveHealth(account);
@@ -222,18 +225,20 @@ export default function AccountPoolRow({
   const scopePill = (
     <Tooltip
       title={
-        canToggleScope
-          ? "Click to switch between Team Pool and Only Me"
-          : "Only organization admins can change Team Pool sharing"
+        scopeLockedPersonal
+          ? "Codex subscriptions are personal-only"
+          : effectiveCanToggleScope
+            ? "Click to switch between Team Pool and Only Me"
+            : "Only organization admins can change Team Pool sharing"
       }
     >
       <Chip
         clickable
         size="small"
-        disabled={busy || !canToggleScope}
-        aria-disabled={busy || !canToggleScope ? "true" : undefined}
+        disabled={busy || !effectiveCanToggleScope}
+        aria-disabled={busy || !effectiveCanToggleScope ? "true" : undefined}
         onClick={() => {
-          if (canToggleScope && !busy) {
+          if (effectiveCanToggleScope && !busy) {
             onToggleScope(account);
           }
         }}
@@ -408,6 +413,7 @@ AccountPoolRow.propTypes = {
   busy: PropTypes.bool,
   canMutate: PropTypes.bool,
   canToggleScope: PropTypes.bool,
+  scopeLockedPersonal: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,

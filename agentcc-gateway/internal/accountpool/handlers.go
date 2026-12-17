@@ -78,15 +78,33 @@ func (h *HTTPHandler) ListAccounts(w http.ResponseWriter, r *http.Request) {
 	health, _ := h.mgr.HealthSummary(caller)
 	policy := h.mgr.GetPolicy(caller.WorkspaceID)
 	clientConfigs, _ := h.mgr.ListOAuthClientConfigs(caller)
+	codexConfigured := OpenAICodexClientID() != ""
+	for _, cfg := range clientConfigs {
+		if strings.EqualFold(cfg.Provider, "openai-codex") && cfg.Configured {
+			codexConfigured = true
+			break
+		}
+	}
+	codexEnabled := CodexSubscriptionEnabled()
+	oauthProviders := h.mgr.OAuth().Providers()
+	filteredOAuthProviders := make([]OAuthProviderSpec, 0, len(oauthProviders))
+	for _, spec := range oauthProviders {
+		if spec.ID == "openai-codex" && (!codexEnabled || !codexConfigured) {
+			continue
+		}
+		filteredOAuthProviders = append(filteredOAuthProviders, spec)
+	}
 	writePoolJSON(w, http.StatusOK, map[string]any{
-		"object":               "list",
-		"accounts":             accounts,
-		"data":                 accounts,
-		"health":               health,
-		"policy":               policy,
-		"providers":            OfficialProviderCatalog(),
-		"oauth_providers":      h.mgr.OAuth().Providers(),
-		"oauth_client_configs": clientConfigs,
+		"object":                     "list",
+		"accounts":                   accounts,
+		"data":                       accounts,
+		"health":                     health,
+		"policy":                     policy,
+		"providers":                  OfficialProviderCatalog(),
+		"oauth_providers":            filteredOAuthProviders,
+		"oauth_client_configs":       clientConfigs,
+		"codex_subscription_enabled": codexEnabled && codexConfigured,
+		"codex_oauth_configured":     codexConfigured,
 	})
 }
 

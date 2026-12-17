@@ -733,6 +733,7 @@ func TestW22_RedisStoreCrossPodSharedState(t *testing.T) {
 }
 
 func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
 	allowInsecureLoopbackForTest.Store(true)
 	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })
 
@@ -795,7 +796,7 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 		Label:            "Codex ChatGPT Plus",
 		AuthType:         AuthTypeOAuth2,
 		OAuthProvider:    "openai-codex",
-		Scope:            ScopeWorkspacePool,
+		Scope:            ScopePersonal,
 		OAuthAccessToken: "oa-codex-static-9999",
 	})
 	if err != nil {

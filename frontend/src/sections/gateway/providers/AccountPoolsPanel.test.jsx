@@ -84,7 +84,7 @@ const ACCOUNTS = [
   },
 ];
 
-function mockApis() {
+function mockApis(extra = {}) {
   api.get.mockImplementation((url) =>
     Promise.resolve({
       data: url.endsWith("/models")
@@ -113,6 +113,7 @@ function mockApis() {
               default_strategy: "cache_sticky_balanced",
               cache_hit_rate_pct: 74,
             },
+            ...extra,
           },
     }),
   );
@@ -133,8 +134,8 @@ function mockApis() {
   });
 }
 
-function setupPanel() {
-  mockApis();
+function setupPanel(extra = {}) {
+  mockApis(extra);
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -169,7 +170,11 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
   beforeEach(() => vi.clearAllMocks());
 
   it("renders OAuth-only catalog (zero API-key-only providers), grouped multi-account Zone 1, and 2-tier Zone 2", async () => {
-    setupPanel();
+    setupPanel({
+      codex_subscription_enabled: true,
+      codex_oauth_configured: true,
+      oauth_providers: [{ id: "openai-codex" }],
+    });
     expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
     expect(screen.getByText("Claude Max #2")).toBeInTheDocument();
     expect(screen.getByText("My Gemini")).toBeInTheDocument();
@@ -244,7 +249,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, hides Refresh Models, and toggles scope", async () => {
+  it("disables balancing selector and BYOK fallback until backend supports PUT, omits Codex sharing toggle, hides Refresh Models, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
 
@@ -268,14 +273,8 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       await screen.findByText(/Unavailable until backend gateway supports PUT/i),
     ).toBeInTheDocument();
 
-    // Codex workspace sharing remains enabled and persists via PUT
-    const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
-    expect(codexSharingToggle).not.toBeDisabled();
-    await userEvent.click(codexSharingToggle);
-    expect(api.put).toHaveBeenCalledWith(
-      "/agentcc/account-pools/policy/",
-      { allow_shared_codex_subscriptions: true },
-    );
+    // Codex workspace sharing toggle is removed (Codex is personal-only)
+    expect(screen.queryByTestId("codex-sharing-toggle")).toBeNull();
 
     // Toggle scope via PATCH
     await userEvent.click(screen.getByTestId("pool-scope-toggle-a3"));
@@ -306,6 +305,9 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
               ],
               policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
               health: { total_accounts: 1 },
+              codex_subscription_enabled: true,
+              codex_oauth_configured: true,
+              oauth_providers: [{ id: "openai-codex" }],
             },
       }),
     );
