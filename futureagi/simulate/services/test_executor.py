@@ -6734,6 +6734,7 @@ class TestExecutor:
             from simulate.services.livekit_tool_evaluation import (
                 is_livekit_voice_call,
                 livekit_tool_input,
+                prepare_livekit_tools,
                 store_livekit_tools,
             )
 
@@ -7033,13 +7034,11 @@ class TestExecutor:
 
             # Save call_execution with tool_outputs and evaluation_data
             if livekit:
-                if not store_livekit_tools(call_execution, expected_reset=reset):
+                if not prepare_livekit_tools(
+                    call_execution, test_execution, new_tool_columns, reset
+                ):
                     return
                 running = dict(call_execution.tool_outputs)
-                if new_tool_columns:
-                    append_tool_columns_to_execution_metadata(
-                        test_execution, new_tool_columns
-                    )
             else:
                 call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
 

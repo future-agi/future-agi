@@ -4129,3 +4129,147 @@ def test_livekit_voice_tool_gates(call_execution, test_execution, run_test, case
         assert call_execution.evaluation_data["tool_column_order"] == []
     else:
         assert "tool_column_order" not in (call_execution.evaluation_data or {})
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.django_db(transaction=True)
+def test_livekit_prepare_failure_retries_once(
+    call_execution, test_execution, run_test, legacy
+):
+    from asgiref.sync import async_to_sync
+    from temporalio.testing import ActivityEnvironment
+
+    from simulate.services.livekit_tool_evaluation import LiveKitToolPreparationError
+    from simulate.temporal.activities.xl import run_tool_call_evaluation
+    from simulate.temporal.types.activities import RunToolCallEvaluationInput
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "lookup", "result": "done"}]}
+    }
+    call_execution.tool_outputs = {}
+    call_execution.save()
+
+    async def run_activity(call):
+        return await ActivityEnvironment().run(
+            run_tool_call_evaluation,
+            RunToolCallEvaluationInput(call_execution_id=str(call.id)),
+        )
+
+    def evaluate(call):
+        if legacy:
+            TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+                call, test_execution
+            )
+        else:
+            assert async_to_sync(run_activity)(call).success
+
+    billing = (
+        "simulate.services.test_executor" if legacy else "ee.usage.utils.usage_entries"
+    )
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            f"{billing}.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        completion = model.return_value._get_completion_content
+        completion.return_value = '{"result":true,"summary":"matched"}'
+        with patch.object(
+            TestExecution, "save", side_effect=RuntimeError("column write failed")
+        ) as write:
+            if legacy:
+                evaluate(call_execution)
+            else:
+                with pytest.raises(LiveKitToolPreparationError):
+                    evaluate(call_execution)
+        write.assert_called_once_with(update_fields=["execution_metadata"])
+        charge.assert_not_called()
+        completion.assert_not_called()
+        stored = CallExecution.objects.get(pk=call_execution.pk)
+        assert not stored.tool_outputs
+        assert not (stored.evaluation_data or {}).get("tool_column_order")
+        evaluate(call_execution)
+        evaluate(stored)
+        charge.assert_called_once()
+        assert completion.call_count == 3
+    call_execution.refresh_from_db()
+    test_execution.refresh_from_db()
+    [column] = test_execution.execution_metadata["column_order"]
+    assert call_execution.tool_outputs[column["id"]]["status"] == "completed"
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    "state",
+    ["orphan", "recent", "progress", "registered", "claimed", "completed", "failed"],
+)
+def test_livekit_prepare_only_recovers_unregistered_legacy_rows(
+    call_execution, test_execution, run_test, state
+):
+    from django.utils import timezone
+
+    from simulate.services.livekit_tool_evaluation import (
+        livekit_tool_input,
+        prepare_livekit_tools,
+        store_livekit_tools,
+    )
+    from simulate.services.scoring_status import EVAL_PROGRESS_KEY, SCORING_JOB_TIMEOUT
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    column = {"id": "old", "column_name": "lookup #1", "type": "tool_evaluation"}
+    row = {
+        "name": "lookup #1",
+        "status": state if state in {"completed", "failed"} else "running",
+    }
+    if state == "claimed":
+        row["claim_id"] = "active"
+    if state == "registered":
+        test_execution.execution_metadata = {"column_order": [column]}
+        test_execution.save(update_fields=["execution_metadata"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    if state == "progress":
+        call_execution.call_metadata[EVAL_PROGRESS_KEY] = timezone.now().isoformat()
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "lookup", "result": "done"}]}
+    }
+    call_execution.evaluation_data = {"tool_column_order": [column]}
+    call_execution.tool_outputs = {"old": row}
+    call_execution.save()
+    if state != "recent":
+        CallExecution.objects.filter(pk=call_execution.pk).update(
+            updated_at=timezone.now() - 2 * SCORING_JOB_TIMEOUT
+        )
+    call_execution.refresh_from_db()
+    prepared = livekit_tool_input(call_execution, test_execution)
+    if state != "orphan":
+        assert prepared is None
+        return
+
+    assert prepared is not None
+    reset, messages = prepared
+    assert messages[0].content == "lookup"
+    call_execution.tool_outputs = {"old": dict(row)}
+    assert prepare_livekit_tools(call_execution, test_execution, [column], reset)
+    active = CallExecution.objects.get(pk=call_execution.pk)
+    assert livekit_tool_input(active, test_execution) is None
+    # A late completion with the previous claim must not replace the new worker.
+    call_execution.tool_outputs = {"old": {"status": "completed"}}
+    assert not store_livekit_tools(
+        call_execution, expected_reset=reset, running={"old": row}
+    )
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == active.tool_outputs

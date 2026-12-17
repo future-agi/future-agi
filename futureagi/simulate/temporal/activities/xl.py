@@ -50,6 +50,13 @@ from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
 )
 from simulate.services.harness_evals import effective_simulation_mapping
+from simulate.services.livekit_tool_evaluation import (
+    LiveKitToolPreparationError,
+    is_livekit_voice_call,
+    livekit_tool_input,
+    prepare_livekit_tools,
+    store_livekit_tools,
+)
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
     RunSimulateEvaluationsOutput,
@@ -1676,6 +1683,9 @@ async def run_tool_call_evaluation(
             )
             return RunToolCallEvaluationOutput(success=True)
 
+        except LiveKitToolPreparationError:
+            # Allow the workflow's evaluation retry policy to retry before billing.
+            raise
         except asyncio.CancelledError:
             activity.logger.info(
                 f"Tool evaluation cancelled for call execution {input.call_execution_id}"
@@ -1830,12 +1840,6 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
         log_and_deduct_cost_for_api_request = None
 
     try:
-        from simulate.services.livekit_tool_evaluation import (
-            is_livekit_voice_call,
-            livekit_tool_input,
-            store_livekit_tools,
-        )
-
         livekit = is_livekit_voice_call(call_execution, test_execution)
         if livekit:
             prepared = livekit_tool_input(call_execution, test_execution)
@@ -2053,13 +2057,11 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
             call_execution.evaluation_data = {}
         call_execution.evaluation_data["tool_column_order"] = call_column_order
         if livekit:
-            if not store_livekit_tools(call_execution, expected_reset=reset):
+            if not prepare_livekit_tools(
+                call_execution, test_execution, new_tool_columns, reset
+            ):
                 return
             running = dict(call_execution.tool_outputs)
-            if new_tool_columns:
-                append_tool_columns_to_execution_metadata(
-                    test_execution, new_tool_columns
-                )
         else:
             call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
 
@@ -2256,6 +2258,8 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
             f"- evaluated {len(tool_calls_data)} tool call(s)"
         )
 
+    except LiveKitToolPreparationError:
+        raise
     except Exception as e:
         # The evaluation body can raise with a judge's text in the message, so
         # only the class and frame locations are logged.

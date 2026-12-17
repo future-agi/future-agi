@@ -13,7 +13,6 @@ from typing import Any
 import structlog
 
 from simulate.models.test_execution import CallExecution
-from simulate.semantics import ToolCallingSupportedProviders
 from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 
 try:
@@ -483,9 +482,7 @@ def get_tool_call_adapter(provider: str) -> ToolCallDataAdapter:
     }
     if provider == "livekit_bridge":
         provider = ProviderChoices.LIVEKIT
-    adapter_cls = (
-        adapters.get(provider) if provider in ToolCallingSupportedProviders else None
-    )
+    adapter_cls = adapters.get(provider)
     if not adapter_cls:
         raise ValueError(f"No tool call adapter for provider: {provider}")
     return adapter_cls()

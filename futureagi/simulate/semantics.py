@@ -58,7 +58,7 @@ ProviderPayload = Annotated[
     AfterValidator(partial(validate_allowed_keys, allowed_keys=SupportedProviders)),
 ]
 
-ToolCallingSupportedProviders = [ProviderChoices.VAPI, ProviderChoices.LIVEKIT]
+ToolCallingSupportedProviders = [ProviderChoices.VAPI]
 
 
 def validate_provider_sent_objects(value):
