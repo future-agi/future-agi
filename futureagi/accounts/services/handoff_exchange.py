@@ -62,7 +62,7 @@ KIND_AWS_ONBOARDING = "aws_marketplace_onboarding"
 KIND_WS = "ws"
 LOGIN_HANDOFF_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 # Login kinds whose code is redeemed only by the browser it was issued to.
-BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_AWS_MARKETPLACE})
+BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 HANDOFF_KINDS = LOGIN_HANDOFF_KINDS | {KIND_WS, KIND_AWS_ONBOARDING}
 # An onboarding code mints no session: its consumer still has to finish
 # sign-up, so a refusal the buyer can correct may hand it back (``restore``).
