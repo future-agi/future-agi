@@ -64,6 +64,12 @@ def authenticate_api_key(api_key: str, secret_key: str) -> OrgApiKey:
     )
     if key is None or not stored_secret or not matched:
         raise refused()
+    if key.enabled and key.is_expired:
+        # An expired key is switched off, as the native key authentication does.
+        OrgApiKey.no_workspace_objects.filter(pk=key.pk, enabled=True).update(
+            enabled=False
+        )
+        raise refused()
     if not key.enabled or key.is_expired:
         raise refused()
     if key.type != PERSONAL_KEY_TYPE:

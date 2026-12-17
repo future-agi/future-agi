@@ -60,12 +60,16 @@ from accounts.serializers.omega_session import (
 )
 from tfc.routers import primary_required
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.error_codes import get_error_message
 
 UNCONFIGURED_CODE = "omega_exchange_unconfigured"
 UNCONFIGURED_MESSAGE = "Omega is not configured on this server."
 VIEWER_CODE = "omega_viewer_not_admitted"
-VIEWER_MESSAGE = "Viewers cannot open Omega. Ask a workspace admin for member access."
-THROTTLED_MESSAGE = "Too many Omega sign-ins in a minute. Wait and try again."
+# Shared copy with the error catalogue (tfc.utils.error_codes).
+VIEWER_MESSAGE = " ".join(
+    get_error_message("OMEGA_SESSION_VIEWER", i) for i in range(2)
+)
+THROTTLED_MESSAGE = get_error_message("OMEGA_SESSION_THROTTLED")
 SIGNER_UNAVAILABLE_MESSAGE = "Omega delegation is unavailable."
 
 
@@ -150,14 +154,14 @@ class OmegaSessionExchangeView(APIView):
         if auth_method == API_KEY:
             if data.get("purpose") in HUMAN_ONLY_PURPOSES:
                 raise PermissionDenied(
-                    "This assertion purpose is only for a signed-in person.",
+                    "This purpose requires a browser session.",
                     code="omega_purpose_human_only",
                 )
             # Keys are minted one per request at the gateway, so a revoked key stops at once;
             # a batch would outlive the key by up to the assertion lifetime.
             if data.get("count") is not None:
                 raise ValidationError(
-                    {"count": ["An API key exchanges for one assertion per request."]}
+                    {"count": ["Batch assertions require a browser session."]}
                 )
             key_id = getattr(request, "omega_api_key_id", None)
             if not key_is_current(key_id, request.user, organization):
