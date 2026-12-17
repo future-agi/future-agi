@@ -57,6 +57,10 @@ PRIVATE_SEARCH_PARAMS: tuple[str, ...] = ("content_search",)
 MCP_TOOL_CALL_PATH = "/mcp/internal/tool-call"
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
+# Paths whose query is never recorded: an OAuth callback's query carries the
+# IdP authorization code and a one-time state.
+QUERY_UNRECORDED_PATH_PREFIXES = ("/accounts/step-up/sso/callback/",)
+
 SENSITIVE_BODY_PATH_PREFIXES = (
     "/telemetry/",
     "/saml2_auth/",
@@ -518,7 +522,9 @@ class OTelContextMiddleware:
                 span.set_attribute("http.target", request.path)
                 span.set_attribute("url.full", url)
                 span.set_attribute("url.query", "[REDACTED]")
-            elif request.GET:
+            elif request.GET and not request.path_info.startswith(
+                QUERY_UNRECORDED_PATH_PREFIXES
+            ):
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute(
                     "http.query_params", _safe_json(_share_redacted(params))
