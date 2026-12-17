@@ -26,6 +26,12 @@ from model_hub.views.dataset_versions import (
     DatasetVersionListView,
     DatasetVersionResolveView,
 )
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -243,6 +249,11 @@ from model_hub.views.separate_evals import (
 from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
+from model_hub.views.workspace_tags import (
+    ExperimentTagsView,
+    WorkspaceTagDetailView,
+    WorkspaceTagsView,
+)
 
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")
@@ -653,6 +664,27 @@ urlpatterns = [
         "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/table/",
         DatasetVersionTableView.as_view(),
         name="dataset-version-table",
+    ),
+    # A dataset's live splits, their row membership and a split's export.
+    path(
+        "datasets/<uuid:dataset_id>/splits/",
+        DatasetSplitsView.as_view(),
+        name="dataset-splits",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/membership/",
+        DatasetSplitMembershipView.as_view(),
+        name="dataset-split-membership",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/export/",
+        DatasetSplitExportView.as_view(),
+        name="dataset-split-export",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/<uuid:split_id>/",
+        DatasetSplitDetailView.as_view(),
+        name="dataset-split-detail",
     ),
     path(
         "dataset/<str:dataset_id>/run-prompt-stats/",
@@ -1443,4 +1475,16 @@ urlpatterns += [
         name="dataset-folder",
     ),
     path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
+    # The workspace tag registry and an experiment's tags.
+    path(
+        "experiments/v2/<uuid:experiment_id>/tags/",
+        ExperimentTagsView.as_view(),
+        name="experiment-tags-v2",
+    ),
+    path("tags/", WorkspaceTagsView.as_view(), name="workspace-tags"),
+    path(
+        "tags/<uuid:tag_id>/",
+        WorkspaceTagDetailView.as_view(),
+        name="workspace-tag-detail",
+    ),
 ]
