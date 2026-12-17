@@ -184,6 +184,9 @@ class ExternalEvalConfig(BaseModel):
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+            kwargs["update_fields"] = update_fields
         if update_fields is None or any(
             field in update_fields for field in ("platform", "credentials")
         ):
