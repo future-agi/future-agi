@@ -1,20 +1,12 @@
 import React, { useState, useEffect } from "react";
-import {
-  Box,
-  Button,
-  Checkbox,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Checkbox, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useParams } from "react-router";
 import CompareDrawerSkeleton from "./Common/CompareDrawerSkeleton";
 import Tooltip from "@mui/material/Tooltip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const CompareDatasetDrawer = ({
   onCompareDatasetDrawerClose,
   compareDatasetDrawerVisible,
@@ -117,12 +109,10 @@ const CompareDatasetDrawer = ({
       option.value !== datasetId, // Exclude current dataset from filtered list
   );
 
-  const covered = useDrawerCovered(compareDatasetDrawerVisible);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={compareDatasetDrawerVisible}
-      sx={coveredDrawerSx(covered)}
       onClose={onCompareDatasetDrawerClose}
       variant="persistent"
       PaperProps={{
@@ -131,8 +121,6 @@ const CompareDatasetDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 20,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           display: "flex",
           flexDirection: "column",
         },
@@ -301,7 +289,7 @@ const CompareDatasetDrawer = ({
       ) : (
         <CompareDrawerSkeleton />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 
