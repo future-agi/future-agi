@@ -545,12 +545,12 @@ describe("PricingPage with the Pricing V2 reply", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "IP allow-listing",
       "ZDR attestation",
       "SIEM/data-lake export",
     ]) {
       expect(notice).toHaveTextContent(label);
     }
+    expect(notice.textContent).not.toMatch(/IP allow-listing/);
   });
 
   it("shows what each V2 add-on contains on its card and in the add dialog", async () => {

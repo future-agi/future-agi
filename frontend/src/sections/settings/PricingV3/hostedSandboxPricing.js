@@ -221,7 +221,7 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   bullets: Object.freeze([
     "SAML SSO & Custom RBAC roles",
     "HIPAA BAA & cryptographic ZDR attestation",
-    "Inline PII/PHI vault masking & IP allow-list",
+    "Inline PII/PHI vault masking",
     "Audit-log export & scheduled SIEM / data-lake export",
   ]),
 });
@@ -387,11 +387,26 @@ export function resolveCatalogAddons(pricingV2) {
       ? Number(liveBurst.max_quantity)
       : BURST_PACK_ADDON.maxPacks;
 
+  const liveSecurityFeatures = Array.isArray(liveSecurity?.features)
+    ? liveSecurity.features
+    : [];
+  const includesIpAllowlist = liveSecurityFeatures.includes("ip_allowlist");
+  const securityBullets = includesIpAllowlist
+    ? Object.freeze([
+        "SAML SSO & Custom RBAC roles",
+        "HIPAA BAA & cryptographic ZDR attestation",
+        "Inline PII/PHI vault masking & IP allow-list",
+        "Audit-log export & scheduled SIEM / data-lake export",
+      ])
+    : SECURITY_PACK_ADDON.bullets;
+
   return {
     securityPack: Object.freeze({
       ...SECURITY_PACK_ADDON,
       monthlyFeeUsd: securityMonthlyUsd,
       priceLabel: `+$${securityMonthlyUsd.toLocaleString("en-US")}/mo`,
+      includesIpAllowlist,
+      bullets: securityBullets,
     }),
     burstPack: Object.freeze({
       ...BURST_PACK_ADDON,
