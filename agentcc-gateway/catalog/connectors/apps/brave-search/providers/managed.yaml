@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "brave-search"
 id: "managed"
-version: "1.0.1"
+version: "1.0.2"
 kind: "rest"
 hostKind: "vendor_saas"
 publisher: "futureagi"
@@ -40,7 +40,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "upstream.spec"
     url: "https://api.search.brave.com/app/documentation/web-search/get-started"

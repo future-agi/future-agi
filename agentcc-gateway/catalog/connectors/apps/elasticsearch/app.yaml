@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "elasticsearch"
-version: "1.0.0"
+version: "1.0.1"
 name: "Elasticsearch"
 description: "Inspect cluster health, list indices, run Elasticsearch Query DSL searches, index and delete."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "azure-devops"
-version: "1.0.0"
+version: "1.0.1"
 name: "Azure DevOps"
 description: "Manage Azure DevOps projects, Git repositories, pull requests, work items, and CI/CD pipeline."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
