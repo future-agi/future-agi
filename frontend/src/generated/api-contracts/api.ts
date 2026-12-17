@@ -1564,6 +1564,8 @@ import type {
   RotateRequestApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
+  RunComparisonRequestApi,
+  RunComparisonResponseApi,
   RunExportV3RequestApi,
   RunInsightConfigApi,
   RunInsightEstimateResponseApi,
@@ -44580,6 +44582,82 @@ export const modelHubExperimentDetailList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type experimentRunsCompareResponse200 = {
+  data: RunComparisonResponseApi;
+  status: 200;
+};
+
+export type experimentRunsCompareResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunsCompareResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunsCompareResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunsCompareResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunsCompareResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunsCompareResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunsCompareResponseSuccess =
+  experimentRunsCompareResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentRunsCompareResponseError = (
+  | experimentRunsCompareResponse400
+  | experimentRunsCompareResponse403
+  | experimentRunsCompareResponse404
+  | experimentRunsCompareResponse409
+  | experimentRunsCompareResponse500
+  | experimentRunsCompareResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunsCompareResponse =
+  | experimentRunsCompareResponseSuccess
+  | experimentRunsCompareResponseError;
+
+export const getExperimentRunsCompareUrl = () => {
+  return `/model-hub/experiment-runs/compare/`;
+};
+
+/**
+ * Compare compatible persisted runs. Requires the same dataset version, exact example/trial plan and selected evaluator binding. At most 10,000 planned and recorded items per run; excess evidence is rejected, never truncated. Tenant and workspace scope comes from authentication. Optional metadata_equals and split_name selectors select whole case/trial identities when either side matches; the response preserves both sides and reports selected/total counts. Optional include_trial_stability returns per-example counts, observed assessed-score population standard deviations and paired candidate-minus-baseline deltas; deviations are null below two assessed trials and imply no statistical significance. An optional release_gate derives a case-level verdict requiring valid evidence for the complete plan on both sides; a failed gate still returns 200. Optional diff_case returns one bounded canonical output comparison for an exact pinned case/trial; it does not read traces or make writes. This endpoint does not execute tasks or attest caller-supplied evidence.
+ */
+export const experimentRunsCompare = async (
+  runComparisonRequestApi: RunComparisonRequestApi,
+  options?: RequestInit,
+): Promise<experimentRunsCompareResponse> => {
+  return apiMutator<experimentRunsCompareResponse>(
+    getExperimentRunsCompareUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runComparisonRequestApi),
     },
   );
 };
