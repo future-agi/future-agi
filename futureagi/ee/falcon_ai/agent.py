@@ -85,10 +85,25 @@ def _is_connector_write_tool(tool: Any) -> bool:
     return True
 
 
+def _is_internal_write_tool(tool: Any) -> bool:
+    """Return True when an internal tool explicitly declares mutating behavior."""
+    if tool is None or getattr(tool, "category", "") == "mcp_external":
+        return False
+    if getattr(tool, "name", "") == "submit_trace_finding":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is False:
+        return True
+    if getattr(tool, "is_read_only", None) is False:
+        return True
+    return getattr(tool, "mutating", False) is True
+
+
 def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
     """Return True when a tool call requires explicit user confirmation."""
     return _is_destructive_tool(tool) or (
-        outside_content and _is_connector_write_tool(tool)
+        outside_content
+        and (_is_connector_write_tool(tool) or _is_internal_write_tool(tool))
     )
 
 
