@@ -87,7 +87,6 @@ function GroupRow({ group, busy, onChoose }) {
               size="small"
               label="Future AGI built"
               variant="outlined"
-              sx={{ height: 18 }}
             />
           )}
         </Stack>
@@ -217,7 +216,9 @@ export default function AddEvalGroupButton({
         size="small"
         variant="outlined"
         disabled={disabled}
-        startIcon={<Iconify icon="mdi:folder-multiple-outline" width={16} />}
+        startIcon={
+          <Iconify icon="solar:folder-with-files-linear" width={16} />
+        }
         onClick={(e) => setAnchor(e.currentTarget)}
         data-testid="add-eval-group"
         sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
@@ -243,7 +244,7 @@ export default function AddEvalGroupButton({
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Iconify icon="mdi:magnify" width={16} />
+                  <Iconify icon="solar:magnifier-linear" width={16} />
                 </InputAdornment>
               ),
               endAdornment: busy ? (
