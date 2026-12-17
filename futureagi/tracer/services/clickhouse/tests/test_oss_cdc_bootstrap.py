@@ -959,7 +959,11 @@ def test_target_and_select_errors_fail_before_any_write():
 def test_full_column_contract_has_independent_sensitive_field_oracles():
     score, _, keys = core._table(core.LANDING["model_hub_score"])
     assert len(score) == 27
-    assert score["value_updated_at"] == (("Nullable", "(", "DateTime64", "(", "6", ")", ")"), "", ())
+    assert score["value_updated_at"] == (
+        ("Nullable", "(", "DateTime64", "(", "6", ")", ")"),
+        "",
+        (),
+    )
     assert (
         score["project_id"]
         == score["tracer_project_id"]
@@ -1996,7 +2000,9 @@ def test_source_owned_existing_cdc001_record_is_preserved_not_required_or_replay
         MIGRATION_NAMES[0]
     ).sha256
     cdc001_score_cols = {
-        col for table, col in upgrade.MIGRATIONS[MIGRATION_NAMES[0]] if table == "model_hub_score"
+        col
+        for table, col in upgrade.MIGRATIONS[MIGRATION_NAMES[0]]
+        if table == "model_hub_score"
     }
     assert run_source(client).upgrade_applied
     assert set(client.versions) == set(MIGRATION_NAMES)
