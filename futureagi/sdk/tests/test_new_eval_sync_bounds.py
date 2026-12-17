@@ -278,3 +278,154 @@ def test_new_eval_emits_structured_timing_log_without_payloads(
     assert kwargs["slow_tail"] is True
     assert "sensitive-user-input-payload" not in str(kwargs)
     assert "sensitive-user-output-payload" not in str(kwargs)
+
+
+@pytest.mark.django_db
+def test_new_eval_enforces_sync_deadline_on_slow_single_engine_call(
+    sdk_client, eval_template, settings
+):
+    import time
+
+    settings.SDK_NEW_EVAL_SYNC_TIMEOUT_SECONDS = 0.01
+
+    def slow_run_eval(_req):
+        time.sleep(0.15)
+        raise AssertionError("slow engine should be bounded by sync deadline")
+
+    started = time.monotonic()
+    with (
+        patch("evaluations.engine.run_eval", side_effect=slow_run_eval),
+        patch(
+            "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
+            return_value=None,
+        ),
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": "hi", "output": "there"},
+                "is_async": False,
+            },
+            format="json",
+        )
+    elapsed = time.monotonic() - started
+    assert response.status_code == 504, response.data
+    assert response.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+    assert elapsed < 0.12
+
+
+@pytest.mark.django_db
+def test_new_eval_enforces_sync_deadline_on_slow_first_batch_item(
+    sdk_client, eval_template, settings
+):
+    import time
+
+    settings.SDK_NEW_EVAL_SYNC_TIMEOUT_SECONDS = 0.01
+
+    def slow_run_eval(_req):
+        time.sleep(0.15)
+        raise AssertionError("slow first batch item should time out")
+
+    with (
+        patch("evaluations.engine.run_eval", side_effect=slow_run_eval),
+        patch(
+            "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
+            return_value=None,
+        ),
+    ):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": ["one", "two"], "output": ["a", "b"]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == 504, response.data
+    assert response.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+    assert response.data["completed_results"] == []
+    assert response.data["failed_index"] == 0
+
+
+@pytest.mark.django_db
+def test_new_eval_maps_real_engine_timeout_exception_to_504_single_and_batch(
+    sdk_client, eval_template
+):
+    from types import SimpleNamespace
+
+    # Single-item path: real provider TimeoutError inside run_eval must not be
+    # swallowed into StandaloneEvaluationError (must return 504 eval_sync_timeout).
+    with (
+        patch(
+            "evaluations.engine.run_eval",
+            side_effect=TimeoutError("upstream timed out"),
+        ),
+        patch(
+            "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
+            return_value=None,
+        ),
+    ):
+        single_resp = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": "hello", "output": "world"},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert single_resp.status_code == 504, single_resp.data
+    assert single_resp.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+
+    # Batch path: item 0 succeeds, item 1 raises provider TimeoutError -> 504 with partial results.
+    ok_result = SimpleNamespace(
+        data={"score": 1.0},
+        failure=False,
+        reason="ok",
+        runtime=10,
+        model_used="gpt-4o-mini",
+        metrics={},
+        metadata={},
+        output_type="numeric",
+        value=1.0,
+        cost={},
+        token_usage=None,
+    )
+    calls = {"n": 0}
+
+    def second_item_times_out(_req):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ok_result
+        raise TimeoutError("upstream read timeout")
+
+    with (
+        patch("evaluations.engine.run_eval", side_effect=second_item_times_out),
+        patch(
+            "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
+            return_value=None,
+        ),
+        patch(
+            "sdk.utils.evaluations._create_evaluation",
+            return_value=SimpleNamespace(id=uuid4(), error_localizer=None),
+        ),
+        patch("sdk.utils.evaluations.trigger_inline_eval"),
+    ):
+        batch_resp = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": ["one", "two"], "output": ["a", "b"]},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert batch_resp.status_code == 504, batch_resp.data
+    assert batch_resp.data["code"] == SYNC_EVAL_TIMEOUT_CODE
+    assert len(batch_resp.data["completed_results"]) == 1
+    assert batch_resp.data["failed_index"] == 1

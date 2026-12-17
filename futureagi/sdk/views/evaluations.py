@@ -1009,6 +1009,9 @@ class StandaloneEvalView_v2(APIView):
                 track_mixpanel_event_in_background(
                     MixpanelEvents.EVAL_RUN_STARTED.value, properties
                 )
+                single_kwargs: dict[str, Any] = dict(sync_hook)
+                if sync_timeout is not None:
+                    single_kwargs["timeout_seconds"] = sync_timeout
                 result = _run_standalone_eval(
                     eval_template=eval_template,
                     inputs=inputs,
@@ -1021,7 +1024,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
-                    **sync_hook,
+                    **single_kwargs,
                 )
                 output_entries = [{"evaluations": [result]}]
 
