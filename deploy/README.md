@@ -288,6 +288,34 @@ short authoring run before moving full suites. The simulated caller's model is c
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
 
+## Email alerts need Temporal
+
+Two kinds of alert email are sent by a Temporal worker, not by the backend that
+receives the request:
+
+- **AI Gateway email alerts** (Gateway settings > General > Email alerts). An
+  event such as `error.occurred` queues the email on the `default` task queue.
+  Send test is sent directly by the backend, so it works without Temporal; a
+  passing test does not prove that events will be emailed.
+- **Observe monitor alerts.** The `check-alerts` schedule runs on `tasks_l` every
+  `FI_SCHEDULE_CHECK_ALERTS_SECONDS` (60 by default) and checks each monitor on
+  the same queue; the email is sent from there.
+
+So both need a reachable Temporal server (`TEMPORAL_HOST`, `TEMPORAL_NAMESPACE`)
+and a worker polling `default` and `tasks_l`. The Compose `worker` service polls
+every queue (`TEMPORAL_ALL_QUEUES=true`); with per-queue workers, run
+`worker-default` and `worker-tasks-l`. The standalone install runs the worker in
+the app container (`FI_EMBEDDED_TEMPORAL_WORKER=true`). Monitor checks also need
+the Temporal schedules registered, which `REGISTER_TEMPORAL_SCHEDULES` controls:
+the bootstrap run (step 1 above, `postgres-schema-bootstrap`) registers them when
+it is `true`, and the standalone app registers them unless it is `false`. A
+container with `NO_STARTUP_DB_MUTATIONS=true` never registers them.
+
+When the email for a gateway alert cannot be queued, or the provider refuses it,
+the alert shows **Last delivery failed** with the reason, and a failed queueing
+does not use up its cooldown. When no worker polls `default`, the Email alerts
+panel shows a warning.
+
 ## Jev evals, Instant eval and Insights
 
 Jev evals work on every edition, on each organization's own TypeSafe key. Instant
