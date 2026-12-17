@@ -1430,6 +1430,9 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
         <ScalingControlsSection
           value={scalingDraft}
           plan={workspacePlan}
+          grandfatheredMaxReplicas={
+            scaleContract ? savedScaling.maxReplicas : undefined
+          }
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}

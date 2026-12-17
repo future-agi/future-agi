@@ -153,9 +153,18 @@ function Wizard({ base, initialBundle = null }) {
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
+  const existingMaxReplicas = useMemo(
+    () => (base ? normalizeScaling(base.scaling || base.scale).maxReplicas : undefined),
+    [base],
+  );
   const checks = useMemo(
-    () => settingsProblems({ ...settings, plan: workspacePlan }),
-    [settings, workspacePlan],
+    () =>
+      settingsProblems({
+        ...settings,
+        plan: workspacePlan,
+        existingMaxReplicas,
+      }),
+    [settings, workspacePlan, existingMaxReplicas],
   );
   const key = useRequestKey(bundle, settings, checks.env);
   const existing =
@@ -291,6 +300,7 @@ function Wizard({ base, initialBundle = null }) {
             value={settings}
             checks={checks}
             plan={workspacePlan}
+            grandfatheredMaxReplicas={existingMaxReplicas}
             nameLocked={Boolean(base)}
             existing={existing}
             onChange={(next) => {
