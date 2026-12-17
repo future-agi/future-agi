@@ -430,8 +430,8 @@ export function validateForm(form, caps) {
 
 /**
  * The POST /workspace/sandboxes body. Only fields the API accepts. A volume is
- * asked for only when `caps` reports persistent volumes supported (opt-in,
- * OME-1823): the embedded gateway refuses volume routes it does not admit.
+ * asked for only when `caps` reports persistent volumes supported (opt-in):
+ * the embedded gateway refuses volume routes it does not admit.
  */
 export function buildCreatePayload(form, caps = undefined) {
   const name = form.name.trim();

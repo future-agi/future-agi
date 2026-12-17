@@ -563,6 +563,31 @@ a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
 
+### Skills label consequences
+
+The bootstrap registers `record-skill-label-consequences` along with every other schedule. It
+fires every 900 s, epoch-aligned, on `tasks_l`, which the `ALL_QUEUES` worker serves. Its job does
+nothing unless `SKILLS_LABEL_CONSEQUENCES_ENABLED` is on (off in `settings.py` until a deploy turns
+it on). Both overlays set it to `true` on the processes that run Skills: Distributed `backend`,
+`worker` and `worker-tasks-l`, and the Standalone `app`.
+
+A move settles early only as `regressed`, which needs at least 30 traces from one agent on each
+side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
+registered schedule with the operator command
+(`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
+backend container, and the worker runs the real activity. Like `./bin/dev manage`, that one `docker
+exec` sets `NO_STARTUP_DB_MUTATIONS=false`, which local stacks need for an explicit management
+command; the container's own processes keep it `true`. The flow triggers once per attempt, at
+most twice, and between triggers only reads the move's consequence row. A run that reads the move
+before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
+label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
+which covers a run that starts up to 120 s late, and with 95 s left before the next. Each side's
+sends and reads must finish within 90 s, so the after-move deadline ends at least 5 s before the
+next slot. Before the first trigger the flow checks that no run has read the move yet, unless a
+scheduled run has already recorded the expected regression, in which case it does not trigger. If
+a run parks the move, or settles it with any other outcome, the flow fails at once with its state;
+for a parked move that includes the time of its next attempt.
+
 ### Harness self-tests
 
 `harness/` holds the tests of the harness itself — provisioning, the probe, OTLP seeding, and the

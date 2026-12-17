@@ -41,7 +41,15 @@ func constructionAuth(ctx context.Context, org string, sp spec, auth *mcp.AuthOv
 		if refApp, _, ok := strings.Cut(sp.client.CatalogRef, "/"); ok && refApp != "" {
 			appID = refApp
 		}
-		cfg.Auth = mcp.AuthConfig{Source: deps.ManagedVendorCredentials.ManagedAuth(org, sp.id, appID)}
+		var src mcp.HeaderSource
+		if pinned, ok := deps.ManagedVendorCredentials.(interface {
+			ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource
+		}); ok {
+			src = pinned.ManagedAuthForURL(org, sp.id, appID, sp.client.URL)
+		} else {
+			src = deps.ManagedVendorCredentials.ManagedAuth(org, sp.id, appID)
+		}
+		cfg.Auth = mcp.AuthConfig{Source: src}
 	}
 	if !sp.sharedOAuth && !sp.perUser && sp.credentialGrant != "" {
 		if provider, ok := deps.SharedCredentials.(mcp.PushedCredentials); ok {

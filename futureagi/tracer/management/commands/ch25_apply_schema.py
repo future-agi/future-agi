@@ -72,6 +72,15 @@ class Command(BaseCommand):
             help="Only apply these specific files (relative to schema/)",
         )
         parser.add_argument(
+            "--allow-trajectory-store-schema",
+            dest="allow_trajectory_store_schema",
+            action="store_true",
+            help=(
+                "Allow gated schema files (040_trajectory_items.sql). Without it a "
+                "plain run skips them and naming one in --files is refused."
+            ),
+        )
+        parser.add_argument(
             "--replicated",
             action="store_true",
             help="Apply Replicated* engines across an explicit ClickHouse cluster",
@@ -125,6 +134,8 @@ class Command(BaseCommand):
             argv.append("--force")
         if opts["files"]:
             argv.extend(["--files", *opts["files"]])
+        if opts.get("allow_trajectory_store_schema"):
+            argv.append(v2_apply.ALLOW_GATED_FLAG)
         if topology.replicated:
             argv.extend(
                 [

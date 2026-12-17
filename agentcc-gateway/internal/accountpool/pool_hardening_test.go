@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -887,6 +888,38 @@ func TestW22_RFC8252LoopbackRedirectAcceptedWhilePrivateLANRejected(t *testing.T
 	// Ensure token_url/auth_url still reject loopback in production.
 	if isSafeOAuthURL("http://localhost:3000/token") {
 		t.Fatalf("isSafeOAuthURL must still reject loopback token_url in prod")
+	}
+}
+
+func TestOpenRouterPKCEStartEmbedsStateInCallbackURLWithoutClientID(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(false)
+	mgr := NewOAuthManager(nil)
+	caller := Caller{WorkspaceID: "ws-1", UserID: "u-1", IsAdmin: true}
+	resp, err := mgr.StartAuthorization(caller, OAuthStartRequest{
+		Provider:    "openrouter-oauth",
+		Scope:       ScopePersonal,
+		RedirectURI: "http://127.0.0.1:3000/dashboard/gateway/accounts",
+	})
+	if err != nil {
+		t.Fatalf("StartAuthorization openrouter-oauth failed: %v", err)
+	}
+	authURL, err := url.Parse(resp.AuthorizationURL)
+	if err != nil {
+		t.Fatalf("parse authorization_url: %v", err)
+	}
+	if authURL.Query().Get("client_id") != "" {
+		t.Fatalf("openrouter-oauth must not include client_id in authorize URL: %s", resp.AuthorizationURL)
+	}
+	if authURL.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("missing S256 code_challenge_method in %s", resp.AuthorizationURL)
+	}
+	cbRaw := authURL.Query().Get("callback_url")
+	cbURL, err := url.Parse(cbRaw)
+	if err != nil {
+		t.Fatalf("parse callback_url %q: %v", cbRaw, err)
+	}
+	if cbURL.Query().Get("state") != resp.State {
+		t.Fatalf("callback_url state=%q, want %q", cbURL.Query().Get("state"), resp.State)
 	}
 }
 
