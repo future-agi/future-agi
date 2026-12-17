@@ -703,6 +703,44 @@ describe("What Compare names", () => {
   });
 });
 
+describe("Custom", () => {
+  it("compares the days before a picked day with the days from it", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e4", status: "pending" } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-custom"));
+    const field = await screen.findByTestId("why-compare-custom-day");
+    // Each side keeps a whole day at least, inside the window.
+    expect(field).toHaveAttribute("min", "2026-11-19");
+    expect(field).toHaveAttribute("max", "2026-12-01");
+    fireEvent.change(field, { target: { value: "2026-11-25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toMatchObject({
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      split_at: "2026-11-25T00:00:00.000Z",
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing the days before Nov 25 with the days from it.",
+      { variant: "info" },
+    );
+  });
+
+  it("names a custom comparison by its day", () => {
+    const base = explanation();
+    const custom = explanation({
+      request: { ...base.request, split_at: "2026-11-22T00:00:00.000Z" },
+    });
+    expect(compareValue(custom)).toBe("Custom: Nov 22");
+  });
+});
+
 describe("recentMarkers", () => {
   it("keeps the 10 newest from the last 30 days, latest first", () => {
     const now = Date.parse("2026-12-07T00:00:00Z");

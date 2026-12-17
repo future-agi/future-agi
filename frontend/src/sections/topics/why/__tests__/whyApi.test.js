@@ -25,6 +25,7 @@ import {
   confidenceLine,
   countWords,
   dayRange,
+  deltaChip,
   deltaTip,
   evalMeasures,
   familyWord,
@@ -44,6 +45,8 @@ import {
   metricLabel,
   oddsTiles,
   pollInterval,
+  previousDaysRequest,
+  previousDaysWindows,
   primaryAction,
   revertEvalOffer,
   questionOf,
@@ -1178,9 +1181,17 @@ describe("howChecks", () => {
 
 describe("checkedFooter", () => {
   it("counts the lanes read, the changes in the window and those near the start", () => {
+    // The window starts Nov 18, but the chart draws from its first point,
+    // Nov 23, to Dec 2: the days the chart shows.
     expect(checkedFooter(explanation())).toMatch(
-      /^\d+ sources? checked · 2 changes in 14 days · 1 near when it started\.$/,
+      /^\d+ sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
     );
+    const whole = explanation({
+      result: {
+        series: { unit: "%", points: [{ t: "2026-11-18T00:00:00+00:00" }] },
+      },
+    });
+    expect(checkedFooter(whole)).toMatch(/· 2 changes in 14 days · /);
   });
 
   it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
@@ -1193,7 +1204,7 @@ describe("checkedFooter", () => {
         change: { ...base.result.change, is_noise: true },
       },
     };
-    expect(checkedFooter(noise)).toMatch(/· 2 changes in 14 days\.$/);
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 9 days\.$/);
     expect(checkedFooter({ result: {} })).toBe("");
   });
 });
@@ -2040,6 +2051,42 @@ describe("oddsTiles", () => {
     expect(tile("%", -3, 104)).toBe("0%–100%");
     // A unit that can go below zero keeps its range.
     expect(tile("", -3, 4)).toBe("−3–4");
+  });
+});
+
+describe("Previous 7 days on a window that ends mid-day", () => {
+  // Topics' windows end at the hour they were read, 11:00 here.
+  const body = {
+    project_id: "p1",
+    metric: { type: "system_metric", id: "error_rate" },
+    start: "2026-12-03T11:00:00.000Z",
+    end: "2026-12-17T11:00:00.000Z",
+    bucket: "day",
+  };
+
+  it("asks seven whole days against the seven before, no day on both", () => {
+    expect(previousDaysRequest(body)).toEqual({
+      ...body,
+      start: "2026-12-03T00:00:00.000Z",
+      end: "2026-12-17T00:00:00.000Z",
+      split_at: "2026-12-10T00:00:00.000Z",
+    });
+    const asked = { request: { metric: body.metric, window: body } };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 3–9",
+      after: "Dec 10–16",
+    });
+  });
+
+  it("keeps the window's end as sent when it is already whole", () => {
+    const whole = { ...body, end: "2026-12-17T00:00:00+00:00" };
+    expect(previousDaysRequest(whole).end).toBe("2026-12-17T00:00:00+00:00");
+  });
+
+  it("names the title's change chip in points for a rate", () => {
+    expect(deltaChip(-31, "%")).toBe("↓31");
+    expect(deltaChip(1.2, "%")).toBe("↑1.2");
+    expect(deltaChip(880, "ms")).toBe("↑880 ms");
   });
 });
 

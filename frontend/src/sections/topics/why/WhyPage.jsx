@@ -89,11 +89,11 @@ import {
   causeRows,
   changeIsWorse,
   changeOf,
+  deltaChip,
   deltaTip,
   eventById,
   explainedTopic,
   filterText,
-  formatAmount,
   formatPair,
   gridMeasure,
   guardNextVersion,
@@ -1025,10 +1025,7 @@ function DeltaBadge({ explanation, worse }) {
           {/* The after level as the title and the hover write it. */}
           {formatPair(change.before, change.after, unit)[1]}
         </Typography>
-        <WhyDelta
-          worse={worse}
-          change={`${change.delta < 0 ? "↓" : "↑"}${formatAmount(change.delta, unit)}`}
-        />
+        <WhyDelta worse={worse} change={deltaChip(change.delta, unit)} />
       </Stack>
     </Tooltip>
   );

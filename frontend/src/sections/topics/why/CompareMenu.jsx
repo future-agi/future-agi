@@ -4,14 +4,19 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   ListItemIcon,
   ListItemText,
   ListSubheader,
   Menu,
   MenuItem,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { paths } from "src/routes/paths";
@@ -27,6 +32,9 @@ import {
   changeDayWindows,
   comparedMarkerId,
   comparesPreviousDays,
+  customDayRange,
+  customDayRequest,
+  customSplitDay,
   dayRange,
   explanationRequest,
   formatWhen,
@@ -53,6 +61,7 @@ export const WHEN_IT_STARTED = "When it started";
 const PREVIOUS_LABEL = "Previous 7 days";
 // The menu item's value for "Previous 7 days".
 const PREVIOUS = "previous";
+const CUSTOM_LABEL = "Custom";
 
 /**
  * A toolbar control's words: its name in the quiet colour, then its value,
@@ -112,6 +121,8 @@ export function compareValue(explanation) {
     return isText(release.name) ? `Before ${release.name}` : "Before a release";
   }
   if (comparesPreviousDays(explanation)) return PREVIOUS_LABEL;
+  const custom = customSplitDay(explanation);
+  if (custom) return `${CUSTOM_LABEL}: ${custom}`;
   const windows = changeDayWindows(explanation);
   if (windows) return `${WHEN_IT_STARTED}: ${windows.after.split("–")[0]}`;
   if (readNormalRange(explanation)) return NORMAL_RANGE;
@@ -171,6 +182,8 @@ function ReleaseList({
   previous,
   found,
   previousDays,
+  custom = "",
+  onCustom = null,
   onClose,
   onPick,
   onAdd,
@@ -214,6 +227,19 @@ function ReleaseList({
           onClick={() => onPick(PREVIOUS)}
         >
           {itemText(PREVIOUS_LABEL, sidesText(previousDays))}
+        </MenuItem>
+      )}
+      {/* A day the user picks: the days before it against the days from it. */}
+      {onCustom && (
+        <MenuItem
+          selected={Boolean(custom)}
+          data-testid="why-compare-custom"
+          onClick={onCustom}
+        >
+          {itemText(
+            custom ? `${CUSTOM_LABEL}: ${custom}` : CUSTOM_LABEL,
+            "Pick the day to compare before and after",
+          )}
         </MenuItem>
       )}
       <ListSubheader>Before a release</ListSubheader>
@@ -262,6 +288,10 @@ ReleaseList.propTypes = {
   found: PropTypes.object,
   /** previousDaysWindows(), or null when the window has no end. */
   previousDays: PropTypes.object,
+  /** customSplitDay(): the day a custom comparison splits at, or "". */
+  custom: PropTypes.string,
+  /** Opens the day picker, or null where no day can be picked. */
+  onCustom: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,
@@ -274,6 +304,10 @@ function choiceToast(choice, explanation) {
   if (choice === PREVIOUS) {
     const sides = sidesText(previousDaysWindows(explanation));
     return `Comparing the last 7 days with the 7 days before them${sides ? `: ${sides}` : ""}.`;
+  }
+  if (choice?.day) {
+    const at = Date.parse(`${choice.day}T00:00:00Z`);
+    return `Comparing the days before ${dayRange(at, at)} with the days from it.`;
   }
   if (!choice) return "Comparing from when it started, found in the series.";
   return "";
@@ -311,21 +345,28 @@ export default function CompareMenu({
   const build = buildRequest ?? sameQuestion(explanation);
 
   const previous = comparesPreviousDays(explanation);
-  // `choice` is a release, PREVIOUS for "Previous 7 days", or null for
-  // "When it started".
+  const custom = customSplitDay(explanation);
+  const days = customDayRange(explanation);
+  // The day picker for Custom, open or not, and the day in it.
+  const [picking, setPicking] = useState(false);
+  const [day, setDay] = useState("");
+  // `choice` is a release, PREVIOUS for "Previous 7 days", `{ day }` for a
+  // custom day, or null for "When it started".
   const pick = async (choice) => {
     close();
     // What it compares already starts nothing: "When it started" unless it
-    // was asked around a release or over the last 7 days, and "Previous 7
-    // days" once it was.
-    if (!choice && !releaseCompare(explanation) && !previous) return;
+    // was asked around a release, over the last 7 days or across a custom
+    // day, and "Previous 7 days" once it was.
+    if (!choice && !releaseCompare(explanation) && !previous && !custom) {
+      return;
+    }
     if (choice === PREVIOUS && previous) return;
     // One start at a time, Measure's included.
     if (busy) return;
-    const body =
-      choice === PREVIOUS
-        ? previousDaysRequest(build(null))
-        : build(choice?.id ?? null);
+    let body;
+    if (choice === PREVIOUS) body = previousDaysRequest(build(null));
+    else if (choice?.day) body = customDayRequest(build(null), choice.day);
+    else body = build(choice?.id ?? null);
     if (!body) return;
     setBusy(true);
     const stillHere = () => mountedRef.current;
@@ -394,6 +435,16 @@ export default function CompareMenu({
               : null
           }
           previousDays={previousDaysWindows(explanation)}
+          custom={custom}
+          onCustom={
+            days
+              ? () => {
+                  close();
+                  setDay(days.max);
+                  setPicking(true);
+                }
+              : null
+          }
           onClose={close}
           onPick={pick}
           onAdd={() => {
@@ -401,6 +452,52 @@ export default function CompareMenu({
             onAddMarker?.();
           }}
         />
+      )}
+      {days && (
+        <ClosableDialog
+          open={picking}
+          onClose={() => setPicking(false)}
+          aria-labelledby="why-compare-custom-title"
+          fullWidth
+          maxWidth="xs"
+        >
+          <DialogTitle id="why-compare-custom-title">
+            Compare before and after a day
+          </DialogTitle>
+          <DialogContent>
+            <TextField
+              type="date"
+              size="small"
+              fullWidth
+              label="Changed on"
+              value={day}
+              onChange={(event) => setDay(event.target.value)}
+              helperText="The days before it, against the days from it, over the same window. UTC."
+              inputProps={{
+                min: days.min,
+                max: days.max,
+                "data-testid": "why-compare-custom-day",
+              }}
+              sx={{ mt: 1 }}
+            />
+          </DialogContent>
+          <DialogActions>
+            <Button color="inherit" onClick={() => setPicking(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              disabled={!day || day < days.min || day > days.max}
+              onClick={() => {
+                setPicking(false);
+                pick({ day });
+              }}
+            >
+              Compare
+            </Button>
+          </DialogActions>
+        </ClosableDialog>
       )}
     </>
   );

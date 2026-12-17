@@ -404,7 +404,15 @@ export function checkedFooter(explanation) {
   const read = stripSources(result).filter(isRead).length;
   const events = Array.isArray(result?.events) ? result.events.length : 0;
   const range = explanation?.request?.window ?? {};
-  const start = timeOf(range.start);
+  // The days the chart draws: from its first point (a window can start
+  // before the number has any) to the window's end.
+  const first = listOf(result?.series?.points)
+    .map((point) => timeOf(point?.t))
+    .filter((t) => t !== null)
+    .sort((a, b) => a - b)[0];
+  const asked = timeOf(range.start);
+  const start =
+    first !== undefined && asked !== null ? Math.max(first, asked) : asked;
   const end = timeOf(range.end);
   const days =
     start !== null && end !== null && end > start
@@ -618,6 +626,21 @@ export function formatPair(before, after, unit) {
     digits += 1;
   }
   return [formatValue(before, unit, digits), formatValue(after, unit, digits)];
+}
+
+/**
+ * The title's change chip: an arrow and the size, "↓31" for a rate (its
+ * points are what the chip beside "61%" means), "↑880 ms" or "↑$0.015"
+ * in any other unit.
+ */
+export function deltaChip(delta, unit) {
+  if (!isNumber(delta)) return "–";
+  const arrow = delta < 0 ? "↓" : "↑";
+  if (unit === "%") {
+    const size = Math.abs(delta);
+    return `${arrow}${trim(size, size < 10 ? 1 : 0)}`;
+  }
+  return `${arrow}${formatAmount(delta, unit)}`;
 }
 
 /** A change without its sign: "31 points", "120 ms", "$0.015". */
@@ -3516,13 +3539,71 @@ const PREVIOUS_MS = PREVIOUS_DAYS * 24 * HOUR_MS;
  * window has no end.
  */
 export function previousDaysRequest(body) {
-  const end = timeOf(body?.end);
-  if (end === null) return null;
+  const raw = timeOf(body?.end);
+  if (raw === null) return null;
+  // The last whole bucket's end: a day's own midnight, so each side is
+  // seven whole days and no day sits on both.
+  const end = wholeBucketEnd(raw, body?.bucket);
   return {
     ...body,
+    ...(end === raw ? {} : { end: new Date(end).toISOString() }),
     start: new Date(end - 2 * PREVIOUS_MS).toISOString(),
     split_at: new Date(end - PREVIOUS_MS).toISOString(),
   };
+}
+
+const DAY_SPAN_MS = 24 * HOUR_MS;
+
+/**
+ * The days a custom split can fall on, as a date field takes them
+ * ("2026-12-04"): `{ min, max }`, the window's second day to its last
+ * whole day, so each side keeps a day at least; null for an Ask answer or
+ * a window shorter than two days.
+ */
+export function customDayRange(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return null;
+  }
+  const start = timeOf(request.window?.start);
+  const end = timeOf(request.window?.end);
+  if (start === null || end === null) return null;
+  const first = Math.ceil(start / DAY_SPAN_MS) * DAY_SPAN_MS + DAY_SPAN_MS;
+  const last = Math.floor(end / DAY_SPAN_MS) * DAY_SPAN_MS - DAY_SPAN_MS;
+  if (last < first) return null;
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  return { min: day(first), max: day(last) };
+}
+
+/**
+ * The question asked again across a day the user picked ("2026-12-10"):
+ * the days before its UTC midnight against the days from it, over the
+ * same window. null for a day that does not parse.
+ */
+export function customDayRequest(body, day) {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  if (!body || !Number.isFinite(at)) return null;
+  return { ...body, split_at: new Date(at).toISOString() };
+}
+
+/**
+ * The day a custom comparison splits at ("Dec 10"), or "" for any other:
+ * a number other than an Ask answer, read across a UTC midnight that is
+ * not "Previous 7 days".
+ */
+export function customSplitDay(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) return "";
+  if (comparesPreviousDays(explanation)) return "";
+  const split = timeOf(request.split_at);
+  if (split === null || split % DAY_SPAN_MS !== 0) return "";
+  return dayOfTime(split);
+}
+
+// The end of the last whole UTC day (or hour) at or before `t`.
+function wholeBucketEnd(t, bucket) {
+  const step = bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  return Math.floor(t / step) * step;
 }
 
 /**
@@ -3551,8 +3632,10 @@ export function previousDaysWindows(explanation) {
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
     return null;
   }
-  const end = timeOf(request.window?.end);
-  if (end === null) return null;
+  const raw = timeOf(request.window?.end);
+  if (raw === null) return null;
+  // As previousDaysRequest asks them: whole days either side, none in both.
+  const end = wholeBucketEnd(raw, request.window?.bucket);
   const split = end - PREVIOUS_MS;
   return {
     before: dayRange(split - PREVIOUS_MS, split - 1),
