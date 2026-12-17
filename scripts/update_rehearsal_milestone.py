@@ -898,8 +898,13 @@ class TargetMilestone(SnapshotMilestone):
                 # its exit status, OOM flag and stderr class are closed values.
                 if error.reason_code != ReasonCode.PROCESS_FAILED:
                     raise
-                error.loader_failure = closed_fields(b'', error.returncode, self._json('inspect',cid)[0]['State'],
-                                                     error.stderr_class or 'none')
+                try:
+                    state = self._json('inspect',cid)[0]['State']
+                except Exception:
+                    # A daemon that cannot inspect must not hide the original
+                    # refusal: the error's own exit status and class still hold.
+                    state = {}
+                error.loader_failure = closed_fields(b'', error.returncode, state, error.stderr_class or 'none')
                 raise
             row = self._json('inspect',cid)[0]
             if not (result.returncode==0 and not row['State']['Running'] and

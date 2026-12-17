@@ -253,7 +253,7 @@ class ProgramTextTests(unittest.TestCase):
 
 class FailurePathTests(unittest.TestCase):
     def driver(self, directory, stderr, returncode=1, oom=False, program=None, running=False, raises=None,
-               container_exit=None):
+               container_exit=None, inspect_fails=False):
         from scripts import update_rehearsal_milestone as milestone
         driver = milestone.TargetMilestone(Path(directory), context='colima-fagi-update', boot_timeout=4200)
         driver.root.mkdir()
@@ -276,6 +276,7 @@ class FailurePathTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout='c' * 64 + '\n', stderr='')
             state['row']['State'].update(ExitCode=returncode if container_exit is None else container_exit,
                                          OOMKilled=oom, Running=running)
+            state['started'] = True
             if raises is not None:
                 raise raises
             return SimpleNamespace(returncode=returncode, stdout=b'', stderr=stderr)
@@ -290,7 +291,11 @@ class FailurePathTests(unittest.TestCase):
                 value = ''
             return SimpleNamespace(stdout=value)
         driver.runner = runner
-        driver._json = lambda *args: [state['row']]
+        def inspect(*args):
+            if inspect_fails and state.get('started'):
+                raise RuntimeError('daemon unreachable PRIVATE')
+            return [state['row']]
+        driver._json = inspect
         return driver, SimpleNamespace(docker_run=docker_run)
 
     def failure(self, stderr, expected=rehearsal.RehearsalError, **kwargs):
@@ -349,6 +354,13 @@ class FailurePathTests(unittest.TestCase):
         result = rehearsal.failure_diagnostics(exc)
         self.assertEqual(result['loader_failure'], exc.loader_failure)
         self.assertEqual(result['refusal_code'], rehearsal.failure_diagnostics(error)['refusal_code'])
+
+    def test_a_failing_inspect_after_an_early_exit_does_not_replace_the_original_error(self):
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=1, stderr_class='permission_denied')
+        exc = self.failure(b'', expected=ProcessError, raises=error, returncode=1, inspect_fails=True)
+        self.assertIs(exc, error)
+        self.assertEqual(exc.reason_code, ReasonCode.PROCESS_FAILED)
+        self.assertEqual(exc.loader_failure, dict(exit_code=1, oom_killed=False, stderr_class='permission_denied'))
 
     def test_a_timeout_is_not_turned_into_a_loader_failure(self):
         error = ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True)
