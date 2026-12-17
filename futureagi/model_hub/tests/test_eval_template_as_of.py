@@ -968,3 +968,144 @@ def test_empty_on_both_row_and_version_produces_zero_diff_when_switch_on(
         resp = auth_client.get(_detail_url(row.id))
         assert resp.status_code == 200, resp.data
         assert resp.data["result"]["has_unsaved_changes"] is False
+
+
+def test_eval_scoring_views_respects_version_none_pass_threshold(
+    organization, workspace, user
+):
+    from model_hub.services.eval_template_as_of import COMPOSITE
+    from model_hub.services.experiment_defaults import eval_scoring_views
+
+    dataset = Dataset.no_workspace_objects.create(
+        name="scoring-views-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+
+    single_none = EvalTemplate.no_workspace_objects.create(
+        name="scoring-view-single-none",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="single",
+        config={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        pass_threshold=0.9,
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=single_none,
+        config_snapshot={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        pass_threshold=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    single_set = EvalTemplate.no_workspace_objects.create(
+        name="scoring-view-single-set",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="single",
+        config={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        pass_threshold=0.9,
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=single_set,
+        config_snapshot={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        pass_threshold=0.7,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    versionless = EvalTemplate.no_workspace_objects.create(
+        name="scoring-view-versionless",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type="single",
+        config={"output": "Pass/Fail"},
+        criteria="Check {{response}}",
+        model="turing_large",
+        pass_threshold=0.9,
+        visible_ui=True,
+    )
+
+    composite = EvalTemplate.no_workspace_objects.create(
+        name="scoring-view-composite",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={"aggregation": "weighted_avg"},
+        pass_threshold=0.9,
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=composite,
+        config_snapshot={"children": []},
+        criteria="",
+        pass_threshold=None,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    uem_single_none = UserEvalMetric.objects.create(
+        name="binding-single-none",
+        template=single_none,
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        config={},
+    )
+    uem_single_set = UserEvalMetric.objects.create(
+        name="binding-single-set",
+        template=single_set,
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        config={},
+    )
+    uem_versionless = UserEvalMetric.objects.create(
+        name="binding-versionless",
+        template=versionless,
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        config={},
+    )
+    uem_composite = UserEvalMetric.objects.create(
+        name="binding-composite",
+        template=composite,
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        config={},
+    )
+
+    uems = [uem_single_none, uem_single_set, uem_versionless, uem_composite]
+    with override_settings(**{SETTING_NAME: 1}):
+        views_on = eval_scoring_views(uems)
+    with override_settings(**{SETTING_NAME: 0}):
+        views_off = eval_scoring_views(uems)
+
+    assert views_on[uem_single_none.id]["pass_threshold"] == 0.5
+    assert views_on[uem_single_set.id]["pass_threshold"] == 0.7
+    assert views_on[uem_versionless.id]["pass_threshold"] == 0.9
+    assert views_on[uem_composite.id]["pass_threshold"] == 0.9
+    assert views_off[uem_single_none.id]["pass_threshold"] == 0.9
+    assert views_off[uem_composite.id]["pass_threshold"] == 0.9
