@@ -4078,20 +4078,20 @@ RENDER_OFF_LINE = (
 
 
 @pytest.mark.parametrize(
-    ("inventory", "extra_args", "expect_recreate_notice"),
+    ("inventory", "extra_args", "expected_notices"),
     [
         (
             '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
             '"FUTURE_AGI_ANALYTICS=true"\n',
             ("--no-up",),
-            True,
+            1,
         ),
-        ("", ("--no-up",), False),
+        ("", ("--no-up",), 0),
         (
             '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
             '"FUTURE_AGI_ANALYTICS=true"\n',
             (),
-            False,
+            1,
         ),
     ],
 )
@@ -4099,7 +4099,7 @@ def test_no_up_reports_existing_containers_until_recreated(
     tmp_path: Path,
     inventory: str,
     extra_args: tuple[str, ...],
-    expect_recreate_notice: bool,
+    expected_notices: int,
 ) -> None:
     script, environment, state = _installer_sandbox(tmp_path, CI="1")
     if inventory:
@@ -4110,14 +4110,13 @@ def test_no_up_reports_existing_containers_until_recreated(
     )
 
     assert code == 0, stderr
-    if expect_recreate_notice:
+    assert stderr.count("They keep their settings until recreated") == expected_notices
+    if expected_notices:
         assert (
             "Containers with telemetry on or not confirmed off: app "
             "(project futureagi). They keep their settings until recreated "
             "with the same files and environment (docker compose up -d)."
         ) in stderr
-    else:
-        assert "They keep their settings until recreated" not in stderr
 
 
 @pytest.mark.parametrize(
@@ -4140,6 +4139,8 @@ def test_power_shell_no_up_reports_existing_containers_until_recreated(
 ) -> None:
     _require_pwsh()
     ps_text = _read(INSTALL_PS1)
+    fn_start = ps_text.index("function Show-TelemetryContainersNotice {")
+    notice_fn = ps_text[fn_start : ps_text.index("\n}\n", fn_start) + 2]
     start = ps_text.rindex("if ($NoUp) {")
     no_up_block = ps_text[start : ps_text.index('Step "Done (-NoUp)"', start)]
     inv_setup = ""
@@ -4154,6 +4155,7 @@ def test_power_shell_no_up_reports_existing_containers_until_recreated(
             f"$NoUp = ${str(no_up).lower()}",
             "$TelemetryRenderState = 'off'",
             "$TelemetryRenderServices = @('app')",
+            notice_fn,
             "function Save-Mode {}",
             "function Show-TelemetryNotice {}",
             f"{no_up_block}\n}}",
