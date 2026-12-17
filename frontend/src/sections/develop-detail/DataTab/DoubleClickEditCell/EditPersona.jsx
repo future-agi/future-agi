@@ -146,7 +146,8 @@ const EditPersona = ({
   params,
 }) => {
   const simulationType =
-    params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.metadata
+      ?.simulationType ?? AGENT_TYPES.VOICE;
   const covered = useDrawerCovered(open);
   return (
     <Drawer

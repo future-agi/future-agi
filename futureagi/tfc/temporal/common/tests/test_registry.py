@@ -252,6 +252,23 @@ def test_scoring_sweeper_schedule_registered():
     assert _ACTIVITY_WRAPPERS["sweep_stuck_scoring"] in activities
 
 
+def test_password_reset_mail_is_registered_on_the_default_queue():
+    from tfc.temporal.drop_in import get_activity_by_name
+
+    assert "accounts.services.password_reset" in registry.TEMPORAL_ACTIVITY_MODULES
+    activities = registry.get_activities_for_queue("default")
+    names = {
+        definition.name
+        for activity in activities
+        if (definition := getattr(activity, "__temporal_activity_definition", None))
+    }
+    assert "send_password_reset_email" in names
+    metadata = get_activity_by_name("send_password_reset_email")
+    assert metadata["queue"] == "default"
+    assert metadata["max_retries"] == 2
+    assert metadata["retry_delay"] == 30
+
+
 def test_the_ask_engine_jobs_are_registered_with_the_worker():
     """The ask's job and its later settle reach the worker through the registry's
     own list, not through some other import of the module (a URLconf)."""

@@ -785,16 +785,23 @@ class TerminalRecorder:
         # Pytest 9 emits a call report for each unittest.subTest as well as
         # the item's own call. Only the latter completes the item's protocol.
         phases = self.phases.setdefault(report.nodeid, [])
-        phase = [report.when, report.ci_terminal_status]
-        if report.ci_terminal_status == "runtime-skip":
+        # xdist's handle_crashitem builds the crashed test's report on the
+        # controller, without the worker's ci_terminal_status; fall back to
+        # its outcome so the crashed test's name is still recorded. That test
+        # never reaches teardown, so its row is written now: a failed row the
+        # shard's retry may replace, or a named failure if it is not retried.
+        crashed = not hasattr(report, "ci_terminal_status")
+        status = getattr(report, "ci_terminal_status", report.outcome)
+        phase = [report.when, status]
+        if status == "runtime-skip":
             phase.append(report.ci_skip_reason)
         if isinstance(report, SubtestReport):
-            if report.ci_terminal_status != "passed":
+            if status != "passed":
                 phase[0] = "subtest"
                 phases.append(phase)
             return
         phases.append(phase)
-        if report.when == "teardown":
+        if report.when == "teardown" or crashed:
             with open(self.path, "a", encoding="utf-8") as out:
                 out.write(
                     json.dumps(

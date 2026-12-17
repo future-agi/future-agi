@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loops-so"
-version: "1.0.0"
+version: "1.0.1"
 name: "Loops"
 description: "Modern email sending platform for SaaS products uniting transactional alerts and product loops."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://loops.so/docs/api-reference/intro"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://loops.so/docs/api-reference/intro"

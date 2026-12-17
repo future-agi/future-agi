@@ -22,6 +22,12 @@ func Records(fsys fs.FS, cat *manifest.Catalog) (apps, providers, platforms []an
 			errs = append(errs, err)
 			continue
 		}
+		if obj, ok := rec.(canonjson.Object); ok && a.DefaultProvider != "" {
+			if cur, _ := mustGet(obj, "defaultProvider").(string); cur != a.DefaultProvider {
+				obj.Set("defaultProvider", a.DefaultProvider)
+				rec = canonjson.Sorted(obj)
+			}
+		}
 		apps = append(apps, rec)
 	}
 	for _, a := range cat.Apps {

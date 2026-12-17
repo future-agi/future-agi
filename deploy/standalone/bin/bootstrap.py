@@ -381,7 +381,7 @@ def boot_summary() -> list[str]:
         (
             "Traces",
             public_url("FI_COLLECTOR_PUBLIC_URL", "FI_COLLECTOR_OTLP_HTTP_PORT", 4318)
-            + " (OTLP/HTTP; the SDK's FI_BASE_URL)",
+            + " (OTLP/HTTP; the SDK's FI_TRACES_URL)",
         ),
         (
             "LLM keys",
@@ -639,6 +639,7 @@ def migrate_and_seed() -> str | None:
     fingerprint, migrations = schema_fingerprint()
     stored = FINGERPRINT.read_text().strip() if FINGERPRINT.exists() else None
     if stored == fingerprint and not unapplied_migrations(migrations):
+        steps.ensure_known_migrations(log)
         log(
             "image and migrations unchanged since the last boot; skipping migrate and seeds"
         )
@@ -649,7 +650,9 @@ def migrate_and_seed() -> str | None:
     FINGERPRINT.unlink(missing_ok=True)
     failed = steps.migrate_and_seed(log)
     if failed:
-        log(f"{', '.join(failed)} failed; migrate and seeds run again on the next boot")
+        log(
+            f"{', '.join(failed)} failed; migrate and seeds run again on the next boot"
+        )
         return None
     return fingerprint
 
