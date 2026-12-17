@@ -24,8 +24,8 @@ pytestmark = [
 ]
 CONFORMANCE = json.loads(
     (
-        Path(__file__).resolve().parents[3] / "frontend/src/sections/common/"
-        "DerivedMetrics/__tests__/derived-metric-conformance.json"
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json"
     ).read_text()
 )
 

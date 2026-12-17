@@ -82,6 +82,9 @@ def _require_write_access(request):
 class ExperimentFrozenResultsListView(APIView):
     """List or create immutable frozen results snapshots for one experiment."""
 
+    # Not in the OpenAPI contract yet: the frontend lists this route as an
+    # uncontracted exception until it has request and response serializers.
+    swagger_schema = None
     permission_classes = [IsAuthenticated]
     parser_classes = [BoundedJSONParser]
 
@@ -164,6 +167,9 @@ class ExperimentFrozenResultsListView(APIView):
 class ExperimentFrozenResultsDetailView(APIView):
     """Read one frozen snapshot, optionally diffed against a candidate run."""
 
+    # Not in the OpenAPI contract yet: the frontend lists this route as an
+    # uncontracted exception until it has request and response serializers.
+    swagger_schema = None
     permission_classes = [IsAuthenticated]
     parser_classes = [BoundedJSONParser]
 

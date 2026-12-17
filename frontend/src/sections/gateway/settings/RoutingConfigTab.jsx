@@ -903,7 +903,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <ConfigSection
         title="Circuit breaker"
         subtitle="Automatically stop sending requests to failing providers"
-        icon="mdi:electric-switch"
+        icon="solar:bolt-linear"
       >
         <Stack spacing={2}>
           <FormControlLabel

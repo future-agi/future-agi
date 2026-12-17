@@ -896,12 +896,18 @@ def render_template(
 
         # Named fields only: no attribute access, conversions or nested specs,
         # so a saved template reads only the row data in ``context``.
-        return render_named_fields(template_str, context)
+        rendered = render_named_fields(template_str, context)
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
-        return str(chevron.render(template_str, context, partials_path=None))
+        rendered = str(chevron.render(template_str, context, partials_path=None))
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
         # Names with spaces are not Jinja identifiers. Their values are bound
@@ -2542,6 +2548,9 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
+                        template_format=(config.get("run_prompt_config") or {}).get(
+                            "template_format"
+                        ),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)

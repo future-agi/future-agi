@@ -96,7 +96,7 @@ def canonical_http_write(
     try:
         with transaction.atomic():
             yield
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - optional evidence; the classic write stands
         # Do not log raw exception messages, endpoint payloads or evaluator data.
         if (
             isinstance(exc, RunWriteError)
@@ -122,7 +122,7 @@ def canonical_http_write(
         )
         try:
             _mark_incomplete(experiment_id, admission_id, source_id, failure, terminal)
-        except Exception as marker_error:
+        except Exception as marker_error:  # noqa: BLE001 - best-effort marker
             logger.warning(
                 "HTTP canonical incomplete marker unavailable (%s)",
                 type(marker_error).__name__,
