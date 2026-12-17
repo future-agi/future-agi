@@ -1,3 +1,4 @@
+import { isGridApiLive } from "src/utils/gridApi";
 import { formatExactMoney } from "src/sections/common/format/money";
 // Pure helpers behind the versioned Data grid (PRODUCT-SPEC §3.3, area-datasets
 // §3 G1–G11, §6, §7). No React, no store: the grid, toolbar, header and bulk
@@ -756,4 +757,12 @@ export function writeStored(key, value) {
   } catch {
     // storage unavailable (private window): the view just doesn't persist
   }
+}
+
+/** Reset row heights and cells only when the AG Grid instance is still mounted. */
+export function syncGridRowDensity(api) {
+  if (!isGridApiLive(api)) return false;
+  api.resetRowHeights();
+  api.refreshCells({ force: true });
+  return true;
 }

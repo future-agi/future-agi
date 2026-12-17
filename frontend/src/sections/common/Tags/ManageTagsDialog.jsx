@@ -104,7 +104,7 @@ function TagRow({ tag, tags }) {
             aria-label={`Delete ${tag.name}`}
             onClick={() => setConfirm(true)}
           >
-            <Iconify icon="mdi:trash-can-outline" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={18} />
           </IconButton>
         </Tooltip>
       </Stack>

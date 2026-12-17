@@ -223,6 +223,12 @@ func (h *Handlers) writeChatResponse(w http.ResponseWriter, rc *models.RequestCo
 		h.failChat(w, rc, apiErr)
 		return
 	}
+	// An edge revalidation the cache matched gets 304 Not Modified, after the
+	// same answer checks as a full cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	// The body is rendered up front only when the idempotency hook keeps it.
 	var body []byte
 	if rc.Billing.IdempotencyKey != "" {

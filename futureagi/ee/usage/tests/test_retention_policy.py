@@ -4,6 +4,9 @@ Incremental Pricing, Tier-Included Floors, 7-Day Shortening Grace, RBAC & Tenant
 
 from __future__ import annotations
 
+import json
+import sys
+import types
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -14,7 +17,9 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db.migrations.loader import MigrationLoader
 from django.urls import resolve, reverse
+from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.views import APIView
 
 from ee.usage.models.retention_policy import (
     GatewayLogStorageModeChoices,
@@ -219,7 +224,7 @@ class TestMigrationAndUrlWiring:
         assert normalize_gateway_log_storage_mode("indexed") == "observe_100"
         assert normalize_gateway_log_storage_mode("zdr") == "off"
 
-    def test_fresh_org_defaults_gateway_log_storage_mode_to_raw_050_and_honors_zdr_off(
+    def test_fresh_org_defaults_gateway_log_storage_mode_to_off_and_honors_zdr_off(
         self, retention_env
     ):
         field = OrganizationRetentionPolicy._meta.get_field("gateway_log_storage_mode")
@@ -230,11 +235,10 @@ class TestMigrationAndUrlWiring:
             "u-fresh-admin", "fresh-admin@example.com", org, level=Level.ADMIN
         )
 
-        # Fresh org with no retention row defaults to raw_050 (ON)
+        # A Cloud org with no gateway_logs row stores nothing until it turns
+        # storage on (stored logs are billed per GB).
         summary = get_org_retention_summary(org, stored_gb_map={})
-        assert (
-            summary["gateway_log_storage_mode"] == GatewayLogStorageModeChoices.RAW_050
-        )
+        assert summary["gateway_log_storage_mode"] == GatewayLogStorageModeChoices.OFF
 
         # Explicit ZDR opt-out still turns storage OFF
         updated_off = apply_retention_change(
@@ -662,3 +666,117 @@ class TestRetentionPolicyAPIAndTenantIsolation:
             resp_update = RetentionPolicyUpdateView.as_view()(req_update)
             assert resp_update.status_code == 409
             assert resp_update.data["code"] == "retention_enforcement_unavailable"
+
+    def test_unauthenticated_requests_render_401_or_403_when_cloud_retention_active(
+        self,
+    ):
+        factory = APIRequestFactory()
+
+        with (
+            patch(
+                "ee.usage.views.retention_policy._cloud_retention_active",
+                return_value=True,
+            ),
+            patch(
+                "ee.usage.views.retention_policy._dispatch_to_cloud_view"
+            ) as mock_cloud,
+        ):
+            for req, view_cls in [
+                (factory.get("/usage/retention-policy/"), RetentionPolicyView),
+                (
+                    factory.post("/usage/v2/retention/preview/", {}, format="json"),
+                    RetentionPolicyPreviewView,
+                ),
+                (
+                    factory.post("/usage/v2/retention/update/", {}, format="json"),
+                    RetentionPolicyUpdateView,
+                ),
+            ]:
+                resp = view_cls.as_view()(req)
+                if hasattr(resp, "render"):
+                    resp.render()
+                assert resp.status_code in (401, 403)
+
+        mock_cloud.assert_not_called()
+
+    def test_authenticated_cloud_unavailable_fallback_renders_clean_503(
+        self, retention_env
+    ):
+        org = _make_org("org-cloud-503", "Cloud 503 Org", plan_key="team")
+        admin, mem = _make_user(
+            "u-cloud-503", "admin@cloud503.test", org, level=Level.ADMIN
+        )
+        retention_env.memberships["u-cloud-503"] = mem
+        factory = APIRequestFactory()
+
+        with (
+            patch(
+                "ee.usage.views.retention_policy._cloud_retention_active",
+                return_value=True,
+            ),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud.billing": None,
+                    "ee.cloud.billing.billing_v2_views": None,
+                },
+            ),
+        ):
+            for req, view_cls in [
+                (factory.get("/usage/retention-policy/"), RetentionPolicyView),
+                (
+                    factory.post("/usage/v2/retention/preview/", {}, format="json"),
+                    RetentionPolicyPreviewView,
+                ),
+                (
+                    factory.post("/usage/v2/retention/update/", {}, format="json"),
+                    RetentionPolicyUpdateView,
+                ),
+            ]:
+                force_authenticate(req, user=admin)
+                resp = view_cls.as_view()(req)
+                if hasattr(resp, "render"):
+                    resp.render()
+                assert resp.status_code == 503
+                assert json.loads(resp.content)["code"] == "cloud_retention_unavailable"
+
+    def test_authenticated_cloud_delegation_forwards_raw_http_request(
+        self, retention_env
+    ):
+        org = _make_org("org-cloud-ok", "Cloud OK Org", plan_key="team")
+        member, mem = _make_user(
+            "u-cloud-ok", "member@cloudok.test", org, level=Level.MEMBER
+        )
+        retention_env.memberships["u-cloud-ok"] = mem
+        factory = APIRequestFactory()
+
+        class _StubRetentionV2View(APIView):
+            def get(self, request):
+                return Response({"status": True, "source": "cloud"}, status=200)
+
+        fake_mod = types.ModuleType("ee.cloud.billing.billing_v2_views")
+        fake_mod.RetentionV2View = _StubRetentionV2View  # type: ignore[attr-defined]
+        fake_pkg = types.ModuleType("ee.cloud.billing")
+        fake_pkg.billing_v2_views = fake_mod  # type: ignore[attr-defined]
+
+        with (
+            patch(
+                "ee.usage.views.retention_policy._cloud_retention_active",
+                return_value=True,
+            ),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud.billing": fake_pkg,
+                    "ee.cloud.billing.billing_v2_views": fake_mod,
+                },
+            ),
+        ):
+            req = factory.get("/usage/retention-policy/")
+            force_authenticate(req, user=member)
+            resp = RetentionPolicyView.as_view()(req)
+            if hasattr(resp, "render"):
+                resp.render()
+
+        assert resp.status_code == 200
+        assert json.loads(resp.content) == {"status": True, "source": "cloud"}
