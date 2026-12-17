@@ -219,6 +219,7 @@ from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_workers import attempt_end
 from simulate.services.regrade_snapshot import (
@@ -1232,6 +1233,7 @@ class RunTestExecutionView(APIView):
         responses={
             200: RunTestExecutionResponseSerializer,
             400: RunTestErrorResponseSerializer,
+            402: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
             422: RunLimitRefusalSerializer,
             500: RunTestErrorResponseSerializer,
@@ -1319,6 +1321,15 @@ class RunTestExecutionView(APIView):
             # the generic hosted runner can execute calls, but cannot recreate/reset that job's
             # Compose/process environment or seeded world.
             repository_execution = _latest_repository_harness_execution(run_test)
+            refusal = call_usage_response(
+                run_test,
+                repository_execution,
+                job_id=_repository_harness_job_id(repository_execution)
+                if repository_execution
+                else None,
+            )
+            if refusal is not None:
+                return refusal
             if repository_execution is not None:
                 if requested_max_credits is not None:
                     from simulate.services.hosted_harness import HostedHarnessError
@@ -8524,6 +8535,7 @@ class CallExecutionRerunView(APIView):
             200: RerunCallsResponseSerializer,
             202: RerunCallsResponseSerializer,
             400: ErrorResponseSerializer,
+            402: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
             409: RunLimitRefusalSerializer,
             422: RunLimitRefusalSerializer,
@@ -8570,6 +8582,15 @@ class CallExecutionRerunView(APIView):
 
             rerun_type = request.validated_data["rerun_type"]
             requested_max_credits = request.validated_data.get("max_credits")
+            if rerun_type != "eval_only":
+                # Resume and call reruns place calls; refuse before any is queued.
+                refusal = call_usage_response(
+                    test_execution.run_test,
+                    test_execution,
+                    job_id=_repository_harness_job_id(test_execution),
+                )
+                if refusal is not None:
+                    return refusal
             if request.validated_data.get("unfinished_only"):
                 # Resume: the calls an interrupted run did not finish, in that same run.
                 from simulate.selectors.run_resume import (
@@ -9188,6 +9209,7 @@ class TestExecutionRerunView(APIView):
         responses={
             200: TestExecutionRerunResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ErrorResponseSerializer,
             404: ErrorResponseSerializer,
             500: ErrorResponseSerializer,
         },
@@ -9247,6 +9269,16 @@ class TestExecutionRerunView(APIView):
                     forbidden = _voice_sim_gate_response(user_organization, self._gm)
                     if forbidden is not None:
                         return forbidden
+            if rerun_type != "eval_only":
+                refusal = call_usage_response(
+                    run_test,
+                    repository_execution,
+                    job_id=_repository_harness_job_id(repository_execution)
+                    if repository_execution
+                    else None,
+                )
+                if refusal is not None:
+                    return refusal
 
             # Get test executions to rerun, excluding those in non-terminal statuses
             non_rerunnable_statuses = [

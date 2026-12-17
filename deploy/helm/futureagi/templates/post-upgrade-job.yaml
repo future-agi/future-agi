@@ -5,9 +5,15 @@ data and secret backfill after the new release workloads roll out.
 The `bootstrap` Job runs in `pre-upgrade`, where `default_reconcile_phase()`
 selects `expand` so older running pods are undisturbed during rolling deploys.
 Once the updated pods are live, this `post-upgrade` hook (`PostSync` in Argo
-CD) runs the `post-rollout` phase so deferred at-rest encryption (such as
-plaintext monitor delivery credentials) executes automatically in atomic,
-lock-safe batches.
+CD, sync wave `1`) runs the `post-rollout` phase so deferred at-rest encryption
+(such as plaintext monitor delivery credentials) executes automatically in
+atomic, lock-safe batches. `--wait` (and Argo CD / Flux health gating before
+`PostSync`) starts this Job after the updated pods are ready; old pods may
+still be finishing in-flight work for up to their termination grace period
+(backend 90 s, workers 105 s by default). If that window matters, scale the old
+workers down before upgrading or upgrade in a maintenance window. A plain
+`helm upgrade` without `--wait` starts post-upgrade hooks immediately after
+applying manifests.
 */ -}}
 {{- $bs := .Values.bootstrap -}}
 {{- $b := .Values.backend -}}
@@ -32,6 +38,7 @@ metadata:
     helm.sh/hook-weight: "0"
     helm.sh/hook-delete-policy: before-hook-creation
     argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   backoffLimit: {{ $bs.backoffLimit }}
   activeDeadlineSeconds: {{ $bs.activeDeadlineSeconds }}
