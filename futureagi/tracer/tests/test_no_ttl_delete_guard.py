@@ -231,6 +231,12 @@ MUTATION_ALLOWLIST = {
         "confirmation prompt text, :166 the drop); gated on "
         "CH25_DROP_LEGACY_CDC_CHAIN, a clean reader audit and confirmation",
     ),
+    "futureagi/accounts/migrations/0047_auth_scope_revision.py": (
+        {_DROP_TABLE: 1},
+        "Owner: Accounts team (migration review signed off in PR 10676). "
+        "PostgreSQL rollback removes accounts_authscoperevision created by "
+        "this migration after uninstalling its triggers and functions",
+    ),
     "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
         {_DROP_TABLE: 4},
         "text only, not executed: ClickHouse; backwards() refuses and its error "

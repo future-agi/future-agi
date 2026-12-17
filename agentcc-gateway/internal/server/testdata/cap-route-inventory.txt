@@ -202,6 +202,7 @@ admin PATCH /-/account-pools/{id}
 admin POST /-/account-pools
 admin POST /-/account-pools/models/refresh
 admin POST /-/account-pools/oauth/client-config
+admin PUT /-/account-pools/oauth/client-config
 admin POST /-/account-pools/oauth/exchange
 admin POST /-/account-pools/oauth/start
 admin POST /-/account-pools/policy
@@ -218,6 +219,7 @@ unsupported PATCH /agentcc/account-pools/{id}
 unsupported POST /agentcc/account-pools
 unsupported POST /agentcc/account-pools/models/refresh
 unsupported POST /agentcc/account-pools/oauth/client-config
+unsupported PUT /agentcc/account-pools/oauth/client-config
 unsupported POST /agentcc/account-pools/oauth/exchange
 unsupported POST /agentcc/account-pools/oauth/start
 unsupported POST /agentcc/account-pools/policy
@@ -234,6 +236,7 @@ unsupported PATCH /v1/account-pools/{id}
 unsupported POST /v1/account-pools
 unsupported POST /v1/account-pools/models/refresh
 unsupported POST /v1/account-pools/oauth/client-config
+unsupported PUT /v1/account-pools/oauth/client-config
 unsupported POST /v1/account-pools/oauth/exchange
 unsupported POST /v1/account-pools/oauth/start
 unsupported POST /v1/account-pools/policy

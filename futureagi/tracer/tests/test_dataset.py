@@ -39,8 +39,25 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 DATASET_LIMIT_ALLOWED = DatasetLimitCheck(DatasetLimitOutcome.ALLOWED)
+
+# Span content that cannot be read exactly: a retryable hydration refusal, a
+# refusal that will not change, and content that is gone. Only the first is
+# answered with Retry-After.
+TRAJECTORY_REFUSALS = pytest.mark.parametrize(
+    ("code", "retry_after"),
+    [
+        ("items_not_yet_visible", "5"),
+        ("logical_content_unavailable", None),
+        (None, None),
+    ],
+    ids=["not-yet-visible", "refused", "content-gone"],
+)
 
 
 def get_result(response):
@@ -54,6 +71,26 @@ def get_result_rows(response):
     if isinstance(result, dict) and "results" in result:
         return result["results"]
     return result
+
+
+def trajectory_refusal(code):
+    """The trajectory read error for ``code``; None is content that is gone."""
+    if code is None:
+        return TrajectoryContentUnavailable(surface="dataset")
+    return TrajectoryHydrationUnavailable(code)
+
+
+def assert_typed_trajectory_503(response, retry_after):
+    """The global handler's answer: 503, Retry-After only when retrying can
+    help, and never the raw error code."""
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.headers.get("Retry-After") == retry_after
+    body = response.json()
+    assert body["code"] == (
+        "service_unavailable" if retry_after else "trace_content_unsupported"
+    )
+    assert "items_not_yet_visible" not in str(body)
+    assert "logical_content_unavailable" not in str(body)
 
 
 @pytest.fixture
@@ -411,6 +448,39 @@ class TestAddToNewDatasetAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @TRAJECTORY_REFUSALS
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_trajectory_refusal_answers_typed_503_and_writes_nothing(
+        self,
+        mock_task,
+        auth_client,
+        organization,
+        observe_project,
+        code,
+        retry_after,
+    ):
+        """Selected spans whose content cannot be read exactly reach the
+        global handler, not a 500 carrying the raw error code. The selection
+        is read before the dataset is stored, so no dataset is left behind."""
+        error = trajectory_refusal(code)
+        with patch("tracer.views.dataset._span_ids_for_span_ids", side_effect=error):
+            response = auth_client.post(
+                "/tracer/dataset/add_to_new_dataset/",
+                {
+                    "new_dataset_name": "Refused Dataset",
+                    "project": str(observe_project.id),
+                    "span_ids": ["span-1"],
+                    "mapping_config": [{"col_name": "input", "data_type": "text"}],
+                },
+                format="json",
+            )
+
+        assert_typed_trajectory_503(response, retry_after)
+        assert not Dataset.no_workspace_objects.filter(
+            name="Refused Dataset", organization=organization
+        ).exists()
+        mock_task.delay.assert_not_called()
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
@@ -1000,6 +1070,39 @@ class TestAddToExistingDatasetAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @TRAJECTORY_REFUSALS
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_trajectory_refusal_answers_typed_503_and_writes_nothing(
+        self,
+        mock_task,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        code,
+        retry_after,
+    ):
+        """Selected spans whose content cannot be read exactly reach the
+        global handler, not a 500 carrying the raw error code. The selection
+        is read before any column is added, so the dataset is unchanged."""
+        error = trajectory_refusal(code)
+        with patch("tracer.views.dataset._span_ids_for_span_ids", side_effect=error):
+            response = auth_client.post(
+                "/tracer/dataset/add_to_existing_dataset/",
+                {
+                    "dataset_id": str(dataset.id),
+                    "project": str(observe_project.id),
+                    "span_ids": ["span-1"],
+                    "mapping_config": [{"col_name": "input", "span_field": "input"}],
+                    "new_mapping_config": [{"col_name": "model", "data_type": "text"}],
+                },
+                format="json",
+            )
+
+        assert_typed_trajectory_503(response, retry_after)
+        assert not Column.objects.filter(dataset=dataset, name="model").exists()
+        mock_task.delay.assert_not_called()
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_spanIds(

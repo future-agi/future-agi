@@ -3,7 +3,8 @@
 #
 #   app            futureagi/standalone (deploy/standalone): API with the Temporal
 #                  worker in one process, Temporal dev server, fi-collector,
-#                  agentcc-gateway, UI, Redis and object storage, under supervisord
+#                  agentcc-gateway, UI, Redis and object storage, under
+#                  supervisord, all as uid 10001
 #   code-executor  non-privileged nsjail sandbox for Python and JavaScript code evals
 #   postgres       postgres:16 with small-host settings
 #   clickhouse     clickhouse-server 25.3 with small-host settings
@@ -65,7 +66,7 @@ services:
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
-      # Root-only (bin/start); appuser runs the API/worker processes.
+      # Private to uid 10001 (bin/start).
       FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
       FUTURE_AGI_TELEMETRY_URL: ${FUTURE_AGI_TELEMETRY_URL:-https://api.futureagi.com}
       FUTURE_AGI_TELEMETRY_INTERVAL_HOURS: ${FUTURE_AGI_TELEMETRY_INTERVAL_HOURS:-6}
@@ -227,6 +228,10 @@ services:
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise. The one collector here keeps
+      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct
@@ -367,16 +372,6 @@ services:
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - SETGID
-      - SETUID
     ports:
       - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
       - "${BACKEND_PORT:-8000}:8000"
@@ -387,9 +382,10 @@ services:
     volumes:
       # Temporal (SQLite), object storage and the collector's dead-letter file.
       - app-data:/data
-      # Secrets go under /etc/futureagi/secrets, a directory only root can
-      # enter: bind mounts keep the host's file mode (often world-readable),
-      # and code evals run in this container.
+      # Secrets go under /etc/futureagi/secrets, a directory only the app's
+      # uid (10001) can enter: bind mounts keep the host's file mode (often
+      # world-readable). That uid must be able to read them: bin/start stops
+      # with the path when it cannot.
       # LLM gateway providers; override with AGENTCC_CONFIG_PATH in .env.
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/etc/futureagi/secrets/agentcc.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/etc/futureagi/secrets/vertex.json:ro
@@ -413,6 +409,17 @@ services:
     stop_grace_period: 60s
     # Caps a fork bomb in a code eval at the container, not the host.
     pids_limit: 4096
+    # Every program runs as uid 10001 (the image's USER). The container
+    # starts as root, with only these capabilities, so bin/start can hand an
+    # app-data volume written by an older, root image to that uid; it then
+    # drops to it for good, with no capabilities and an empty bounding set
+    # (`docker top` shows no root process). no-new-privileges keeps setuid
+    # binaries and file capabilities from giving any back.
+    user: "0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, SETPCAP]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   postgres:
