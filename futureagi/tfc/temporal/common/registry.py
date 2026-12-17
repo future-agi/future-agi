@@ -105,6 +105,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat

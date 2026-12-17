@@ -56,6 +56,7 @@ refuses to approve it.
 """
 
 import json
+import math
 import re
 import unicodedata
 import uuid
@@ -123,13 +124,60 @@ def clip(value, limit):
     return text[: limit - 1].rstrip() + "…"
 
 
+def _canonical_float(value):
+    """Match the gateway's ``consoleFloat`` spelling for finite floats.
+
+    ``-0.0`` normalizes to ``0.0`` (matching Postgres ``jsonb`` and Go's
+    ``consoleFloat``). Finite floats with magnitude ``>= 1e16`` expand their
+    shortest round-trip decimal representation into an exact integer without an
+    exponent, matching Go's ``strconv.FormatFloat(f, 'e', -1, 64)`` expansion.
+    Non-finite values are left unchanged so ``json.dumps(..., allow_nan=False)``
+    rejects them.
+    """
+    if not math.isfinite(value):
+        return value
+    if value == 0.0:
+        return 0.0
+    if abs(value) >= 1e16:
+        rendered = repr(value)
+        negative = rendered.startswith("-")
+        body = rendered[1:] if negative else rendered
+        mantissa, exp_text = body.split("e")
+        exp = int(exp_text)
+        digits = mantissa.replace(".", "")
+        integer = int(digits + "0" * (exp + 1 - len(digits)))
+        return -integer if negative else integer
+    return value
+
+
+def _canonicalize_numbers(value, _seen=None):
+    if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
+        return value
+    if isinstance(value, float):
+        return _canonical_float(value)
+    if isinstance(value, (dict, list)):
+        if _seen is None:
+            _seen = set()
+        obj_id = id(value)
+        if obj_id in _seen:
+            raise ValueError("Circular reference detected")
+        _seen.add(obj_id)
+        try:
+            if isinstance(value, dict):
+                return {k: _canonicalize_numbers(v, _seen) for k, v in value.items()}
+            return [_canonicalize_numbers(v, _seen) for v in value]
+        finally:
+            _seen.remove(obj_id)
+    return value
+
+
 def args_fingerprint(arguments):
     """The gateway's CanonicalApprovalArgs: SHA-256 of Go's json.Marshal."""
     if not isinstance(arguments, dict):
         return None
     try:
         text = json.dumps(
-            arguments,
+            _canonicalize_numbers(arguments),
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -189,7 +237,9 @@ def _literal(value):
         return ("true" if value else "false"), "boolean"
     if value is None:
         return "null", "null"
-    if isinstance(value, (int, float)):
+    if isinstance(value, float):
+        return json.dumps(_canonical_float(value), allow_nan=False), "number"
+    if isinstance(value, int):
         return json.dumps(value, allow_nan=False), "number"
     if isinstance(value, dict):
         return "{}", "object"
