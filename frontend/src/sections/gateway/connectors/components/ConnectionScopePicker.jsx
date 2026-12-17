@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
 
@@ -72,9 +71,7 @@ export default function ConnectionScopePicker({
   defaultScope,
   disabled = false,
 }) {
-  const theme = useTheme();
   const labelId = useId();
-  const isDark = theme.palette.mode === "dark";
 
   return (
     <Box
@@ -133,19 +130,17 @@ export default function ConnectionScopePicker({
                 textAlign: "left",
                 gap: 0.75,
                 p: 1.35,
-                borderRadius: 1.5,
+                borderRadius: 1,
                 border: "1px solid",
-                borderColor: selected ? "primary.main" : "divider",
-                bgcolor: selected
-                  ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
-                  : "background.paper",
+                borderColor: selected ? "text.primary" : "divider",
+                bgcolor: selected ? "action.selected" : "background.paper",
                 opacity: disabled ? 0.6 : 1,
                 transition:
                   "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": disabled
                   ? undefined
                   : {
-                      borderColor: selected ? "primary.main" : "text.secondary",
+                      borderColor: selected ? "text.primary" : "text.secondary",
                     },
                 "&:focus-visible": {
                   outline: "2px solid",
@@ -180,10 +175,8 @@ export default function ConnectionScopePicker({
                       alignItems: "center",
                       justifyContent: "center",
                       flexShrink: 0,
-                      bgcolor: selected
-                        ? alpha(theme.palette.primary.main, isDark ? 0.25 : 0.14)
-                        : alpha(theme.palette.text.primary, 0.06),
-                      color: selected ? "primary.main" : "text.secondary",
+                      bgcolor: selected ? "action.selected" : "action.hover",
+                      color: selected ? "text.primary" : "text.secondary",
                     }}
                   >
                     <Iconify
@@ -212,7 +205,7 @@ export default function ConnectionScopePicker({
                     height: 16,
                     borderRadius: "50%",
                     border: "2px solid",
-                    borderColor: selected ? "primary.main" : "text.disabled",
+                    borderColor: selected ? "text.primary" : "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -225,7 +218,7 @@ export default function ConnectionScopePicker({
                         width: 8,
                         height: 8,
                         borderRadius: "50%",
-                        bgcolor: "primary.main",
+                        bgcolor: "text.primary",
                       }}
                     />
                   )}
