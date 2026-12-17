@@ -502,7 +502,12 @@ class BaselineStore:
         elif not accepted:
             require(self._env_bytes() == observation.env_bytes, ReasonCode.CONFIGURATION_CHANGED)
         require(binding.topology == "standalone" and not binding.production, ReasonCode.UNSUPPORTED_INSTALLATION)
-        layout = topology_profile(binding.topology, binding.profiles)
+        layout = topology_profile(
+            binding.topology,
+            binding.profiles,
+            has_code_executor=(binding.topology == "standalone" and not binding.profiles
+                               and "code-executor" in obs.product_images),
+        )
         age = (self.clock() - obs.now).total_seconds()
         require(0 <= age and (accepted or cold_hold is not None or age <= 300), ReasonCode.CLOCK_SKEW)
         require(obs.owner_confirmed is True and obs.installation_fingerprint == binding.installation_fingerprint,
@@ -676,7 +681,12 @@ class BaselineStore:
         now = self.clock().replace(microsecond=0)
         require(attempt.outcome == "reserved" and self.store.read_attempt(attempt.attempt_id) == attempt)
         require(attempt.target == TargetIdentity(target.version, target.manifest_hash))
-        layout = topology_profile(attempt.binding.topology, attempt.binding.profiles)
+        layout = topology_profile(
+            attempt.binding.topology,
+            attempt.binding.profiles,
+            has_code_executor=(attempt.binding.topology == "standalone" and not attempt.binding.profiles
+                               and "code-executor" in obs.product_images),
+        )
         expected = BackupExpectation(attempt.attempt_id, head.installation_fingerprint, target.manifest_hash,
                                      head.release.version, attempt.reserved_at, layout.backup_domains)
         validate_backup_proof(backup_raw, expected, now=now, max_age_seconds=backup_max_age_seconds)

@@ -1,5 +1,6 @@
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import structlog
 from django.db import DatabaseError, transaction
@@ -9,6 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -44,11 +46,16 @@ from simulate.services.alk_simulate_ingestion import (
 from simulate.services.chat_sim import (
     ChatStartClaimLost,
     initiate_chat,
+    lookup_sdk_chat_send,
     send_message_to_chat,
 )
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
+)
+from simulate.services.sdk_prompt_chat_send import (
+    SDKPromptChatSendConflict,
+    SDKPromptChatSendOutcomeUnknown,
 )
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
@@ -473,7 +480,11 @@ class TestExecutionChatBatchView(APIView):
                 try:
                     scenario = Scenarios.objects.select_related(
                         "simulator_agent", "dataset", "agent_definition"
-                    ).get(id=scenario_id, deleted=False)
+                    ).get(
+                        id=scenario_id,
+                        organization=run_test.organization,
+                        deleted=False,
+                    )
 
                     # Step 1: Resolve SimulatorAgent (cache it per scenario)
                     if scenario_id not in simulator_agent_cache:
@@ -709,12 +720,17 @@ class ChatSendMessageView(APIView):
         responses={
             200: ChatSendMessageResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request, call_execution_id, *args, **kwargs):
-        """Send a message to a chat execution"""
+        """Send a message to a chat execution.
+
+        Pass a fresh canonical UUIDv4 in ``Idempotency-Key`` for each new send
+        to make retries within the same chat session idempotent.
+        """
         try:
             user_organization = get_request_organization(request)
             if not user_organization:
@@ -755,23 +771,20 @@ class ChatSendMessageView(APIView):
                     "started or sent to here.",
                 )
 
-            # A finished call takes no further messages, whether the request
-            # starts the chat or continues it. Refused before anything is
-            # written. The trusted internal runner is not refused, and neither
-            # is an initiate of a start that failed (see
-            # _is_retryable_failed_start): it may be initiated again.
-            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
-            retries_failed_start = asks_initiate and _is_retryable_failed_start(
-                call_execution
-            )
-            # A retry's claim holds its failed start PENDING: a send is refused.
-            in_retry_claim = not asks_initiate and _is_moved_retry_claim(call_execution)
-            if (
-                not is_internal_runner
-                and not retries_failed_start
-                and (is_terminal_call(call_execution) or in_retry_claim)
-            ):
-                return self.gm.custom_error_response(409, FINISHED_CALL_WRITE_REFUSAL)
+            send_options: dict[str, Any] = {}
+            raw_send_key = request.headers.get("Idempotency-Key")
+            if raw_send_key is not None:
+                try:
+                    if len(raw_send_key) != 36:
+                        raise ValueError
+                    send_key = UUID(raw_send_key)
+                    if str(send_key) != raw_send_key or send_key.version != 4:
+                        raise ValueError
+                except ValueError:
+                    return self.gm.bad_request(
+                        "Idempotency-Key must be a canonical UUIDv4"
+                    )
+                send_options["sdk_send_key"] = send_key
 
             request_data = request.validated_data
 
@@ -799,6 +812,45 @@ class ChatSendMessageView(APIView):
                 return self.gm.bad_request(
                     f"Invalid request data format. Expected SendChatRequest schema. Errors: {error_details}"
                 )
+
+            asks_initiate = bool(chat_request.initiate_chat)
+            retries_failed_start = asks_initiate and _is_retryable_failed_start(
+                call_execution
+            )
+            # A finished call takes no further messages, whether the request
+            # starts the chat or continues it. Refused before anything is
+            # written. The trusted internal runner is not refused, and neither
+            # is an initiate of a start that failed (see
+            # _is_retryable_failed_start): it may be initiated again.
+            # A retry's claim holds its failed start PENDING: a send is refused.
+            in_retry_claim = not asks_initiate and _is_moved_retry_claim(call_execution)
+            terminal_refusal = (
+                not is_internal_runner
+                and not retries_failed_start
+                and (is_terminal_call(call_execution) or in_retry_claim)
+            )
+            if terminal_refusal:
+                if "sdk_send_key" in send_options and not asks_initiate:
+                    replay = lookup_sdk_chat_send(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        sdk_send_key=send_options["sdk_send_key"],
+                        messages=chat_request.messages or [],
+                        metrics=chat_request.metrics,
+                    )
+                    if replay is not None:
+                        response_data = ChatSendMessageViewResponse(
+                            input_message=replay["input_message"],
+                            output_message=replay["output_message"],
+                            message_history=replay["message_history"],
+                            chat_ended=replay["chat_ended"],
+                        )
+                        return self.gm.success_response(
+                            response_data.model_dump(exclude_none=True)
+                        )
+                return self.gm.custom_error_response(409, FINISHED_CALL_WRITE_REFUSAL)
 
             if chat_request.initiate_chat:
                 # A started chat is not initiated again: that would move
@@ -941,6 +993,26 @@ class ChatSendMessageView(APIView):
                 TestExecution.ExecutionStatus.RUNNING,
                 TestExecution.ExecutionStatus.EVALUATING,
             ]:
+                if "sdk_send_key" in send_options:
+                    replay = lookup_sdk_chat_send(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        sdk_send_key=send_options["sdk_send_key"],
+                        messages=chat_request.messages or [],
+                        metrics=chat_request.metrics,
+                    )
+                    if replay is not None:
+                        response_data = ChatSendMessageViewResponse(
+                            input_message=replay["input_message"],
+                            output_message=replay["output_message"],
+                            message_history=replay["message_history"],
+                            chat_ended=replay["chat_ended"],
+                        )
+                        return self.gm.success_response(
+                            response_data.model_dump(exclude_none=True)
+                        )
                 return self.gm.bad_request(
                     "Test execution is not running or evaluating so no call to be made"
                 )
@@ -981,6 +1053,26 @@ class ChatSendMessageView(APIView):
                     if is_terminal_call(locked_call) or _is_moved_retry_claim(
                         locked_call
                     ):
+                        if "sdk_send_key" in send_options:
+                            replay = lookup_sdk_chat_send(
+                                call_execution=call_execution,
+                                organization=getattr(request, "organization", None)
+                                or request.user.organization,
+                                workspace=request.workspace,
+                                sdk_send_key=send_options["sdk_send_key"],
+                                messages=chat_request.messages,
+                                metrics=chat_request.metrics,
+                            )
+                            if replay is not None:
+                                response_data = ChatSendMessageViewResponse(
+                                    input_message=replay["input_message"],
+                                    output_message=replay["output_message"],
+                                    message_history=replay["message_history"],
+                                    chat_ended=replay["chat_ended"],
+                                )
+                                return self.gm.success_response(
+                                    response_data.model_dump(exclude_none=True)
+                                )
                         return self.gm.custom_error_response(
                             409, FINISHED_CALL_WRITE_REFUSAL
                         )
@@ -993,6 +1085,7 @@ class ChatSendMessageView(APIView):
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
                 final_turn=bool(chat_request.final_turn),
+                **send_options,
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")
@@ -1008,6 +1101,12 @@ class ChatSendMessageView(APIView):
 
         except (CallExecution.DoesNotExist, Http404):
             return self.gm.not_found("Call execution not found")
+        except SDKPromptChatSendOutcomeUnknown as e:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(e), code=e.code
+            )
+        except SDKPromptChatSendConflict as e:
+            return self.gm.bad_request(str(e))
         except ValidationError as e:
             return self.gm.bad_request(
                 f"Invalid request data format. Expected SendChatRequest schema. Errors: {str(e)}"

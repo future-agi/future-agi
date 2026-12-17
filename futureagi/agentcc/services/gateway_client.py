@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -74,6 +75,14 @@ class GatewayClientError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+
+    @property
+    def code(self):
+        return self.error_code
+
+    @property
+    def public_message(self):
+        return "The gateway service is temporarily unavailable."
 
 
 class GatewayClient:
@@ -313,9 +322,10 @@ class GatewayClient:
 
     # --- MCP ---
 
-    def mcp_status(self):
+    def mcp_status(self, org_id=None):
         """Get MCP gateway status: enabled, sessions, tools, servers."""
-        return self._request("GET", "/-/mcp/status")
+        params = {"org_id": str(org_id)} if org_id else None
+        return self._request("GET", "/-/mcp/status", params=params)
 
     def mcp_tools(self, org_id=None, vs=None):
         """Get registered MCP tools for an organization and optional virtual server."""
@@ -341,6 +351,26 @@ class GatewayClient:
     def mcp_prompts(self):
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
+
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
 
     # --- Account Pools (Connected Accounts) ---
 
@@ -398,6 +428,18 @@ class GatewayClient:
 
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
+
+    def get_org_models(self, org_id):
+        """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_catalog(self):
+        return self._request("GET", "/-/catalog")
+
+    def get_org_credits(self, org_id):
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/credits")
 
 
 def get_gateway_client():
