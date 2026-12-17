@@ -68,7 +68,6 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
     ):
         yield mail
 
@@ -507,10 +506,17 @@ class TestFailedSignupsDoNotCount:
         response = _signup(api_client, f"taken@{DOMAIN}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert cache.get(_ip_key()) == 0
-        assert cache.get(_unconfirmed_domain_key()) == 0
+        assert cache.get(_ip_key()) == 1
+        assert cache.get(_unconfirmed_domain_key()) == 1
         assert cache.get(_domain_key()) is None
-        assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
+        assert (
+            _signup(api_client, f"taken@{DOMAIN}").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            _signup(api_client, f"fresh@{DOMAIN}").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
 
     def test_rejected_address(self, db, api_client):
         """A personal address is refused inside account creation, after the

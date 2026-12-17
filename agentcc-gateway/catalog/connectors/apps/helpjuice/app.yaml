@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "helpjuice"
-version: "1.0.0"
+version: "1.0.1"
 name: "Helpjuice"
 description: "Dedicated customer knowledge base platform for self-service support portals and analytics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.helpjuice.com/api-v3"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.helpjuice.com/api-v3"

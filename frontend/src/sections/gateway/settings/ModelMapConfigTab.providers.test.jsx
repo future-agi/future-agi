@@ -28,7 +28,7 @@ describe("R3-CONTROLS-12 configured model-map targets", () => {
     expect(readProviders).toHaveBeenCalledWith("gw-1");
     expect(screen.getByText("unknown-id")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
-    await userEvent.type(screen.getByPlaceholderText("Model name (e.g. gpt-4o)"), "fast");
+    await userEvent.type(screen.getByPlaceholderText("Model name (e.g. gpt-5-mini)"), "fast");
     await userEvent.click(screen.getByLabelText("Configured provider"));
     expect(screen.getByRole("option", { name: /Team primary.*provider-a.*1 configured model/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Missing key.*provider-b/ })).toHaveAttribute("aria-disabled", "true");
