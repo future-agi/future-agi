@@ -92,6 +92,10 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory context=browser	1	browser; not an API context
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory gateway=request	1	gateway admin config read
+flows/gateway/notification-channel-edit-and-test.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/org-fail-open.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/org-fail-open.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/org-fail-open.spec.ts	factory gateway=request	1	gateway → mock-LLM
