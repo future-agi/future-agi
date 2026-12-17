@@ -3,10 +3,11 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import ButtonBase from "@mui/material/ButtonBase";
 import Divider from "@mui/material/Divider";
+import Tab from "@mui/material/Tab";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+
+import { CustomTabs } from "src/components/tabs/tabs";
 
 import { GatewayStatusChip } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -49,23 +50,23 @@ import McpAnalyticsDashboard from "../mcp/calls/McpAnalyticsDashboard";
 
 export const CALLS_SUB_TABS = [
   { id: "analytics", label: "Analytics" },
-  { id: "log", label: "Call Log" },
+  { id: "log", label: "Call log" },
 ];
 
 export const MCP_SUB_TABS = [
-  { id: "overview", label: "Overview & Connect" },
+  { id: "overview", label: "Overview & connect" },
   { id: "servers", label: "Servers" },
-  { id: "virtual", label: "Virtual Servers" },
+  { id: "virtual", label: "Virtual servers" },
   { id: "registry", label: "Registry" },
-  { id: "resources", label: "Resources & Prompts" },
+  { id: "resources", label: "Resources & prompts" },
 ];
 
 export const SECURITY_SUB_TABS = [
   { id: "guardrails", label: "Guardrails" },
   { id: "approvals", label: "Approvals" },
   { id: "credentials", label: "Credentials" },
-  { id: "clients", label: "MCP Clients" },
-  { id: "trust", label: "Tool Trust" },
+  { id: "clients", label: "MCP clients" },
+  { id: "trust", label: "Tool trust" },
 ];
 
 /** Maps legacy /dashboard/gateway/mcp/:slug or ?tab=<slug> to { hub, sub }. */
@@ -115,84 +116,56 @@ export function mapLegacyMcpSlugToHub(slug) {
   }
 }
 
+// Sub-view switch inside a hub: the shared underline tabs (CustomTabs), as
+// on the hub's own top-level tabs. Keeps role="tablist"/"tab" and the
+// hub-subtab-<id> test ids.
 export function InnerPillSwitch({ items, value, onChange, ariaLabel }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   return (
-    <Box
-      role="tablist"
+    <CustomTabs
+      value={items.some((item) => item.id === value) ? value : false}
+      onChange={(_event, next) => onChange(next)}
+      variant="scrollable"
+      scrollButtons="auto"
+      allowScrollButtonsMobile
       aria-label={ariaLabel}
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 0.5,
-        p: 0.45,
-        borderRadius: 1.25,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: isDark
-          ? alpha(theme.palette.common.white, 0.025)
-          : alpha(theme.palette.grey[500], 0.055),
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-      }}
+      sx={{ alignSelf: "flex-start", maxWidth: "100%", minWidth: 0 }}
     >
-      {items.map((item) => {
-        const active = value === item.id;
-        return (
-          <ButtonBase
-            key={item.id}
-            role="tab"
-            aria-selected={active}
-            data-testid={`hub-subtab-${item.id}`}
-            onClick={() => onChange(item.id)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.75,
-              px: 1.35,
-              py: 0.6,
-              borderRadius: 1,
-              fontSize: 13,
-              fontWeight: active ? 600 : 500,
-              color: active ? "text.primary" : "text.secondary",
-              bgcolor: active ? "background.paper" : "transparent",
-              boxShadow: active
-                ? isDark
-                  ? "0 1px 3px rgba(0,0,0,0.45)"
-                  : "0 1px 3px rgba(15,23,42,0.08)"
-                : "none",
-              transition: "all 130ms ease",
-              "&:hover": { color: "text.primary" },
-            }}
-          >
-            <span>{item.label}</span>
-            {typeof item.badgeCount === "number" && item.badgeCount > 0 && (
-              <Box
-                component="span"
-                data-testid="approvals-pending-count"
-                sx={{
-                  minWidth: 18,
-                  height: 18,
-                  px: 0.6,
-                  borderRadius: 99,
-                  bgcolor: "warning.main",
-                  color: "warning.contrastText",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  lineHeight: "18px",
-                  textAlign: "center",
-                }}
-              >
-                {item.badgeCount}
-              </Box>
-            )}
-          </ButtonBase>
-        );
-      })}
-    </Box>
+      {items.map((item) => (
+        <Tab
+          key={item.id}
+          value={item.id}
+          data-testid={`hub-subtab-${item.id}`}
+          label={
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}
+            >
+              <span>{item.label}</span>
+              {typeof item.badgeCount === "number" && item.badgeCount > 0 && (
+                <Box
+                  component="span"
+                  data-testid="approvals-pending-count"
+                  sx={{
+                    minWidth: 18,
+                    height: 18,
+                    px: 0.6,
+                    borderRadius: 99,
+                    bgcolor: "warning.main",
+                    color: "warning.contrastText",
+                    typography: "s3",
+                    fontWeight: 600,
+                    lineHeight: "18px",
+                    textAlign: "center",
+                  }}
+                >
+                  {item.badgeCount}
+                </Box>
+              )}
+            </Box>
+          }
+        />
+      ))}
+    </CustomTabs>
   );
 }
 
@@ -375,13 +348,15 @@ export default function UnifiedMcpHubPanels({
               <>
                 <OverviewTab {...tabProps} />
                 <Divider />
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                <Box
+                  sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+                >
                   <Typography
                     variant="subtitle1"
                     color="text.primary"
                     sx={{ fontWeight: 600 }}
                   >
-                    Connect MCP Clients
+                    Connect MCP clients
                   </Typography>
                   <ConnectTab {...tabProps} />
                 </Box>
@@ -488,7 +463,12 @@ export default function UnifiedMcpHubPanels({
     return (
       <Box
         data-testid="hub-panel-calls"
-        sx={{ display: "flex", flexDirection: "column", gap: 1.75, minWidth: 0 }}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.75,
+          minWidth: 0,
+        }}
       >
         <Box
           sx={{
