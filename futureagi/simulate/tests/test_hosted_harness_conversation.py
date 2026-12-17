@@ -2633,7 +2633,9 @@ def test_dead_lease_reaper_respects_limit_warns_and_batches_stops_once(
     _chat_with_lease(organization, "reaper-fail-2", provider_ref="sbx-fail-2")
     stops.error = RuntimeError("temporal unavailable")
     with (
-        caplog.at_level("ERROR", logger="simulate.services.hosted_harness_conversation"),
+        caplog.at_level(
+            "ERROR", logger="simulate.services.hosted_harness_conversation"
+        ),
         django_capture_on_commit_callbacks(execute=True),
     ):
         third = conversations.recover_stalled_conversations(lambda _id: None, limit=10)
