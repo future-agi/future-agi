@@ -24,6 +24,7 @@ from accounts.models.user import User
 from agentcc.models import AgentccRequestLog
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.log_ingestion import ingest_request_logs
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -104,7 +105,7 @@ def save_config(org, budgets, *, active=True, version=1):
     config = AgentccOrgConfig(
         organization=org, version=version, is_active=active, budgets=budgets
     )
-    setattr(config, "disable_auto_workspace_assignment", True)
+    config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]  # runtime-only flag read by the workspace signal
     config.save()
     return config
 
@@ -331,6 +332,48 @@ class TestRefusals:
         refusal(organization, "agent:a1", at(DAY, 9), code="rate_limit_exceeded")
         refusal(organization, "agent:a1", at(DAY, 9, 1), code="budget_exceeded")
         assert levels_of(get(auth_client))["agent:a1"]["refusals"] == 0
+
+    def test_refusals_ingested_from_the_gateway_are_counted(
+        self, auth_client, organization, config, gateway
+    ):
+        def entry(request_id, when, code, level):
+            return {
+                "request_id": request_id,
+                "timestamp": when.isoformat(),
+                "status_code": 429,
+                "is_error": True,
+                "error_code": code,
+                "metadata": {
+                    "org_id": str(organization.id),
+                    "budget_exceeded_level": level,
+                },
+            }
+
+        assert (
+            ingest_request_logs(
+                [
+                    entry("ing-1", at(DAY, 9), "org_budget_exceeded", "agent:a1"),
+                    entry("ing-2", at(DAY, 15, 30), "org_budget_exceeded", "agent:a1"),
+                    entry("ing-3", at(DAY, 11), "budget_exceeded", "agent:a1"),
+                    entry("ing-4", at(DAY, 12), "rate_limit_exceeded", "agent:a1"),
+                ]
+            )
+            == 4
+        )
+        rows = levels_of(get(auth_client))
+        assert rows["agent:a1"]["refusals"] == 2
+        assert rows["agent:a1"]["last_refusal_at"] == f"{DAY_TEXT}T15:30:00Z"
+        stored = dict(
+            AgentccRequestLog.no_workspace_objects.values_list(
+                "request_id", "metadata__error_code"
+            )
+        )
+        assert stored == {
+            "ing-1": "org_budget_exceeded",
+            "ing-2": "org_budget_exceeded",
+            "ing-3": "budget_exceeded",
+            "ing-4": None,
+        }
 
     def test_one_aggregate_query_whatever_the_number_of_levels(
         self, auth_client, organization, gateway, logs
