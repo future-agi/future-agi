@@ -167,7 +167,8 @@ class StepUpPasskeyOptionsView(_StepUpView):
         reject_unknown_fields=True,
     )
     def post(self, request):
-        if step_up.session_token_id(request) is None:
+        token_id = step_up.session_token_id(request)
+        if token_id is None:
             return _no_session()
         try:
             step_up.check_not_rate_limited(request.user.pk)
@@ -180,7 +181,9 @@ class StepUpPasskeyOptionsView(_StepUpView):
         # Step-up stands alone as proof of presence, so the authenticator
         # must verify the person (PIN or biometric), as for passwordless.
         options_json, _ = get_authentication_options(
-            user=request.user, require_user_verification=True
+            user=request.user,
+            require_user_verification=True,
+            session_token_id=token_id,
         )
         response = Response(options_json)
         response["Cache-Control"] = "no-store"
@@ -211,10 +214,11 @@ class StepUpPasskeyVerifyView(_StepUpView):
             f"webauthn_auth_challenge:{request.validated_data['session_id']}"
         )
         raw = cache.get(challenge_key)
-        # One use, whatever the outcome.
-        cache.delete(challenge_key)
+        # One use, whatever the outcome: only the request that actually removes
+        # the challenge key may proceed with verification.
+        consumed = bool(raw) and bool(cache.delete(challenge_key))
         try:
-            data = json.loads(raw) if raw else None
+            data = json.loads(raw) if consumed else None
         except (TypeError, ValueError):
             data = None
         credential = request.validated_data["credential"]
@@ -224,10 +228,11 @@ class StepUpPasskeyVerifyView(_StepUpView):
             except (TypeError, ValueError):
                 credential = None
         verified = False
-        # The challenge must have been issued to this person.
+        # The challenge must have been issued to this person and this session.
         if (
             isinstance(data, dict)
             and data.get("user_id") == str(user.pk)
+            and data.get("token_id") == str(token_id)
             and isinstance(credential, dict)
         ):
             try:

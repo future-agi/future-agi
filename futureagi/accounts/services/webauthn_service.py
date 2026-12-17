@@ -151,11 +151,14 @@ def verify_registration(user, credential_response, expected_challenge, name=""):
     return credential
 
 
-def get_authentication_options(user=None, require_user_verification=None):
+def get_authentication_options(
+    user=None, require_user_verification=None, session_token_id=None
+):
     """Generate WebAuthn authentication options.
     If user provided: include their credential IDs as allowCredentials.
     If None (passwordless): empty allowCredentials for discoverable credentials.
     require_user_verification: None means required only when user is None.
+    session_token_id: optional AuthToken id binding the challenge to one session.
     Returns: (options_json_dict, challenge_bytes)
     """
     if require_user_verification is None:
@@ -194,6 +197,8 @@ def get_authentication_options(user=None, require_user_verification=None):
         "challenge": bytes_to_base64url(options.challenge),
         "user_id": str(user.id) if user else None,
     }
+    if session_token_id is not None:
+        challenge_data["token_id"] = str(session_token_id)
     cache.set(
         f"webauthn_auth_challenge:{session_id}",
         json.dumps(challenge_data),

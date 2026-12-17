@@ -567,3 +567,62 @@ def test_passkey_step_up_embed_path_accepts_verified_assertion(client, user):
     assert verify.call_args.kwargs["require_user_verification"] is True
     assert _stamp_of(client) is not None
     assert cache.get(f"webauthn_auth_challenge:{session_id}") is None
+
+
+@pytest.mark.django_db
+def test_passkey_challenge_of_another_session_is_refused(client, user, workspace):
+    _passkey(user)
+    other = sign_in(user, workspace=workspace)
+    session_id = client.post(
+        "/accounts/step-up/passkey/options/", {}, format="json"
+    ).json()["session_id"]
+    with patch("accounts.views.step_up.verify_authentication") as verify:
+        response = other.post(
+            "/accounts/step-up/passkey/",
+            {
+                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "session_id": session_id,
+            },
+            format="json",
+        )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "step_up_invalid"
+    verify.assert_not_called()
+    assert _stamp_of(other) is None
+
+
+@pytest.mark.django_db
+def test_passkey_challenge_verify_requires_delete_to_consume(client, user):
+    _passkey(user)
+    session_id = client.post(
+        "/accounts/step-up/passkey/options/", {}, format="json"
+    ).json()["session_id"]
+    with (
+        patch("accounts.views.step_up.cache.delete", return_value=False),
+        patch(
+            "accounts.views.step_up.verify_authentication", return_value=(user, None)
+        ) as verify,
+    ):
+        response = client.post(
+            "/accounts/step-up/passkey/",
+            {
+                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "session_id": session_id,
+            },
+            format="json",
+        )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "step_up_invalid"
+    verify.assert_not_called()
+    assert _stamp_of(client) is None
+
+
+def test_step_up_passkey_embed_url_name_allowed_without_workspace():
+    from accounts.no_workspace_access import (
+        NO_WORKSPACE_ALLOWED_URL_NAMES,
+        NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES,
+    )
+
+    assert resolve("/accounts/step-up/passkey/").view_name == "step_up_passkey"
+    assert "step_up_passkey" in NO_WORKSPACE_ALLOWED_URL_NAMES
+    assert "step_up_passkey" in NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES

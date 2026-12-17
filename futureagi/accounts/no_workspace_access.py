@@ -58,6 +58,7 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "step_up_status",
         "step_up_password",
         "step_up_passkey_options",
+        "step_up_passkey",
         "step_up_passkey_verify",
         "step_up_sso_start",
         # Signing out.
@@ -96,6 +97,7 @@ NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES = frozenset(
         # Step-up re-authentication of the caller's own session.
         "step_up_password",
         "step_up_passkey_options",
+        "step_up_passkey",
         "step_up_passkey_verify",
         "step_up_sso_start",
         # Signing out.
