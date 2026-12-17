@@ -65,8 +65,12 @@ export function useReviewDecision() {
         queryClient.setQueryData(context.key, context.previous);
       }
     },
-    onSettled: (_data, _error, { projectId }) =>
-      invalidateTopics(queryClient, projectId),
+    // The decision is answered as soon as the server has it: the reads it
+    // changes (the map among them) refresh behind, without holding up the
+    // message that says what happened.
+    onSettled: (_data, _error, { projectId }) => {
+      invalidateTopics(queryClient, projectId);
+    },
     meta: { errorHandled: true },
   });
 }

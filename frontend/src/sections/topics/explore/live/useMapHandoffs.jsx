@@ -100,6 +100,21 @@ export function useMapHandoffs({
     n > MAX_EDIT_IDS
       ? ` (the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)} selected)`
       : "";
+  // A dot stands for many units, but only the dot's own unit can be moved:
+  // the message says how many of those the selection stands for moved.
+  const standsFor = (points) =>
+    Math.round(
+      points.reduce(
+        (sum, p) => sum + (Number.isFinite(p.sessions) ? p.sessions : 1),
+        0,
+      ),
+    );
+  const ofAbout = (moved, points) => {
+    const all = standsFor(points);
+    return all > moved
+      ? ` (one for each dot; the dots stand for about ${formatCount(all)})`
+      : "";
+  };
   function undoAction(onUndo) {
     return function UndoAction(key) {
       return (
@@ -354,7 +369,7 @@ export function useMapHandoffs({
       projectId,
       lens,
       body: { op: "move_session", unit_ids: ids, into: target.topic_id },
-      message: `Moved ${formatCount(ids.length)} ${many}${firstOf(points.length)} to “${target.name}”. Their dots move on the map in about 10 minutes.`,
+      message: `Moved ${formatCount(ids.length)} ${many}${firstOf(points.length) || ofAbout(ids.length, points)} to “${target.name}”. Their dots move on the map in about 10 minutes.`,
       onUndone: () => onMoved(move, false),
     });
     if (done) onMoved(move, true);

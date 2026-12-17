@@ -61,7 +61,10 @@ export function useLiveRead(kind, params, enabled = true) {
       return kind === "explore" && !drawn ? 0 : 15_000;
     },
     gcTime: params.filters?.length || kind === "map" ? 0 : 120_000,
-    retry: (n, error) => n < 1 && !terminal.has(errorStatus(error)),
+    // A map that could not be drawn says so at once, with Refresh: one
+    // build is the slow part, and asking again would only double the wait.
+    retry: (n, error) =>
+      kind !== "map" && n < 1 && !terminal.has(errorStatus(error)),
     refetchInterval: (query) => {
       if (staticRead || query.state.error) return false;
       if (

@@ -62,7 +62,13 @@ function Section({ id, title, help, children }) {
   return (
     <Box component="section" aria-labelledby={`settings-${id}`} sx={SECTION}>
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1.5 }}>
-        <Typography id={`settings-${id}`} variant="m3" component="h3">
+        <Typography
+          id={`settings-${id}`}
+          variant="m3"
+          component="h3"
+          tabIndex={-1}
+          sx={{ outline: 0 }}
+        >
           {title}
         </Typography>
         {help && <InfoTip title={help} label={title} />}
@@ -107,8 +113,20 @@ export default function TopicsSettingsDrawer({
   config,
   onAddGrouping,
   onClose,
+  section = null,
 }) {
   const client = useQueryClient();
+  // Opened at one section ("Group settings" on the map opens Group by
+  // options): it scrolls into view and takes focus once the drawer is open.
+  useEffect(() => {
+    if (!section) return undefined;
+    const id = setTimeout(() => {
+      const heading = document.getElementById(`settings-${section}`);
+      heading?.scrollIntoView?.({ block: "start" });
+      heading?.focus?.();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [section]);
   const units = unitWords(config);
   const paused = config.status === "paused_credits";
   const savedRate = config.coverage_rate ?? 1;
@@ -672,4 +690,6 @@ TopicsSettingsDrawer.propTypes = {
   // Opens the New grouping drawer in place of this one.
   onAddGrouping: PropTypes.func,
   onClose: PropTypes.func.isRequired,
+  // The section to open at, by id ("groupings").
+  section: PropTypes.string,
 };

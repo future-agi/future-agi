@@ -77,6 +77,15 @@ export function standingRows(rows, overallOf, skip = null) {
     .slice(0, 3);
 }
 
+/**
+ * Keys typed in a menu's search field stay in the field (the menu would
+ * jump to an item starting with that letter), except Escape, which closes
+ * the menu.
+ */
+export function keepTyping(event) {
+  if (event.key !== "Escape") event.stopPropagation();
+}
+
 /** A member's line, short enough for the panel: no order numbers. */
 export const memberText = (summary) =>
   String(summary || "")
@@ -208,7 +217,10 @@ export function mapAskSeed({ points, unit, question, back, summary }) {
   return {
     unit: unit.key,
     population: handed(points),
-    label: `Map selection · ${counted(points.length, unit)}`,
+    // Ask counts the units itself ("51 selected traces from Map
+    // selection"): the label names where they came from, without a second
+    // count in other words.
+    label: "Map selection",
     source: summary ? `Topics map: ${summary}` : "Topics map",
     back,
     questions: [{ question, answerType: "yes_no" }],

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -8,6 +8,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
@@ -17,6 +18,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useReviewDecision, useTopicReview } from "../api/reviewApi";
 import { errorMessage } from "../api/configApi";
 import { formatDay } from "./mapLayers";
+import { keepTyping } from "./mapPanelModel";
 
 // A suggested group on the map (a possible new topic that fits no topic
 // yet): how it grew day by day, what its users said, the topic it sits
@@ -25,33 +27,78 @@ import { formatDay } from "./mapLayers";
 const SECTION = { fontWeight: 600 };
 const WRAP = { overflowWrap: "anywhere" };
 const CHIP = { color: "status.discovery.fg", mr: 0.75 };
+// A long topic name ends in an ellipsis before its count.
+const NAME_CELL = {
+  flex: 1,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+/** What the bars say, day by day from the first day with any: what a
+ * screen reader reads, and what the focused chart shows. */
+function dailySummary(daily, days) {
+  const first = daily.findIndex((n) => n > 0);
+  if (first < 0) return "Per day: none yet";
+  const said = daily
+    .slice(first)
+    .map((n, i) => `${formatDay(days[first + i])} ${formatCount(n)}`);
+  return `Per day: ${said.join(", ")}`;
+}
 
 /** The suggestion's units a day, the bars in the discovery colour from its
- * first day. */
+ * first day. Each bar names its day and count; the chart can be focused,
+ * and then reads every day. */
 function DailyBars({ daily, days }) {
   const peak = Math.max(1, ...daily);
   const first = daily.findIndex((n) => n > 0);
+  const summary = dailySummary(daily, days);
   return (
-    <Box
-      role="img"
-      aria-label={`Per day: ${daily.join(", ")}`}
-      sx={{ display: "flex", alignItems: "flex-end", gap: "2px", height: 28 }}
+    <Tooltip
+      title={summary}
+      describeChild
+      arrow
+      placement="top"
+      disableHoverListener
     >
-      {daily.map((n, i) => (
-        <Box
-          key={days[i] ?? i}
-          title={`${formatDay(days[i])}: ${formatCount(n)}`}
-          sx={{
-            flex: 1,
-            minHeight: "1px",
-            height: `${(100 * n) / peak}%`,
-            borderRadius: "1px",
-            bgcolor:
-              first >= 0 && i >= first ? "status.discovery.solid" : "divider",
-          }}
-        />
-      ))}
-    </Box>
+      <Box
+        role="img"
+        tabIndex={0}
+        aria-label={summary}
+        sx={{
+          display: "flex",
+          alignItems: "flex-end",
+          gap: "2px",
+          height: 28,
+          borderRadius: 0.5,
+          "&:focus-visible": {
+            outline: (t) => `2px solid ${t.palette.border.focus}`,
+          },
+        }}
+      >
+        {daily.map((n, i) => (
+          <Tooltip
+            key={days[i] ?? i}
+            title={`${formatDay(days[i])}: ${formatCount(n)}`}
+            placement="top"
+          >
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: "1px",
+                height: `${(100 * n) / peak}%`,
+                borderRadius: "1px",
+                bgcolor:
+                  first >= 0 && i >= first
+                    ? "status.discovery.solid"
+                    : "divider",
+              }}
+            />
+          </Tooltip>
+        ))}
+      </Box>
+    </Tooltip>
   );
 }
 
@@ -64,14 +111,21 @@ DailyBars.propTypes = {
  * its size, searchable. */
 function MergeMenu({ anchor, suggested, topics, unit, onPick, onClose }) {
   const [query, setQuery] = useState("");
-  const shown = topics.filter((t) =>
-    t.name.toLowerCase().includes(query.trim().toLowerCase()),
+  const wanted = query.trim().toLowerCase();
+  // The suggested topic heads the menu once; a search lists every match.
+  const shown = topics.filter(
+    (t) =>
+      t.name.toLowerCase().includes(wanted) && (wanted || t.id !== suggested?.id),
   );
   const row = (topic) => (
-    <MenuItem key={topic.id} onClick={() => onPick(topic)}>
-      <Box sx={{ flex: 1, minWidth: 0 }}>{topic.name}</Box>
+    <MenuItem key={topic.id} title={topic.name} onClick={() => onPick(topic)}>
+      <Box sx={NAME_CELL}>{topic.name}</Box>
       {Number.isFinite(topic.size) && (
-        <Typography variant="s3" color="text.secondary" sx={{ pl: 2 }}>
+        <Typography
+          variant="s3"
+          color="text.secondary"
+          sx={{ pl: 2, flexShrink: 0 }}
+        >
           {formatCount(topic.size)} {unit}
         </Typography>
       )}
@@ -85,7 +139,7 @@ function MergeMenu({ anchor, suggested, topics, unit, onPick, onClose }) {
       MenuListProps={{ "aria-label": "Merge into" }}
       slotProps={{ paper: { sx: { width: 300 } } }}
     >
-      <Box sx={{ px: 1, pb: 0.5 }} onKeyDown={(e) => e.stopPropagation()}>
+      <Box sx={{ px: 1, pb: 0.5 }} onKeyDown={keepTyping}>
         <FormSearchField
           fullWidth
           searchQuery={query}
@@ -135,19 +189,28 @@ export default function SuggestionPanel({
   const unit = meta.unit_label?.many ?? "sessions";
   const grouping = meta.lens_label ?? "What users want";
   const item = review.data?.items?.find((i) => i.id === emerging?.review_id);
+  // Its users' words stay while a decision on it is pending, though the
+  // queue drops the item at once.
+  const [quotes, setQuotes] = useState([]);
+  const fresh = item?.quotes;
+  useEffect(() => {
+    if (fresh?.length) setQuotes(fresh);
+  }, [fresh]);
   const examples = useMemo(() => {
-    const said = (item?.quotes ?? []).map((q) => q.quote).filter(Boolean);
+    const said = quotes.map((q) => q.quote).filter(Boolean);
     const seen = new Set(said.map((s) => s.toLowerCase()));
     const out = [...said];
-    for (const p of points) {
+    // Then the summaries of its own dots, never a neighbouring group's.
+    for (const p of points ?? []) {
       const text = p.label?.trim();
+      if (p.topicId && p.topicId !== topic.topic_id) continue;
       if (!text || seen.has(text.toLowerCase())) continue;
       seen.add(text.toLowerCase());
       out.push(text);
       if (out.length >= 3) break;
     }
     return out.slice(0, 3);
-  }, [item, points]);
+  }, [quotes, points, topic.topic_id]);
   const next = emerging?.merge_into;
   let suggested = null;
   if (next) suggested = topics.find((t) => t.id === next.topic_id);
@@ -199,7 +262,9 @@ export default function SuggestionPanel({
   const ignore = async () => {
     const done = await decide("ignore");
     if (!done) return;
-    enqueueSnackbar("Suggestion ignored", {
+    const stays = `Its ${unit} stay under Other`;
+    const again = "it will not be suggested again unless it doubles";
+    enqueueSnackbar(`Ignored “${topic.name}”. ${stays}, and ${again}.`, {
       variant: "success",
       action: (key) => (
         <Button
@@ -286,8 +351,7 @@ export default function SuggestionPanel({
         <Stack direction="row" flexWrap="wrap" gap={1} sx={{ pt: 0.5 }}>
           <Button
             size="small"
-            variant="contained"
-            color="primary"
+            variant="outlined"
             disabled={decision.isPending}
             onClick={add}
           >

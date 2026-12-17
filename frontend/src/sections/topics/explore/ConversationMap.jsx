@@ -67,7 +67,7 @@ import {
   zoomCamera,
 } from "./conversationLayout";
 import { usePopover } from "src/components/custom-popover";
-import { isolate, legendMarks, mapScale } from "./live/mapScale";
+import { isolate, legendMarks, mapScale, storyKeys } from "./live/mapScale";
 import {
   ColourBy,
   DotScale,
@@ -875,20 +875,25 @@ export function MapView({
     setWin({ start: from, len: WEEK });
     setPlaying(true);
   };
-  // Play steps the week one day every 700ms until it ends on the last day.
+  // Play steps the week one day every 700ms until it ends on the last day:
+  // a steady clock, so drawing a day never stretches the step.
+  const winNow = useRef(win);
+  winNow.current = win;
   useEffect(() => {
     if (!playing) return undefined;
-    const next = nextWindow(win.start, days.length);
-    if (next == null || win.len !== WEEK) {
-      setPlaying(false);
-      return undefined;
-    }
-    const timer = setTimeout(() => {
+    const step = () => {
+      const now = winNow.current;
+      const next = nextWindow(now.start, days.length);
+      if (next == null || now.len !== WEEK) {
+        setPlaying(false);
+        return;
+      }
       setFadeDay(days[next + WEEK - 1]);
       setWin({ start: next, len: WEEK });
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [playing, win, days]);
+    };
+    const timer = setInterval(step, 700);
+    return () => clearInterval(timer);
+  }, [playing, days]);
   useEffect(() => {
     if (!fadeDay) return undefined;
     if (!window.requestAnimationFrame || reducedMotion()) {
@@ -954,7 +959,12 @@ export function MapView({
       .map((g) => {
         const name = names.get(g.topic.id);
         if (!name) return g;
-        return { ...g, topic: { ...g.topic, name, localName: name } };
+        // Its label reads the new name too (a behaviour's label is its
+        // short name).
+        return {
+          ...g,
+          topic: { ...g.topic, name, shortName: name, localName: name },
+        };
       });
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
@@ -1351,7 +1361,7 @@ export function MapView({
         lens={lens}
         value={colorId}
         attrKeys={meta.attr_keys ?? []}
-        storyKey={meta.story_key}
+        storyKeys={storyKeys(meta)}
         topicPage={Boolean(focusId)}
         onChange={(next) => {
           setMode(next);
@@ -1397,7 +1407,7 @@ export function MapView({
       : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
   const end = spatial && (
     <>
-      {moved && days.length > 0 && (
+      {moved && !playing && days.length > 0 && (
         <Typography
           variant="s1"
           role="status"
@@ -1609,7 +1619,10 @@ export function MapView({
               <ShowMe
                 highlights={meta.highlights ?? []}
                 max={full ? 3 : 2}
-                onPick={(link) => flyTo(link.cluster_id, link.lobe_id)}
+                // A failing part's link opens that part's own panel.
+                onPick={(link) =>
+                  flyTo(link.cluster_id, link.lobe_id, Boolean(link.lobe_id))
+                }
               />
             )
           ) : (
@@ -1684,6 +1697,27 @@ export function MapView({
                   : undefined
               }
             >
+              {spatial && playing && days.length > 0 && (
+                // While Play runs, the day it has reached, large over the
+                // map's top centre.
+                <Typography
+                  variant="l3"
+                  role="status"
+                  sx={{
+                    position: "absolute",
+                    top: 12,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    fontWeight: 600,
+                    color: "text.secondary",
+                    whiteSpace: "nowrap",
+                    pointerEvents: "none",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {dayText}
+                </Typography>
+              )}
               {spatial && pickedPoints.length > 0 && (
                 <MapSelectionBar
                   points={pickedPoints}

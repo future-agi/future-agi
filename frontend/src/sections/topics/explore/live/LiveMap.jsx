@@ -126,7 +126,7 @@ export default function LiveMap({
   const drawable = meta?.state === "ok" && model.total > 0;
   const last = useRef(null);
   useEffect(() => {
-    if (drawable) last.current = { project_id, model, shown };
+    if (drawable) last.current = { project_id, lens, model, shown };
   });
   const back = onBack && (
     <Button size="small" color="inherit" onClick={onBack}>
@@ -188,7 +188,9 @@ export default function LiveMap({
           {caption && <Typography variant="s1">{caption}</Typography>}
           {held && (
             <Typography variant="s1" color="text.secondary" role="status">
-              Loading the new grouping…
+              {held.lens === lens
+                ? "Updating the map…"
+                : "Loading the new grouping…"}
             </Typography>
           )}
           {meta?.filter_note && (
@@ -199,7 +201,9 @@ export default function LiveMap({
         </Stack>
       )}
       <MapView
-        key={JSON.stringify([project_id, filters])}
+        // A filter only fades dots: the map keeps its view and its labels
+        // keep their sides. Another project starts afresh.
+        key={project_id}
         model={drawn.model}
         shown={drawn.shown}
         slots={slots}

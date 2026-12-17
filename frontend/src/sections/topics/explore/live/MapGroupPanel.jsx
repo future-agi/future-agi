@@ -547,7 +547,15 @@ export default function MapGroupPanel({
     explain?.when?.label &&
     (kind === "lobe" || topic?.kind === "emerging" || topic?.flags?.new);
   const pair = lens === "want" ? "did" : "want";
-  const links = kind === "selection" ? [] : explain?.links ?? [];
+  // The paired grouping's links come with the map itself, so they show at
+  // once; the panel's own read only replaces them.
+  const mapLinks =
+    kind === "cluster"
+      ? (topic?.links ?? [])
+          .filter((l) => l.lens === pair && l.cluster_id !== "other")
+          .slice(0, 3)
+      : [];
+  const links = kind === "selection" ? [] : explain?.links ?? mapLinks;
   const linksFirst = links.length > 0 && lens !== "want";
   const keywords = (explain?.keywords ?? []).slice(0, 2);
   const standing = standingRows(

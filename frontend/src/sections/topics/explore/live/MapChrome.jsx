@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -120,7 +120,7 @@ MenuRow.propTypes = {
 export function AttributePicker({
   anchor,
   keys,
-  story,
+  stories = [],
   selected,
   onPick,
   onClose,
@@ -128,8 +128,9 @@ export function AttributePicker({
   const [query, setQuery] = useState("");
   const match = (key) =>
     attrName(key).toLowerCase().includes(query.trim().toLowerCase());
-  const suggested = keys.filter((key) => key === story && match(key));
-  const rest = keys.filter((key) => key !== story && match(key));
+  // The story attributes, in the story's order, then every other one.
+  const suggested = stories.filter((key) => keys.includes(key) && match(key));
+  const rest = keys.filter((key) => !stories.includes(key) && match(key));
   const row = (key) => (
     <MenuItem
       key={key}
@@ -179,7 +180,8 @@ export function AttributePicker({
 AttributePicker.propTypes = {
   anchor: PropTypes.object,
   keys: PropTypes.array.isRequired,
-  story: PropTypes.string,
+  // The story attributes, first first: listed under Suggested.
+  stories: PropTypes.array,
   selected: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
@@ -191,7 +193,7 @@ export function ColourBy({
   lens,
   value,
   attrKeys,
-  storyKey,
+  storyKeys = [],
   topicPage = false,
   onChange,
 }) {
@@ -243,7 +245,7 @@ export function ColourBy({
       <AttributePicker
         anchor={picker}
         keys={attrKeys}
-        story={storyKey}
+        stories={storyKeys}
         selected={attr}
         onClose={() => setPicker(null)}
         onPick={(key) => {
@@ -259,7 +261,7 @@ ColourBy.propTypes = {
   lens: PropTypes.string,
   value: PropTypes.string.isRequired,
   attrKeys: PropTypes.array.isRequired,
-  storyKey: PropTypes.string,
+  storyKeys: PropTypes.array,
   topicPage: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };
@@ -591,6 +593,7 @@ export function MapLegend({ scale, marks, isolated, onIsolate, unit, onHow }) {
         const off = Boolean(isolated) && !isolated.has(item.value);
         const tip = [
           item.label,
+          item.story ? "the value the map's story is about" : null,
           item.sessions ? `${formatCount(item.sessions)} ${unit}` : null,
           "click to show only this, shift-click to add",
         ]
@@ -600,11 +603,14 @@ export function MapLegend({ scale, marks, isolated, onIsolate, unit, onHow }) {
           <Tooltip key={String(item.value)} title={tip} describeChild>
             <ButtonBase
               aria-pressed={Boolean(isolated) && !off}
+              data-story={item.story ? "true" : undefined}
               onClick={(event) => onIsolate(item.value, event.shiftKey)}
               sx={{
                 gap: 0.75,
                 typography: "s1",
-                color: "text.secondary",
+                // The story's value is marked: its label reads strongest.
+                color: item.story ? "text.primary" : "text.secondary",
+                fontWeight: item.story ? 600 : undefined,
                 opacity: off ? 0.4 : 1,
                 "&:hover": { color: "text.primary" },
                 "&.Mui-focusVisible": {
@@ -685,6 +691,16 @@ export function GroupList({ groups, onPick, onClose }) {
         .sort((a, b) => b.topic.size - a.topic.size),
     [groups],
   );
+  // The list opens from the ⋯ menu, which hands focus back to its button
+  // as it closes: focus moves into the list after that, so the arrows work
+  // at once.
+  const listRef = useRef(null);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      listRef.current?.querySelector("[role=option]")?.focus();
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
   const move = (event) => {
     const items = [...event.currentTarget.querySelectorAll("[role=option]")];
     const at = items.indexOf(document.activeElement);
@@ -698,6 +714,7 @@ export function GroupList({ groups, onPick, onClose }) {
   };
   return (
     <Box
+      ref={listRef}
       role="listbox"
       aria-label="Groups"
       onKeyDown={move}
@@ -718,9 +735,12 @@ export function GroupList({ groups, onPick, onClose }) {
         boxShadow: (t) => t.customShadows?.dropdown,
       }}
     >
-      {rows.map((group, i) => {
+      {rows.map((group) => {
         const { size, prevSize, outcomeMix } = group.topic;
-        const bad = outcomeMix && size ? outcomeMix.unresolved / size : 0;
+        // A group with no outcomes read yet says so, never "0%".
+        const mixed = Object.values(outcomeMix ?? {}).some((n) => n > 0);
+        const bad = mixed && size ? outcomeMix.unresolved / size : null;
+        const unresolved = bad == null ? "–" : formatPercent(bad);
         const change =
           prevSize > 0
             ? `${size >= prevSize ? "+" : "−"}${formatPercent(Math.abs(size - prevSize) / prevSize)}`
@@ -730,8 +750,7 @@ export function GroupList({ groups, onPick, onClose }) {
             key={group.topic.id}
             role="option"
             aria-selected={false}
-            autoFocus={i === 0}
-            title={`${group.topic.name} · ${formatCount(size)} · ${formatPercent(bad)} unresolved · ${change}`}
+            title={`${group.topic.name} · ${formatCount(size)} · ${unresolved} unresolved · ${change}`}
             onClick={() => onPick(group.topic.id)}
             sx={{
               display: "grid",
@@ -753,7 +772,7 @@ export function GroupList({ groups, onPick, onClose }) {
               {compactCount(size)}
             </Box>
             <Box component="span" sx={NUMBER_CELL}>
-              {formatPercent(bad)}
+              {unresolved}
             </Box>
             <Box component="span" sx={NUMBER_CELL}>
               {change}

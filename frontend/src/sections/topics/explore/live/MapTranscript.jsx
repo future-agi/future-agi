@@ -30,6 +30,31 @@ const OUTCOME_TONE = {
 };
 const HEADING = { fontWeight: 600, mb: 0.5 };
 
+// A section of the drawer: its heading on a line of its own.
+function Section({ title, children }) {
+  return (
+    <Box>
+      <Typography component="h3" variant="s1" sx={HEADING}>
+        {title}
+      </Typography>
+      {children}
+    </Box>
+  );
+}
+
+Section.propTypes = {
+  title: PropTypes.string.isRequired,
+  children: PropTypes.node,
+};
+
+// A sentence as the drawer prints it: capitalised, with a full stop.
+const sentence = (text) => {
+  const value = String(text ?? "").trim();
+  if (!value) return "";
+  const capital = `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+  return /[.!?”"]$/.test(capital) ? capital : `${capital}.`;
+};
+
 export default function MapTranscript({
   projectId,
   lens,
@@ -50,6 +75,11 @@ export default function MapTranscript({
   const data = query.isError ? null : query.data;
   const turns = data?.turns ?? [];
   const topic = data?.topic ?? null;
+  // The conversation's text is no longer stored: what its reading recorded.
+  const reading = data?.text_missing ? data.reading : null;
+  const asked = sentence(reading?.asked);
+  const did = sentence(reading?.did);
+  const quotes = reading?.quotes ?? [];
   const observe = data?.links?.session_url || data?.links?.trace_url;
   const attrs = Object.entries(point.attrs ?? {});
   const ended = labels[point.outcome] ?? point.outcome;
@@ -71,6 +101,28 @@ export default function MapTranscript({
         title="Conversation unavailable"
         onRetry={() => query.refetch()}
       />
+    );
+  else if (data?.text_missing)
+    conversation = (
+      <Stack gap={1}>
+        <Typography variant="s1" color="text.secondary">
+          {`The ${one}'s own words are no longer stored. Quoted from it:`}
+        </Typography>
+        {quotes.length ? (
+          quotes.map((quote) => (
+            <Box
+              key={quote}
+              sx={{ p: 1.5, borderRadius: 1, bgcolor: "action.hover" }}
+            >
+              <Typography variant="s1">{`“${quote}”`}</Typography>
+            </Box>
+          ))
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            Nothing was quoted.
+          </Typography>
+        )}
+      </Stack>
     );
   else if (turns.length)
     conversation = (
@@ -137,13 +189,20 @@ export default function MapTranscript({
             <Typography variant="s1">{point.label}</Typography>
           </Box>
         )}
+        {asked && (
+          <Section title="What they asked">
+            <Typography variant="s1">{asked}</Typography>
+          </Section>
+        )}
+        {did && (
+          <Section title="What the AI did">
+            <Typography variant="s1">{did}</Typography>
+          </Section>
+        )}
         {topic?.name && (
-          <Box>
-            <Typography variant="s1" sx={HEADING}>
-              Topic
-            </Typography>
+          <Section title="Topic">
             <Typography variant="s1">{topic.name}</Typography>
-          </Box>
+          </Section>
         )}
         <Stack direction="row" flexWrap="wrap" gap={0.75}>
           {outcome && (
@@ -169,12 +228,7 @@ export default function MapTranscript({
             />
           ))}
         </Stack>
-        <Box>
-          <Typography variant="s1" sx={HEADING}>
-            Conversation
-          </Typography>
-          {conversation}
-        </Box>
+        <Section title="Conversation">{conversation}</Section>
       </Stack>
       {((topic?.id && onOpenTopic) || observe) && (
         <Stack

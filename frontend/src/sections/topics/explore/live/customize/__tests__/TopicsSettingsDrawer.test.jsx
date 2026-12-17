@@ -128,6 +128,12 @@ describe("Topics settings", () => {
     expect(screen.getByTestId("week-credits")).toHaveTextContent(/^4$/);
   });
 
+  it("opens at Group by options when the map's Group settings asks", async () => {
+    setup(CONFIG, { section: "groupings" });
+    const heading = screen.getByRole("heading", { name: "Group by options" });
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
   it("saves coverage, language, groupings, privacy and the wait, then says when they apply", async () => {
     const { onClose } = setup();
     fireEvent.click(screen.getByRole("radio", { name: "Sample" }));
