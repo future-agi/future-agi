@@ -700,6 +700,9 @@ def test_rest_connectors_report_runtime_reason_and_unlock_with_env(
         ("okta", "Okta domain URL"),
         ("jira", "Jira site URL"),
         ("confluence", "Confluence site URL"),
+        ("activecampaign", "API URL"),
+        ("mailgun", "Region"),
+        ("shopify", "Shop domain"),
     ],
 )
 def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
@@ -731,6 +734,49 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
         part.get("kind") == "host_selector" and part.get("label") == tenant_label
         for part in parts
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "sunset_app_id",
+    [
+        "harbor-registry",
+        "openweather",
+        "sec-edgar",
+        "akeneo",
+        "finix",
+        "abacum",
+    ],
+)
+def test_shipped_bundle_excludes_sunset_unbacked_rest_apps_from_list_and_detail(
+    monkeypatch, sunset_app_id
+):
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-shipped-sunset")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{sunset_app_id}/", org=org),
+            app_id=sunset_app_id,
+        )
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request(
+                f"/agentcc/connectors/catalog/?q={sunset_app_id}&limit=100", org=org
+            )
+        )
+
+    assert detail_resp.status_code == 404
+    assert list_resp.status_code == 200
+    returned_ids = {item["id"] for item in list_resp.data["results"]}
+    assert sunset_app_id not in returned_ids
 
 
 @pytest.mark.unit
