@@ -71,6 +71,24 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
         allow_blank=True,
         help_text="Comma-separated connected account pool IDs.",
     )
+    VALID_BILLING_MODES = frozenset({"managed", "byok"})
+
+    billing_mode = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated billing modes (managed, byok).",
+    )
+
+    def validate_billing_mode(self, value):
+        if not value:
+            return value
+        modes = [token.strip() for token in value.split(",")]
+        if any(mode not in self.VALID_BILLING_MODES for mode in modes):
+            raise serializers.ValidationError(
+                "Enter comma-separated billing modes from: managed, byok."
+            )
+        return value
+
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."

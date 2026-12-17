@@ -14,6 +14,9 @@ import { useAuthContext } from "src/auth/hooks";
 import Scrollbar from "src/components/scrollbar";
 import { NavSectionVertical } from "src/components/nav-section";
 import NavBrandRow from "src/sections/omega/shell/NavBrandRow";
+import { isGatewayPath } from "src/sections/omega/shell/products";
+import GatewayRail from "src/sections/gateway/shell/GatewayRail";
+import GatewayRailScroll from "src/sections/gateway/shell/GatewayRailScroll";
 
 import { NAV } from "../config-layout";
 import {
@@ -21,10 +24,11 @@ import {
   useNavUpgradeData,
   useNavSettingsData,
   useNavDashBoardData,
+  useNavGatewayData,
   useWorkspaceSettingsNav,
 } from "./config-navigation";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
-import { useSettingsOpen, useGatewayOpen } from "./states";
+import { useSettingsOpen, syncSettingsOpen } from "./states";
 
 import { Button, Typography } from "@mui/material";
 import SVGColor from "src/components/svg-color";
@@ -32,7 +36,7 @@ import { useNavigate } from "react-router";
 
 // ----------------------------------------------------------------------
 
-export default function NavVertical({ openNav, onCloseNav }) {
+export default function NavVertical({ openNav, onCloseNav, temporary = false }) {
   const { user } = useAuthContext();
   const pathname = usePathname();
   const lgUp = useResponsive("up", "md");
@@ -41,7 +45,9 @@ export default function NavVertical({ openNav, onCloseNav }) {
   const navUpgradeData = useNavUpgradeData();
   const navSettingsData = useNavSettingsData();
   const navDashboardData = useNavDashBoardData();
+  const navGatewayData = useNavGatewayData();
   const { settingOpen, setSettingOpen } = useSettingsOpen();
+  const onGateway = isGatewayPath(pathname);
 
   // Detect workspace-specific settings route
   const wsMatch = pathname.match(
@@ -49,28 +55,22 @@ export default function NavVertical({ openNav, onCloseNav }) {
   );
   const activeWorkspaceId = wsMatch ? wsMatch[1] : null;
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
-  const { gatewayOpen, setGatewayOpen } = useGatewayOpen();
 
   const previousPath = useRef(pathname);
   useEffect(() => {
-    if (previousPath.current !== pathname) onCloseNav();
+    if (previousPath.current === pathname) return;
     previousPath.current = pathname;
-  }, [onCloseNav, pathname]);
+    if (openNav) onCloseNav();
+  }, [onCloseNav, openNav, pathname]);
 
-  // Settings sidebar follows the URL, so a redirect out of settings closes it.
+  // Keep the gateway rail; elsewhere the settings panel follows the URL both ways.
   useEffect(() => {
-    setSettingOpen(pathname.includes("/settings/"));
-  }, [pathname, setSettingOpen]);
-
-  // Auto-open gateway panel when on gateway routes, close when leaving
-  useEffect(() => {
-    const isGatewayRoute = pathname.startsWith("/dashboard/gateway");
-    if (isGatewayRoute && !gatewayOpen && !settingOpen) {
-      setGatewayOpen(true);
-    } else if (!isGatewayRoute && gatewayOpen) {
-      setGatewayOpen(false);
+    if (isGatewayPath(pathname)) {
+      setSettingOpen(false);
+    } else {
+      syncSettingsOpen(pathname, setSettingOpen);
     }
-  }, [pathname, gatewayOpen, settingOpen, setGatewayOpen]);
+  }, [pathname, setSettingOpen]);
 
   const renderContent = (
     <Box
@@ -95,40 +95,48 @@ export default function NavVertical({ openNav, onCloseNav }) {
           pt: "8px",
         }}
       >
-        <NavBrandRow showCollapse={lgUp} />
+        <NavBrandRow showCollapse={!temporary && lgUp} />
         <WorkspaceSwitcher />
-        <NavSectionVertical
-          data={navDashboardData}
-          slotProps={{
-            currentRole: user?.role,
-            gap: 0,
-          }}
-        />
-      </Stack>
-
-      {/* Scrollable Navigation Content */}
-      <Box sx={{ flex: 1, overflow: "hidden" }}>
-        <Scrollbar
-          sx={{
-            height: 1,
-            "& .simplebar-content": {
-              height: "auto",
-              minHeight: 1,
-              display: "flex",
-              flexDirection: "column",
-              paddingBottom: 0.5,
-            },
-          }}
-        >
+        {!onGateway && (
           <NavSectionVertical
-            data={navData}
+            data={navDashboardData}
             slotProps={{
               currentRole: user?.role,
               gap: 0,
             }}
           />
-        </Scrollbar>
-      </Box>
+        )}
+      </Stack>
+
+      {/* Scrollable Navigation Content */}
+      {onGateway ? (
+        <GatewayRailScroll>
+          <GatewayRail groups={navGatewayData} />
+        </GatewayRailScroll>
+      ) : (
+        <Box sx={{ flex: 1, overflow: "hidden" }}>
+          <Scrollbar
+            sx={{
+              height: 1,
+              "& .simplebar-content": {
+                height: "auto",
+                minHeight: 1,
+                display: "flex",
+                flexDirection: "column",
+                paddingBottom: 0.5,
+              },
+            }}
+          >
+            <NavSectionVertical
+              data={navData}
+              slotProps={{
+                currentRole: user?.role,
+                gap: 0,
+              }}
+            />
+          </Scrollbar>
+        </Box>
+      )}
 
       {/* Fixed Bottom Section */}
       <Box
@@ -275,6 +283,23 @@ export default function NavVertical({ openNav, onCloseNav }) {
     </Box>
   );
 
+  if (temporary || !lgUp) {
+    return (
+      <Drawer
+        open={!!openNav}
+        onClose={onCloseNav}
+        PaperProps={{
+          sx: {
+            width: NAV.W_VERTICAL - 40,
+            maxWidth: "calc(100vw - 32px)",
+          },
+        }}
+      >
+        {renderContent}
+      </Drawer>
+    );
+  }
+
   return (
     <Box
       sx={{
@@ -285,31 +310,17 @@ export default function NavVertical({ openNav, onCloseNav }) {
         height: "100vh",
       }}
     >
-      {lgUp ? (
-        <Stack
-          sx={{
-            height: 1,
-            // position: "fixed",
-            width: NAV.W_VERTICAL - 40,
-            background: "background.paper",
-            marginBottom: "1rem",
-          }}
-        >
-          {renderContent}
-        </Stack>
-      ) : (
-        <Drawer
-          open={openNav}
-          onClose={onCloseNav}
-          PaperProps={{
-            sx: {
-              width: NAV.W_VERTICAL - 40,
-            },
-          }}
-        >
-          {renderContent}
-        </Drawer>
-      )}
+      <Stack
+        sx={{
+          height: 1,
+          // position: "fixed",
+          width: NAV.W_VERTICAL - 40,
+          background: "background.paper",
+          marginBottom: "1rem",
+        }}
+      >
+        {renderContent}
+      </Stack>
     </Box>
   );
 }
@@ -317,4 +328,5 @@ export default function NavVertical({ openNav, onCloseNav }) {
 NavVertical.propTypes = {
   openNav: PropTypes.bool,
   onCloseNav: PropTypes.func,
+  temporary: PropTypes.bool,
 };

@@ -53,6 +53,7 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos import SosRedeemView
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -103,6 +104,7 @@ auth_urls = [
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
+    path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
 ]
 
 signup_urls = [

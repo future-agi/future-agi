@@ -5326,8 +5326,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                 fields.append({"name": field.name, "type": field_type})
 
-            # Add virtual field for child spans (not a model field)
+            # Add virtual fields exposed via ClickHouse export (not model fields)
             fields.append({"name": "child_spans", "type": DataTypeChoices.JSON.value})
+            fields.append({"name": "session_id", "type": DataTypeChoices.TEXT.value})
 
             return self._gm.success_response(fields)
 
