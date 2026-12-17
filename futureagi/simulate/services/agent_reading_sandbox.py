@@ -1306,8 +1306,8 @@ def read_version(
         labels=labels,
         collect=_collect_with_diagnostics,
         on_progress=diagnostics.on_progress,
-        organization_id=runtime.organization_id,
-        user_id=runtime.created_by_id,
+        organization_id=getattr(runtime, "organization_id", None),
+        user_id=getattr(runtime, "created_by_id", None),
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1613,8 +1613,8 @@ def read_version_contract(
         files=files,
         still_wanted=still_wanted,
         on_progress=diagnostics.on_progress,
-        organization_id=runtime.organization_id,
-        user_id=runtime.created_by_id,
+        organization_id=getattr(runtime, "organization_id", None),
+        user_id=getattr(runtime, "created_by_id", None),
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -2000,8 +2000,8 @@ def scan_source(scan_id: UUID | str) -> None:
             collect=collect,
             on_created=keep_sandbox_id,
             on_progress=diagnostics.on_progress,
-            organization_id=scan.organization_id,
-            user_id=scan.created_by_id,
+            organization_id=getattr(scan, "organization_id", None),
+            user_id=getattr(scan, "created_by_id", None),
         )
     except Exception:
         if _scan_stopped(scan.id):

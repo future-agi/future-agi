@@ -88,7 +88,7 @@ def author_additions(
         gateway._platform_simulator_material(),
         run_id=key_run_id,
         ttl_seconds=ttl,
-        organization_id=owner.organization_id,
+        organization_id=getattr(owner, "organization_id", None),
     )
     try:
         env = {

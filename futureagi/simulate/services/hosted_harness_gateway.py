@@ -6527,7 +6527,7 @@ class HostedHarnessGateway:
             _platform_simulator_material(),
             run_id=authoring_key_run_id,
             ttl_seconds=ttl_seconds,
-            organization_id=job.organization_id,
+            organization_id=getattr(job, "organization_id", None),
         )
 
         allowed_domains = _authoring_egress_domains(
@@ -7815,7 +7815,7 @@ class HostedHarnessGateway:
                 run_id=ephemeral_key_run_id,
                 ttl_seconds=ttl_seconds,
                 extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-                organization_id=job.organization_id,
+                organization_id=getattr(job, "organization_id", None),
             )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
@@ -9216,7 +9216,7 @@ class HostedHarnessGateway:
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
             ),
-            organization_id=job.organization_id,
+            organization_id=getattr(job, "organization_id", None),
         )
         capability = issue_conversation_capability(
             conversation,
@@ -9877,7 +9877,7 @@ class HostedHarnessGateway:
                 simulator_env,
                 run_id=chat_key_run_id,
                 ttl_seconds=ttl_seconds,
-                organization_id=job.organization_id,
+                organization_id=getattr(job, "organization_id", None),
             )
             with slot_lease_heartbeat(
                 chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS

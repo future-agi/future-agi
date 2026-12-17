@@ -298,7 +298,7 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     owner = MagicMock(
         pk="job-writer-99",
         payload={"runtime": {}},
-        organization_id="org-writer-1",
+        organization_id="7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f",
     )
 
     with (
@@ -341,8 +341,8 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     fake_client.revoke_key.assert_called_once_with("key-writer-ephemeral-1")
     # No person is recorded for a writer run: the key names its organization.
     metadata = fake_client.create_key.call_args.kwargs["metadata"]
-    assert metadata["org_id"] == "org-writer-1"
-    assert metadata["user_id"] == "org-writer-1"
+    assert metadata["org_id"] == "7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f"
+    assert metadata["user_id"] == "7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f"
     assert metadata["billing"] == "platform_funded"
 
 
