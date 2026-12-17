@@ -525,6 +525,7 @@ export default function UniversalMcpModal({
                     <Button
                       size="small"
                       variant="contained"
+                      color="primary"
                       data-testid="universal-mcp-create-vs-btn"
                       onClick={onCreateVirtualServer}
                     >
