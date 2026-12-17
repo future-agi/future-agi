@@ -28767,6 +28767,133 @@
                 }
             ]
         },
+        "/model-hub/custom_models/{id}/prices/": {
+            "get": {
+                "operationId": "model-hub_custom_models_prices_list",
+                "summary": "Effective-dated prices of a custom model (USD per 1M tokens).",
+                "description": "Rows are append-only: a new price applies to spans that start at or after\nits effective_from; stored span costs are never re-priced.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "post": {
+                "operationId": "model-hub_custom_models_prices_create",
+                "summary": "Effective-dated prices of a custom model (USD per 1M tokens).",
+                "description": "Rows are append-only: a new price applies to spans that start at or after\nits effective_from; stored span costs are never re-priced.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CustomAIModelPriceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/dataset-folders/": {
             "get": {
                 "operationId": "model-hub_dataset-folders_list",
@@ -34990,6 +35117,85 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/transfer/": {
+            "post": {
+                "operationId": "model-hub_datasets_transfer_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetTransferRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetTransferResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetLimitCheckFailedError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/task-compare/": {
             "get": {
                 "operationId": "dataset_task_compare",
@@ -41139,6 +41345,138 @@
             },
             "parameters": []
         },
+        "/model-hub/eval-templates/create-remote/": {
+            "post": {
+                "operationId": "eval_template_remote_create",
+                "description": "Create a remote scorer: an HTTPS service that scores one row. A signed scorer's secret is returned once.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RemoteSave"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/create-dag/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_create-dag_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/eval-templates/create-v2/": {
             "post": {
                 "operationId": "model-hub_eval-templates_create-v2_create",
@@ -41165,6 +41503,138 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/dag/execute-adhoc/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_execute-adhoc_create",
+                "description": "Test a definition on one row; nothing is stored.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagExecuteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagExecuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/dag/inputs/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_inputs_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagInputsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagInputsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
                         }
                     },
                     "403": {
@@ -41293,6 +41763,135 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/EvalTemplateListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/remote/jobs/{job_id}/": {
+            "get": {
+                "operationId": "eval_template_remote_job_read",
+                "description": "Progress of a remote scoring job; when done, the child run and each row's verdict.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteJobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/remote/test/": {
+            "post": {
+                "operationId": "eval_template_remote_test",
+                "description": "Call a saved or unsaved remote scorer once, on typed inputs or one dataset row, and show the redacted request, answer and verdict.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RemoteTest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteTestResponse"
                         }
                     },
                     "400": {
@@ -41493,6 +42092,277 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_dag_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "model-hub_eval-templates_dag_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagUpdateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/paths/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_dag_paths_list",
+                "description": "The paths one stored run took; reads stored results only.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagPathsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/runs/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_runs_create",
+                "description": "Run the saved tree on a dataset's first rows and store every path.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
                         }
                     },
                     "403": {
@@ -41848,6 +42718,235 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/JudgeAgreementResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/remote/": {
+            "get": {
+                "operationId": "eval_template_remote_read",
+                "description": "A remote scorer's definition without credentials; ?for= adds the runs it can score, a run's call count, or rows to test on.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "row_ids",
+                        "in": "query",
+                        "description": "Comma-separated row ids of the run (score-run-calls only).",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 40000,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "for",
+                        "in": "query",
+                        "description": "score-run: settled runs that can be scored; score-run-calls: the calls a run (or row_ids of it) would make; test: rows to test on.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "score-run",
+                            "score-run-calls",
+                            "test"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "eval_template_remote_update",
+                "description": "Edit a remote scorer or rotate its signing secret. A changed destination or identity needs its credential typed again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RemoteSave"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/remote/score-run/": {
+            "post": {
+                "operationId": "eval_template_remote_score_run",
+                "description": "Queue a background job that scores a settled run's rows (all, or row_ids) with the remote scorer into a new child run. The source run is never modified.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RemoteScoreRun"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RemoteScoreRunResponse"
                         }
                     },
                     "400": {
@@ -188303,6 +189402,138 @@
                 }
             }
         },
+        "CustomAIModelPrice": {
+            "required": [
+                "id",
+                "effective_from",
+                "input_token_cost",
+                "output_token_cost",
+                "cache_read_token_cost",
+                "cache_write_token_cost",
+                "reasoning_token_cost",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "effective_from": {
+                    "title": "Effective from",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input_token_cost": {
+                    "title": "Input token cost",
+                    "type": "number"
+                },
+                "output_token_cost": {
+                    "title": "Output token cost",
+                    "type": "number"
+                },
+                "cache_read_token_cost": {
+                    "title": "Cache read token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cache_write_token_cost": {
+                    "title": "Cache write token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reasoning_token_cost": {
+                    "title": "Reasoning token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "CustomAIModelPriceListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomAIModelPrice"
+                    }
+                }
+            }
+        },
+        "CustomAIModelPriceRequest": {
+            "required": [
+                "effective_from",
+                "input_token_cost",
+                "output_token_cost"
+            ],
+            "type": "object",
+            "properties": {
+                "effective_from": {
+                    "title": "Effective from",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "input_token_cost": {
+                    "title": "Input token cost",
+                    "type": "number"
+                },
+                "output_token_cost": {
+                    "title": "Output token cost",
+                    "type": "number"
+                },
+                "cache_read_token_cost": {
+                    "title": "Cache read token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cache_write_token_cost": {
+                    "title": "Cache write token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reasoning_token_cost": {
+                    "title": "Reasoning token cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "late_spans_only": {
+                    "title": "Late spans only",
+                    "description": "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "CustomAIModelPriceResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/CustomAIModelPrice"
+                }
+            }
+        },
         "FolderItem": {
             "required": [
                 "id",
@@ -196298,6 +197529,154 @@
                 }
             }
         },
+        "DatasetTransferRequest": {
+            "required": [
+                "to_workspace_id",
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "to_workspace_id": {
+                    "title": "To workspace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "copy",
+                        "move"
+                    ]
+                },
+                "new_dataset_name": {
+                    "title": "New dataset name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "DatasetTransferWorkspace": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "DatasetTransferPlan": {
+            "required": [
+                "rows",
+                "columns",
+                "columns_left_out",
+                "leaves_folder"
+            ],
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                },
+                "columns": {
+                    "title": "Columns",
+                    "type": "integer"
+                },
+                "columns_left_out": {
+                    "title": "Columns left out",
+                    "type": "integer"
+                },
+                "leaves_folder": {
+                    "title": "Leaves folder",
+                    "type": "boolean"
+                }
+            }
+        },
+        "DatasetTransferResult": {
+            "required": [
+                "mode",
+                "dry_run",
+                "source_dataset_id",
+                "dataset_id",
+                "dataset_name",
+                "from_workspace",
+                "to_workspace",
+                "plan"
+            ],
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "copy",
+                        "move"
+                    ]
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean"
+                },
+                "source_dataset_id": {
+                    "title": "Source dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "from_workspace": {
+                    "$ref": "#/definitions/DatasetTransferWorkspace"
+                },
+                "to_workspace": {
+                    "$ref": "#/definitions/DatasetTransferWorkspace"
+                },
+                "plan": {
+                    "$ref": "#/definitions/DatasetTransferPlan"
+                }
+            }
+        },
+        "DatasetTransferResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetTransferResult"
+                }
+            }
+        },
         "TaskResult": {
             "required": [
                 "row",
@@ -198514,6 +199893,37 @@
                 },
                 "model_type": {
                     "title": "Model type",
+                    "type": "string"
+                },
+                "row_count": {
+                    "title": "Row count",
+                    "type": "integer"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "datasetId": {
+                    "title": "Datasetid",
+                    "description": "Legacy SDK alias",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "modelType": {
+                    "title": "Modeltype",
+                    "description": "Legacy SDK alias",
                     "type": "string"
                 }
             }
@@ -202103,6 +203513,560 @@
                 }
             }
         },
+        "RemoteAuth": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "hmac",
+                        "bearer",
+                        "oauth",
+                        "header"
+                    ],
+                    "default": "hmac"
+                },
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 16
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9-]+$",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "oauth": {
+                    "title": "Oauth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            },
+            "default": {
+                "kind": "hmac"
+            }
+        },
+        "RemoteOutput": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "score",
+                        "pass_fail",
+                        "choice"
+                    ],
+                    "default": "score"
+                },
+                "score_field": {
+                    "title": "Score field",
+                    "type": "string",
+                    "default": "score",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "reason_field": {
+                    "title": "Reason field",
+                    "type": "string",
+                    "default": "reason",
+                    "maxLength": 200
+                },
+                "choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "maxItems": 100
+                }
+            },
+            "default": {
+                "type": "score",
+                "score_field": "score",
+                "reason_field": "reason"
+            }
+        },
+        "RemoteDefinition": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "auth": {
+                    "$ref": "#/definitions/RemoteAuth"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "output": {
+                    "$ref": "#/definitions/RemoteOutput"
+                },
+                "timeout_ms": {
+                    "title": "Timeout ms",
+                    "type": "integer",
+                    "default": 15000,
+                    "maximum": 30000,
+                    "minimum": 5000
+                },
+                "retries": {
+                    "title": "Retries",
+                    "type": "integer",
+                    "default": 0,
+                    "maximum": 3,
+                    "minimum": 0
+                },
+                "retry_on": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "429",
+                            "5xx",
+                            "timeout"
+                        ]
+                    },
+                    "default": []
+                },
+                "calls_at_a_time": {
+                    "title": "Calls at a time",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 8,
+                    "minimum": 1
+                },
+                "send": {
+                    "title": "Send",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "trace"
+                    ],
+                    "default": "row"
+                }
+            }
+        },
+        "RemoteSave": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "remote": {
+                    "$ref": "#/definitions/RemoteDefinition"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "rotate_secret": {
+                    "title": "Rotate secret",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "RemotePublicAuth": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "header_name": {
+                    "title": "Header name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "token_last4": {
+                    "title": "Token last4",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_secret_set": {
+                    "title": "Client secret set",
+                    "type": "boolean"
+                },
+                "previous_valid_until": {
+                    "title": "Previous valid until",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "oauth": {
+                    "title": "Oauth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "RemotePublicDefinition": {
+            "required": [
+                "url",
+                "auth",
+                "mapping",
+                "output",
+                "timeout_ms",
+                "retries",
+                "retry_on",
+                "calls_at_a_time",
+                "send"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "auth": {
+                    "$ref": "#/definitions/RemotePublicAuth"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "timeout_ms": {
+                    "title": "Timeout ms",
+                    "type": "integer"
+                },
+                "retries": {
+                    "title": "Retries",
+                    "type": "integer"
+                },
+                "retry_on": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "calls_at_a_time": {
+                    "title": "Calls at a time",
+                    "type": "integer"
+                },
+                "send": {
+                    "title": "Send",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RemoteSigning": {
+            "required": [
+                "previous_valid_until"
+            ],
+            "type": "object",
+            "properties": {
+                "previous_valid_until": {
+                    "title": "Previous valid until",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "RemoteScoreRunCalls": {
+            "required": [
+                "calls",
+                "cells"
+            ],
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "cells": {
+                    "title": "Cells",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "RemoteDetail": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "eval_type",
+                "pass_threshold",
+                "remote",
+                "version",
+                "host",
+                "signing"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "eval_type": {
+                    "title": "Eval type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "remote": {
+                    "$ref": "#/definitions/RemotePublicDefinition"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "host": {
+                    "title": "Host",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "signing": {
+                    "$ref": "#/definitions/RemoteSigning"
+                },
+                "signing_secret": {
+                    "title": "Signing secret",
+                    "description": "Shown once, when a signed scorer is created or its secret rotated.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "score_run_options": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "score_run_calls": {
+                    "$ref": "#/definitions/RemoteScoreRunCalls"
+                },
+                "test_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "RemoteDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RemoteDetail"
+                }
+            }
+        },
+        "DagCreateRequest": {
+            "required": [
+                "name",
+                "dag"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "score",
+                        "pass_fail"
+                    ]
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255
+                }
+            }
+        },
+        "DagCreated": {
+            "required": [
+                "id",
+                "name",
+                "eval_type",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_type": {
+                    "title": "Eval type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagCreateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagCreated"
+                }
+            }
+        },
+        "DagErrorResponse": {
+            "required": [
+                "errors"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "EvalTemplateCreateV2Request": {
             "type": "object",
             "properties": {
@@ -202310,6 +204274,190 @@
                 }
             }
         },
+        "DagExecuteRequest": {
+            "required": [
+                "dag",
+                "output"
+            ],
+            "type": "object",
+            "properties": {
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string",
+                    "maxLength": 20000
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                },
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 20000
+                    }
+                }
+            }
+        },
+        "DagExecution": {
+            "required": [
+                "value",
+                "passed",
+                "score",
+                "skipped",
+                "reason",
+                "path",
+                "path_key",
+                "path_label",
+                "leaf",
+                "judge_calls",
+                "judge_cost_usd",
+                "latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "object"
+                },
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path_label": {
+                    "title": "Path label",
+                    "type": "string"
+                },
+                "leaf": {
+                    "title": "Leaf",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "judge_calls": {
+                    "title": "Judge calls",
+                    "type": "integer"
+                },
+                "judge_cost_usd": {
+                    "title": "Judge cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer"
+                }
+            }
+        },
+        "DagExecuteResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagExecution"
+                }
+            }
+        },
+        "DagInputsRequest": {
+            "required": [
+                "dag"
+            ],
+            "type": "object",
+            "properties": {
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                }
+            }
+        },
+        "DagInputs": {
+            "required": [
+                "required_keys"
+            ],
+            "type": "object",
+            "properties": {
+                "required_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DagInputsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagInputs"
+                }
+            }
+        },
         "EvalTemplateListChartsRequest": {
             "required": [
                 "template_ids"
@@ -202444,7 +204592,9 @@
                         "enum": [
                             "llm",
                             "code",
-                            "agent"
+                            "agent",
+                            "dag",
+                            "remote"
                         ]
                     }
                 },
@@ -202455,7 +204605,9 @@
                         "enum": [
                             "llm",
                             "code",
-                            "agent"
+                            "agent",
+                            "dag",
+                            "remote"
                         ]
                     }
                 },
@@ -202749,6 +204901,196 @@
                 }
             }
         },
+        "RemoteJob": {
+            "required": [
+                "job_id",
+                "status",
+                "sent",
+                "total",
+                "failed",
+                "result",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "calling",
+                        "scoring",
+                        "done",
+                        "failed"
+                    ]
+                },
+                "sent": {
+                    "title": "Sent",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
+        "RemoteJobResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RemoteJob"
+                }
+            }
+        },
+        "RemoteTest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "remote": {
+                    "$ref": "#/definitions/RemoteDefinition"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "rotate_secret": {
+                    "title": "Rotate secret",
+                    "type": "boolean",
+                    "default": false
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "inputs": {
+                    "title": "Inputs",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    }
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "default": ""
+                }
+            }
+        },
+        "RemoteTestResult": {
+            "required": [
+                "request",
+                "tries"
+            ],
+            "type": "object",
+            "properties": {
+                "request": {
+                    "title": "Request",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "tries": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "response": {
+                    "title": "Response",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "RemoteTestResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RemoteTestResult"
+                }
+            }
+        },
         "CompositeEvalDetailResponseResult": {
             "required": [
                 "id",
@@ -202967,6 +205309,404 @@
                     "title": "Row context",
                     "type": "object",
                     "x-nullable": true
+                }
+            }
+        },
+        "DagDetail": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "output_type",
+                "pass_threshold",
+                "dag",
+                "mapping",
+                "instructions",
+                "model",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagDetail"
+                }
+            }
+        },
+        "DagUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "score",
+                        "pass_fail"
+                    ]
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                }
+            }
+        },
+        "DagUpdated": {
+            "required": [
+                "version",
+                "instructions"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagUpdateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagUpdated"
+                }
+            }
+        },
+        "DagPathRun": {
+            "required": [
+                "run_id",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagPathGroup": {
+            "required": [
+                "path_key",
+                "label",
+                "rows",
+                "n",
+                "share",
+                "mean"
+            ],
+            "type": "object",
+            "properties": {
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "mean": {
+                    "title": "Mean",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DagPaths": {
+            "required": [
+                "template_id",
+                "name",
+                "runs",
+                "experiment_id",
+                "run_id",
+                "run_label",
+                "dataset_id",
+                "n",
+                "paths"
+            ],
+            "type": "object",
+            "properties": {
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagPathRun"
+                    }
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagPathGroup"
+                    }
+                }
+            }
+        },
+        "DagPathsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagPaths"
+                }
+            }
+        },
+        "DagRunRequest": {
+            "required": [
+                "dataset_id",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                }
+            }
+        },
+        "DagRunRow": {
+            "required": [
+                "row_id",
+                "value",
+                "passed",
+                "skipped",
+                "path_key",
+                "path_label"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path_label": {
+                    "title": "Path label",
+                    "type": "string"
+                }
+            }
+        },
+        "DagRun": {
+            "required": [
+                "run_id",
+                "run_label",
+                "n",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagRunRow"
+                    }
+                }
+            }
+        },
+        "DagRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagRun"
                 }
             }
         },
@@ -203772,6 +206512,57 @@
                 },
                 "result": {
                     "$ref": "#/definitions/JudgeAgreementResult"
+                }
+            }
+        },
+        "RemoteScoreRun": {
+            "required": [
+                "run_id"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 1000
+                }
+            }
+        },
+        "RemoteJobQueued": {
+            "required": [
+                "job_id",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RemoteScoreRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/RemoteJobQueued"
                 }
             }
         },

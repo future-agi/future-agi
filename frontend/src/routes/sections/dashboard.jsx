@@ -28,6 +28,7 @@ import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -1541,7 +1542,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the
