@@ -45,9 +45,13 @@ export function isSafeSamlNext(next) {
 }
 
 export function bootstrapSamlSession() {
+  const hash = new URLSearchParams(
+    (window.location.hash || "").replace(/^#/, ""),
+  );
   const query = new URLSearchParams(window.location.search);
-  const token = query.get("sso_token");
-  if (!token || query.get("auth") !== "saml") return false;
+  const token = hash.get("sso_token") || query.get("sso_token");
+  const auth = hash.get("auth") || query.get("auth");
+  if (!token || auth !== "saml") return false;
 
   const generation = crypto.randomUUID();
   sessionStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
@@ -66,7 +70,7 @@ export function bootstrapSamlSession() {
   delete axios.defaults.headers.common["X-Workspace-Id"];
   axios.defaults.headers.common.Authorization = `Bearer ${token}`;
 
-  const next = query.get("next");
+  const next = hash.get("next") || query.get("next");
   if (isSafeSamlNext(next)) {
     sessionStorage.setItem(SAML_NEXT_KEY, next);
   }

@@ -1,4 +1,5 @@
 import uuid
+from typing import Union
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -29,7 +30,7 @@ class ModelSpec(PydanticBaseModel):
 class PromptConfig(PydanticBaseModel):
     name: str
     messages: list[Message]
-    model: list[str | ModelSpec]  # Accept both string and dict formats
+    model: list[Union[str, ModelSpec]]  # Accept both string and dict formats
     configuration: ModelConfig
 
 

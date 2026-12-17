@@ -606,6 +606,14 @@ def execute_evaluation():
 def process_evaluation_single_task(evaluation):
     close_old_connections()
 
+    if evaluation.get("type") == "summary_run":
+        from model_hub.services.experiment_summary import process_summary_result
+
+        try:
+            return process_summary_result(evaluation["result_id"])
+        finally:
+            close_old_connections()
+
     from evaluations.engine.version_switch import build_from_version_enabled
 
     # Only join pinned_version when building from saved versions is enabled so
