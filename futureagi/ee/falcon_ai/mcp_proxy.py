@@ -1,6 +1,9 @@
 import asyncio
+import concurrent.futures
 import hashlib
+import inspect
 import json
+import threading
 import time
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -810,7 +813,11 @@ class MCPConnectorProxy:
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
             try:
-                data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+                data = self._legacy_sse_exchange(
+                    connector, payload, headers, timeout, before_send=before_send
+                )
+            except AttemptRefused:
+                raise
             except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
             return connector.server_url, data
@@ -846,23 +853,108 @@ class MCPConnectorProxy:
             elif line.startswith("data:"):
                 data.append(line[5:].removeprefix(" "))
 
-    def _legacy_sse_exchange(self, connector, payload, headers, timeout=None):
+    def _iter_bounded_sse_lines(self, stream, deadline, cancelled=None):
+        """Yield SSE lines from ``stream`` up to ``outbound.MAX_RESPONSE_BYTES``."""
+        outbound.check_body_headers(stream)
+        limit = outbound.MAX_RESPONSE_BYTES
+        total_bytes = 0
+        buf = bytearray()
+        scan_from = 0
+        for chunk in stream.iter_bytes():
+            if cancelled is not None and cancelled.is_set():
+                raise AttemptRefused("MCP request cancelled")
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            self._check_background()
+            total_bytes += len(chunk)
+            if total_bytes > limit:
+                raise outbound.ResponseTooLarge()
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            while True:
+                lf = buf.find(b"\n", scan_from)
+                cr = (
+                    buf.find(b"\r", scan_from, lf)
+                    if lf != -1
+                    else buf.find(b"\r", scan_from)
+                )
+                if cr != -1:
+                    if cr + 1 == len(buf):
+                        scan_from = cr
+                        break
+                    step = 2 if buf[cr + 1 : cr + 2] == b"\n" else 1
+                    line = bytes(buf[:cr])
+                    del buf[: cr + step]
+                    scan_from = 0
+                elif lf != -1:
+                    line = bytes(buf[:lf])
+                    del buf[: lf + 1]
+                    scan_from = 0
+                else:
+                    scan_from = len(buf)
+                    break
+                yield line.decode("utf-8", errors="replace")
+        if buf:
+            if buf.endswith(b"\r"):
+                buf = buf[:-1]
+            yield bytes(buf).decode("utf-8", errors="replace")
+
+    def _legacy_sse_exchange(
+        self,
+        connector,
+        payload,
+        headers,
+        timeout=None,
+        before_send=None,
+        cancelled=None,
+        deadline=None,
+    ):
         """Send ``payload`` over the legacy HTTP+SSE transport and return the
         reply: open the GET event stream at the configured URL, post the
         initialize handshake and ``payload`` to the message endpoint the
         stream advertises (same origin only), and read each reply, matched by
         request id, from the stream."""
         timeout = timeout or self.TIMEOUT
-        self._check_background()
-        deadline = time.monotonic() + self._background_timeout(timeout)
+        if deadline is None:
+            deadline = time.monotonic() + self._background_timeout(timeout)
         url = connector.server_url
+
+        def check_send():
+            if cancelled is not None and cancelled.is_set():
+                raise AttemptRefused("MCP request cancelled")
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            self._check_background()
+            if before_send:
+                before_send()
+
+        check_send()
         check_connector_call_address(url)
-        stream_headers = {**headers, "Accept": "text/event-stream"}
-        stream_headers.pop("Content-Type", None)
+        stream_headers = {
+            **{
+                k: v
+                for k, v in (headers or {}).items()
+                if k.lower() not in ("content-type", "accept-encoding")
+            },
+            "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
+        }
+        post_headers = {
+            **{
+                k: v
+                for k, v in (headers or {}).items()
+                if k.lower() != "accept-encoding"
+            },
+            "Accept-Encoding": "identity",
+        }
         with outbound.client(self._background_timeout(timeout)) as client:
             with client.stream("GET", url, headers=stream_headers) as stream:
                 stream.raise_for_status()
-                events = self._sse_events(stream.iter_lines(), deadline)
+                lines = self._iter_bounded_sse_lines(
+                    stream, deadline, cancelled=cancelled
+                )
+                events = self._sse_events(lines, deadline)
                 endpoint = next((d for n, d in events if n == "endpoint"), None)
                 if not endpoint:
                     raise ValueError("No message endpoint in the event stream")
@@ -872,8 +964,12 @@ class MCPConnectorProxy:
                 check_connector_call_address(endpoint)
 
                 def send(message):
-                    response = client.post(endpoint, json=message, headers=headers)
-                    response.raise_for_status()
+                    check_send()
+                    with client.stream(
+                        "POST", endpoint, json=message, headers=post_headers
+                    ) as response:
+                        response.raise_for_status()
+                        outbound.read_body(response)
 
                 def reply(request_id):
                     for name, data in events:
@@ -1057,13 +1153,61 @@ class MCPConnectorProxy:
             if isinstance(last_error, NotAConnectorAnswer):
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
+            loop = asyncio.get_running_loop()
+            cancelled = threading.Event()
+            exchange_deadline = time.monotonic() + self._background_timeout(
+                timeout or self.TIMEOUT
+            )
+
+            def legacy_before_send() -> None:
+                if cancelled.is_set() or loop.is_closed():
+                    raise AttemptRefused("MCP request cancelled")
+
+                async def _invoke() -> None:
+                    if before_send is None:
+                        return
+                    result = before_send()
+                    if inspect.isawaitable(result):
+                        await result
+
+                try:
+                    future = asyncio.run_coroutine_threadsafe(_invoke(), loop)
+                except RuntimeError as err:
+                    if cancelled.is_set() or loop.is_closed():
+                        raise AttemptRefused("MCP request cancelled") from err
+                    raise
+                while True:
+                    if cancelled.is_set():
+                        future.cancel()
+                        raise AttemptRefused("MCP request cancelled")
+                    remaining = exchange_deadline - time.monotonic()
+                    if remaining <= 0:
+                        future.cancel()
+                        raise httpx.ReadTimeout("event stream deadline passed")
+                    try:
+                        future.result(timeout=min(0.05, remaining))
+                        return
+                    except concurrent.futures.TimeoutError:
+                        continue
+
             # The legacy exchange is blocking; run it off the event loop.
             try:
                 data = await asyncio.to_thread(
-                    self._legacy_sse_exchange, connector, payload, headers, timeout
+                    self._legacy_sse_exchange,
+                    connector,
+                    payload,
+                    headers,
+                    timeout,
+                    before_send=legacy_before_send if before_send is not None else None,
+                    cancelled=cancelled,
+                    deadline=exchange_deadline,
                 )
+            except AttemptRefused:
+                raise
             except Exception as e:  # noqa: BLE001
                 raise _safe_endpoint_error(e) from None
+            finally:
+                cancelled.set()
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
