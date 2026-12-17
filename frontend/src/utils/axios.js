@@ -1471,6 +1471,11 @@ export const endpoints = {
         apiPath("/model-hub/experiments/v2/{experiment_id}/ci-summary/", {
           experiment_id: experimentId,
         }),
+      // GET · PUT · DELETE an experiment's run schedule
+      schedule: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/schedule/", {
+          experiment_id: experimentId,
+        }),
       experimentListPaginated: apiPath("/model-hub/experiments/v2/list/"),
       experimentList: apiPath("/model-hub/experiment-detail/"),
       experimentDetail: (experimentId) =>
@@ -1579,6 +1584,12 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/rows/from-results/", {
           dataset_id: targetDatasetId,
         }),
+      // GET one row's activity (edits, runs, comments)
+      activity: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
     },
     datasetRuns: {
       // GET R1 runs on a dataset (leaderboard, pickers)
@@ -1639,6 +1650,15 @@ export const endpoints = {
         apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
           leaderboard_id: leaderboardId,
         }),
+      // GET · POST workspace tags (sections/common/Tags/useTags.js)
+      tags: apiPath("/model-hub/tags/"),
+      // PATCH · DELETE one tag
+      tag: (tagId) => apiPath("/model-hub/tags/{tag_id}/", { tag_id: tagId }),
+      // PUT the tags on one experiment
+      experimentTags: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/tags/", {
+          experiment_id: experimentId,
+        }),
     },
     // Side by side task compare and its review state: hooks in
     // api/develop/r3.js.
@@ -1672,6 +1692,47 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/star/", {
           dataset_id: datasetId,
         }),
+    },
+    // Dataset splits (api/develop/dataset-splits.js, row-view.js). Callers
+    // append "membership/" to list, so it ends in a slash.
+    splits: {
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/splits/", {
+          dataset_id: datasetId,
+        }),
+      detail: (datasetId, splitId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/splits/{split_id}/", {
+          dataset_id: datasetId,
+          split_id: splitId,
+        }),
+    },
+    // Dataset imports and saved import sources (api/develop/r2.js,
+    // sections/common/AddData/importSourcesApi.js). Served routes only.
+    r2: {
+      // POST preview · commit an import
+      imports: apiPath("/model-hub/datasets/imports/"),
+      // GET one import job
+      importJob: (jobId) =>
+        apiPath("/model-hub/datasets/imports/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
+      // GET · POST a dataset's saved import sources
+      importSources: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/sources/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH · DELETE one saved source
+      importSource: (datasetId, sourceId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/sources/{source_id}/", {
+          dataset_id: datasetId,
+          source_id: sourceId,
+        }),
+      // POST refresh one saved source
+      importSourceRefresh: (datasetId, sourceId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
+          { dataset_id: datasetId, source_id: sourceId },
+        ),
     },
     // Dataset versions: list, one version (read / tag / description), the
     // saved table of a version and its changes against another version.
