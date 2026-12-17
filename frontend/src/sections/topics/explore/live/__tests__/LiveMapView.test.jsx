@@ -977,17 +977,17 @@ describe("a group's panel and a selection", () => {
     expect(edits.post.mock.calls[0][0].unit_ids).toHaveLength(6);
   });
 
-  it("opens a topic's newest units in Observe from Open in Sessions", async () => {
+  it("opens a group's few dots by id when its topic can't be a list filter", () => {
+    // These fixture topics are named, not ids, so no "Topic is" filter
+    // can carry them (useMapHandoffs.test.jsx covers a topic's own link).
     edits.units.mockReset();
-    edits.units.mockResolvedValue({ unit_ids: ["u1", "u2"], truncated: false });
     const onNavigate = vi.fn();
     const { panel } = openRefunds({ onNavigate });
     fireEvent.click(
       within(panel).getByRole("button", { name: "More actions" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Open in Sessions" }));
-    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalled());
-    expect(edits.units.mock.calls[0][1]).toBe("Refunds");
+    expect(edits.units).not.toHaveBeenCalled();
     expect(onNavigate.mock.calls[0][0]).toContain("observeLinkFilter");
   });
 

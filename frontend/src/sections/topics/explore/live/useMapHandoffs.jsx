@@ -7,19 +7,16 @@ import {
   askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
-import {
-  GRID_LINK_MAX,
-  rowsGridLink,
-} from "src/sections/projects/LLMTracing/InstantEval/page/askLinks";
+import { rowsGridLink } from "src/sections/projects/LLMTracing/InstantEval/page/askLinks";
 import { editErrorText, postTopicEdit } from "../api/editsApi";
-import { fetchTopicUnits } from "../api/topicApi";
 import { invalidateTopics } from "../api/topicsKeys";
 import { runTopicEdit } from "../topic/topicEdits";
+import { topicSessionsLink } from "../topicSessionsLink";
+import { liveTopicHref } from "./liveModel";
 import {
   MAX_EDIT_IDS,
   MOSTLY_ONE,
   mapAskSeed,
-  pct,
   mapReportSeed,
   selectionTop,
   topicAskSeed,
@@ -34,14 +31,8 @@ import {
 // Groups with no topic page of their own.
 const NO_PAGE = new Set(["behaviour", "emerging", "other"]);
 
-// The Traces list filtered to some units, read within the map's window.
-function unitsLink(projectId, unit, ids, range) {
-  const records = ids.map((id, i) => ({
-    id,
-    time: i === 0 ? range?.start ?? "" : range?.end ?? "",
-  }));
-  return rowsGridLink(projectId, unit, records);
-}
+// The most ids an Observe list filter takes ("session_id is one of").
+export const MAP_ID_LINK_MAX = 64;
 
 /**
  * The map's hand-offs and changes for one grouping. `range` is the map's
@@ -148,64 +139,62 @@ export function useMapHandoffs({
       ),
     );
 
-  const openTopicUnits = async (topic) => {
-    const got = await fetchTopicUnits(projectId, topic.topic_id, {
-      start: range?.start,
-      end: range?.end,
-      filters: range?.filters,
-      limit: GRID_LINK_MAX,
+  // A topic's list: Sessions (Trace where the project counts runs or
+  // calls) filtered to the topic, as "Topic is <name>". The list's server
+  // narrows the rows, so a topic of any size opens whole.
+  const topicLink = (topic) =>
+    topicSessionsLink({
+      projectId,
+      unit: unit.key,
+      lens,
+      topicId: topic.topic_id,
+      name: topic.name,
+      back: liveTopicHref(projectId, lens, topic.topic_id),
     });
-    const ids = got?.unit_ids ?? [];
-    const link = ids.length ? unitsLink(projectId, unit.key, ids, range) : null;
-    if (link) go(link);
-    else say(`No ${many} to open.`, "info");
-    return link ? { ids, truncated: Boolean(got?.truncated) } : null;
-  };
-
-  // Open in Sessions (Trace where the project counts runs or calls): a
-  // group's topic, or the dots of a selection or a group with no topic.
-  const sessions = async (points, topic = null, picked = false) => {
-    try {
-      if (!picked && routed(topic)) {
-        const opened = await openTopicUnits(topic);
-        if (opened?.truncated)
-          say(
-            `Opened the newest ${formatCount(opened.ids.length)} ${many} of “${topic.name}”`,
-            "info",
-          );
-        return;
-      }
-      if (points.length <= GRID_LINK_MAX) {
-        const link = rowsGridLink(
+  // The exact dots, by id: the Trace list takes at most MAP_ID_LINK_MAX.
+  const dotsLink = (points) =>
+    points.length <= MAP_ID_LINK_MAX
+      ? rowsGridLink(
           projectId,
           unit.key,
           points.map((p) => ({ id: p.id, time: p.day ?? "" })),
-        );
-        if (link) go(link);
+        )
+      : null;
+
+  // Open in Sessions (Trace where the project counts runs or calls): a
+  // group's topic; a selection mostly in one topic, that topic; else a few
+  // dots by id.
+  const sessions = (points, topic = null, picked = false) => {
+    if (!picked) {
+      const link = (routed(topic) && topicLink(topic)) || dotsLink(points);
+      if (link) {
+        go(link);
         return;
       }
-      if (!picked) {
-        say("This group has no topic page yet; ask about it instead", "info");
-        return;
-      }
-      const top = selectionTop(points);
-      const host = points.find((p) => p.source?.id === top.id)?.source;
-      if (top.share < MOSTLY_ONE || !routed(host)) {
-        say(
-          `This selection spans ${top.groups} groups; open one from its panel`,
-          "info",
-        );
-        return;
-      }
-      const opened = await openTopicUnits(host);
-      if (opened)
-        say(
-          `Opened the newest ${formatCount(opened.ids.length)} of ${host.name} · about ${pct(top.share)} of the selection is in it`,
-          "info",
-        );
-    } catch {
-      say(`The ${many} could not be opened.`, "error");
+      say("This group has no topic page yet; ask about it instead", "info");
+      return;
     }
+    const top = selectionTop(points);
+    const host = points.find((p) => p.source?.id === top.id)?.source;
+    const hostLink =
+      top.share >= MOSTLY_ONE && routed(host) ? topicLink(host) : null;
+    if (hostLink) {
+      go(hostLink);
+      say(
+        `Opened Topic is ${host.name} · ${formatCount(top.inTop)} of the ${formatCount(top.sessions)} selected are in it`,
+        "info",
+      );
+      return;
+    }
+    const link = dotsLink(points);
+    if (link) {
+      go(link);
+      return;
+    }
+    say(
+      `This selection spans ${top.groups} groups; open one from its panel`,
+      "info",
+    );
   };
 
   // A real rename shows on the map at once: the map's own read is kept for
