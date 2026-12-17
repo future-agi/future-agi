@@ -35,12 +35,26 @@ def _bearer_client(token: str) -> APIClient:
     return client
 
 
-def _extract_sso_token(response) -> tuple[str, dict[str, list[str]]]:
+def _extract_and_redeem_sso_token(
+    client: APIClient, response, settings
+) -> tuple[str, dict[str, list[str]]]:
     assert response.status_code == 302
     parsed = urlparse(response["Location"])
     query = parse_qs(parsed.query)
-    assert "sso_token" in query and query["sso_token"][0], response["Location"]
-    return query["sso_token"][0], query
+    assert "sso_token" not in query, response["Location"]
+    assert "sso_code" in query and query["sso_code"][0], response["Location"]
+    app_parsed = urlparse(getattr(settings, "APP_BASE_URL", "") or "")
+    origin_parts = parsed if (parsed.scheme and parsed.netloc) else app_parsed
+    origin = f"{origin_parts.scheme}://{origin_parts.netloc}"
+    redeem = client.post(
+        "/accounts/handoff/redeem/",
+        {"code": query["sso_code"][0], "kind": "saml"},
+        format="json",
+        HTTP_ORIGIN=origin,
+        secure=origin_parts.scheme == "https",
+    )
+    assert redeem.status_code == 200, redeem.content
+    return redeem.json()["access"], query
 
 
 def _stage_saml_completion(
@@ -49,6 +63,7 @@ def _stage_saml_completion(
     """Create a real IdP, pending attempt, and response candidate for CompleteView,
     stubbing only the XML signature verifier so the test runs without xmlsec1."""
     settings.SAML_LOGIN_ENABLED = True
+    settings.APP_BASE_URL = "https://app.example.test"
     meta = f'<EntityDescriptor entityID="urn:test:{org.id}"/>'
     meta_sha256 = hashlib.sha256(meta.encode()).hexdigest()
     idp = SAMLMetadataModel.objects.create(
@@ -109,7 +124,7 @@ def test_complete_view_mints_scoped_saml_token_and_consumes_attempt(
     client = APIClient()
     client.cookies[saml_binder_cookie_name(attempt.id)] = binder
     response = client.get(reverse("complete"), {"c": candidate.candidate_key})
-    sso_token, query = _extract_sso_token(response)
+    sso_token, query = _extract_and_redeem_sso_token(client, response, settings)
     assert query.get("auth") == ["saml"]
     assert query.get("next") == ["/dashboard/"]
 
@@ -149,6 +164,7 @@ def test_complete_view_mints_scoped_saml_token_and_consumes_attempt(
     replay = client.get(reverse("complete"), {"c": candidate.candidate_key})
     assert replay.status_code == 302
     assert "sso_token" not in replay["Location"]
+    assert "sso_code" not in replay["Location"]
     assert (
         AuthToken.no_workspace_objects.filter(
             user=user, auth_origin=AuthTokenOrigin.SAML, is_active=True
@@ -185,7 +201,7 @@ def test_complete_view_does_not_auto_accept_other_org_invite_and_keeps_scope(
     client = APIClient()
     client.cookies[saml_binder_cookie_name(attempt.id)] = binder
     response = client.get(reverse("complete"), {"c": candidate.candidate_key})
-    sso_token, _ = _extract_sso_token(response)
+    sso_token, _ = _extract_and_redeem_sso_token(client, response, settings)
 
     # SAML completion (issue_token) must not auto-accept the pending invite for org B.
     invite.refresh_from_db()
@@ -223,6 +239,7 @@ def test_complete_view_rejects_unbound_browser_without_binder_cookie(
     response = unbound_client.get(reverse("complete"), {"c": candidate.candidate_key})
     assert response.status_code == 302
     assert "sso_token" not in response["Location"]
+    assert "sso_code" not in response["Location"]
     assert not AuthToken.no_workspace_objects.filter(
         user=user, auth_origin=AuthTokenOrigin.SAML
     ).exists()
