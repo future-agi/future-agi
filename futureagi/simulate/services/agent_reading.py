@@ -1,11 +1,11 @@
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 import structlog
 
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services.agent_setup import AGENT_MAX_BYTES
@@ -31,14 +31,6 @@ AGENTS_MAX_BYTES = 1_048_576
 CONTRACT_MAX_BYTES = 5 * 1_048_576
 _READ_TIMEOUT_SECONDS = 30
 MODEL_ERROR = "agent_reading_model_error"
-
-
-class GatewayFailureKind(StrEnum):
-    PROVIDER_BUSY = "provider_busy"
-    PROVIDER_REFUSED = "provider_refused"
-    GATEWAY_DENIED = "gateway_denied"
-
-
 _GATEWAY_RETRY_STATUSES = frozenset({401, 403, 429})
 _GATEWAY_REFUSED_STATUSES = frozenset({401, 403})
 _GATEWAY_KEY_DENIAL_CODES = frozenset(

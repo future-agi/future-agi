@@ -5,16 +5,12 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.models import AgentVersion
 from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
 from simulate.services.agent_definition import (
     has_vapi_public_key,
     resolve_api_key_for_version,
-)
-from simulate.services.agent_reading import (
-    GATEWAY_DENIED,
-    PROVIDER_BUSY,
-    PROVIDER_REFUSED,
 )
 from simulate.services.agent_setup import agent_summary
 from tfc.permissions.utils import cached_is_read_only_user
@@ -52,7 +48,12 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     calls = serializers.IntegerField(required=False)
     limit = serializers.IntegerField(required=False)
     provider_failure = serializers.ChoiceField(
-        choices=(PROVIDER_BUSY, PROVIDER_REFUSED, GATEWAY_DENIED), required=False
+        choices=(
+            GatewayFailureKind.PROVIDER_BUSY.value,
+            GatewayFailureKind.PROVIDER_REFUSED.value,
+            GatewayFailureKind.GATEWAY_DENIED.value,
+        ),
+        required=False,
     )
 
 
