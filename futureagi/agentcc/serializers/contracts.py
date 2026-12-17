@@ -542,9 +542,23 @@ class GatewayMCPResourceReadRequestSerializer(serializers.Serializer):
     uri = serializers.CharField(max_length=2048)
 
 
+class GatewayMCPResourceContentSerializer(serializers.Serializer):
+    """One MCP resources/read content item: text or a base64 blob."""
+
+    uri = serializers.CharField()
+    mimeType = serializers.CharField(required=False, allow_blank=True)
+    text = serializers.CharField(required=False, allow_blank=True)
+    blob = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPResourceReadResultSerializer(serializers.Serializer):
+    contents = GatewayMCPResourceContentSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
 class GatewayMCPResourceReadResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.DictField(child=JsonValueField())
+    result = GatewayMCPResourceReadResultSerializer()
 
 
 class GatewayMCPPromptGetRequestSerializer(serializers.Serializer):
@@ -554,9 +568,22 @@ class GatewayMCPPromptGetRequestSerializer(serializers.Serializer):
     )
 
 
+class GatewayMCPPromptMessageSerializer(serializers.Serializer):
+    """One rendered MCP prompt message; content is an MCP content block."""
+
+    role = serializers.CharField()
+    content = serializers.DictField(child=JsonValueField())
+
+
+class GatewayMCPPromptGetResultSerializer(serializers.Serializer):
+    description = serializers.CharField(required=False, allow_blank=True)
+    messages = GatewayMCPPromptMessageSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
 class GatewayMCPPromptGetResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.DictField(child=JsonValueField())
+    result = GatewayMCPPromptGetResultSerializer()
 
 
 class PIIEntitySerializer(serializers.Serializer):
