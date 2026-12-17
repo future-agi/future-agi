@@ -796,25 +796,36 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		// When requests outlast shutdown_timeout, still deliver what is
-		// buffered below, then exit 1.
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			slog.Error("shutdown error", "error", shutdownErr)
-		}
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), resolveShutdownDrainTimeout(cfg))
+		defer drainCancel()
 
-		// Drain buffered trace records and deliver the buffered request logs.
-		loggingPlugin.Close()
+		targets := shutdownDrainTargets{
+			stopServer:      srv.Shutdown,
+			drainMCPCredits: wiring.mcpCreditsDrain,
+			closeLogging:    loggingPlugin.CloseContext,
+			droppedLogs:     loggingPlugin.Dropped,
+		}
+		if wiring.creditsPlugin != nil {
+			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
 		if auditPlugin != nil {
-			auditPlugin.Close()
+			targets.closeAudit = auditPlugin.Close
 		}
 		if otelPlugin != nil {
-			otelPlugin.Close()
+			targets.closeOTel = otelPlugin.Close
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			targets.closeRedis = func() {
+				if err := redisClient.Close(); err != nil {
+					slog.Warn("shutdown: failed to close redis client", "error", err)
+				}
+			}
 		}
-		if shutdownErr != nil {
+
+		// When requests outlast shutdown_timeout, still flush buffered state
+		// within drainCtx before closing Redis, then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainCtx, targets)
+		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
 	}()
