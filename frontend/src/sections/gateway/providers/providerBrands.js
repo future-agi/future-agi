@@ -626,8 +626,8 @@ export function providerBrandAccent(brand, modeOrTheme = "light") {
 
 // Omega OSS 1.0 CLI `omega login` supported vendors and flags
 // (omega packages/cli/src/auth-command.ts + connect/vendor-metadata.ts).
-// None of these currently provides a gateway subscription OAuth handoff token,
-// so OAUTH_SUBSCRIPTION_PROVIDERS omit `cliCommand` until a real handoff ships.
+// Only Anthropic (Claude Pro / Max) has a CLI subscription handoff today, so
+// every other provider omits `cliCommand` until a real handoff ships.
 export const OMEGA_CLI_SUPPORTED_VENDORS = Object.freeze([
   "openai",
   "codex",
@@ -649,9 +649,18 @@ export const OMEGA_CLI_SUPPORTED_LOGIN_FLAGS = Object.freeze([
   "--help",
 ]);
 
+// Vendor CLI commands that print a subscription OAuth token to paste into the
+// pool dialog. Matched exactly (no extra arguments or flags).
+export const VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS = Object.freeze([
+  "claude setup-token",
+]);
+
 export function isSupportedOmegaCliLoginCommand(command) {
   if (typeof command !== "string") return false;
   const parts = command.trim().split(/\s+/);
+  if (VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS.includes(parts.join(" "))) {
+    return true;
+  }
   if (parts.length < 3 || parts[0] !== "omega" || parts[1] !== "login") {
     return false;
   }
