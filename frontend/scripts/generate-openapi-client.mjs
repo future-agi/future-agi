@@ -409,6 +409,10 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // Dataset table columns and upload progress carry null for unset column
+  // flags/scores and unreached lifecycle timestamps or error messages.
+  DatasetTableColumn: [],
+  DatasetCreationProgressResult: [],
 };
 
 function hasNullableFields(name) {
