@@ -157,8 +157,10 @@ if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
 # keeps only values that match these lists (loader_failure_from). A hook, not
 # a try block: the programs stay top-level statements, which tests read. A
 # sys.exit with a failure code (settings do this inside django.setup()) skips
-# excepthook, so the hook wraps sys.exit too; a bare raise SystemExit and
-# os._exit print no marker.
+# excepthook, so the hook wraps sys.exit too (a non-int code such as 0.0 or a
+# message exits 1, so it counts; its own message prints after the marker, and
+# the host reads the last marker line wherever it is). A bare raise SystemExit
+# and os._exit print no marker.
 
 LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
                 'scope_input', 'scope_operations', 'scope_output')
@@ -197,7 +199,7 @@ _lf_sys.excepthook = _lf_hook
 _lf_prev_exit = _lf_sys.exit
 def _lf_exit(_lf_code=None):
     # Settings call sys.exit(1) during django.setup(), which skips excepthook.
-    if _lf_code not in (None, 0):
+    if not (_lf_code is None or (isinstance(_lf_code, int) and _lf_code == 0)):
         _lf_emit(SystemExit, None)
     _lf_prev_exit(_lf_code)
 _lf_sys.exit = _lf_exit

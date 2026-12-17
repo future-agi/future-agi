@@ -169,7 +169,7 @@ class HookTests(unittest.TestCase):
 
     def test_sys_exit_with_a_failure_code_ends_with_the_marker(self):
         # django.setup() reaches settings, which calls sys.exit(1) for a missing secret key.
-        for call in ('sys.exit(1)', "sys.exit('refused')", 'sys.exit(3)'):
+        for call in ('sys.exit(1)', "sys.exit('refused')", 'sys.exit(3)', 'sys.exit(0.0)', 'sys.exit(True)'):
             with self.subTest(call=call):
                 result = run_program(shipping.LOADER_FAILURE_HOOK + 'import sys as _s\n' + call.replace('sys.', '_s.') + '\n')
                 self.assertNotEqual(result.returncode, 0)
@@ -178,7 +178,7 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(parsed['exit_code'], result.returncode)
 
     def test_sys_exit_without_a_failure_writes_nothing_extra(self):
-        for call in ('_s.exit()', '_s.exit(0)', '_s.exit(None)'):
+        for call in ('_s.exit()', '_s.exit(0)', '_s.exit(None)', '_s.exit(False)'):
             with self.subTest(call=call):
                 result = run_program(shipping.LOADER_FAILURE_HOOK + 'import sys as _s\n' + call + '\n')
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
@@ -353,14 +353,24 @@ class FailurePathTests(unittest.TestCase):
         self.assertEqual(exc.loader_failure, dict(exit_code=1, oom_killed=False, stderr_class='permission_denied'))
         result = rehearsal.failure_diagnostics(exc)
         self.assertEqual(result['loader_failure'], exc.loader_failure)
-        self.assertEqual(result['refusal_code'], rehearsal.failure_diagnostics(error)['refusal_code'])
+        self.assertEqual(result['refusal_code'], 'process_failed')
 
     def test_a_failing_inspect_after_an_early_exit_does_not_replace_the_original_error(self):
         error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=1, stderr_class='permission_denied')
         exc = self.failure(b'', expected=ProcessError, raises=error, returncode=1, inspect_fails=True)
         self.assertIs(exc, error)
         self.assertEqual(exc.reason_code, ReasonCode.PROCESS_FAILED)
-        self.assertEqual(exc.loader_failure, dict(exit_code=1, oom_killed=False, stderr_class='permission_denied'))
+        # The container could not be inspected, so the OOM flag was never observed: it is left out, not False.
+        self.assertEqual(exc.loader_failure, dict(exit_code=1, stderr_class='permission_denied'))
+
+    def test_an_unobserved_stderr_class_is_left_out_not_invented(self):
+        # No class (output over the limit, or the process never started): not 'none', which means "no stderr".
+        error = ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=1)
+        self.assertIsNone(error.stderr_class)
+        exc = self.failure(b'', expected=ProcessError, raises=error, returncode=1)
+        self.assertEqual(exc.loader_failure, dict(exit_code=1, oom_killed=False))
+        exc = self.failure(b'', expected=ProcessError, raises=error, returncode=1, inspect_fails=True)
+        self.assertEqual(exc.loader_failure, dict(exit_code=1))
 
     def test_a_timeout_is_not_turned_into_a_loader_failure(self):
         error = ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True)
@@ -436,33 +446,32 @@ class FailurePathTests(unittest.TestCase):
     def test_a_failed_loader_reaches_the_uploaded_file_through_a_plain_milestone(self):
         from scripts import update_rehearsal_milestone as milestone
         error = self.failure(b'noise ' + PRIVATE + b'\n' + MARKER + b'\n')
-        for failed_stage in ('probe_pending_scope', 'take_snapshot'):
-            with self.subTest(stage=failed_stage), tempfile.TemporaryDirectory(dir=str(Path.home())) as temporary:
-                out = Path(temporary) / 'evidence'
-                driver = SimpleNamespace(deadline=time.monotonic() + 30, cleanup_verified=False,
-                    _collect_diagnostics=mock.Mock(), diagnostics=lambda: {'qualification_evidence': False})
-                for method in ('assemble', 'install_and_boot', 'seed', 'observe_source', 'take_snapshot',
-                               'verify_snapshot'):
-                    setattr(driver, method, mock.Mock())
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as temporary:
+            out = Path(temporary) / 'evidence'
+            driver = SimpleNamespace(deadline=time.monotonic() + 30, cleanup_verified=False,
+                _collect_diagnostics=mock.Mock(), diagnostics=lambda: {'qualification_evidence': False})
+            for method in ('assemble', 'install_and_boot', 'seed', 'observe_source', 'take_snapshot',
+                           'verify_snapshot'):
+                setattr(driver, method, mock.Mock())
 
-                def phase(name, operation, failed_stage=failed_stage):
-                    if name == milestone.STAGES[-1]:
-                        raise error
-                    operation()
-                driver._phase = phase
-                driver.cleanup = lambda: setattr(driver, 'cleanup_verified', True)
-                args = SimpleNamespace(out=out, boot_timeout=4200, docker_context='colima-fagi-update', dry_run=False)
-                with mock.patch.object(milestone.sys, 'platform', 'linux'), \
-                     mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}), \
-                     mock.patch.object(milestone, 'SnapshotMilestone', return_value=driver):
-                    self.assertEqual(milestone.run(args), 2)
-                result = json.loads((out / 'milestone.json').read_bytes())
-                self.assertEqual(result['failure']['loader_failure']['reason_code'],
-                                 'opaque_operation_table_scope_unavailable')
-                self.assertEqual(result['failure']['detail'], 'target loader failed')
-                self.assertNotIn('PRIVATE', json.dumps(result))
-                self.assertEqual(self.uploaded(out)['failure']['milestone_outcome']['failure']['loader_failure'],
-                                 result['failure']['loader_failure'])
+            def phase(name, operation):
+                if name == milestone.STAGES[-1]:
+                    raise error
+                operation()
+            driver._phase = phase
+            driver.cleanup = lambda: setattr(driver, 'cleanup_verified', True)
+            args = SimpleNamespace(out=out, boot_timeout=4200, docker_context='colima-fagi-update', dry_run=False)
+            with mock.patch.object(milestone.sys, 'platform', 'linux'), \
+                 mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}), \
+                 mock.patch.object(milestone, 'SnapshotMilestone', return_value=driver):
+                self.assertEqual(milestone.run(args), 2)
+            result = json.loads((out / 'milestone.json').read_bytes())
+            self.assertEqual(result['failure']['loader_failure']['reason_code'],
+                             'opaque_operation_table_scope_unavailable')
+            self.assertEqual(result['failure']['detail'], 'target loader failed')
+            self.assertNotIn('PRIVATE', json.dumps(result))
+            self.assertEqual(self.uploaded(out)['failure']['milestone_outcome']['failure']['loader_failure'],
+                             result['failure']['loader_failure'])
 
 
 if __name__ == '__main__':
