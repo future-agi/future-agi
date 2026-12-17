@@ -7,7 +7,7 @@ import structlog
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError
-from django.db.models import DateTimeField, F, FloatField, Q
+from django.db.models import DateTimeField, Exists, F, FloatField, OuterRef, Q
 from django.db.models.functions import Cast
 
 from model_hub.constants import ANNOTATION_LABEL_VALUE_KEYS
@@ -486,6 +486,20 @@ def _resolve_default_queue_scope(source_type, source_obj, organization=None):
     return None, None
 
 
+DEFAULT_QUEUE_ARCHIVED_MESSAGE = (
+    "This source's default annotation queue is archived. "
+    "A queue manager can restore it."
+)
+
+
+class DefaultQueueArchived(Exception):
+    """The source's default queue is archived; only a queue manager restores it."""
+
+    def __init__(self, queue=None):
+        super().__init__(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+        self.queue = queue
+
+
 def resolve_default_queue_for_source(source_type, source_obj, organization, user):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
@@ -493,6 +507,12 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     Returns ``None`` when the source has no resolvable scope (e.g. an
     orphaned ``prototype_run`` not linked to a project) so callers can
     decide whether to attribute the score elsewhere or skip queue scoping.
+
+    Raises :class:`DefaultQueueArchived` when the scope's default queue is
+    archived: it is neither restored nor replaced here, because restoring
+    needs the queue configure check. Reusing an active default queue adds the
+    user as an annotator only; the creator of a new default queue is its
+    manager.
 
     NOTE: this is the single source of truth for "what queue does an
     inline/auto-created score belong to". Score writes from
@@ -532,7 +552,7 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         organization=organization,
     ).first()
     if queue:
-        _ensure_default_queue_member_can_manage(queue, user)
+        _ensure_default_queue_annotator(queue, user)
         return queue
 
     archived = (
@@ -546,11 +566,7 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         .first()
     )
     if archived:
-        from model_hub.views.annotation_queues import _restore_archived_default_queue
-
-        _restore_archived_default_queue(archived)
-        _ensure_default_queue_member_can_manage(archived, user)
-        return archived
+        raise DefaultQueueArchived(archived)
 
     scope_obj = next(iter(lookup.values()))
     workspace = getattr(scope_obj, "workspace", None)
@@ -577,8 +593,51 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     return queue
 
 
+def _ensure_default_queue_annotator(queue, user):
+    """Add *user* to an existing default queue as an annotator.
+
+    An existing active membership is left unchanged, so a manager is never
+    downgraded and a plain member is never promoted.
+    """
+    if not queue or not user or not getattr(queue, "is_default", False):
+        return None
+
+    from model_hub.models.annotation_queues import AnnotationQueueAnnotator
+    from model_hub.models.choices import AnnotatorRole
+
+    active = AnnotationQueueAnnotator.objects.filter(
+        queue=queue,
+        user=user,
+        deleted=False,
+    ).first()
+    if active:
+        return active
+
+    soft_deleted = (
+        AnnotationQueueAnnotator.all_objects.filter(queue=queue, user=user)
+        .order_by("-updated_at")
+        .first()
+    )
+    if soft_deleted:
+        soft_deleted.deleted = False
+        soft_deleted.deleted_at = None
+        soft_deleted.role = AnnotatorRole.ANNOTATOR.value
+        soft_deleted.roles = [AnnotatorRole.ANNOTATOR.value]
+        soft_deleted.save(
+            update_fields=["deleted", "deleted_at", "role", "roles", "updated_at"]
+        )
+        return soft_deleted
+
+    return AnnotationQueueAnnotator.objects.create(
+        queue=queue,
+        user=user,
+        role=AnnotatorRole.ANNOTATOR.value,
+        roles=[AnnotatorRole.ANNOTATOR.value],
+    )
+
+
 def _ensure_default_queue_member_can_manage(queue, user):
-    """Give active default-queue users full queue roles.
+    """Give the creator of a new default queue full queue roles.
 
     Default queues are created/reused from inline annotation surfaces, not
     only from the queue settings page. Without this membership, a user can
@@ -929,8 +988,26 @@ def _tenant_scoped_project_ids(
             project_id, organization=organization, workspace=workspace
         )
         return [str(project.id)] if project is not None else []
+    project_ids, over_cap = _org_workspace_project_scope(
+        organization=organization, workspace=workspace
+    )
+    if over_cap and raise_on_too_large:
+        raise SourceProjectScopeTooLarge(
+            f"Organization {organization.pk} exceeds the "
+            f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source scope limit."
+        )
+    return project_ids
+
+
+def _org_workspace_project_scope(*, organization=None, workspace=None):
+    """``(project_ids, over_cap)``: every project of *organization* (narrowed to
+    *workspace*) a CH trace / span id may resolve in. More than
+    ``_MAX_SOURCE_SCOPE_PROJECTS`` of them gives ``([], True)``, so a caller can
+    tell that case from an org or workspace with no projects. FAIL CLOSED: an
+    empty list denies.
+    """
     if organization is None:
-        return []
+        return [], False
     from tracer.models.project import Project
 
     projects = Project.no_workspace_objects.filter(
@@ -940,7 +1017,7 @@ def _tenant_scoped_project_ids(
         workspace_org_id = getattr(workspace, "organization_id", None)
         org_id_str = str(organization.pk)
         if workspace_org_id is not None and str(workspace_org_id) != org_id_str:
-            return []
+            return [], False
         workspace_q = Q(workspace=workspace)
         if getattr(workspace, "is_default", False):
             workspace_q |= Q(workspace__isnull=True) | Q(
@@ -956,13 +1033,58 @@ def _tenant_scoped_project_ids(
     ]
     if len(project_ids) > _MAX_SOURCE_SCOPE_PROJECTS:
         logger.warning("ch_source_scope_too_large", organization=str(organization.pk))
-        if raise_on_too_large:
-            raise SourceProjectScopeTooLarge(
-                f"Organization {organization.pk} exceeds the "
-                f"{_MAX_SOURCE_SCOPE_PROJECTS}-project source scope limit."
-            )
-        return []
-    return project_ids
+        return [], True
+    return project_ids, False
+
+
+def span_note_author_in_org(organization_id):
+    """``Exists`` filter for a ``SpanNotes`` queryset: the note's author
+    (``created_by_user``) is treated as a member of *organization_id*, now
+    or in the past.
+
+    *organization_id* is an id or an ``OuterRef`` on the notes queryset. A
+    membership row counts if it is not deleted and there is positive evidence
+    that the author belonged: the membership is active, or the organization
+    is the author's own organization, or the author accepted an invite to it
+    (an accepted, not deleted invite whose ``accepted_by`` is the author). An
+    inactive membership with none of these, such as one written by an invite
+    the author never accepted, does not count. A member who accepted and was
+    later removed or deactivated keeps an inactive row next to the accepted
+    invite, so their notes still count.
+
+    Known gaps:
+
+    - A membership written before invites existed, for an account whose own
+      organization is elsewhere and that is no longer active, has no accepted
+      invite and does not count (fail closed).
+    - An older invite flow wrote the membership as active at once for an
+      account active in another organization, and cancelling the invite did
+      not delete it. Such a row counts as a member; no field tells it apart.
+      A data check is tracked separately.
+    - An author who is a member of both organizations has their notes on a
+      shared span id listed in both, since a span note has no organization
+      column. Tracked separately.
+    """
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+
+    # Positive evidence only: a live invite to this organization that this
+    # account accepted. Anything else fails closed.
+    accepted_invite = OrganizationInvite._base_manager.filter(
+        organization_id=OuterRef("organization_id"),
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
+    )
+    return Exists(
+        OrganizationMembership.objects.filter(
+            Q(is_active=True)
+            | Q(user__organization_id=F("organization_id"))
+            | Q(Exists(accepted_invite)),
+            user=OuterRef("created_by_user"),
+            organization_id=organization_id,
+        )
+    )
 
 
 def pinned_source_project_ids(
@@ -2130,12 +2252,18 @@ def _resolve_dataset_row_aliases(missing_ids, *, organization, workspace):
 
     # 1. Versioned dataset example_id -> legacy_row (indexed on example_id)
     try:
-        from model_hub.models.dataset_versions import DatasetVersionItem
+        from model_hub.models.dataset_versions import (
+            DatasetVersionItem as _DatasetVersionItem,
+        )
     except ImportError:
-        DatasetVersionItem = None
-    if DatasetVersionItem is not None and remaining:
+        _dataset_version_item: Any = None
+    else:
+        _dataset_version_item = _DatasetVersionItem
+    if _dataset_version_item is not None and remaining:
         dvi_mgr = getattr(
-            DatasetVersionItem, "no_workspace_objects", DatasetVersionItem.objects
+            _dataset_version_item,
+            "no_workspace_objects",
+            _dataset_version_item.objects,
         )
         for item in (
             dvi_mgr.filter(

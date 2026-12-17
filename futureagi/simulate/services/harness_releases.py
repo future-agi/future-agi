@@ -67,6 +67,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -99,6 +100,7 @@ COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
+    ("http", "connect_only"),
     (HOSTED_AGENT, None),
     (MCP_CLIENT, None),
 }
@@ -106,6 +108,7 @@ MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
+    "http": "text",
     HOSTED_AGENT: "text",
     MCP_CLIENT: "text",
 }
@@ -3549,7 +3552,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 stale_parked_key = str(previous_key)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED

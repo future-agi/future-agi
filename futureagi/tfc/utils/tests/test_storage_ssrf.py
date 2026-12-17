@@ -354,11 +354,6 @@ def test_audio_on_a_minio_url_without_a_scheme_is_read_with_the_client():
         (f"call-recordings/{PROJECT}/vapi/call-1/stereo.mp3", ORG),
         (f"call-recordings/{SAME_ORG_PROJECT}/vapi/call-1/stereo.mp3", ORG),
         (f"call-recordings/{PROJECT}/1700000000_stereo.mp3", ORG),
-        # Keys that name no owner, read with an organization as before.
-        (f"tempcust/{UPLOAD}.mp3", ORG),
-        (f"tempaudio/{UPLOAD}", ORG),
-        (f"call-recordings/{NOT_A_PROJECT}/1700000000_stereo.mp3", ORG),
-        ("call-recordings/unknown-project/vapi/call-1/recording.mp3", ORG),
         # No organization given: a media key is read as before, whatever
         # owner it names.
         (f"tempcust/{OTHER_ORG}/recording.mp3", None),
@@ -403,6 +398,11 @@ def test_own_storage_audio_not_of_another_org_is_read(key, organization_id):
         # A recording under a project of another organization, in each form.
         (f"call-recordings/{OTHER_PROJECT}/vapi/call-1/stereo.mp3", ORG),
         (f"call-recordings/{OTHER_PROJECT}/1700000000_stereo.mp3", ORG),
+        # Keys that name no resolvable owner are refused when an organization is given.
+        (f"tempcust/{UPLOAD}.mp3", ORG),
+        (f"tempaudio/{UPLOAD}", ORG),
+        (f"call-recordings/{NOT_A_PROJECT}/1700000000_stereo.mp3", ORG),
+        ("call-recordings/unknown-project/vapi/call-1/recording.mp3", ORG),
         # The rehosted form names a project, and no project has this id.
         (f"call-recordings/{NOT_A_PROJECT}/vapi/call-1/stereo.mp3", ORG),
         # A key that does not parse, with and without an organization.
@@ -422,6 +422,7 @@ def test_audio_of_another_org_is_refused_before_any_read(key, organization_id, a
         patch.dict("os.environ", {"S3_ENDPOINT_URL": "http://minio:9000"}),
         patch("tfc.utils.storage.UPLOAD_BUCKET_NAME", "fi-content-dev"),
         patch("tfc.utils.storage._organization_of_project", PROJECT_ORGS.get),
+        patch("tfc.utils.storage._organization_of_call", return_value=None),
         patch("tfc.utils.storage.get_storage_client") as get_client,
         patch("tfc.utils.storage._ssrf_safe_get") as safe_get,
         patch("tfc.utils.storage.download_audio_from_url") as download,
@@ -777,6 +778,10 @@ async def test_recording_rehost_uploads_audio_after_dns_recovers():
             httpcore.AnyIOBackend, "connect_tcp", return_value=_audio_stream()
         ) as connect,
         patch("asyncio.sleep"),
+        patch(
+            "tfc.utils.storage_client._storage_endpoint_addresses",
+            return_value=set(),
+        ),
         patch("tfc.utils.storage.detect_audio_format", return_value="wav"),
         patch("tfc.utils.storage.upload_audio_to_s3", return_value=stored) as upload,
     ):

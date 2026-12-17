@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -420,7 +421,7 @@ func (ks *KeyStore) Identity(key *APIKey) Identity {
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical
 	// UUID syntax as fe1 is exactly str(Django User.pk); do not normalize input.
-	if key.Source == "sync" || key.Source == "delegated" {
+	if key.Source == "sync" || key.Source == "delegated" || key.Source == "ephemeral" {
 		if user := key.Metadata["user_id"]; uuidRE.MatchString(user) {
 			id.UserID = user
 		}
@@ -572,6 +573,27 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
 }
 
+// metadataExpiry is the expiry an ephemeral key's metadata asks for:
+// expires_at (RFC 3339, with or without fractional seconds), else a positive
+// ttl_seconds from now. nil when neither is set or parses.
+func metadataExpiry(metadata map[string]string, now time.Time) *time.Time {
+	if rawExp := strings.TrimSpace(metadata["expires_at"]); rawExp != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, rawExp); err == nil {
+			return &parsed
+		}
+		if parsed, err := time.Parse(time.RFC3339, rawExp); err == nil {
+			return &parsed
+		}
+	}
+	if rawTTL := strings.TrimSpace(metadata["ttl_seconds"]); rawTTL != "" {
+		if ttlSec, err := strconv.Atoi(rawTTL); err == nil && ttlSec > 0 {
+			t := now.Add(time.Duration(ttlSec) * time.Second)
+			return &t
+		}
+	}
+	return nil
+}
+
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
@@ -599,6 +621,20 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 	}
 
 	now := ks.now()
+	// A platform-minted ephemeral key (a sandbox run's key) may carry its
+	// expiry in metadata instead of the admin API's expires_at: honour
+	// metadata expires_at (RFC 3339) or ttl_seconds when none was passed.
+	if expiresAt == nil {
+		expiresAt = metadataExpiry(metadata, now)
+	}
+	source := "sync"
+	if expiresAt != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true") {
+		// Kept through key syncs until it expires (the control plane never
+		// lists it); an ephemeral key always has an expiry, so it cannot
+		// outlive a sync forever.
+		source = "ephemeral"
+	}
+
 	key := &APIKey{
 		ID:               id,
 		KeyHash:          hash,
@@ -606,7 +642,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
-		Source:           "sync", // mark as sync-sourced so periodic SyncFromHashes can manage lifecycle
+		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
@@ -1174,6 +1210,22 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 	return loaded, true
 }
 
+// pruneExpiredEphemeralLocked removes ephemeral keys (platform-minted
+// sandbox keys, Source "ephemeral") whose expiry has passed. A key sync keeps
+// the unexpired ones: the control plane never lists them. The caller holds
+// ks.mu.
+func (ks *KeyStore) pruneExpiredEphemeralLocked(now time.Time) {
+	for hash, key := range ks.byHash {
+		if key.Source != "ephemeral" || key.ExpiresAt == nil || !now.After(*key.ExpiresAt) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
+			delete(ks.byID, key.ID)
+		}
+	}
+}
+
 // syncFromHashesLocked replaces synced keys, preserving keys added after the
 // pull started or within the new-key grace window when pull is non-nil.
 // The caller holds ks.mu.
@@ -1190,6 +1242,8 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 	// Remove all previously synced keys (not from config), preserving keys
 	// added after the pull started or within the new-key grace window so a
 	// newly minted key is not dropped before the control plane persists it.
+	// Active ephemeral sandbox keys stay; expired ones are pruned.
+	ks.pruneExpiredEphemeralLocked(ks.now())
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
@@ -1298,6 +1352,8 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 	// The expiry the admin API set on a key it created: the reloaded key keeps
 	// it whatever the list says (see APIKey.createdExpiresAt).
 	createdExpiry := make(map[string]time.Time)
+	// Ephemeral keys made here are never listed: they stay until they expire.
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue

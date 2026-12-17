@@ -2695,6 +2695,7 @@
           "type": "string",
           "enum": [
             "none",
+            "write",
             "destructive",
             "listed"
           ]

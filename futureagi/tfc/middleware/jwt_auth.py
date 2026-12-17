@@ -70,7 +70,6 @@ USER_ID_PREFIX = "uid."
 AUTH_PATHS = {
     "/ws/connect/",
     "/ws/falcon-ai/",
-    "/ws/graphs/",
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }

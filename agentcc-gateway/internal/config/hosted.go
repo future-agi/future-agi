@@ -25,6 +25,15 @@ const EnvHostedOneKeyActivation = "AGENTCC_HOSTED_ONEKEY_ACTIVATION"
 
 func (c *Config) IsHosted() bool { return c.deploymentProfile == "hosted" }
 
+// DeploymentProfile returns the operator deployment profile reported by
+// GET /-/config so the control plane can distinguish hosted from self-hosted.
+func (c *Config) DeploymentProfile() string {
+	if c.IsHosted() {
+		return "hosted"
+	}
+	return "self-hosted"
+}
+
 // Read before loadFromEnv: that legacy path tolerates malformed overrides and
 // logs their values. Hosted config must refuse them without echoing values.
 func (c *Config) loadDeploymentProfile() error {
@@ -89,6 +98,12 @@ func (c *Config) loadDeploymentProfile() error {
 // setting is present. The triggers and the raw API proxy drive connector
 // credentials through the MCP runtime, so on the hosted profile they follow
 // the MCP qualification gate.
+// ConnectorTriggersConfigured reports whether any connector webhook trigger
+// setting is configured on this gateway.
+func (c *Config) ConnectorTriggersConfigured() bool {
+	return c.connectorTriggersConfigured()
+}
+
 func (c *Config) connectorTriggersConfigured() bool {
 	return c.Admin.TriggerAdminTokenSHA256 != "" || c.Admin.TriggerAdminTokenSHA256Next != "" || c.Server.ConnectorTriggerPublicURL != ""
 }
