@@ -428,6 +428,12 @@ def _queue_and_start(
                     "metadata": updated_meta,
                 }
             locked.payload = updated_payload
+            # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -688,6 +694,12 @@ def resume_parked_build(
         metadata.update(next_run_cycle(locked))
         metadata["resume_point"] = point
         locked.payload = {**previous_payload, "metadata": metadata}
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
         locked.failure = None

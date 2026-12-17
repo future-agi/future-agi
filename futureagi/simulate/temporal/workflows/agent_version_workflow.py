@@ -51,6 +51,11 @@ class AgentVersionWorkflow:
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    def _is_cancel_requested(self) -> bool:
+        # A method, so a type checker does not narrow the flag to False across the
+        # awaits below: a signal can set it while the workflow is suspended.
+        return self.cancel_requested
+
     @workflow.run
     async def run(self, input: AgentVersionInput) -> AgentVersionOutput:
         if not input.resume_at_read:
@@ -79,7 +84,7 @@ class AgentVersionWorkflow:
             if name == "snapshot_agent_version" and input.resume_at_read:
                 continue
             while True:
-                if self.cancel_requested:
+                if self._is_cancel_requested():
                     return AgentVersionOutput(
                         version_id=input.version_id, status="cancelled"
                     )
@@ -119,7 +124,7 @@ class AgentVersionWorkflow:
                     if carry_wait_patched:
                         # A cancel that arrives at the boundary ends the run here,
                         # not in the run that would start from it.
-                        if self.cancel_requested:
+                        if self._is_cancel_requested():
                             return AgentVersionOutput(
                                 version_id=input.version_id, status="cancelled"
                             )
@@ -148,7 +153,7 @@ class AgentVersionWorkflow:
                         version_id=input.version_id, status="not_pending"
                     )
                 break
-        if self.cancel_requested:
+        if self._is_cancel_requested():
             return AgentVersionOutput(version_id=input.version_id, status="cancelled")
         try:
             status = await self._activity(

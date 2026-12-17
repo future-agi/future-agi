@@ -283,16 +283,18 @@ def test_fencing_touches_only_the_lapsed_rows_of_that_job(org):
 
 @pytest.mark.django_db
 def test_a_self_resuming_stale_waiter_keeps_its_retry_time(org):
-    job, held = _job(org), _job(org)
-    assert sandbox_admission.try_acquire_hosted_job_slot(str(held.id)).admitted
+    job = _job(org)
+    held = sandbox_admission.try_acquire_hosted_job_slot(str(_job(org).id))
+    assert held.admitted
     assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
     later = timezone.now() + timedelta(minutes=10)
     _rows(job, state=SandboxSlot.State.WAITING).update(
         retry_after_at=later,
         wait_heartbeat_at=timezone.now() - timedelta(seconds=900),
     )
-    # The stale waiter polls again while its retry time is still ahead: it is a
-    # candidate with that retry time, so it is not ready and is not admitted early.
+    sandbox_admission.release_slot(held.slot_id, reason="done")
+    # The stale waiter polls again, with the slot free but its retry time still
+    # ahead: it competes with that time, so it is not admitted early.
     assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
     row = _rows(job, state=SandboxSlot.State.WAITING).get()
     assert row.retry_after_at == later

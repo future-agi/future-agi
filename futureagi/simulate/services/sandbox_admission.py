@@ -466,7 +466,11 @@ def try_acquire_hosted_job_slot(
                     ),
                     slot_id=virtual_id,
                     wait_reason="",
-                    retry_after_at=None,
+                    retry_after_at=(
+                        existing_pending.retry_after_at
+                        if existing_pending is not None
+                        else None
+                    ),
                 )
             )
 
@@ -1188,8 +1192,12 @@ def defer_slot_for_rate_limit(
                 "acquired_at": None,
                 "lease_expires_at": None,
             }
-            carried_enqueued_at, carried_max_wait_alerted_at = _carried_wait(
-                str(locked.id)
+            # A caller that passes its own place keeps it; look the lapse up only
+            # when it does not, and not under the advisory lock for nothing.
+            carried_enqueued_at, carried_max_wait_alerted_at = (
+                _carried_wait(str(locked.id))
+                if preserve_enqueued_at is None
+                else (None, None)
             )
             SandboxSlot.no_workspace_objects.update_or_create(
                 kind=SandboxSlot.Kind.HOSTED_JOB,
@@ -1289,9 +1297,30 @@ def release_acquiring_slot(
     )
 
 
+def fence_lapsed_slots(kind: str, owner_id: str, *, reason: str) -> int:
+    """Close the lease_expired rows of one job so a later attempt cannot inherit them.
+
+    A lapsed row hands its place to the same job's next poll (_carried_wait). That
+    is right while the job is still on the attempt that lapsed. Once the job is
+    canceled or put back in the queue for a retry under the same id, the old place
+    belongs to the old attempt: rewrite the reason so the next row starts from now.
+    """
+    return SandboxSlot.no_workspace_objects.filter(
+        kind=kind,
+        owner_id=owner_id,
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+    ).update(release_reason=reason[:64], updated_at=timezone.now())
+
+
+def fence_lapsed_hosted_job_slots(job_id: UUID | str, *, reason: str = "retry") -> int:
+    """fence_lapsed_slots for a hosted job: the one line a retry path adds."""
+    return fence_lapsed_slots(SandboxSlot.Kind.HOSTED_JOB, str(job_id), reason=reason)
+
+
 def release_pending_slots(kind: str, owner_id: str, *, reason: str = "released") -> int:
     now = timezone.now()
-    return SandboxSlot.no_workspace_objects.filter(
+    released = SandboxSlot.no_workspace_objects.filter(
         kind=kind,
         owner_id=owner_id,
         state__in=_PENDING_SLOT_STATES,
@@ -1301,6 +1330,10 @@ def release_pending_slots(kind: str, owner_id: str, *, reason: str = "released")
         release_reason=reason[:64],
         updated_at=now,
     )
+    # Whoever releases what a job still holds is ending that attempt: its lapsed
+    # row must not carry the old place into whatever the job does next.
+    fence_lapsed_slots(kind, owner_id, reason=reason)
+    return released
 
 
 def release_slot_by_provider_ref(
@@ -1583,6 +1616,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         "alerts_max_wait": 0,
         "alerts_queue_length": 0,
         "alerts_oldest_wait": 0,
+        "alerts_stale_waiting": 0,
         "redispatched_design_readings": 0,
         "pruned": 0,
     }
