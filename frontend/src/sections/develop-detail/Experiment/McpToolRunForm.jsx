@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import axios from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import RunCardShell from "./RunCardShell";
 import { useExperimentForm } from "./ExperimentFormContext";
 import { useCardValue } from "./cardWatch-g2";
@@ -28,8 +29,8 @@ import { McpEnvField } from "src/sections/common/RunSources/endpoint/httpCardPar
 import StandInTag from "src/sections/common/RunSources/endpoint/StandInTag";
 import { mcpEnvSecrets } from "src/sections/common/RunSources/endpoint/requestModel";
 
-const LIST_TOOLS = "/model-hub/r4/mcp/list-tools/";
-const CALL = "/model-hub/r4/mcp/call/";
+const LIST_TOOLS = uncontractedApiPath("/model-hub/r4/mcp/list-tools/");
+const CALL = uncontractedApiPath("/model-hub/r4/mcp/call/");
 
 const resultOf = (res) => res?.data?.result ?? null;
 // The app's axios rejects with the response body spread (`e.result`).
