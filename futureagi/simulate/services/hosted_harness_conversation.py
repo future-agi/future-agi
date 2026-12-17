@@ -864,7 +864,11 @@ def _abandon_outstanding(conversation_id) -> int:
         if (
             lease is not None
             and lease.attempt_id is None
-            and lease.state == HostedHarnessConversationLease.State.ACTIVE
+            and lease.state
+            in (
+                HostedHarnessConversationLease.State.ACTIVE,
+                HostedHarnessConversationLease.State.STARTING,
+            )
             and lease.provider_ref
             and not lease.provider_ref.startswith("pending:")
         ):

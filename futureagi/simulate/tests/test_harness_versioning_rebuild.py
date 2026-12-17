@@ -4599,7 +4599,7 @@ class TestLeaseExpiryRaces:
         django_capture_on_commit_callbacks,
         monkeypatch,
     ):
-        environment, nudge, conversation = _lapsed(
+        environment, _nudge, conversation = _lapsed(
             user,
             workspace,
             storage,
