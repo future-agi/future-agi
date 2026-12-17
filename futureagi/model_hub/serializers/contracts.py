@@ -1,4 +1,5 @@
 import json
+import math
 
 from django.conf import settings
 from drf_yasg import openapi
@@ -308,6 +309,61 @@ class CustomAIModelCreateRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class _TokenPriceField(serializers.FloatField):
+    """A price per million tokens: a finite, non-negative number."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        if not math.isfinite(value) or value < 0:
+            raise serializers.ValidationError(
+                "Price must be a finite, non-negative number."
+            )
+        return value
+
+
+class CustomAIModelPriceRequestSerializer(serializers.Serializer):
+    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
+    the input rate and a null reasoning rate the output rate."""
+
+    effective_from = serializers.DateTimeField()
+    input_token_cost = _TokenPriceField()
+    output_token_cost = _TokenPriceField()
+    cache_read_token_cost = _TokenPriceField(required=False, allow_null=True)
+    cache_write_token_cost = _TokenPriceField(required=False, allow_null=True)
+    reasoning_token_cost = _TokenPriceField(required=False, allow_null=True)
+    late_spans_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "A price dated more than a few minutes in the past is refused "
+            "unless this is true. A backdated price never changes stored "
+            "span costs; it only prices spans that arrive late with a start "
+            "time inside the backdated window."
+        ),
+    )
+
+
+class CustomAIModelPriceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    effective_from = serializers.DateTimeField()
+    input_token_cost = serializers.FloatField()
+    output_token_cost = serializers.FloatField()
+    cache_read_token_cost = serializers.FloatField(allow_null=True)
+    cache_write_token_cost = serializers.FloatField(allow_null=True)
+    reasoning_token_cost = serializers.FloatField(allow_null=True)
+    created_at = serializers.DateTimeField()
+
+
+class CustomAIModelPriceListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer(many=True)
+
+
+class CustomAIModelPriceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer()
 
 
 class CustomAIModelUpdateRequestSerializer(serializers.Serializer):

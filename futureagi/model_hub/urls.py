@@ -12,6 +12,7 @@ from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
     CustomAIModelListView,
+    CustomAIModelPriceHistoryView,
     CustomAIModelView,
     DeleteCustomAIModelView,
     EditCustomModel,
@@ -319,6 +320,11 @@ urlpatterns = [
         name="update-custom-model-metric",
     ),
     path("custom_models/edit/", EditCustomModel.as_view(), name="edit-cutom-model"),
+    path(
+        "custom_models/<uuid:id>/prices/",
+        CustomAIModelPriceHistoryView.as_view(),
+        name="custom-model-prices",
+    ),
     path(
         "custom_models/delete/",
         DeleteCustomAIModelView.as_view(),
