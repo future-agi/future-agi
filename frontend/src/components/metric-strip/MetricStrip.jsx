@@ -14,7 +14,22 @@ const DELTA = {
 
 // With `wrap` the strip goes two to a row on small screens and keeps each
 // line to one line, ending in an ellipsis.
-export default function MetricStrip({ items, wrap = false, sx }) {
+// "sm" is the History tab's lighter strip: 11px labels and hints, 15px figures.
+const TEXT = {
+  md: {
+    label: { fontSize: 12 },
+    value: { fontSize: 20, lineHeight: "28px" },
+    hint: {},
+  },
+  sm: {
+    label: { fontSize: 11, fontWeight: 500 },
+    value: { fontSize: 15, lineHeight: "22px" },
+    hint: { fontSize: 11, mt: 0.25 },
+  },
+};
+
+export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
+  const text = TEXT[size] || TEXT.md;
   if (!items.length) return null;
   return (
     <Box
@@ -98,6 +113,7 @@ export default function MetricStrip({ items, wrap = false, sx }) {
                 fontSize: 12,
                 lineHeight: "16px",
                 color: "text.tertiary",
+                ...text.label,
               }}
             >
               {item.label}
@@ -108,9 +124,11 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             noWrap={wrap}
             sx={{
               ...dsTypography.metric_lg,
-              fontSize: 20,
-              lineHeight: "28px",
               fontWeight: 600,
+              ...text.value,
+              ...(item.mono && {
+                fontFamily: "ui-monospace, Menlo, monospace",
+              }),
               m: 0,
               mt: 0.5,
               color: "text.primary",
@@ -143,6 +161,7 @@ export default function MetricStrip({ items, wrap = false, sx }) {
                 color: item.hintRole
                   ? `status.${item.hintRole}.fg`
                   : "text.tertiary",
+                ...text.hint,
               }}
             >
               {item.hint}
@@ -166,8 +185,11 @@ MetricStrip.propTypes = {
       hintRole: PropTypes.oneOf(STATUS_ROLES),
       onClick: PropTypes.func,
       tooltip: PropTypes.node,
+      // Show the figure in mono, e.g. a version label.
+      mono: PropTypes.bool,
     }),
   ).isRequired,
   wrap: PropTypes.bool,
+  size: PropTypes.oneOf(["md", "sm"]),
   sx: PropTypes.object,
 };
