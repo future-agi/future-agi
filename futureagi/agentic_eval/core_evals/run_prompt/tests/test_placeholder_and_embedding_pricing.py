@@ -68,7 +68,21 @@ def test_multimodal_embedding_prices_tokens_and_input_images():
 
 
 @pytest.mark.unit
-def test_image_input_per_image_alias_is_priced():
+def test_image_input_per_image_alias_is_priced(monkeypatch):
+    from agentic_eval.core_evals.run_prompt.available_models import (
+        OSS_AVAILABLE_MODELS,
+    )
+
+    catalog_entry = next(
+        model
+        for model in OSS_AVAILABLE_MODELS
+        if model.get("model_name")
+        == "vertex_ai/meta/llama-3.2-90b-vision-instruct-maas"
+    )
+    monkeypatch.setattr(
+        "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing",
+        lambda _name: dict(catalog_entry["pricing"]),
+    )
     result = calculate_total_cost(
         "vertex_ai/meta/llama-3.2-90b-vision-instruct-maas",
         {"prompt_tokens": 100, "completion_tokens": 50, "num_images": 3},

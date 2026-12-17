@@ -434,7 +434,7 @@ def calculate_total_cost(
             completion_cost = round(
                 (completion_tokens / 1_000_000) * output_cost_per_1M, 6
             )
-            if has_input_image_rate:
+            if has_input_image_rate and isinstance(input_image_rate, (int, float)):
                 raw_num_images = token_usage.get("num_images")
                 if raw_num_images is None:
                     raw_num_images = token_usage.get("images_generated")
