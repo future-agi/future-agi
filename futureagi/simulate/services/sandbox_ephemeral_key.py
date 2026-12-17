@@ -442,9 +442,6 @@ def revoke_ephemeral_sandbox_key_by_ref(
         revoked = revoke_ephemeral_sandbox_key(chat_run_id, key_id=ref_key_id)
         if revoked:
             _clear_chat_ref_key_id(provider_ref, expected_key_id=ref_key_id)
-            _pop_key_id(chat_run_id, expected_key_id=ref_key_id)
-        else:
-            _forget_key_id_in_memory(chat_run_id, ref_key_id)
         return revoked
 
     # Capture fallback_id before checking live leases so a concurrent start mints a distinct key.

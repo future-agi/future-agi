@@ -682,9 +682,7 @@ def _lease(
     return HostedHarnessConversationLease.no_workspace_objects.create(
         conversation=conversation,
         provider_ref=(
-            provider_ref
-            if provider_ref is not None
-            else f"sandbox-{conversation.id}"
+            provider_ref if provider_ref is not None else f"sandbox-{conversation.id}"
         ),
         state=state,
         attempt=attempt,
@@ -863,9 +861,7 @@ class TestRetireStopsSandbox:
             if state == "starting"
             else timezone.now()
         )
-        lease = _lease(
-            conversation, state, provider_ref=ref, heartbeat_at=heartbeat_at
-        )
+        lease = _lease(conversation, state, provider_ref=ref, heartbeat_at=heartbeat_at)
 
         with django_capture_on_commit_callbacks(execute=True):
             assert drafts.retire_chat_runtime(environment) == 1
@@ -942,6 +938,51 @@ class TestRetireStopsSandbox:
         lease.refresh_from_db()
         assert lease.state == "active"
         assert lease.provider_ref == "sandbox-new"
+        assert stops == []
+
+    def test_a_fresh_starting_lease_that_activates_before_bulk_expire_stays_active(
+        self,
+        user,
+        workspace,
+        storage,
+        stops,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services import hosted_harness_conversation
+
+        environment = _built(user, workspace, "d-stop-starting-race")
+        conversation = _conversation(environment)
+        lease = _lease(
+            conversation,
+            "starting",
+            provider_ref=f"pending:{uuid.uuid4()}",
+            heartbeat_at=timezone.now(),
+        )
+        original_stop = hosted_harness_conversation.stop_chat_sandboxes_after_commit
+        activated = False
+
+        def activate_between_read_and_bulk_expire(pending_stops):
+            nonlocal activated
+            activated = True
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id
+            ).update(state="active", provider_ref="sandbox-started")
+            return original_stop(pending_stops)
+
+        monkeypatch.setattr(
+            hosted_harness_conversation,
+            "stop_chat_sandboxes_after_commit",
+            activate_between_read_and_bulk_expire,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        assert activated is True
+        lease.refresh_from_db()
+        assert lease.state == "active"
+        assert lease.provider_ref == "sandbox-started"
         assert stops == []
 
     def test_the_first_failed_stop_ends_the_loop_retains_markers_and_succeeds(

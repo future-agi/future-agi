@@ -370,7 +370,10 @@ def test_a_sandbox_amount_of_one_is_charged_the_metered_tokens(
         _finished(session, _tampered(), graded=False)
     assert charges == []
     [start] = scheduled
-    assert start["args"] == [str(session.id), _tampered(), False, 1]
+    # A finished answer the relay carried is charged whatever it says about
+    # grading (OME-1938), so the settle is scheduled billable even when the
+    # sandbox reports the episode ungraded.
+    assert start["args"] == [str(session.id), _tampered(), True, 1]
     assert start["start_delay"] == timedelta(seconds=120)
     assert start["task_id"] == f"rl-metering-settle-{session.id}-1"
 
