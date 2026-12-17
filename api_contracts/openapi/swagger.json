@@ -13724,6 +13724,216 @@
             },
             "parameters": []
         },
+        "/agentcc/mcp-oauth/consent/{request_id}/": {
+            "get": {
+                "operationId": "agentcc_mcp-oauth_consent_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsentRequestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_mcp-oauth_consent_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConsentDecisionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsentDecisionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "request_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp-oauth/consents/": {
+            "get": {
+                "operationId": "agentcc_mcp-oauth_consents_list",
+                "description": "Live grants in the selected organization. Self by default; an Owner\nor Admin may request scope=organization. Consent remains person-owned.",
+                "parameters": [
+                    {
+                        "name": "scope",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "self",
+                            "organization"
+                        ],
+                        "default": "self"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsentListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp-oauth/consents/{consent_id}/": {
+            "delete": {
+                "operationId": "agentcc_mcp-oauth_consents_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsentRevokeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "consent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/mcp-registry/": {
             "get": {
                 "operationId": "agentcc_mcp-registry_list",
@@ -147446,6 +147656,348 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "_Client": {
+            "required": [
+                "client_id",
+                "name",
+                "kind",
+                "verified",
+                "first_party"
+            ],
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "verified": {
+                    "title": "Verified",
+                    "type": "boolean"
+                },
+                "first_party": {
+                    "title": "First party",
+                    "type": "boolean"
+                }
+            }
+        },
+        "_Organization": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "_Scope": {
+            "required": [
+                "name",
+                "description"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConsentRequest": {
+            "required": [
+                "client",
+                "redirect_uri",
+                "redirect_host",
+                "resource",
+                "virtual_server",
+                "organizations",
+                "scopes",
+                "pre_approved"
+            ],
+            "type": "object",
+            "properties": {
+                "client": {
+                    "$ref": "#/definitions/_Client"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "redirect_host": {
+                    "title": "Redirect host",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "resource": {
+                    "title": "Resource",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server": {
+                    "title": "Virtual server",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "organizations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/_Organization"
+                    }
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/_Scope"
+                    }
+                },
+                "pre_approved": {
+                    "title": "Pre approved",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConsentRequestResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConsentRequest"
+                }
+            }
+        },
+        "ConsentDecisionRequest": {
+            "required": [
+                "decision"
+            ],
+            "type": "object",
+            "properties": {
+                "decision": {
+                    "title": "Decision",
+                    "type": "string",
+                    "enum": [
+                        "approve",
+                        "deny"
+                    ]
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "_Redirect": {
+            "required": [
+                "redirect_to"
+            ],
+            "type": "object",
+            "properties": {
+                "redirect_to": {
+                    "title": "Redirect to",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConsentDecisionResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/_Redirect"
+                }
+            }
+        },
+        "_ConsentOrg": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "_ConsentUser": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "Consent": {
+            "required": [
+                "id",
+                "client_id",
+                "client_name",
+                "client_kind",
+                "organization",
+                "resource",
+                "scopes",
+                "granted_at",
+                "user",
+                "can_revoke"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "integer"
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_name": {
+                    "title": "Client name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_kind": {
+                    "title": "Client kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "organization": {
+                    "$ref": "#/definitions/_ConsentOrg"
+                },
+                "resource": {
+                    "title": "Resource",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "granted_at": {
+                    "title": "Granted at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "user": {
+                    "$ref": "#/definitions/_ConsentUser"
+                },
+                "can_revoke": {
+                    "title": "Can revoke",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConsentListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Consent"
+                    }
+                }
+            }
+        },
+        "_Revoked": {
+            "required": [
+                "revoked"
+            ],
+            "type": "object",
+            "properties": {
+                "revoked": {
+                    "title": "Revoked",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConsentRevokeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/_Revoked"
                 }
             }
         },

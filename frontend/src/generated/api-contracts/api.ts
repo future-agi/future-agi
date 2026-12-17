@@ -238,6 +238,7 @@ import type {
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
   AgentccMcpAnalyticsListParams,
+  AgentccMcpOauthConsentsListParams,
   AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
@@ -411,6 +412,11 @@ import type {
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
+  ConsentDecisionRequestApi,
+  ConsentDecisionResponseApi,
+  ConsentListResponseApi,
+  ConsentRequestResponseApi,
+  ConsentRevokeResponseApi,
   ConsoleModelsResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
@@ -18221,6 +18227,267 @@ export const agentccInternalMcpToolPriceCardsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentReadResponse200 = {
+  data: ConsentRequestResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentReadResponseSuccess =
+  agentccMcpOauthConsentReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentReadResponseError = (
+  | agentccMcpOauthConsentReadResponse400
+  | agentccMcpOauthConsentReadResponse403
+  | agentccMcpOauthConsentReadResponse404
+  | agentccMcpOauthConsentReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentReadResponse =
+  | agentccMcpOauthConsentReadResponseSuccess
+  | agentccMcpOauthConsentReadResponseError;
+
+export const getAgentccMcpOauthConsentReadUrl = (requestId: string) => {
+  return `/agentcc/mcp-oauth/consent/${requestId}/`;
+};
+
+export const agentccMcpOauthConsentRead = async (
+  requestId: string,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentReadResponse> => {
+  return apiMutator<agentccMcpOauthConsentReadResponse>(
+    getAgentccMcpOauthConsentReadUrl(requestId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentCreateResponse200 = {
+  data: ConsentDecisionResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentCreateResponseSuccess =
+  agentccMcpOauthConsentCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentCreateResponseError = (
+  | agentccMcpOauthConsentCreateResponse400
+  | agentccMcpOauthConsentCreateResponse403
+  | agentccMcpOauthConsentCreateResponse404
+  | agentccMcpOauthConsentCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentCreateResponse =
+  | agentccMcpOauthConsentCreateResponseSuccess
+  | agentccMcpOauthConsentCreateResponseError;
+
+export const getAgentccMcpOauthConsentCreateUrl = (requestId: string) => {
+  return `/agentcc/mcp-oauth/consent/${requestId}/`;
+};
+
+export const agentccMcpOauthConsentCreate = async (
+  requestId: string,
+  consentDecisionRequestApi: ConsentDecisionRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentCreateResponse> => {
+  return apiMutator<agentccMcpOauthConsentCreateResponse>(
+    getAgentccMcpOauthConsentCreateUrl(requestId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consentDecisionRequestApi),
+    },
+  );
+};
+
+export type agentccMcpOauthConsentsListResponse200 = {
+  data: ConsentListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentsListResponseSuccess =
+  agentccMcpOauthConsentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentsListResponseError = (
+  | agentccMcpOauthConsentsListResponse400
+  | agentccMcpOauthConsentsListResponse403
+  | agentccMcpOauthConsentsListResponse404
+  | agentccMcpOauthConsentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentsListResponse =
+  | agentccMcpOauthConsentsListResponseSuccess
+  | agentccMcpOauthConsentsListResponseError;
+
+export const getAgentccMcpOauthConsentsListUrl = (
+  params?: AgentccMcpOauthConsentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp-oauth/consents/?${stringifiedParams}`
+    : `/agentcc/mcp-oauth/consents/`;
+};
+
+/**
+ * Live grants in the selected organization. Self by default; an Owner
+or Admin may request scope=organization. Consent remains person-owned.
+ */
+export const agentccMcpOauthConsentsList = async (
+  params?: AgentccMcpOauthConsentsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentsListResponse> => {
+  return apiMutator<agentccMcpOauthConsentsListResponse>(
+    getAgentccMcpOauthConsentsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpOauthConsentsDeleteResponse200 = {
+  data: ConsentRevokeResponseApi;
+  status: 200;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpOauthConsentsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccMcpOauthConsentsDeleteResponseSuccess =
+  agentccMcpOauthConsentsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpOauthConsentsDeleteResponseError = (
+  | agentccMcpOauthConsentsDeleteResponse400
+  | agentccMcpOauthConsentsDeleteResponse403
+  | agentccMcpOauthConsentsDeleteResponse404
+  | agentccMcpOauthConsentsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpOauthConsentsDeleteResponse =
+  | agentccMcpOauthConsentsDeleteResponseSuccess
+  | agentccMcpOauthConsentsDeleteResponseError;
+
+export const getAgentccMcpOauthConsentsDeleteUrl = (consentId: string) => {
+  return `/agentcc/mcp-oauth/consents/${consentId}/`;
+};
+
+export const agentccMcpOauthConsentsDelete = async (
+  consentId: string,
+  options?: RequestInit,
+): Promise<agentccMcpOauthConsentsDeleteResponse> => {
+  return apiMutator<agentccMcpOauthConsentsDeleteResponse>(
+    getAgentccMcpOauthConsentsDeleteUrl(consentId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

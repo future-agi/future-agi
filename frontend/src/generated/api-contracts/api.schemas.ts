@@ -4241,6 +4241,119 @@ export interface AgentccGuardrailPolicyApi {
   readonly updated_at?: string;
 }
 
+export interface _ClientApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  kind: string;
+  verified: boolean;
+  first_party: boolean;
+}
+
+export interface _OrganizationApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface _ScopeApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  description: string;
+}
+
+export interface ConsentRequestApi {
+  client: _ClientApi;
+  /** @minLength 1 */
+  redirect_uri: string;
+  /** @minLength 1 */
+  redirect_host: string;
+  /** @minLength 1 */
+  resource: string;
+  /** @minLength 1 */
+  virtual_server: string;
+  organizations: _OrganizationApi[];
+  scopes: _ScopeApi[];
+  pre_approved: boolean;
+}
+
+export interface ConsentRequestResponseApi {
+  status: boolean;
+  result: ConsentRequestApi;
+}
+
+export type ConsentDecisionRequestApiDecision =
+  (typeof ConsentDecisionRequestApiDecision)[keyof typeof ConsentDecisionRequestApiDecision];
+
+export const ConsentDecisionRequestApiDecision = {
+  approve: "approve",
+  deny: "deny",
+} as const;
+
+export interface ConsentDecisionRequestApi {
+  decision: ConsentDecisionRequestApiDecision;
+  organization_id?: string;
+}
+
+export interface _RedirectApi {
+  /** @minLength 1 */
+  redirect_to: string;
+}
+
+export interface ConsentDecisionResponseApi {
+  status: boolean;
+  result: _RedirectApi;
+}
+
+export interface _ConsentOrgApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface _ConsentUserApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface ConsentApi {
+  id: number;
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  client_name: string;
+  /** @minLength 1 */
+  client_kind: string;
+  organization: _ConsentOrgApi;
+  /** @minLength 1 */
+  resource: string;
+  scopes: string[];
+  granted_at: string;
+  user: _ConsentUserApi;
+  can_revoke: boolean;
+}
+
+export interface ConsentListResponseApi {
+  status: boolean;
+  result: ConsentApi[];
+}
+
+export interface _RevokedApi {
+  revoked: boolean;
+}
+
+export interface ConsentRevokeResponseApi {
+  status: boolean;
+  result: _RevokedApi;
+}
+
 export type MCPRegistryEntryApiSource =
   (typeof MCPRegistryEntryApiSource)[keyof typeof MCPRegistryEntryApiSource];
 
@@ -70286,6 +70399,18 @@ export type AgentccGuardrailPoliciesList200 = {
   previous?: string;
   results: AgentccGuardrailPolicyApi[];
 };
+
+export type AgentccMcpOauthConsentsListParams = {
+  scope?: AgentccMcpOauthConsentsListScope;
+};
+
+export type AgentccMcpOauthConsentsListScope =
+  (typeof AgentccMcpOauthConsentsListScope)[keyof typeof AgentccMcpOauthConsentsListScope];
+
+export const AgentccMcpOauthConsentsListScope = {
+  self: "self",
+  organization: "organization",
+} as const;
 
 export type AgentccMcpRegistryListParams = {
   /**
