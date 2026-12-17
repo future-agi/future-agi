@@ -6,6 +6,9 @@ remaining, and undecryptable counts.
 Covers every store sharing this key set across installed apps:
 - Raw-Fernet ``BinaryField`` columns:
   - ``integrations.IntegrationConnection.encrypted_credentials``
+  - ``model_hub.RemoteEvalConfig.encrypted_credentials``
+  - ``model_hub.RemoteEvalJob.encrypted_credentials``
+  - ``model_hub.VersionEvaluation.encrypted_credential``
   - ``agentcc.AgentccProviderCredential.encrypted_credentials``
   - ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
   - ``agentcc.AgentccEmailAlert.encrypted_config``
@@ -62,6 +65,8 @@ from integrations.services.credentials import (
     CredentialManager,
     UnreadableCredentials,
 )
+from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+from model_hub.models.version_evaluations import VersionEvaluation
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
 from simulate.models.fields import EncryptedTokenField
 from simulate.models.harness_environment_credentials import (
@@ -98,6 +103,9 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),
+    (RemoteEvalConfig, ("encrypted_credentials",)),
+    (RemoteEvalJob, ("encrypted_credentials",)),
+    (VersionEvaluation, ("encrypted_credential",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

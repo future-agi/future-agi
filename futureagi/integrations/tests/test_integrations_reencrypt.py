@@ -442,6 +442,8 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+        from model_hub.models.version_evaluations import VersionEvaluation
         from simulate.models.agent_definition import ProviderCredentials
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
@@ -470,6 +472,9 @@ class TestIntegrationsReencryptLifecycle:
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
+            (RemoteEvalConfig, ("encrypted_credentials",)),
+            (RemoteEvalJob, ("encrypted_credentials",)),
+            (VersionEvaluation, ("encrypted_credential",)),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}

@@ -13,6 +13,7 @@ from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
     no_workspace_access_bound,
+    workspace_scope_is_empty,
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
@@ -233,6 +234,19 @@ def workspace_filter(workspace, field_name="workspace"):
         return scope
 
     return Q(**{field_name: workspace})
+
+
+def legacy_dataset_filter(workspace, field_name="workspace"):
+    """Datasets visible in ``workspace``, closed when there is no workspace.
+
+    The same rule as ``workspace_filter`` (a default workspace also sees the
+    organization's datasets with no workspace), except that no workspace, or an
+    authenticated empty scope, matches nothing instead of everything. The caller
+    adds the organization filter.
+    """
+    if workspace is None or workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
 
 
 def scoped_dataset_queryset(request=None):

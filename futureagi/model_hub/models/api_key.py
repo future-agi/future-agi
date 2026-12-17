@@ -83,7 +83,7 @@ class ApiKey(BaseModel):
     provider = models.CharField(
         max_length=50, validators=[validate_model_provider_choice]
     )
-    key = models.CharField(max_length=2500, null=True, blank=True)
+    key = models.TextField(null=True, blank=True)
     config_json = models.JSONField(null=True, blank=True)
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, null=True, blank=True, default=None
@@ -326,7 +326,7 @@ class SecretModel(BaseModel):
         default=SecretType.OTHER,
     )
 
-    key = models.CharField(max_length=2500, null=True, blank=True)
+    key = models.TextField(null=True, blank=True)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

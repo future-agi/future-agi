@@ -28,7 +28,7 @@ const TranslateMenu = ({
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.5, color: "text.secondary" }}
         >
-          <Iconify icon="mdi:translate" width={15} />
+          <Iconify icon="solar:globe-linear" width={15} />
         </IconButton>
       </CustomTooltip>
       <Menu
