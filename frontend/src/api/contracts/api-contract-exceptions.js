@@ -42,6 +42,14 @@ const GATEWAY_CONSOLE_MODELS = gatewayException(
   "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
 
+const ACCOUNTS_STEP_UP = Object.freeze({
+  group: "accounts",
+  status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+  reason:
+    "Agent workspace step-up re-auth (password and passkey) endpoints; backend PR pending.",
+  next: NEXT_WORKSPACE_API_STEP,
+});
+
 const modelHubException = (reason) =>
   Object.freeze({
     group: "model-hub",
@@ -78,6 +86,9 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     next: NEXT_WORKSPACE_API_STEP,
   }),
   "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
+  "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
+  "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
+  "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,

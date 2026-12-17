@@ -458,6 +458,10 @@ import type {
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
   ConsoleModelsResponseApi,
+  ConsoleRunAuthorizationsRequestApi,
+  ConsoleRunAuthorizationsResponseApi,
+  ConsoleRunSignRequestApi,
+  ConsoleRunSignResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -16254,6 +16258,158 @@ export const agentccConsoleModelsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse200 = {
+  data: ConsoleRunAuthorizationsResponseApi;
+  status: 200;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse413 = {
+  data: AgentccErrorResponseApi;
+  status: 413;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 409 | 413 | 502 | 503>;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponseSuccess =
+  agentccConsoleRunAuthorizationsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConsoleRunAuthorizationsCreateResponseError = (
+  | agentccConsoleRunAuthorizationsCreateResponse400
+  | agentccConsoleRunAuthorizationsCreateResponse403
+  | agentccConsoleRunAuthorizationsCreateResponse409
+  | agentccConsoleRunAuthorizationsCreateResponse413
+  | agentccConsoleRunAuthorizationsCreateResponse502
+  | agentccConsoleRunAuthorizationsCreateResponse503
+  | agentccConsoleRunAuthorizationsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConsoleRunAuthorizationsCreateResponse =
+  | agentccConsoleRunAuthorizationsCreateResponseSuccess
+  | agentccConsoleRunAuthorizationsCreateResponseError;
+
+export const getAgentccConsoleRunAuthorizationsCreateUrl = () => {
+  return `/agentcc/console-run/authorizations/`;
+};
+
+/**
+ * Mint a run authorization for one Console chat.
+ */
+export const agentccConsoleRunAuthorizationsCreate = async (
+  consoleRunAuthorizationsRequestApi: ConsoleRunAuthorizationsRequestApi,
+  options?: RequestInit,
+): Promise<agentccConsoleRunAuthorizationsCreateResponse> => {
+  return apiMutator<agentccConsoleRunAuthorizationsCreateResponse>(
+    getAgentccConsoleRunAuthorizationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consoleRunAuthorizationsRequestApi),
+    },
+  );
+};
+
+export type agentccConsoleRunSignCreateResponse200 = {
+  data: ConsoleRunSignResponseApi;
+  status: 200;
+};
+
+export type agentccConsoleRunSignCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConsoleRunSignCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConsoleRunSignCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConsoleRunSignCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConsoleRunSignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 503>;
+};
+
+export type agentccConsoleRunSignCreateResponseSuccess =
+  agentccConsoleRunSignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConsoleRunSignCreateResponseError = (
+  | agentccConsoleRunSignCreateResponse400
+  | agentccConsoleRunSignCreateResponse401
+  | agentccConsoleRunSignCreateResponse403
+  | agentccConsoleRunSignCreateResponse503
+  | agentccConsoleRunSignCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConsoleRunSignCreateResponse =
+  | agentccConsoleRunSignCreateResponseSuccess
+  | agentccConsoleRunSignCreateResponseError;
+
+export const getAgentccConsoleRunSignCreateUrl = () => {
+  return `/agentcc/console-run/sign/`;
+};
+
+/**
+ * Mint the delegated grant and envelope for one Console run call.
+ */
+export const agentccConsoleRunSignCreate = async (
+  consoleRunSignRequestApi: ConsoleRunSignRequestApi,
+  options?: RequestInit,
+): Promise<agentccConsoleRunSignCreateResponse> => {
+  return apiMutator<agentccConsoleRunSignCreateResponse>(
+    getAgentccConsoleRunSignCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(consoleRunSignRequestApi),
     },
   );
 };

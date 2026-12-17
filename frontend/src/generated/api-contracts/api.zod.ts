@@ -6437,6 +6437,79 @@ export const AgentccConsoleModelsListResponse = zod.object({
 });
 
 /**
+ * Mint a run authorization for one Console chat.
+ */
+
+export const agentccConsoleRunAuthorizationsCreateBodyModelsMax = 8;
+
+export const AgentccConsoleRunAuthorizationsCreateBody = zod.object({
+  models: zod
+    .array(zod.string().min(1))
+    .min(1)
+    .max(agentccConsoleRunAuthorizationsCreateBodyModelsMax)
+    .describe("Models from the person's own Console model list."),
+});
+
+export const agentccConsoleRunAuthorizationsCreateResponseStatusDefault = true;
+
+export const AgentccConsoleRunAuthorizationsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(agentccConsoleRunAuthorizationsCreateResponseStatusDefault),
+  result: zod.object({
+    run_authorization: zod.string().min(1),
+    run_id: zod.string().min(1),
+    exp: zod.number(),
+  }),
+});
+
+/**
+ * Mint the delegated grant and envelope for one Console run call.
+ */
+
+export const agentccConsoleRunSignCreateBodyBodySha256Min = 64;
+export const agentccConsoleRunSignCreateBodyBodySha256Max = 64;
+
+export const agentccConsoleRunSignCreateBodyBodySha256RegExp = new RegExp(
+  "^[0-9a-f]{64}$",
+);
+
+export const AgentccConsoleRunSignCreateBody = zod.object({
+  run_authorization: zod
+    .string()
+    .min(1)
+    .describe("Run authorization issued for this agent service deployment."),
+  route: zod.enum(["/-/delegated/v1/chat/completions"]),
+  method: zod.enum(["POST"]),
+  body_sha256: zod
+    .string()
+    .min(agentccConsoleRunSignCreateBodyBodySha256Min)
+    .max(agentccConsoleRunSignCreateBodyBodySha256Max)
+    .regex(agentccConsoleRunSignCreateBodyBodySha256RegExp)
+    .describe(
+      "Lowercase hexadecimal SHA-256 digest of the gateway request body.",
+    ),
+  model: zod
+    .string()
+    .min(1)
+    .describe("A model permitted by the run authorization."),
+});
+
+export const agentccConsoleRunSignCreateResponseStatusDefault = true;
+
+export const AgentccConsoleRunSignCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(agentccConsoleRunSignCreateResponseStatusDefault),
+  result: zod.object({
+    grant: zod.string().min(1),
+    grant_exp: zod.number(),
+    envelope: zod.string().min(1),
+    envelope_exp: zod.number(),
+  }),
+});
+
+/**
  * CRUD for custom property schemas. Org-scoped.
  */
 export const AgentccCustomPropertiesListQueryParams = zod.object({

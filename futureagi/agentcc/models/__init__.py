@@ -10,6 +10,7 @@ from agentcc.models.cap_activation import (
     AgentccCapActivation,
     AgentccCapPolicyRevision,
 )
+from agentcc.models.console_run_signer_key import AgentccConsoleRunSignerKey
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
@@ -57,4 +58,5 @@ __all__ = [
     "AgentccAutoReloadConsent",
     "AgentccCapActivation",
     "AgentccCapPolicyRevision",
+    "AgentccConsoleRunSignerKey",
 ]
