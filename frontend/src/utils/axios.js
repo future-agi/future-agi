@@ -1533,6 +1533,14 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
     },
+    // Expression columns: AddColumn/Expression/ExpressionColumnDialog.jsx.
+    w5: {
+      // POST preview (dry_run), create or re-run an expression column
+      addExpressionColumn: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/add_expression_column/", {
+          dataset_id: datasetId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),
