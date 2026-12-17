@@ -3298,6 +3298,70 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     )
 
 
+def read_explanation_live(
+    project: Project, explanation: WhyExplanation
+) -> WhyExplanation:
+    """The seeded explanation's comparison and split, read again from the
+    seeded sessions the way a live run reads them (``topic_compare``), so
+    the demo's snapshot shows what a fresh run of the same drop shows: the
+    same-days comparison with its balance check, the grid by model and the
+    other numbers the release moved, and the change split by the attribute
+    it moved most unevenly across, with the other scored splits kept. The
+    verdict is decided again over them. Rows the reads cannot give keep the
+    seeded values."""
+    from tracer.services.why import explain, explanations, topic_compare
+
+    result = dict(explanation.result or {})
+    request = explanation.request or {}
+    metric = request.get("metric") or {}
+    if metric.get("type") != "topic_measure" or not metric.get("lens"):
+        return explanation
+    window = request.get("window") or {}
+    start, end = (parse_datetime(str(window.get(k) or "")) for k in ("start", "end"))
+    change = explanations._change_back(result.get("change") or {})
+    onset = explanations._onset(change)
+    cause_id = result.get("cause_event_id")
+    events = explanations._events_back(result.get("events") or [])
+    cause = next((event for event in events if event["id"] == cause_id), None)
+    if start is None or end is None or onset is None or cause is None:
+        return explanation
+    at = onset["t"]
+    since, until = explanations._compare_window(cause, at, start, end)
+    from tracer.services.why import compare
+
+    peers = compare.prompt_peers(project, str(cause["ref"]))
+    read = None
+    if peers is not None:
+        read = topic_compare.compare_change(
+            project, metric, since, until, cause, peers
+        )
+    comparisons = dict(result.get("comparisons") or {})
+    if read is not None and read["days"]:
+        comparisons[cause_id] = read
+    before, after = explanations.split_windows(change, onset, start, end, "day")
+    split = topic_compare.auto_split(
+        project, metric, before, after, topic_compare.OWN_KEYS["prompt"]
+    )
+    if split["split"] is not None:
+        result["decompose"] = split
+    name = f"{metric.get('name', '')} · {metric.get('measure_label', '')}"
+    answer = explain.explain(
+        change,
+        result.get("lanes") or [],
+        events,
+        comparisons,
+        bucket="day",
+        metric=explanations.metric_phrase(metric, name),
+        unit="%",
+    )
+    result.update(comparisons=comparisons, compare_reason=None, **answer)
+    explanation.result = explanations.plain(result)
+    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
+        result=explanation.result
+    )
+    return explanation
+
+
 def topic_points(seed: ProjectSeed, key: str) -> list[dict]:
     """One topic's daily resolution rate over the seeded days, as the
     explainer's series reads it: ``[{t, n, value}]``, days with units only."""
@@ -4161,7 +4225,11 @@ class Command(BaseCommand):
                 seeds.append(seed)
             support = seeds[0]
             prompt = seed_prompt(support)
-            explained = [seed_explanation(support, prompt)]
+            explained = [
+                read_explanation_live(
+                    support.project, seed_explanation(support, prompt)
+                )
+            ]
             steady = seed_steady_explanation(support, explained[0])
             if steady is not None:
                 explained.append(steady)
