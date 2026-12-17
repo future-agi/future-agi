@@ -2539,15 +2539,15 @@ def _receipts(job: HostedHarnessJob) -> dict[str, HostedHarnessReceipt]:
     }
 
 
-def _receipt_call_metadata(
-    receipt: HostedHarnessReceipt, reg: Any = None
-) -> Any:
+def _receipt_call_metadata(receipt: HostedHarnessReceipt, reg: Any = None) -> Any:
     execution = getattr(receipt, "execution", None)
     if execution is not None:
         call_exec = getattr(execution, "call_execution", None)
         return getattr(call_exec, "call_metadata", None)
     scenario = getattr(receipt, "scenario", None) or reg
-    call_exec = getattr(scenario, "call_execution", None) if scenario is not None else None
+    call_exec = (
+        getattr(scenario, "call_execution", None) if scenario is not None else None
+    )
     return getattr(call_exec, "call_metadata", None)
 
 

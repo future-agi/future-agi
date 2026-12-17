@@ -788,9 +788,7 @@ class TestRunOutcomeAndEvidenceReproduce:
         self, run, organization, workspace, user
     ):
         execution, scenario = run
-        env, _ = _hosted_job(
-            execution, organization, workspace, link_execution=False
-        )
+        env, _ = _hosted_job(execution, organization, workspace, link_execution=False)
 
         repro_job, attempt = _hosted_job(
             execution, organization, workspace, state=HostedHarnessJob.State.COMPLETED
@@ -834,7 +832,11 @@ class TestRunOutcomeAndEvidenceReproduce:
             evidence_import=imp,
             run=repro_job,
             chunk_index=0,
-            case_ids=[str(case_no_call.id), str(case_mixed.id), str(case_lone_silent.id)],
+            case_ids=[
+                str(case_no_call.id),
+                str(case_mixed.id),
+                str(case_lone_silent.id),
+            ],
         )
 
         # (a) Receipt row with no call still counts its pass -> not_reproduced.
@@ -1070,9 +1072,7 @@ class TestRerunAndDownstreamReaders:
         self, run, organization, workspace
     ):
         execution, scenario = run
-        env, _ = _hosted_job(
-            execution, organization, workspace, link_execution=False
-        )
+        env, _ = _hosted_job(execution, organization, workspace, link_execution=False)
         job, attempt = _hosted_job(execution, organization, workspace)
         job.environment = env
         job.save(update_fields=["environment"])

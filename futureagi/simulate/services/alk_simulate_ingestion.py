@@ -3193,7 +3193,9 @@ def _call_agent_acted(
     return (
         has_agent_message
         or _agent_acted_in(segments)
-        or has_stored_tool_calls_data(getattr(call_execution, "provider_call_data", None))
+        or has_stored_tool_calls_data(
+            getattr(call_execution, "provider_call_data", None)
+        )
         or _cua_agent_acted(call_execution)
     )
 

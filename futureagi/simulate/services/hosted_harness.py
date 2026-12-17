@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, Case, ExpressionWrapper, Q, QuerySet, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    ExpressionWrapper,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from simulate.models import (

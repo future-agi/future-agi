@@ -1860,9 +1860,7 @@ def _apply_receipt_to_call(
         if is_silent_agent_skip(meta):
             meta = set_processing_skip_metadata(meta, skipped=False)
         if is_harness_verdict_withheld(meta):
-            meta = {
-                k: v for k, v in meta.items() if k != HARNESS_VERDICT_WITHHELD_KEY
-            }
+            meta = {k: v for k, v in meta.items() if k != HARNESS_VERDICT_WITHHELD_KEY}
         call.call_metadata = meta
     else:
         _skip_harness_evals_without_agent(call)
@@ -2102,7 +2100,7 @@ def receipt_outcome_status(body: dict[str, Any]) -> str:
 SUB_GOAL_PASSED: dict[str | None, bool] = {"pass": True, "fail": False}
 
 
-def sub_goal_result(goal: dict[str, Any]) -> str | None:
+def sub_goal_result(goal: Mapping[str, Any]) -> str | None:
     """pass, fail, not_applicable, inconclusive or unmeasured; a receipt from before verdicts reads from `held`."""
     if goal.get("verdict"):
         return str(goal["verdict"])
