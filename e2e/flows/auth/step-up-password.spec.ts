@@ -27,10 +27,10 @@ interface StepUpError {
   error_code: string;
 }
 
-test('AUTH-E2E-024: a signed-in user checks step-up status, gets 400 on a wrong password without losing their session, and steps up with their right password', {
+test('AUTH-E2E-025: a signed-in user checks step-up status, gets 400 on a wrong password without losing their session, and steps up with their right password', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-024', area: 'auth',
+    id: 'AUTH-E2E-025', area: 'auth',
     userGoal: 'A signed-in user with a refreshed (non-stepped-up) browser session verifies step-up status, gets a typed 400 refusal on a wrong password while keeping their session active, and completes password step-up to mark the session stepped up.',
     steps: [
       'refresh the signed-in session to obtain an access token without a recent interactive auth stamp',
