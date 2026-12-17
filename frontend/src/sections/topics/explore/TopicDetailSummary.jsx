@@ -272,6 +272,7 @@ function PointTip({
   stroke,
   rate,
   lineName = "Resolved",
+  volumeName = "Sessions",
 }) {
   const theme = useTheme();
   const change = dayChange(point, before);
@@ -324,7 +325,7 @@ function PointTip({
         )}
         <TipRow
           mark={<Swatch size={8} color={theme.palette.status.neutral.border} />}
-          name="Sessions"
+          name={volumeName}
           value={formatCount(point.sessions)}
         />
       </Stack>
@@ -340,6 +341,7 @@ PointTip.propTypes = {
   stroke: PropTypes.string.isRequired,
   rate: PropTypes.bool,
   lineName: PropTypes.string,
+  volumeName: PropTypes.string,
 };
 
 /**
@@ -364,6 +366,9 @@ export function DetailChart({
   title,
   lineName,
   threshold,
+  endpoints = true,
+  volumeName = "Sessions",
+  plotHeight = 170,
 }) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
@@ -471,6 +476,7 @@ export function DetailChart({
             </Box>
           </Typography>
         ) : (
+          endpoints &&
           !comparable &&
           valid.length >= 2 && (
             <Typography variant="s1" sx={numbers}>
@@ -503,11 +509,11 @@ export function DetailChart({
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Swatch size={8} color={theme.palette.status.neutral.border} />
           <Typography variant="s1" color="text.secondary">
-            Sessions
+            {volumeName}
           </Typography>
         </Stack>
       </Stack>
-      <Box sx={{ position: "relative", height: 170, mx: 4.5, mb: 3 }}>
+      <Box sx={{ position: "relative", height: plotHeight, mx: 4.5, mb: 3 }}>
         {markers.map(({ date, label, index: firstSeen, onOpen }, i) => (
           <Box
             key={date}
@@ -769,6 +775,7 @@ export function DetailChart({
             stroke={stroke}
             rate={rate}
             lineName={legend}
+            volumeName={volumeName}
           />
         )}
       </Box>
@@ -902,6 +909,11 @@ DetailChart.propTypes = {
     value: PropTypes.number,
     label: PropTypes.string,
   }),
+  // Without a period, show the first and last days' rates in its place.
+  endpoints: PropTypes.bool,
+  // The bars' name in the legend and the crosshair card: "Calls", "Runs".
+  volumeName: PropTypes.string,
+  plotHeight: PropTypes.number,
 };
 
 export default function TopicDetailSummary({ topic, run }) {

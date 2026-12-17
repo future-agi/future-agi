@@ -85,6 +85,9 @@ export function chartPeriod(cell, against, release = null) {
     return undefined;
   const down = cell.value < cell.previous;
   const moved = cell.value !== cell.previous && cell.significant;
+  // The chart's head shows "92% → 61%" only for a move that counts: a
+  // topic that held ("55% → 55%") shows none.
+  if (!moved) return undefined;
   const name = cell.label || "The rate";
   const caption =
     release && moved

@@ -309,6 +309,18 @@ def test_users_are_callers_on_a_voice_project(observe_project, config):
     assert metric(result, "sessions")["label"] == "Calls"
 
 
+def test_users_are_developers_on_a_project_of_runs(observe_project, config):
+    config.unit = "traces"
+    config.save(update_fields=["unit"])
+    lint = make_topic(observe_project, "Fix lint errors")
+    add_facts(observe_project, lint, 4, unit="traces", user_id=lambda i: f"dev-{i}")
+
+    result = read(observe_project, lint)
+
+    assert result["unit_label"] == {"one": "run", "many": "runs"}
+    assert metric(result, "users")["label"] == "Developers"
+
+
 def test_small_samples_never_move(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 10, outcome="unresolved")
@@ -660,6 +672,25 @@ def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
     assert cross["Tool failed"]["usual_share"] == pytest.approx(0.12)
     assert cross["Tool failed"]["high"] is True
     assert cross["Slow reply"]["high"] is False
+
+
+def test_cross_lens_leaves_out_the_catch_all_other(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    other = make_topic(observe_project, "Other", lens="short")
+    kinds = [
+        make_topic(observe_project, f"Failure {index}", lens="short")
+        for index in range(4)
+    ]
+    mine = add_facts(observe_project, refunds, 40)
+    # Other is the biggest, but no kind of failure: four real ones show.
+    assign(observe_project, mine[:20], other)
+    for index, kind in enumerate(kinds):
+        assign(observe_project, mine[20 + index * 2 : 22 + index * 2], kind)
+
+    names = [c["name"] for c in read(observe_project, refunds)["cross_lens"]]
+
+    assert "Other" not in names
+    assert sorted(names) == [f"Failure {index}" for index in range(4)]
 
 
 def test_signals_are_empty_when_every_fact_was_read_without_a_model(

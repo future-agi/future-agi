@@ -98,6 +98,8 @@ SUB_WORSE_RELATIVE = 0.12
 # Cross lens: a topic of the other lens is "high" at twice its usual share
 # and at least 10% of this one.
 CROSS_TOP = 4
+# The catch-all topic's name (any case), left out of the other lens's bars.
+OTHER_TOPIC_NAME = "other"
 CROSS_MIN_SHARE = 0.10
 # Implicit signals (SPEC.md:92): 5 points above the project is a lift.
 SIGNAL_KEYS = ("reasked", "corrected", "left_mid", "asked_human")
@@ -1007,6 +1009,14 @@ def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dic
     )
 
 
+def _people_label(ctx) -> str:
+    """Who the units are for, as the project counts them: callers of a voice
+    project's calls, developers of a project's runs, else users."""
+    if getattr(ctx.project, "source", "") == "simulator":
+        return "Callers"
+    return "Developers" if ctx.unit_label.get("many") == "runs" else "Users"
+
+
 def _metrics(ctx, row: dict) -> list[dict]:
     short = ctx.lens == SHORT
     compare_on = ctx.facts_prev is not None
@@ -1058,13 +1068,14 @@ def _metrics(ctx, row: dict) -> list[dict]:
                 why_metric=ctx.measure_id,
             )
         )
-    # 4. Users (callers on a voice project); never coloured.
+    # 4. Users (callers on a voice project, developers on a project of runs);
+    # never coloured.
     users_now = ctx.summary_now["users"]
     users_prev = ctx.summary_prev["users"] if compare_on else None
     cells.append(
         _cell(
             "users",
-            "Callers" if getattr(ctx.project, "source", "") == "simulator" else "Users",
+            _people_label(ctx),
             users_now,
             users_prev or None,
             "count",
@@ -1524,13 +1535,19 @@ def _cross_lens(ctx) -> list[dict]:
         if row["topic_id"] is not None
     }
     total = ctx.n_scope
-    top = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))[:CROSS_TOP]
+    ranked = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))
     names = {
         str(t.id): t.name
         for t in Topic.objects.filter(
-            project=ctx.project, id__in=[tid for tid, _ in top]
+            project=ctx.project, id__in=[tid for tid, _ in ranked]
         )
     }
+    # The catch-all Other is not a kind of request or failure: never a row.
+    top = [
+        (topic_id, n)
+        for topic_id, n in ranked
+        if names.get(topic_id, "").strip().casefold() != OTHER_TOPIC_NAME
+    ][:CROSS_TOP]
     out = []
     for topic_id, n in top:
         share = n / n_topic

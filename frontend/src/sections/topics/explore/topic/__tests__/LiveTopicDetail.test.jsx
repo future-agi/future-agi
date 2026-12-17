@@ -1272,10 +1272,28 @@ describe("live topic changes", () => {
   });
 });
 
+describe("a new topic's metric strip", () => {
+  it("says New where a change would be, with nothing to compare", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        metrics: metrics.map((cell) => ({
+          ...cell,
+          previous: null,
+          delta: null,
+          significant: false,
+        })),
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).getAllByText("New")).toHaveLength(metrics.length);
+  });
+});
+
 describe("live topic metric strip", () => {
-  // Each chip is written as the topic lists write a change: points on a
-  // rate ("↓ 31 pp"), the amount on money ("↑ $0.0070") and the relative
-  // change on a count ("↑ 6%").
+  // Each chip is written as the design writes a change: points on a rate
+  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count
+  // ("↑ 6%").
   it("shows each change as a short chip, coloured only when it matters", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
@@ -1287,8 +1305,9 @@ describe("live topic metric strip", () => {
     expect(drop.closest("a").getAttribute("href")).toBe(
       "/dashboard/insights/p1/reports/why/e1",
     );
-    // $0.042 → $0.049: the amount, as the lists show it, not "↑ 17%".
-    const cost = within(strip).getByText("↑ $0.0070");
+    // $0.042 → $0.049: as a share of what it was, so it reads next to
+    // "$0.049" (a difference of $0.0070 can't be read off the values).
+    const cost = within(strip).getByText("↑ 17%");
     expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     expect(cost.closest("a")).toBeNull();
     // Sessions and users never take a colour on this lens.
@@ -1440,9 +1459,12 @@ describe("live topic chart", () => {
     expect(props.period.tip).toContain("the previous 7 days");
     expect(props.fit).toBe(true);
     expect(props.smooth).toBe(true);
+    // The bars are the project's units, on a chart as tall as the design's.
+    expect(props.volumeName).toBe("Sessions");
+    expect(props.plotHeight).toBe(210);
   });
 
-  it("leaves the end value uncoloured when the move is not significant", () => {
+  it("heads the chart with no figures when the move is not significant", () => {
     h.detail.mockReturnValue({
       data: detail({
         metrics: metrics.map((cell) =>
@@ -1451,9 +1473,10 @@ describe("live topic chart", () => {
       }),
     });
     mount();
-    const { period } = h.chart.mock.calls.at(-1)[0];
-    expect(period).toMatchObject({ from: 0.92, to: 0.61 });
-    expect(period.worse).toBeUndefined();
+    const props = h.chart.mock.calls.at(-1)[0];
+    expect(props.period).toBeUndefined();
+    // Nor the first and last days in their place.
+    expect(props.endpoints).toBe(false);
   });
 
   it("captions a move with the release it followed", () => {
@@ -1464,12 +1487,13 @@ describe("live topic chart", () => {
     );
     expect(props.title).toBe("Resolution rate over time");
     expect(props.lineName).toBe("Resolved");
+    // A topic that held shows no "20% → 20%".
     expect(
       chartPeriod(
         { label: "Ended badly", unit: "pct", value: 0.2, previous: 0.2 },
         "the previous 7 days",
-      ).tip,
-    ).toBe("20% over the previous 7 days, then 20% over this time range.");
+      ),
+    ).toBeUndefined();
   });
 
   it("draws an alert's line on the chart", () => {
@@ -1822,7 +1846,7 @@ describe("live topic conversations", () => {
     expect(within(moved).getByText("Moved out")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Moved out of "Refund status".',
+      "Moved out. Topics learns from this.",
       expect.objectContaining({ variant: "success" }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));

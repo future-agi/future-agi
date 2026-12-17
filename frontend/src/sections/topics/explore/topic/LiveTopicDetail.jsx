@@ -120,7 +120,21 @@ function againstOf(compared, compare) {
 // calls the move significant; the colour says better or worse, not up or
 // down.
 function changeOf(cell, against) {
-  if (!cell || !Number.isFinite(cell.delta)) return null;
+  if (!cell) return null;
+  // Nothing to compare with: a topic new in this time range says so where
+  // its change would be.
+  if (
+    !Number.isFinite(cell.delta) &&
+    Number.isFinite(cell.value) &&
+    cell.previous == null
+  )
+    return {
+      label: "New",
+      color: "default",
+      moved: false,
+      tip: `New: nothing to compare with in ${against}`,
+    };
+  if (!Number.isFinite(cell.delta)) return null;
   const points = (cell.delta_unit || cell.unit) === "pct";
   const size = Math.round(Math.abs(cell.delta) * 100);
   // The server sends a relative delta for anything but a rate; the lists
@@ -145,9 +159,11 @@ function changeOf(cell, against) {
   const before = Number.isFinite(cell.previous)
     ? ` (${metric(cell.previous, cell.unit)} before)`
     : "";
+  // Money moves as a share of what it was ("↑ 17%"): next to "$0.06" a
+  // difference in fractions of a cent can't be read off the values.
   const label = points
     ? deltaText(cell.delta, "pct")
-    : amountMoved != null
+    : amountMoved != null && cell.unit !== "usd"
       ? deltaText(amountMoved, cell.unit)
       : `${down ? "↓" : "↑"} ${size}%`;
   return {
@@ -993,7 +1009,9 @@ function ScopedTopic({
     edit(
       { op: "hide", topic_ids: [topic.id] },
       {
-        message: `Removed "${topic.name}" from the Topics list.`,
+        message: topic.sessions
+          ? `Removed "${topic.name}" from the Topics list.`
+          : `Removed "${topic.name}". Nothing was sorted into it.`,
         onDone: () => navigate(back),
         onUndone: () => navigate(path(topicId)),
       },
@@ -1018,7 +1036,7 @@ function ScopedTopic({
     edit(
       { op: "move_session", unit_ids: [item.unit_id] },
       {
-        message: `Moved out of "${topic.name}".`,
+        message: "Moved out. Topics learns from this.",
         skip: ["sessions"],
         onDone: (result) =>
           setMoved((current) => ({
@@ -1169,6 +1187,9 @@ function ScopedTopic({
             title={`${value?.label || "Resolution rate"} over time`}
             lineName={lineWord(measure, value?.label, data.outcome_labels)}
             threshold={alertLine}
+            endpoints={false}
+            volumeName={units.charAt(0).toUpperCase() + units.slice(1)}
+            plotHeight={210}
             fit
             smooth
           />

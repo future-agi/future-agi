@@ -396,9 +396,13 @@ function SignalsGrid({ signals }) {
         .filter(([key]) => Number.isFinite(signals[key]?.rate))
         .map(([key, label]) => {
           const { rate, project_rate: usual } = signals[key];
-          const gap = Number.isFinite(usual) ? rate - usual : null;
-          const points = gap == null ? null : Math.round(Math.abs(gap) * 100);
-          const lifted = gap != null && gap >= SIGNAL_LIFT - 1e-9;
+          // In the whole points shown ("8%" against "5%" is +3), so the
+          // chip and its colour agree with the numbers beside it.
+          const gap = Number.isFinite(usual)
+            ? Math.round(rate * 100) - Math.round(usual * 100)
+            : null;
+          const points = gap == null ? null : Math.abs(gap);
+          const lifted = gap != null && gap >= Math.round(SIGNAL_LIFT * 100);
           const tip =
             points == null
               ? null

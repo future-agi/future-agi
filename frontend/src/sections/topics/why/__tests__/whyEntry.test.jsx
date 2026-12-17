@@ -46,7 +46,11 @@ describe("the cause an entry point names", () => {
   it("says the cause and how sure, as the explainer does", () => {
     expect(refLine(SAVED)).toBe("Prompt v2.4 · Likely");
     expect(seeWhyTip(SAVED)).toBe("See why this changed: Prompt v2.4 · Likely");
-    expect(causeTip(SAVED)).toBe("Likely cause: Prompt v2.4 · Likely");
+    // The verdict does not say "Likely" twice.
+    expect(causeTip(SAVED)).toBe("Likely cause: Prompt v2.4");
+    expect(causeTip({ ...SAVED, confidence: "very_likely" })).toMatch(
+      /^Likely cause: Prompt v2\.4 · /,
+    );
   });
 
   it("counts changes that fit by timing when nothing names a cause", () => {
