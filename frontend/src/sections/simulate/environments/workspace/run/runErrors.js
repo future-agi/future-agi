@@ -1,4 +1,8 @@
 import { isVersioningDisabled } from "src/api/simulate-environments/versions";
+import {
+  formatCreditLimit,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 
 const RUN_LIMIT_ERRORS = new Set([
   "run_limit_over_policy",
@@ -42,8 +46,8 @@ export const runLimitRefusal = (error) => {
   if (error.message) return error.message;
   if (error.detail) return error.detail;
   if (error.error === "run_limit_over_policy") {
-    return error.max_allowed != null
-      ? `Cannot exceed the workspace maximum of ${Number(error.max_allowed).toLocaleString("en-US")} credits per run.`
+    return parseCredits(error.max_allowed) != null
+      ? `Cannot exceed the workspace maximum of ${formatCreditLimit(error.max_allowed)} credits per run.`
       : "Exceeds the workspace maximum credits per run.";
   }
   if (error.error === "run_limit_unpriced") {
