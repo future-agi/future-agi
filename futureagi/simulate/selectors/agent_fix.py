@@ -45,6 +45,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     AgentFixCandidate,
     AgentFixEvalTopUp,
@@ -793,8 +798,8 @@ def ran_at(run: HostedHarnessJob, trials: int | None = None) -> int:
     return requested if ran >= min(requested, trials) else ran
 
 
-# A plan's limit, met mid-run, is the user's to lift even though the platform reports it.
-_USER_FAILURE_CODES = frozenset({"usage_exhausted"})
+# A plan's limit, or an allowlist block, is the user's to lift even though the platform/agent reports it.
+_USER_FAILURE_CODES = frozenset({"usage_exhausted", EGRESS_BLOCKED})
 # Certification reports every failure as the environment's. Ownership is decided
 # strictly from the closed failure.cause stored at exit 78 rather than from the
 # free-text message (which may include guest log output).
@@ -811,7 +816,11 @@ def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
     if not isinstance(failure, Mapping):
         return None
     code = str(failure.get("code") or "unknown")
-    message = str(failure.get("message") or "")
+    message = (
+        egress_blocked_message(blocked_hosts_from(failure))
+        if code == EGRESS_BLOCKED
+        else str(failure.get("message") or "")
+    )
     user = failure.get("domain") == "environment" or code in _USER_FAILURE_CODES
     if code == _CERTIFY_FAILED:
         cause = str(failure.get("cause") or "")
@@ -971,6 +980,8 @@ def _record_error(
     failing verified check fails closed.
     """
     failure = receipt.get("failure")
+    if isinstance(failure, Mapping) and failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if (
         not judged
         and isinstance(failure, Mapping)
@@ -1040,7 +1051,11 @@ def _record(
     )
     failure = receipt.get("failure")
     # An agent that broke the conversation is judged, not excused.
-    agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
+    agent_broke_it = (
+        isinstance(failure, Mapping)
+        and failure.get("domain") == "agent"
+        and failure.get("code") != EGRESS_BLOCKED
+    )
     call = receipt.get("call")
     duration_ms = call.get("duration_ms") if isinstance(call, Mapping) else None
     return CheckRecord(

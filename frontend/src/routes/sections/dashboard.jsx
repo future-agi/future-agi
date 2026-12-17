@@ -16,6 +16,7 @@ import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import GatewayNotFound from "src/sections/gateway/components/GatewayNotFound";
 import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import BudgetsTabRedirect from "src/sections/gateway/budgets/BudgetsTabRedirect";
 import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
 import {
   hiddenPageRedirect,
@@ -2093,7 +2094,7 @@ export const dashboardRoutes = (
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },
-            { path: "budgets/:tab", element: <GatewayBudgets /> },
+            { path: "budgets/:tab", element: <BudgetsTabRedirect /> },
             { path: "monitoring", element: <GatewayMonitoring /> },
             { path: "monitoring/:tab", element: <GatewayMonitoring /> },
             { path: "logs", element: <GatewayLogs /> },

@@ -247,6 +247,9 @@ services:
 
   mock-google:
     image: futureagi/future-agi:${E2E_GOOGLE_IMAGE_TAG:-latest}
+    # Writes its CA and key into the google-fixture-tls volume, whose mount
+    # point Docker creates root-owned; the backend image runs as appuser.
+    user: "0:0"
     entrypoint: ["python"]
     command: ["/srv/server.py"]
     environment:

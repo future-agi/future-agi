@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
+import { paths } from "src/routes/paths";
 import { useGlobalCommands } from "../providers";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -21,17 +22,23 @@ const ctx = () => ({
 });
 
 describe("Go to Leaderboards", () => {
-  it("is offered in an ordinary build, not only a prototype one", () => {
+  it("hides the Leaderboards navigation command when no leaderboards route is mounted", () => {
+    expect(paths.dashboard.leaderboards).toBeUndefined();
     const { result } = renderHook(() => useGlobalCommands(ctx()));
     const leaderboards = result.current.find((c) => c.id === "go.leaderboards");
-    expect(leaderboards).toBeDefined();
-    expect(leaderboards.label).toBe("Go to Leaderboards");
-    expect(leaderboards.group).toBe("Go to");
+    expect(leaderboards).toBeUndefined();
+    expect(
+      result.current.some((c) => c.href === "/dashboard/develop/leaderboards"),
+    ).toBe(false);
   });
 
-  it("opens the Leaderboards page", () => {
+  it("keeps the mounted Go to commands available", () => {
     const { result } = renderHook(() => useGlobalCommands(ctx()));
-    const leaderboards = result.current.find((c) => c.id === "go.leaderboards");
-    expect(leaderboards.href).toBe("/dashboard/develop/leaderboards");
+    const ids = result.current
+      .filter((c) => c.group === "Go to")
+      .map((c) => c.id);
+    expect(ids).toContain("go.datasets");
+    expect(ids).toContain("go.evals");
+    expect(ids).toContain("go.settings");
   });
 });

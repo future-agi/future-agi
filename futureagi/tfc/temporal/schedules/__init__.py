@@ -14,8 +14,10 @@ Pattern:
 import importlib.util
 
 from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
+from tfc.temporal.schedules.agentcc_retention import AGENTCC_RETENTION_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.temporal.schedules.data_retention import DATA_RETENTION_SCHEDULES
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
     DEPLOYMENT_TELEMETRY_SCHEDULES,
@@ -56,6 +58,8 @@ ALL_SCHEDULES = [
     *MANAGED_TOOL_PRICING_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
+    *AGENTCC_RETENTION_SCHEDULES,
+    *DATA_RETENTION_SCHEDULES,
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
     *ENTERPRISE_HEARTBEAT_SCHEDULES,
@@ -150,6 +154,8 @@ __all__ = [
     "get_ee_cloud_schedules",
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",
+    "AGENTCC_RETENTION_SCHEDULES",
+    "DATA_RETENTION_SCHEDULES",
     "RETENTION_SCHEDULES",
     "DEPLOYMENT_TELEMETRY_SCHEDULES",
     "ALL_SCHEDULES",
