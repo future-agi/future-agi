@@ -2029,14 +2029,13 @@ def test_stop_chat_sandboxes_after_commit_breaks_on_first_failure_and_retains_re
 
     assert dispatched == [("conv-1", "sbx-1")]
     assert retained == batch
-    failures = [
-        r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message
-    ]
+    failures = [r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message]
     assert len(failures) == 1
     assert "skipped=2" in failures[0].message
-    assert len(
-        [k for k in storage.objects if k.startswith(chat_sandbox_cleanup._PREFIX)]
-    ) == 3
+    assert (
+        len([k for k in storage.objects if k.startswith(chat_sandbox_cleanup._PREFIX)])
+        == 3
+    )
 
     # Even if storage also fails while retaining markers, the hook never re-raises or re-dispatches.
     dispatched.clear()

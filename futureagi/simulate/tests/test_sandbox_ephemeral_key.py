@@ -583,7 +583,7 @@ def test_remember_ephemeral_sandbox_key_alias_uses_cache_only_and_clamps_ttl():
 
     def _capture_set(key, value, timeout=None, *args, **kwargs):
         recorded.append((key, value, timeout))
-        return real_set(key, value, timeout=timeout, *args, **kwargs)
+        return real_set(key, value, timeout, *args, **kwargs)
 
     with patch.object(cache, "set", side_effect=_capture_set):
         remember_ephemeral_sandbox_key_alias("sbx-clamp", "key-clamp", ttl_seconds=5)

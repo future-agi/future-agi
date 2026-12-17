@@ -682,9 +682,7 @@ def _lease(
     return HostedHarnessConversationLease.no_workspace_objects.create(
         conversation=conversation,
         provider_ref=(
-            provider_ref
-            if provider_ref is not None
-            else f"sandbox-{conversation.id}"
+            provider_ref if provider_ref is not None else f"sandbox-{conversation.id}"
         ),
         state=state,
         attempt=attempt,
@@ -863,9 +861,7 @@ class TestRetireStopsSandbox:
             if state == "starting"
             else timezone.now()
         )
-        lease = _lease(
-            conversation, state, provider_ref=ref, heartbeat_at=heartbeat_at
-        )
+        lease = _lease(conversation, state, provider_ref=ref, heartbeat_at=heartbeat_at)
 
         with django_capture_on_commit_callbacks(execute=True):
             assert drafts.retire_chat_runtime(environment) == 1
