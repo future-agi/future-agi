@@ -25,7 +25,7 @@ const ConfirmDowngrade = ({
   previewError = null,
   previewUnavailable = false,
 }) => {
-  const targetLabel = preview?.target_plan_display_name || "Developer (Free)";
+  const targetLabel = preview?.target_plan_display_name || "Developer";
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
