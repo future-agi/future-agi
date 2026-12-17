@@ -375,12 +375,18 @@ export default function RunReportView({
           </Stack>
         )}
 
-        <RunAskPanel
-          run={run}
-          executionId={executionId}
-          templateTitle={template.title}
-          disabledReason={disabledReason}
-        />
+        {/* Keyed on the run: the panel keeps its thread in state, and a report whose latest
+            run changes must not write the old run's turns under the new run. A report with no
+            category has nothing to ask about; the server refuses every question on it. */}
+        {categoryCount > 0 && (
+          <RunAskPanel
+            key={run.id}
+            run={run}
+            executionId={executionId}
+            templateTitle={template.title}
+            disabledReason={disabledReason}
+          />
+        )}
       </Box>
     </ReportProvider>
   );
