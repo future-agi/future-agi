@@ -581,6 +581,8 @@ import type {
   DatasetTableResponseApi,
   DatasetTaskCompareParams,
   DatasetTaskReviewReadParams,
+  DatasetTransferRequestApi,
+  DatasetTransferResponseApi,
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
@@ -41867,6 +41869,86 @@ export const modelHubDatasetsStarDelete = async (
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(datasetStarRequestApi),
+    },
+  );
+};
+
+export type modelHubDatasetsTransferCreateResponse200 = {
+  data: DatasetTransferResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsTransferCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsTransferCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsTransferCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsTransferCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsTransferCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsTransferCreateResponse503 = {
+  data: DatasetLimitCheckFailedErrorApi;
+  status: 503;
+};
+
+export type modelHubDatasetsTransferCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type modelHubDatasetsTransferCreateResponseSuccess =
+  modelHubDatasetsTransferCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsTransferCreateResponseError = (
+  | modelHubDatasetsTransferCreateResponse400
+  | modelHubDatasetsTransferCreateResponse403
+  | modelHubDatasetsTransferCreateResponse404
+  | modelHubDatasetsTransferCreateResponse409
+  | modelHubDatasetsTransferCreateResponse500
+  | modelHubDatasetsTransferCreateResponse503
+  | modelHubDatasetsTransferCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsTransferCreateResponse =
+  | modelHubDatasetsTransferCreateResponseSuccess
+  | modelHubDatasetsTransferCreateResponseError;
+
+export const getModelHubDatasetsTransferCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/transfer/`;
+};
+
+export const modelHubDatasetsTransferCreate = async (
+  datasetId: string,
+  datasetTransferRequestApi: DatasetTransferRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsTransferCreateResponse> => {
+  return apiMutator<modelHubDatasetsTransferCreateResponse>(
+    getModelHubDatasetsTransferCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetTransferRequestApi),
     },
   );
 };
