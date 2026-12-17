@@ -322,7 +322,7 @@ export function scopeParams({
     compare,
   };
 }
-export function liveTopicPath(scope, topic, action, example) {
+export function liveTopicPath(scope, topic, action, example, more = {}) {
   const query = new URLSearchParams({
     source: "live",
     measure: scope.measure,
@@ -334,6 +334,8 @@ export function liveTopicPath(scope, topic, action, example) {
   if (scope.cohort) query.set("cohort", scope.cohort);
   if (action) query.set("action", action);
   if (example) query.set("example", example);
+  // A report's own question ("Why is Refund status worse on v2.4?").
+  if (more.question) query.set("question", more.question);
   if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));
   return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
 }
@@ -498,6 +500,15 @@ export const CHIP_LABELS = {
   from_reports: "From Reports",
   from_review: "From review",
   from_ask: "From Ask",
+  // What to fix first's kinds of fix.
+  always_low: "Always low",
+  high_volume: "High volume",
+  // A step or row where handing over to a person is by design.
+  expected_here: "Expected here",
+  // Where the money goes.
+  overspend: "Overspend",
+  cheaper: "Could run cheaper",
+  most_escalated: "Most escalated",
 };
 export const CHIP_TIPS = {
   sorting: "Still sorting past sessions into this topic",
@@ -511,6 +522,12 @@ export const CHIP_TIPS = {
   concentrated: "Most of the problem sits in one group, such as one version",
   grew: "Came up more often than in the period before",
   fewer: "Came up less often than in the period before",
+  always_low: "Below the project average every week: not a new drop",
+  high_volume: "Served about as well as average; it is here because it is big",
+  expected_here: "Handing over to a person is expected here",
+  overspend: "Its share of spend is 1.5 times its share of sessions or more",
+  cheaper: "A cheaper model resolves this topic as well",
+  most_escalated: "Handed to a person more often than any other topic",
 };
 
 // The chips an item shows: known ones, at most two, leaving out any in

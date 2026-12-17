@@ -100,6 +100,7 @@ const envelope = (view, patch) => ({
 const lastParams = (view) =>
   reads.calls.filter((call) => call.params.view === view).at(-1).params;
 const EMPTY = "No qualifying groups in this period.";
+const CANT_DRAW = /could not be drawn for this grouping/;
 
 beforeEach(() => {
   reads.views = {};
@@ -115,16 +116,23 @@ describe("Explore view states", () => {
     reads.error = true;
     setup("spend");
     expect(screen.getByText("Could not load this view.")).toBeVisible();
-    expect(screen.queryByText("Could not draw this view.")).toBeNull();
+    expect(screen.queryByText(CANT_DRAW)).toBeNull();
     expect(screen.queryByText(EMPTY)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(reads.refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("says a failed view could not be drawn and offers Retry", () => {
-    reads.views.spend = envelope("spend", { state: "cannot_draw" });
+  it("says a failed view could not be drawn for the grouping, by its name, and offers Retry", () => {
+    reads.views.spend = envelope("spend", {
+      state: "cannot_draw",
+      title: "Where the money goes",
+    });
     setup("spend");
-    expect(screen.getByText("Could not draw this view.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Where the money goes could not be drawn for this grouping.",
+      ),
+    ).toBeVisible();
     expect(screen.queryByText(EMPTY)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(reads.refetch).toHaveBeenCalledTimes(1);
@@ -137,7 +145,7 @@ describe("Explore view states", () => {
     });
     setup("trends");
     expect(screen.getByText("No topic volume in these 14 days")).toBeVisible();
-    expect(screen.queryByText("Could not draw this view.")).toBeNull();
+    expect(screen.queryByText(CANT_DRAW)).toBeNull();
     expect(screen.queryByText(EMPTY)).toBeNull();
   });
 
@@ -239,15 +247,20 @@ describe("What moved", () => {
       expect(screen.getByText(label)).toBeVisible();
   });
 
-  it("keeps folded topics inside Others until it is opened", () => {
+  it("keeps folded topics inside Others until it is opened into steps", () => {
     reads.views.moved = moved;
     const { onOpen } = setup("moved");
     expect(
       screen.queryByRole("button", { name: /^Track an order/ }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Others \(2\)/ }));
+    // Opened, the folded topic is a step of its own in the chart, and what
+    // Others held beyond it stays as Everything else.
+    expect(
+      screen.getByRole("button", { name: /^Everything else \(1\): \+0\.1/ }),
+    ).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "Track an order: +0.1" }),
+      screen.getByRole("button", { name: /^Track an order: \+0\.1/ }),
     );
     expect(onOpen).toHaveBeenCalledWith(
       expect.objectContaining({ topic_id: "track", lens: "want" }),
@@ -258,6 +271,108 @@ describe("What moved", () => {
       expect.objectContaining({ topic_id: "refund" }),
       undefined,
     );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Fold the 1 smaller change back/ }),
+    );
+    expect(
+      screen.queryByRole("button", { name: /^Track an order/ }),
+    ).toBeNull();
+  });
+
+  it("splits a step's change into how it was served and how many asked", async () => {
+    reads.views.moved = moved;
+    setup("moved");
+    const refund = screen.getByRole("button", {
+      name: "Refund status: −2.1, worse",
+    });
+    fireEvent.mouseOver(refund);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Got worse or better: −2.0");
+    expect(tip).toHaveTextContent("Fewer people asked: −0.1");
+    expect(tip).toHaveTextContent("Click to open Refund status");
+  });
+
+  it("lets the anchors pick what to compare with", () => {
+    reads.views.moved = moved;
+    const onPick = vi.fn();
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="moved"
+              onView={vi.fn()}
+              onOpen={vi.fn()}
+              compare={{
+                options: [
+                  { id: "prev7", label: "Previous 7 days" },
+                  { id: "none", label: "Off" },
+                  {
+                    id: "release:abc",
+                    label: "Before v2.4",
+                    count: "Released Dec 12",
+                  },
+                ],
+                value: "prev7",
+                onPick,
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Last week: 75\.1%/ }));
+    const menu = screen.getByRole("menu", { name: "Compare with" });
+    expect(
+      within(menu).getByText(
+        "The left column is this number. Pick what to compare with.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Before v2.4/ }),
+    );
+    expect(onPick).toHaveBeenCalledWith("release:abc");
+  });
+
+  it("diverges from the project average with no compare, as Down and Up", () => {
+    reads.views.moved = envelope("moved", {
+      title: "What pulls the number",
+      items: [
+        {
+          kind: "start",
+          topic_id: null,
+          name: "Project average",
+          value: 0.72,
+        },
+        { kind: "topic", topic_id: "a", name: "Refund status", value: -1.5 },
+        { kind: "topic", topic_id: "b", name: "Track an order", value: 1.2 },
+      ],
+      extra: {
+        mode: "pull",
+        step_unit: "points",
+        higher_is_better: true,
+        start: { label: "Project average", value: 0.72 },
+      },
+    });
+    setup("moved");
+    expect(screen.getByText("Down")).toBeVisible();
+    expect(screen.getByText("Up")).toBeVisible();
+    expect(screen.queryByText("Worse")).toBeNull();
+  });
+
+  it("fades a topic where handing over is expected and says so", () => {
+    reads.views.moved = envelope("moved", {
+      ...moved,
+      items: moved.items.map((item) =>
+        item.topic_id === "refund" ? { ...item, expected_handoff: true } : item,
+      ),
+    });
+    setup("moved");
+    const refund = screen.getByRole("button", { name: /^Refund status/ });
+    expect(within(refund).getByText("Expected here")).toBeVisible();
   });
 });
 
@@ -308,6 +423,12 @@ describe("Trends", () => {
         name: "Return an item: 20,265 this week, ↑ 7%, Growing",
       }),
     ).toBeVisible();
+    // Steady topics fold away until Show all.
+    expect(
+      screen.queryByRole("button", { name: /^Other: 6,216 this week/ }),
+    ).toBeNull();
+    expect(screen.getByText("+1 more · steady")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(
       screen.getByRole("button", {
         name: "Other: 6,216 this week, ↓ 3%, Steady",
@@ -773,9 +894,13 @@ describe("Struggles with no error", () => {
       },
     });
     setup("silent");
-    const promo = screen.getByRole("button", { name: /^Promo code/ });
+    const promo = screen.getByRole("button", {
+      name: /^Promo code not working: 38% re-asked, 0%/,
+    });
     const divider = screen.getByText("Other topics");
-    const cancel = screen.getByRole("button", { name: /^Cancel/ });
+    const cancel = screen.getByRole("button", {
+      name: /^Cancel subscription: 30% re-asked, 22%/,
+    });
     expect(divider).toBeVisible();
     expect(follows(promo, divider)).toBe(true);
     expect(follows(divider, cancel)).toBe(true);
@@ -832,8 +957,85 @@ describe("Struggles with no error", () => {
       extra: { signal: "reasked", silent_count: 0, others_label: null },
     });
     setup("silent");
-    expect(screen.getByRole("button", { name: /^Cancel/ })).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: /^Cancel subscription: 30% re-asked, 22%/,
+      }),
+    ).toBeVisible();
     expect(screen.queryByText("Other topics")).toBeNull();
+  });
+
+  it("sends the error side to Error Feed and the signal to the topic", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: { signal: "reasked", avg_signal_rate: 0.12, avg_error_rate: 0.05 },
+    });
+    const { onOpen } = setup("silent");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Promo code not working: 38% re-asked. Open its sessions",
+      }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "promo" }),
+      undefined,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Promo code not working: 0% with an error. Open Error Feed",
+      }),
+    );
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/error-feed",
+    );
+  });
+
+  it("says when its rows come from the other grouping, and links a quiet topic there", () => {
+    const onLens = vi.fn();
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: {
+        signal: "reasked",
+        avg_signal_rate: 0.12,
+        borrowed_from_lens: "short",
+        requested_lens: "want",
+        see_topic: {
+          lens: "short",
+          lens_name: "Where AI falls short",
+          topic_id: "loop",
+          name: "Repeated the same answer",
+          signal: "corrected",
+          signal_label: "Corrected the agent",
+          rate: 0.31,
+        },
+      },
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="silent"
+              onView={vi.fn()}
+              onOpen={vi.fn()}
+              onLens={onLens}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByText(
+        "Nothing fails quietly in What users want, so these rows are from Where AI falls short.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "See Repeated the same answer →" }),
+    );
+    expect(onLens).toHaveBeenCalledWith("short");
   });
 });
 
@@ -852,7 +1054,7 @@ describe("Evals vs users", () => {
     expect(
       screen.getByText("Add an eval in Evals to compare it with users."),
     ).toBeVisible();
-    expect(screen.queryByText("Could not draw this view.")).toBeNull();
+    expect(screen.queryByText(CANT_DRAW)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Ask these sessions" }),
     ).toBeVisible();
@@ -946,5 +1148,411 @@ describe("Evals vs users", () => {
     setup("evals");
     expect(screen.getByText("89% eval")).toBeVisible();
     expect(screen.getByText("61% resolved")).toBeVisible();
+  });
+});
+
+describe("The card's frame", () => {
+  it("says how to read the card, its scope and its week on the title, with the scope as a tag", async () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      title: "What to fix first",
+      scope_tag: "What users want · Unresolved",
+      items: [],
+    });
+    const { onView } = setup("fixfirst");
+    expect(screen.getByTestId("explore-scope")).toHaveTextContent(
+      "What users want · Unresolved",
+    );
+    fireEvent.mouseOver(
+      screen.getByRole("heading", { name: "What to fix first" }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(/^Topics ranked by what they did not serve/);
+    expect(tip).toHaveTextContent(
+      "What users want · Unresolved · Dec 7 – Dec 14",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to Outcome bars" }),
+    );
+    expect(onView).toHaveBeenCalledWith("bars");
+  });
+});
+
+// Each row of Who is hit hardest: its hover, its report and its attributes.
+describe("Who is hit hardest, row by row", () => {
+  const item = {
+    topic_id: "refund",
+    name: "Refund status",
+    property: { key: "prompt_version", label: "Prompt version" },
+    v: "v2.4",
+    v_label: "Prompt v2.4",
+    value: 0.55,
+    rest: 0.91,
+    gap: -0.36,
+    clear: true,
+    sessions: 3800,
+    topic_sessions: 12480,
+    ci95: [0.53, 0.57],
+    about_more: 1368,
+  };
+  const hurt = envelope("hurt", {
+    title: "Who is hit hardest",
+    items: [item],
+    extra: {
+      row_lens: "want",
+      locked_to: null,
+      attribute_catalog: [
+        { key: "prompt_version", label: "Prompt version" },
+        { key: "plan_tier", label: "Plan tier" },
+        { key: "channel", label: "Channel" },
+      ],
+      checked: ["prompt_version"],
+      default_attributes: ["prompt_version"],
+    },
+  });
+
+  it("says on hover how many it holds, its range and what closing the gap would mean", async () => {
+    reads.views.hurt = hurt;
+    setup("hurt");
+    fireEvent.mouseOver(
+      screen.getByRole("button", {
+        name: "Refund status, Prompt v2.4: 55% vs 91% for the rest",
+      }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("3,800 sessions · 30% of the topic");
+    expect(tip).toHaveTextContent("95% range: 53%–57%");
+    expect(tip).toHaveTextContent(
+      "About 1,368 more not resolved than if it matched the rest",
+    );
+    expect(tip).toHaveTextContent("Click to open Refund status");
+  });
+
+  it("starts a report asking why the topic is worse for the group", () => {
+    reads.views.hurt = hurt;
+    const onOpen = vi.fn();
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="hurt"
+              onView={vi.fn()}
+              onOpen={onOpen}
+              canReport
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Explain in Reports: why is Refund status worse on Prompt v2.4",
+      }),
+    );
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "refund", lens: "want" }),
+      "report",
+      null,
+      { question: "Why is “Refund status” worse on Prompt v2.4?" },
+    );
+  });
+
+  it("checks every attribute with All, and finds one by name", () => {
+    reads.views.hurt = hurt;
+    setup("hurt");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Attributes: 1 checked" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getByText("3 of 3 checked")).toBeVisible();
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search attributes" }),
+      {
+        target: { value: "plan" },
+      },
+    );
+    // The search keeps only the attributes whose name matches.
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: "Plan tier" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("menuitemcheckbox", { name: "Channel" }),
+    ).toBeNull();
+  });
+
+  it("checks only Split by's attribute while it is on, with a way back to all", () => {
+    reads.views.hurt = envelope("hurt", {
+      ...hurt,
+      title: "Who is hit · by Prompt version",
+      extra: { ...hurt.extra, locked_to: "prompt_version" },
+    });
+    const onSplit = vi.fn();
+    const split = {
+      key: "prompt_version",
+      type: "attribute",
+      value_type: "string",
+    };
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="hurt"
+              onView={vi.fn()}
+              onOpen={vi.fn()}
+              split={split}
+              onSplit={onSplit}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    expect(lastParams("hurt").split).toBe(JSON.stringify(split));
+    expect(
+      screen.getByRole("heading", { name: "Who is hit · by Prompt version" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Attributes:/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "All attributes" }));
+    expect(onSplit).toHaveBeenCalledWith(null);
+  });
+
+  it("shows how often in every pair and the ratio only where a group is worse, and opens the topic", () => {
+    reads.views.hurt = envelope("hurt", {
+      ...hurt,
+      extra: { ...hurt.extra, row_lens: "short" },
+    });
+    // On falls short the grid reads how often; a worse group, how many times.
+    reads.grid = envelope("hurt", {
+      extra: {
+        grid: {
+          mode: "ratio",
+          columns: [
+            { key: "model", v: "a", label: "a", key_label: "Model" },
+            { key: "model", v: "b", label: "b", key_label: "Model" },
+          ],
+          rows: [
+            {
+              topic_id: "loop",
+              name: "Repeated the same answer",
+              all: 0.04,
+              quiet: false,
+              cells: [
+                {
+                  value: 0.12,
+                  ratio: 4.1,
+                  worse: true,
+                  sev: 0.8,
+                  sessions: 400,
+                  rest: 0.03,
+                },
+                {
+                  value: 0.02,
+                  ratio: 0.5,
+                  worse: false,
+                  sessions: 900,
+                  rest: 0.05,
+                },
+              ],
+            },
+          ],
+          quiet_count: 0,
+        },
+      },
+    });
+    const { onOpen } = setup("hurt");
+    fireEvent.click(screen.getByRole("button", { name: "Show all pairs" }));
+    // The worse cell reads the ratio, the other one its rate.
+    expect(screen.getByText("4.1x")).toBeVisible();
+    expect(screen.getByText("2.0%")).toBeVisible();
+    expect(screen.queryByText("0.5x")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Repeated the same answer" }),
+    );
+    // The topic's name opens it.
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ topic_id: "loop" }),
+      undefined,
+    );
+  });
+});
+
+// Each Fix first row's one action, by its kind of fix, and the Others row.
+describe("What to fix first, by the kind of fix", () => {
+  const row = (patch) => ({
+    lost: 100,
+    unresolved: 100,
+    no_tool_escalated: 0,
+    running_share: 0.5,
+    sessions: 400,
+    ranked: true,
+    ...patch,
+  });
+
+  it("offers the one action each kind of fix calls for", async () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        row({
+          topic_id: "refund",
+          name: "Refund status",
+          chips: ["got_worse"],
+          action: { id: "simulate_fix", label: "Simulate fix" },
+        }),
+        row({
+          topic_id: "address",
+          name: "Change delivery address",
+          chips: ["no_tool"],
+          action: { id: "copy_request", label: "Copy feature request" },
+        }),
+        row({
+          topic_id: "cancel",
+          name: "Cancel subscription",
+          chips: ["new"],
+          action: { id: "open_topic", label: "Open topic" },
+        }),
+        row({
+          topic_id: "track",
+          name: "Track an order",
+          chips: ["always_low"],
+          action: { id: "open_topic", label: "Open topic" },
+        }),
+      ],
+      extra: { top3_share: 0.7, hidden_lost: 250, hidden_count: 4 },
+    });
+    const { onOpen } = setup("fixfirst");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Simulate fix: Refund status" }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "refund" }),
+      "simulate",
+    );
+    const cancel = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    expect(cancel).toHaveTextContent("Open new topic");
+    fireEvent.click(cancel);
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "cancel" }),
+      undefined,
+    );
+    // Each action shows on its row's hover or focus.
+    expect(
+      screen.getByRole("button", {
+        name: "Copy feature request: Change delivery address",
+      }),
+    ).toBeInTheDocument();
+    // Always low and High volume say what kind of fix it is.
+    const track = screen.getByRole("button", {
+      name: /^Track an order: 100 lost/,
+    });
+    expect(within(track).getByText("Always low")).toBeVisible();
+    // Hidden topics add up in one Others row.
+    expect(
+      screen.getByRole("button", {
+        name: "Others (4): 250 lost in hidden topics",
+      }),
+    ).toBeVisible();
+  });
+});
+
+// Each Where the money goes row's chips, and call time on a voice project.
+describe("Where the money goes, row by row", () => {
+  it("says which topics cost past their traffic, could run cheaper or escalate most", () => {
+    reads.views.spend = envelope("spend", {
+      items: [
+        {
+          topic_id: "address",
+          name: "Change delivery address",
+          session_share: 0.02,
+          spend_share: 0.06,
+          spend_usd: 400,
+          unserved_spend_usd: 300,
+          overspend: true,
+          ratio: 3.1,
+          could_run_cheaper: false,
+        },
+        {
+          topic_id: "track",
+          name: "Track an order",
+          session_share: 0.26,
+          spend_share: 0.25,
+          spend_usd: 1900,
+          unserved_spend_usd: 100,
+          overspend: false,
+          ratio: 0.96,
+          could_run_cheaper: true,
+        },
+      ],
+      extra: {
+        spend_usd: 7840,
+        voice: false,
+      },
+    });
+    setup("spend");
+    const address = screen.getByRole("button", {
+      name: /^Change delivery address/,
+    });
+    expect(within(address).getByText("Costs 3x its traffic")).toBeVisible();
+    // A cheaper model that would do is named on its row.
+    const track = screen.getByRole("button", { name: /^Track an order/ });
+    expect(within(track).getByText("Could run cheaper")).toBeVisible();
+  });
+
+  it("names the most escalated topic on a voice project", () => {
+    reads.views.spend = envelope("spend", {
+      items: [
+        {
+          topic_id: "billing",
+          name: "Billing",
+          session_share: 0.3,
+          spend_share: 0.3,
+          call_hours: 12,
+          unserved_call_hours: 2,
+          overspend: false,
+          ratio: 1,
+        },
+      ],
+      extra: {
+        voice: true,
+        call_hours: 40,
+        most_escalated: { topic_id: "billing", name: "Billing", rate: 0.42 },
+      },
+    });
+    setup("spend");
+    // In the totals, and as the chip on its own row.
+    expect(screen.getAllByText("Most escalated")).toHaveLength(2);
+    expect(screen.getByText("42% handed to a person")).toBeVisible();
+  });
+});
+
+// The Eval menu is the card's own, with the project's default marked.
+describe("Evals vs users, its eval", () => {
+  it("marks the default eval in the card's own menu", () => {
+    reads.views.evals = envelope("evals", {
+      items: [],
+      extra: {
+        eval_id: "e1",
+        evals: [
+          { id: "e1", label: "Task completion", default: true },
+          { id: "e2", label: "Tone" },
+        ],
+      },
+    });
+    setup("evals");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Eval: Task completion" }),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: /^Task completion/ }),
+    ).toHaveTextContent("Default");
+    expect(
+      screen.getByText("For this card only; the toolbar keeps its measure."),
+    ).toBeVisible();
   });
 });

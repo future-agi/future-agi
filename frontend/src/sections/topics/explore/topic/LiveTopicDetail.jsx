@@ -906,10 +906,14 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const asksReport = params.get("action") === "report";
   useEffect(() => {
     if (!asksReport || !startReport.current) return;
+    // A report started elsewhere may bring its own question ("Why is
+    // Refund status worse on Prompt v2.4?", from Who is hit hardest).
+    const question = params.get("question");
     const next = new URLSearchParams(params);
     next.delete("action");
+    next.delete("question");
     setParams(next, { replace: true });
-    startReport.current();
+    startReport.current(question);
   }, [asksReport, data, params, setParams]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
@@ -1089,7 +1093,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const writtenFrom = cause ? "root_cause" : "resolution";
   // The answer you want less of: the cause showing, or not resolving.
   const problem = cause ? "Yes" : "No";
-  const handoff = async (ask) => {
+  const handoff = async (ask, question = null) => {
     if (busy) return;
     setError(null);
     // With no filters, Ask reads the whole topic in this date range: the
@@ -1173,8 +1177,9 @@ function ScopedTopic({ cohort, filters, start, end }) {
               projectId,
               {
                 ...base,
-                // As the design words a report from a topic, and its banner.
-                question: explainQuestion(lens, topic.name),
+                // As the design words a report from a topic, and its banner,
+                // unless the report was started with its own question.
+                question: question || explainQuestion(lens, topic.name),
                 back: {
                   ...backToTopic,
                   from: `From Topics: ${data.lens?.name || lens} · ${topic.name}`,
@@ -1193,7 +1198,9 @@ function ScopedTopic({ cohort, filters, start, end }) {
   // What ?action=report starts (above), for those who may start runs (as the
   // ⋯ menu's New report): nothing for a topic with no sessions.
   startReport.current =
-    canRun && topic.sessions > 0 ? () => handoff(false) : null;
+    canRun && topic.sessions > 0
+      ? (question) => handoff(false, question)
+      : null;
   // The ⋯ menu's changes, each with its message, where the page goes after
   // it, and where Undo brings it back.
   const editTopic = (body, extra = {}) => {

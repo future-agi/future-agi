@@ -869,9 +869,11 @@ function ReadyDashboard({
     setSplit(null);
     change({ lens: id, measure: null, map: null });
   };
-  const chooseView = (id) => {
-    change({ view: id === "bars" ? null : id });
-    setSplit(null);
+  // A view, with any other page params it sets (Fix first's Others row opens
+  // the bars by most unresolved). Who is hit hardest keeps Split by.
+  const chooseView = (id, more = {}) => {
+    change({ view: id === "bars" ? null : id, ...more });
+    if (id !== "hurt") setSplit(null);
     setQuery("");
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
@@ -881,7 +883,7 @@ function ReadyDashboard({
   // Any filter on, dates included, starts a new explanation instead of
   // opening the saved one; the lead card names its button by the same rule.
   const narrowed = filters.length > 0;
-  const open = (topic, action, example) => {
+  const open = (topic, action, example, more) => {
     if (action === "why" && opensSavedWhy(topic, narrowed)) {
       navigate(
         paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
@@ -895,7 +897,7 @@ function ReadyDashboard({
       return;
     }
     navigate(
-      liveTopicPath({ ...scope, basic, cohort }, topic, action, example),
+      liveTopicPath({ ...scope, basic, cohort }, topic, action, example, more),
     );
   };
   const whyOn =
@@ -935,19 +937,36 @@ function ReadyDashboard({
   const reread = () => overview.refetch();
   const stale = overview.isError && source && <StaleNote onRetry={reread} />;
   // The other views, under the topics and under the map (marked there).
+  // While a new grouping is first sorted they wait, and say how far it is.
+  const lensSorting = (config.lenses ?? []).find(
+    (entry) => entry?.id === lensId,
+  )?.sorting;
+  const sortedPct =
+    lensSorting && lensSorting.total
+      ? Math.min(99, Math.floor((100 * lensSorting.done) / lensSorting.total))
+      : null;
   const explore = (
     <Stack gap={1.5} ref={section} tabIndex={-1} sx={{ outline: 0 }}>
       <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
         Explore
       </Typography>
-      <LiveTiles
-        options={options}
-        topics={shown}
-        onView={chooseView}
-        measure={model.measure}
-        mapClusters={mapClusters}
-        selected={view}
-      />
+      {lensSorting ? (
+        <Stack direction="row" alignItems="center" gap={1} role="status">
+          <CircularProgress size={12} aria-hidden="true" />
+          <Typography variant="s1" color="text.secondary">
+            {`Explore views appear when this grouping finishes sorting${sortedPct == null ? "" : ` · ${sortedPct}%`}`}
+          </Typography>
+        </Stack>
+      ) : (
+        <LiveTiles
+          options={options}
+          topics={shown}
+          onView={chooseView}
+          measure={model.measure}
+          mapClusters={mapClusters}
+          selected={view}
+        />
+      )}
     </Stack>
   );
   let body;
@@ -988,6 +1007,15 @@ function ReadyDashboard({
         view={view}
         onView={chooseView}
         onOpen={open}
+        split={view === "hurt" ? split : null}
+        onSplit={setSplit}
+        compare={{
+          options: baselines,
+          value: compare.id,
+          onPick: (id) => change({ compare: id }),
+        }}
+        onLens={chooseGrouping}
+        canReport={Boolean(canWrite)}
       />
     );
   else if (!source && (overview.isError || !overview.isLoading))
@@ -1148,14 +1176,17 @@ function ReadyDashboard({
                 caption={measureCaption}
               />
             )}
-          {grid && (
+          {/* Split by on the grid and on Who is hit hardest, which then
+              checks only that attribute. */}
+          {(grid || view === "hurt") && (
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}
                 value={split}
                 onSelect={(property) => {
                   setSplit(property);
-                  if (property && view !== "bars") change({ view: null });
+                  if (property && view !== "bars" && view !== "hurt")
+                    change({ view: null });
                 }}
               />
             </Suspense>

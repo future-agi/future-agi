@@ -760,6 +760,36 @@ describe("the toolbar's menus", () => {
       screen.getAllByRole("button", { name: "Clear search" }),
     ).toHaveLength(2);
   });
+
+  it("holds the Explore views back while a grouping is first sorted", async () => {
+    setup({
+      config: {
+        lenses: [
+          {
+            id: "want",
+            name: "What users want",
+            sorting: { done: 41, total: 100 },
+          },
+        ],
+      },
+    });
+    await table();
+    expect(
+      screen.getByText(
+        "Explore views appear when this grouping finishes sorting · 41%",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps Split by on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole("button", { name: "View: Who is hit hardest" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: /^Split by/ }),
+    ).toBeVisible();
+  });
 });
 
 describe("a scope with no sessions", () => {

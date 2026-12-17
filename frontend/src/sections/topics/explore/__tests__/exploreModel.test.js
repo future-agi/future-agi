@@ -325,4 +325,60 @@ describe("What moved waterfall", () => {
   it("draws nothing without a starting number", () => {
     expect(waterfall([], {})).toBeNull();
   });
+
+  it("opens Others into its topics' own steps, which still add up", () => {
+    const model = waterfall(items, extra, { expand: true });
+    // Track an order steps out and nothing is left folded, so Others goes.
+    expect(model.columns.map((c) => c.name)).toEqual([
+      "Last week",
+      "Cancel subscription",
+      "Refund status",
+      "Product questions",
+      "Track an order",
+      "This week",
+    ]);
+    const track = model.columns[4];
+    expect(track.kind).toBe("step");
+    expect(track.to - track.from).toBeCloseTo(0.1);
+    const opened = waterfall(
+      [
+        ...items.slice(0, -2),
+        { ...items.at(-2), children: ["track", "other-small"] },
+        {
+          kind: "topic",
+          topic_id: "other-small",
+          name: "Gift cards",
+          value: 0.7,
+          is_new: false,
+        },
+        items.at(-1),
+      ],
+      extra,
+      { expand: true },
+    );
+    expect(opened.columns.map((c) => c.name).slice(4, 6)).toEqual([
+      "Gift cards",
+      "Track an order",
+    ]);
+    // Both stepped out: what Others held is all accounted for.
+    expect(opened.columns.at(-2).to).toBeCloseTo(70.7);
+  });
+
+  it("starts every bar at the average in pull mode, so they diverge", () => {
+    const pull = [
+      { kind: "start", topic_id: null, name: "Project average", value: 0.72 },
+      { kind: "topic", topic_id: "a", name: "A", value: 1.5 },
+      { kind: "topic", topic_id: "b", name: "B", value: -1.5 },
+    ];
+    const model = waterfall(pull, {
+      mode: "pull",
+      step_unit: "points",
+      start: { label: "Project average", value: 0.72 },
+    });
+    const [, a, b] = model.columns;
+    expect(a.from).toBeCloseTo(72);
+    expect(a.to).toBeCloseTo(73.5);
+    expect(b.from).toBeCloseTo(72);
+    expect(b.to).toBeCloseTo(70.5);
+  });
 });
