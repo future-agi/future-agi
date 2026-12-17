@@ -100,10 +100,10 @@ async function seedPolicyChecksWithPartnerRule(
   return { policyId: policy.result.id, config: seeded.result };
 }
 
-test('GW-E2E-026: editing a guardrail rule beside a policy checks list preserves _policy, stage, credentials and checks', {
+test('GW-E2E-031: editing a guardrail rule beside a policy checks list preserves _policy, stage, credentials and checks', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'GW-E2E-026',
+    id: 'GW-E2E-031',
     area: 'gateway',
     userGoal: 'An org admin edits a partner guardrail rule threshold in the Rules drawer and saves another Guardrails setting in Org Config without losing the rule policy link, stage, encrypted credentials, or policy-synced checks list',
     steps: [
