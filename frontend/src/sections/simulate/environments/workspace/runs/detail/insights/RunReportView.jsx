@@ -337,7 +337,9 @@ export default function RunReportView({
             Nothing to group:{" "}
             {analysed
               ? "these trials share no pattern."
-              : "no trials were read."}{" "}
+              : sampled
+                ? `none of the ${formatCount(sampled)} trials fit this question.`
+                : "no trials were read."}{" "}
             Try another template.
           </Typography>
         ) : (
@@ -376,7 +378,7 @@ export default function RunReportView({
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mb: 1 }}
               >
-                {formatCount(analysed)} trials read · {categoryCount}{" "}
+                {formatCount(analysed)} trials analysed · {categoryCount}{" "}
                 {categoryCount === 1 ? "category" : "categories"}
                 {excluded
                   ? ` · ${formatCount(excluded)} trials fit no category`
