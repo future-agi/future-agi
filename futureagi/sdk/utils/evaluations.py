@@ -756,7 +756,11 @@ def _run_eval(
         if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
-            llm_cost = known_total_cost(eval_cost, model=model)
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
+            cost_unknown = (
+                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
+            )
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -799,22 +803,27 @@ def _run_eval(
                     model=model,
                     model_used=getattr(result, "model_used", None),
                 )
+                event_props = {
+                    "source": "standalone_v2",
+                    "source_id": str(eval_template.id),
+                    "unit": "check" if is_code_check else "run",
+                    "count_is_runs": True,
+                    "legacy_credits": str(credits),
+                    "log_id": str(api_call_log_row.log_id)
+                    if api_call_log_row
+                    else None,
+                    **token_usage_properties(token_usage),
+                }
+                # The amount charged is recorded either way (the per-run fee
+                # alone on an unpriced model); an unknown price is flagged.
+                event_props["raw_cost_usd"] = str(actual_cost)
+                if cost_unknown:
+                    event_props["pricing_source"] = "unknown"
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,
                     "amount": 1,
-                    "properties": {
-                        "source": "standalone_v2",
-                        "source_id": str(eval_template.id),
-                        "unit": "check" if is_code_check else "run",
-                        "count_is_runs": True,
-                        "legacy_credits": str(credits),
-                        "raw_cost_usd": str(actual_cost),
-                        "log_id": str(api_call_log_row.log_id)
-                        if api_call_log_row
-                        else None,
-                        **token_usage_properties(token_usage),
-                    },
+                    "properties": event_props,
                 }
                 if evaluation_id:
                     usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
@@ -1279,13 +1288,35 @@ def _run_protect(
                         )
                     except ImportError:
                         protect_model = f"protect_{eval_template.name}"
-                cost_info = calculate_total_cost(protect_model, token_usage)
-                llm_cost = cost_info.get("total_cost") or 0
+                cost_info = calculate_total_cost(protect_model, token_usage) or {}
+                raw_llm_cost = cost_info.get("total_cost")
+                llm_cost = raw_llm_cost or 0
+                cost_unknown = (
+                    raw_llm_cost is None
+                    and cost_info.get("pricing_source") == "unknown"
+                )
+                if cost_unknown:
+                    logger.warning(
+                        "protect_unknown_model_pricing",
+                        model=protect_model,
+                        pricing_source="unknown",
+                    )
                 per_run_fee = billing_config.get_eval_per_run_fee()
                 actual_cost = llm_cost + per_run_fee
                 credits = billing_config.calculate_ai_credits(actual_cost)
 
                 if emit is not None and UsageEvent is not None:
+                    prot_props = {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        "unit": "check",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        **token_usage_properties(token_usage),
+                    }
+                    prot_props["raw_cost_usd"] = str(actual_cost)
+                    if cost_unknown:
+                        prot_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
@@ -1293,15 +1324,7 @@ def _run_protect(
                                 "protect_flash" if protect_flash else "protect"
                             ),
                             amount=1,
-                            properties={
-                                "source": "standalone_v2",
-                                "source_id": str(eval_template.id),
-                                "unit": "check",
-                                "count_is_runs": True,
-                                "legacy_credits": str(credits),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(token_usage),
-                            },
+                            properties=prot_props,
                         )
                     )
 
