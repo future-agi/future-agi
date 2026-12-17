@@ -57,6 +57,21 @@ def test_archived_skill_routes_are_mounted(template, method, name):
     assert view.private_resource is True
 
 
+def test_files_by_hash_route_is_mounted_beside_the_file_route():
+    # A literal segment under files/, so it never shadows the file read.
+    by_hash = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/files/by-hash/"),
+        urlconf=__name__,
+    )
+    assert by_hash.url_name == "skills-files-by-hash"
+    assert callable(getattr(by_hash.func.view_class, "get", None))
+    read = resolve(
+        concrete_path(PREFIX + "{skill_id}/versions/{number}/files/"),
+        urlconf=__name__,
+    )
+    assert read.url_name == "skills-file"
+
+
 def test_unknown_path_parameters_are_not_silently_substituted():
     with pytest.raises(AssertionError):
         concrete_path(PREFIX + "{unknown}/")
