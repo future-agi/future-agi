@@ -7,10 +7,8 @@ from __future__ import annotations
 import sys
 import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
-
-import sys
 from types import ModuleType
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import DatabaseError
