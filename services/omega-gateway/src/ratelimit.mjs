@@ -108,6 +108,97 @@ function digest(value) {
  * The buckets one request draws on. Raw identifiers never become keys; the hash tag
  * (`{...}`) keeps every bucket of one request in one Redis Cluster slot.
  */
+export const API_KEY_DIGEST_LIMIT_DEFAULTS = Object.freeze({
+  maxEntries: 10_000,
+  capacity: 200,
+  perSecond: 100,
+  plan: "default",
+});
+
+/** SHA-256 hex digest of an API key credential pair so raw keys are never stored or logged. */
+export function hashApiKeyCredential(apiKey, secretKey) {
+  return crypto
+    .createHash("sha256")
+    .update(`${apiKey}\u0000${secretKey}`)
+    .digest("hex");
+}
+
+/**
+ * Bounded LRU token-bucket limiter keyed by API-key SHA-256 digest.
+ * Runs before cache lookup and session exchange so uncached or flooding keys are bounded in O(1)
+ * memory without reaching Django.
+ */
+export function createApiKeyDigestLimiter({
+  maxEntries = API_KEY_DIGEST_LIMIT_DEFAULTS.maxEntries,
+  capacity = API_KEY_DIGEST_LIMIT_DEFAULTS.capacity,
+  perSecond = API_KEY_DIGEST_LIMIT_DEFAULTS.perSecond,
+  plan = API_KEY_DIGEST_LIMIT_DEFAULTS.plan,
+  now = () => Date.now(),
+} = {}) {
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+    throw new RangeError("maxEntries must be a positive integer");
+  }
+  if (!Number.isFinite(capacity) || capacity < 1) {
+    throw new RangeError("capacity must be >= 1");
+  }
+  if (!Number.isFinite(perSecond) || perSecond <= 0) {
+    throw new RangeError("perSecond must be > 0");
+  }
+  const perMs = perSecond / 1000;
+  const descriptor = Object.freeze({
+    scope: "api-key",
+    perSecond,
+    burst: capacity,
+  });
+  const planName = typeof plan === "string" && plan ? plan : "default";
+  const entries = new Map();
+
+  return {
+    maxEntries,
+    size: () => entries.size,
+    has: (digestKey) => entries.has(digestKey),
+    descriptor: () => descriptor,
+    take(digestKey, ts = now()) {
+      const existing = entries.get(digestKey);
+      const nextTs = existing === undefined ? ts : Math.max(ts, existing.ts);
+      const tokens =
+        existing === undefined
+          ? capacity
+          : Math.min(
+              capacity,
+              existing.tokens + Math.max(0, ts - existing.ts) * perMs,
+            );
+      if (tokens < 1) {
+        const retryAfterMs = Math.ceil((1 - tokens) / perMs);
+        // Keep an actively flooding digest at the MRU end so it is not evicted while throttled.
+        if (existing !== undefined) {
+          entries.delete(digestKey);
+          entries.set(digestKey, { tokens, ts: nextTs });
+        }
+        return {
+          allowed: false,
+          retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)),
+          limit: descriptor,
+          plan: planName,
+        };
+      }
+      if (existing !== undefined) {
+        entries.delete(digestKey);
+      } else if (entries.size >= maxEntries) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) entries.delete(oldest);
+      }
+      entries.set(digestKey, { tokens: tokens - 1, ts: nextTs });
+      return {
+        allowed: true,
+        retryAfterSeconds: 0,
+        limit: descriptor,
+        plan: planName,
+      };
+    },
+  };
+}
+
 /** Public descriptor for 429 responses naming the primary bucket limit of `rateClass`. */
 export function rateLimitDescriptor(rateClass, classes = RATE_CLASSES) {
   const specs = classes[rateClass];
@@ -253,6 +344,9 @@ export function createRateLimiter({
     storeKind: store.kind,
     hasClass(rateClass) {
       return Object.hasOwn(classes, rateClass);
+    },
+    descriptor(rateClass) {
+      return rateLimitDescriptor(rateClass, classes);
     },
     /**
      * @param {string} rateClass manifest rate class

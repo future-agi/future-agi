@@ -49,6 +49,7 @@ export const mapConnectedAgent = (raw) => ({
         : "outbound"
       : null,
   agentKind: raw.agent_kind ?? null,
+  provider: raw.provider ?? null,
   source: raw.source ?? null,
   latestLabel: raw.latest_version != null ? `v${raw.latest_version}` : null,
   versionCount: raw.version_count,
