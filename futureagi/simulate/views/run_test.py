@@ -193,6 +193,7 @@ from simulate.services.call_rerun import (
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    has_own_mapping,
     resolve_eval_groups,
     resolve_eval_templates,
     update_eval_config,
@@ -5952,6 +5953,21 @@ class GetEvalConfigStructureView(APIView):
             )
 
 
+# Request fields that change a harness-filled eval column itself.
+_HARNESS_LOCKED_EDIT_FIELDS = frozenset(
+    {
+        "config",
+        "mapping",
+        "model",
+        "error_localizer",
+        "kb_id",
+        "template_id",
+        "filters",
+        "name",
+    }
+)
+
+
 class UpdateEvalConfigView(APIView):
     """
     API View to update an evaluation config with optional rerun
@@ -6028,6 +6044,18 @@ class UpdateEvalConfigView(APIView):
                     )
 
             try:
+                # A column the harness fills (no mapping of its own) keeps the
+                # harness's verdicts; editing it here would regrade or relabel
+                # them. A plain rerun (run/test_execution_id only) stays allowed.
+                if (
+                    _HARNESS_LOCKED_EDIT_FIELDS.intersection(validated)
+                    and is_harness_run_test(run_test.id)
+                    and not has_own_mapping(eval_config)
+                ):
+                    return self._gm.bad_request(
+                        f"{eval_name} is set by the harness and can't be edited here."
+                    )
+
                 update_eval_config(
                     eval_config,
                     validated,
