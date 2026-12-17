@@ -142,7 +142,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
   "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,

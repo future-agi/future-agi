@@ -1411,3 +1411,12 @@ urlpatterns += [
     ),
     path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
 ]
+from model_hub.views.dataset_transfer import DatasetTransferView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/transfer/",
+        DatasetTransferView.as_view(),
+        name="dataset-transfer",
+    ),
+]
