@@ -6,6 +6,7 @@ from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.port import Port
+from agent_playground.templates.conditional import is_conditional_node
 
 
 def get_exposed_ports_for_versions(version_ids: list) -> dict:
@@ -14,7 +15,8 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
 
     Exposed ports are:
     - Input ports with no incoming edges (entry points)
-    - Output ports with no outgoing edges (exit points)
+    - Output ports with no outgoing edges (exit points), except If/Else
+      branch ports
 
     Returns a dict mapping version_id -> list of port dicts.
 
@@ -27,7 +29,7 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
 
     all_ports = list(
         Port.no_workspace_objects.filter(node__graph_version_id__in=version_ids)
-        .select_related("node")
+        .select_related("node__node_template")
         .order_by("node__name", "key")
     )
 
@@ -51,6 +53,7 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
         is_unconnected_output = (
             port.direction == PortDirection.OUTPUT
             and port.id not in connected_output_port_ids
+            and not is_conditional_node(port.node)
         )
 
         if is_unconnected_input or is_unconnected_output:

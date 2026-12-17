@@ -57,12 +57,13 @@ class GraphVersion(BaseModel):
         """Validate that unconnected output ports have unique display_names across the version."""
         from agent_playground.models.edge import Edge
         from agent_playground.models.port import Port
+        from agent_playground.templates.conditional import is_conditional_node
 
         output_ports = list(
             Port.no_workspace_objects.filter(
                 node__graph_version=self,
                 direction=PortDirection.OUTPUT,
-            ).select_related("node")
+            ).select_related("node__node_template")
         )
         if not output_ports:
             return
@@ -75,7 +76,10 @@ class GraphVersion(BaseModel):
 
         seen: dict[str, str] = {}  # display_name -> node name
         for port in output_ports:
-            if port.id not in connected_output_port_ids:
+            # Unconnected branch ports of an If/Else are not graph outputs.
+            if port.id not in connected_output_port_ids and not is_conditional_node(
+                port.node
+            ):
                 if port.display_name in seen:
                     raise ValidationError(
                         f"Duplicate exposed output port display name "

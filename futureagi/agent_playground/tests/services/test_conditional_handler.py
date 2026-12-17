@@ -21,9 +21,11 @@ from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
+from agent_playground.services.engine.analyzer import GraphAnalyzer
 from agent_playground.services.handlers.base import DERIVED_PORTS_MESSAGE
 from agent_playground.services.node_crud import create_node_with_ports, update_node
 from agent_playground.templates.conditional import CONDITIONAL_TEMPLATE_NAME
+from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import validate_version_for_activation
 from agent_playground.utils.version_content import update_version_content
 
@@ -872,3 +874,169 @@ class TestConditionalHandler:
             graph_version=graph_version, source_port=if_port, target_port=down_in
         )
         validate_version_for_activation(graph_version)
+
+
+def _branch(branch_id: str, left: str) -> dict:
+    return {
+        "id": branch_id,
+        "conditions": [{"left": left, "operator": "==", "right": "yes"}],
+    }
+
+
+def _activate_with_nodes(
+    graph, graph_version, nodes_data, connections, user, organization, workspace
+):
+    update_version_content(
+        graph=graph,
+        version=graph_version,
+        nodes_data=nodes_data,
+        new_status=GraphVersionStatus.ACTIVE,
+        commit_message=None,
+        node_connections_data=connections,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.unit
+class TestUnconnectedBranchPortsNotExposed:
+    """Unconnected If/Else branch ports are routing ports, not graph outputs."""
+
+    def _nested_graph(self, conditional_template, dynamic_node_template):
+        outer, inner, down = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        nodes_data = [
+            {
+                "id": outer,
+                "type": NodeType.ATOMIC,
+                "name": "Outer",
+                "node_template_id": conditional_template.id,
+                "config": {"branches": [_branch("if", "{{q}}")]},
+            },
+            {
+                "id": inner,
+                "type": NodeType.ATOMIC,
+                "name": "Inner",
+                "node_template_id": conditional_template.id,
+                "config": {"branches": [_branch("if", "{{Outer.if}}")]},
+            },
+            {
+                "id": down,
+                "type": NodeType.ATOMIC,
+                "name": "Down",
+                "node_template_id": dynamic_node_template.id,
+                "config": {},
+                "ports": [
+                    {
+                        "key": "custom",
+                        "display_name": "Inner.if",
+                        "direction": PortDirection.INPUT,
+                    },
+                    {
+                        "key": "custom",
+                        "display_name": "result",
+                        "direction": PortDirection.OUTPUT,
+                    },
+                ],
+            },
+        ]
+        connections = [
+            {"source_node_id": outer, "target_node_id": inner},
+            {"source_node_id": inner, "target_node_id": down},
+        ]
+        return nodes_data, connections
+
+    def test_activation_with_two_unconnected_else_ports(
+        self,
+        graph,
+        graph_version,
+        conditional_template,
+        dynamic_node_template,
+        user,
+        organization,
+        workspace,
+    ):
+        nodes_data, connections = self._nested_graph(
+            conditional_template, dynamic_node_template
+        )
+
+        _activate_with_nodes(
+            graph,
+            graph_version,
+            nodes_data,
+            connections,
+            user,
+            organization,
+            workspace,
+        )
+
+        graph_version.refresh_from_db()
+        assert graph_version.status == GraphVersionStatus.ACTIVE
+        exposed = get_exposed_ports_for_versions([graph_version.id])[graph_version.id]
+        assert [
+            p["display_name"] for p in exposed if p["direction"] == PortDirection.OUTPUT
+        ] == ["result"]
+        topology = GraphAnalyzer.analyze(graph_version.id)
+        assert [p.display_name for p in topology.unconnected_output_ports] == ["result"]
+
+    def test_activation_with_same_unconnected_branch_id(
+        self,
+        graph,
+        graph_version,
+        conditional_template,
+        user,
+        organization,
+        workspace,
+    ):
+        nodes_data = [
+            {
+                "id": uuid.uuid4(),
+                "type": NodeType.ATOMIC,
+                "name": name,
+                "node_template_id": conditional_template.id,
+                "config": {"branches": [_branch("check", "{{q}}")]},
+            }
+            for name in ("CondA", "CondB")
+        ]
+
+        _activate_with_nodes(
+            graph, graph_version, nodes_data, [], user, organization, workspace
+        )
+
+        graph_version.refresh_from_db()
+        assert graph_version.status == GraphVersionStatus.ACTIVE
+
+    def test_duplicate_unconnected_non_branch_outputs_still_rejected(
+        self,
+        graph,
+        graph_version,
+        conditional_template,
+        dynamic_node_template,
+        user,
+        organization,
+        workspace,
+    ):
+        nodes_data = [
+            {
+                "id": uuid.uuid4(),
+                "type": NodeType.ATOMIC,
+                "name": name,
+                "node_template_id": dynamic_node_template.id,
+                "config": {},
+                "ports": [
+                    {
+                        "key": "custom",
+                        "display_name": "else",
+                        "direction": PortDirection.OUTPUT,
+                    }
+                ],
+            }
+            for name in ("A", "B")
+        ]
+
+        with pytest.raises(
+            ValidationError, match="Duplicate exposed output port display name"
+        ):
+            _activate_with_nodes(
+                graph, graph_version, nodes_data, [], user, organization, workspace
+            )
