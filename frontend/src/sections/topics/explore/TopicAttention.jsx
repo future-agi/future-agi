@@ -36,6 +36,8 @@ import {
   strongChange,
 } from "./live/liveModel";
 
+// Shared card styles; many Topics files import them from here.
+// eslint-disable-next-line react-refresh/only-export-components
 export const panel = {
   border: "1px solid",
   borderColor: "divider",
@@ -46,6 +48,7 @@ export const panel = {
   fontVariantNumeric: "tabular-nums",
 };
 const horizontal = { direction: "row", alignItems: "center", gap: 1 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const titleStyle = {
   typography: "m3",
   fontWeight: 600,

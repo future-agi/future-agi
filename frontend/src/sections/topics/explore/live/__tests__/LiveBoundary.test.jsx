@@ -428,6 +428,10 @@ describe("Live Topics workspace", () => {
     expect(
       screen.getByRole("menuitem", { name: /^Copy API call/ }),
     ).not.toHaveAttribute("aria-disabled", "true");
+    // An item is named by its label alone; its line describes it.
+    expect(
+      screen.getByRole("menuitem", { name: "Export CSV" }),
+    ).toHaveAccessibleDescription("This grouping, with the current measure");
     const reads = () =>
       state.get.mock.calls.filter(([url]) => url.endsWith("/config/")).length;
     const before = reads();

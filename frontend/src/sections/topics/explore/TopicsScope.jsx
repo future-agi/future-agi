@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { lazy, Suspense, useId, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -80,6 +80,8 @@ export function Choice({
 }) {
   const [anchor, setAnchor] = useState(null);
   const [text, setText] = useState("");
+  // An option's detail line describes it; its name stays its label.
+  const detailId = useId();
   const choices = options.filter(isChoice);
   const selected = choices.find((item) => item.id === value) ?? choices[0];
   const close = () => {
@@ -203,6 +205,9 @@ export function Choice({
               selected={o.id === selected?.id}
               disabled={o.disabled}
               title={o.hint ?? o.description}
+              aria-describedby={
+                o.detail ? `${detailId}-detail-${index}` : undefined
+              }
               onClick={() => {
                 close();
                 onSelect(o.id);
@@ -223,6 +228,8 @@ export function Choice({
                 {o.label}
                 {o.detail && (
                   <Typography
+                    id={`${detailId}-detail-${index}`}
+                    aria-hidden="true"
                     variant="s3"
                     color="text.secondary"
                     component="div"

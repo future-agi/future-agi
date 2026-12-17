@@ -634,6 +634,10 @@ describe("the toolbar's menus", () => {
     expect(
       view.getByRole("menuitem", { name: /^Outcome bars/ }),
     ).toHaveTextContent("Size and how each topic ended");
+    // An option is named by its label alone; its line describes it.
+    expect(
+      view.getByRole("menuitem", { name: "Outcome bars" }),
+    ).toHaveAccessibleDescription("Size and how each topic ended");
     fireEvent.click(view.getByRole("menuitem", { name: /^What to fix first/ }));
     expect(
       await screen.findByRole("button", { name: "View: What to fix first" }),

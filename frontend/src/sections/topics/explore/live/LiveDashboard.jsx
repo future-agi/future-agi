@@ -835,12 +835,12 @@ function ReadyDashboard({
   const measureCaption = [
     choices.data?.caption,
     grid && untouched(["trends", "fixfirst", "silent", "evals", "spend"]),
-  ];
+  ].filter(Boolean);
   const compareCaption = [
     "The period every change is measured against.",
     view !== "moved" &&
       untouched(["trends", "hurt", "fixfirst", "silent", "evals", "spend"]),
-  ];
+  ].filter(Boolean);
   const copyApi = async () => {
     const copied = await copyToClipboard(
       overviewCall(overviewParams, HOST_API || ""),

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Divider,
@@ -38,6 +38,8 @@ export function SortButton({
   locked,
 }) {
   const [anchor, setAnchor] = useState(null);
+  // An order's line describes it; its name stays its label.
+  const detailId = useId();
   const label = `Sort: ${locked?.label ?? sort.label}`;
   return (
     <>
@@ -67,6 +69,9 @@ export function SortButton({
             key={option.id}
             selected={option.id === sort.id}
             disabled={option.disabled || (option.needsOutcomes && !measured)}
+            aria-describedby={
+              option.detail ? `${detailId}-${option.id}` : undefined
+            }
             onClick={() => {
               setAnchor(null);
               onSort(option.id);
@@ -76,7 +81,11 @@ export function SortButton({
               primary={option.label}
               secondary={option.detail}
               primaryTypographyProps={{ variant: "s1" }}
-              secondaryTypographyProps={{ variant: "s3" }}
+              secondaryTypographyProps={{
+                variant: "s3",
+                id: `${detailId}-${option.id}`,
+                "aria-hidden": true,
+              }}
             />
           </MenuItem>
         ))}
@@ -174,6 +183,8 @@ FindTopic.propTypes = {
  */
 export function MoreMenu({ onExport, items }) {
   const [anchor, setAnchor] = useState(null);
+  // An item's line describes it; its name stays its label.
+  const detailId = useId();
   const entries = items ?? [
     {
       id: "export",
@@ -191,6 +202,9 @@ export function MoreMenu({ onExport, items }) {
       <MenuItem
         key={item.id}
         disabled={item.disabled || !item.onClick}
+        aria-describedby={
+          item.detail ? `${detailId}-detail-${index}` : undefined
+        }
         onClick={() => {
           setAnchor(null);
           item.onClick();
@@ -202,7 +216,11 @@ export function MoreMenu({ onExport, items }) {
         <ListItemText
           primary={item.label}
           secondary={item.detail}
-          secondaryTypographyProps={{ variant: "s3" }}
+          secondaryTypographyProps={{
+            variant: "s3",
+            id: `${detailId}-detail-${index}`,
+            "aria-hidden": true,
+          }}
         />
         {item.count != null && (
           <Typography
