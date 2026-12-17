@@ -3495,8 +3495,12 @@ def listed_epochs(
         fixes = fixes.filter(state__in=states)
     term = (search or "").strip()
     if term:
+        # An epoch belongs to its pinned agent, even if the environment changed hands.
+        matching_environments = filter_for_list(
+            environments, search=term, search_agent_name=False
+        )
         fixes = fixes.filter(
-            Q(environment__in=filter_for_list(environments, search=term).values("id"))
+            Q(environment__in=matching_environments.values("id"))
             | Q(base_agent_version__agent_definition__agent_name__icontains=term)
         )
     return fixes
