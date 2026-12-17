@@ -7297,6 +7297,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/internal/mcp/tool-price-cards/": {
+      get: {
+        operationId: "agentcc_internal_mcp_tool-price-cards_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/mcp-registry/": {
       get: {
         operationId: "agentcc_mcp-registry_list",
@@ -71055,7 +71069,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/UpdateOrganizationBillingRequest",
+          $ref: "#/definitions/UpdateBillingDetailsV2Request",
         },
         queryParameters: {},
         responses: {
@@ -71142,7 +71156,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/AddonRequest",
+          $ref: "#/definitions/AddonV2Request",
         },
         queryParameters: {},
         responses: {
@@ -71247,7 +71261,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/AddonRequest",
+          $ref: "#/definitions/AddonV2Request",
         },
         queryParameters: {},
         responses: {
@@ -71339,6 +71353,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/UsageErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/auto-reload/": {
+      get: {
+        operationId: "usage_v2_auto-reload_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "usage_v2_auto-reload_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/AutoReloadSettingsV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AutoReloadSettingsV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "usage_v2_auto-reload_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/AutoReloadSettingsV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AutoReloadSettingsV2Request",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -71523,6 +71585,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/check-limit/": {
+      post: {
+        operationId: "usage_v2_check-limit_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/CheckLimitV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/CheckLimitV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/downgrade-to-free/": {
       post: {
         operationId: "usage_v2_downgrade-to-free_create",
@@ -71554,6 +71635,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/UsageErrorResponse",
           },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/effective-limits/": {
+      get: {
+        operationId: "usage_v2_effective-limits_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -71624,6 +71719,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/UsageErrorResponse",
           },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/invoices/{invoice_id}/breakdown/": {
+      get: {
+        operationId: "usage_v2_invoices_breakdown_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/invoices/{invoice_id}/receipt/": {
+      get: {
+        operationId: "usage_v2_invoices_receipt_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -72015,6 +72138,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/plan/": {
+      post: {
+        operationId: "usage_v2_plan_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/PlanChangeV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/PlanChangeV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/plan/preview/": {
+      post: {
+        operationId: "usage_v2_plan_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/PlanChangePreviewV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/PlanChangePreviewV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/plans-and-addons/": {
       get: {
         operationId: "usage_v2_plans-and-addons_list",
@@ -72050,13 +72211,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/pricing-catalog/": {
+      get: {
+        operationId: "usage_v2_pricing-catalog_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/reinstate-addon/": {
       post: {
         operationId: "usage_v2_reinstate-addon_create",
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/AddonRequest",
+          $ref: "#/definitions/AddonV2Request",
         },
         queryParameters: {},
         responses: {
@@ -72161,7 +72336,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/AddonRequest",
+          $ref: "#/definitions/AddonV2Request",
         },
         queryParameters: {},
         responses: {
@@ -72260,6 +72435,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/usage/v2/retention/": {
+      get: {
+        operationId: "usage_v2_retention_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/preview/": {
+      post: {
+        operationId: "usage_v2_retention_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionPreviewV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionPreviewV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/retention/update/": {
+      post: {
+        operationId: "usage_v2_retention_update_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/RetentionUpdateV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/RetentionUpdateV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/sandbox-entitlement/": {
+      get: {
+        operationId: "usage_v2_sandbox-entitlement_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/spend-limit/": {
+      get: {
+        operationId: "usage_v2_spend-limit_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "usage_v2_spend-limit_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/SpendLimitV2Request",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SpendLimitV2Request",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/usage/v2/stripe-webhook/": {
       post: {
         operationId: "usage_v2_stripe-webhook_create",
@@ -72303,7 +72575,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/UsageEmptyRequest",
+          $ref: "#/definitions/UpgradeRequest",
         },
         queryParameters: {},
         responses: {
@@ -72362,6 +72634,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/UsageErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/usage/v2/usage-events/ingest/": {
+      post: {
+        operationId: "usage_v2_usage-events_ingest_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/V2UsageIngestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/V2UsageIngestRequest",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -75368,13 +75659,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    AddonRequest: {
+    AddonV2Request: {
       type: "object",
       properties: {
         plan: {
           title: "Plan",
           type: "string",
-          enum: ["boost", "scale", "enterprise"],
+          enum: ["boost", "scale", "enterprise", "security_pack"],
+        },
+        addon: {
+          title: "Addon",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        quantity: {
+          title: "Quantity",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        target: {
+          title: "Target",
+          type: "integer",
+          maximum: 100,
+          minimum: 0,
+        },
+        target_quantity: {
+          title: "Target quantity",
+          type: "integer",
+          maximum: 100,
+          minimum: 0,
+        },
+        expected_current: {
+          title: "Expected current",
+          type: "integer",
+          maximum: 100,
+          minimum: 0,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
         },
       },
     },
@@ -77680,9 +78007,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           description:
-            "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         files: {
@@ -77712,7 +78039,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
           "x-nullable": true,
         },
@@ -78053,7 +78380,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         max_minutes: {
@@ -78185,7 +78512,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         max_minutes: {
@@ -83637,6 +83964,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AutoReloadSettingsV2Request: {
+      required: ["enabled"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        threshold_usd: {
+          title: "Threshold usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        amount_usd: {
+          title: "Amount usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        low_balance_threshold_usd: {
+          title: "Low balance threshold usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        consent_version: {
+          title: "Consent version",
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        payment_method_id: {
+          title: "Payment method id",
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        daily_count_cap: {
+          title: "Daily count cap",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+          "x-nullable": true,
+        },
+        daily_amount_cap_usd: {
+          title: "Daily amount cap usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+      },
+    },
     AutoReloadUpdateResponse: {
       required: ["status", "message"],
       type: "object",
@@ -85168,9 +85548,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         max_credits: {
           title: "Max credits",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           maximum: 2147483647,
-          minimum: 1,
+          minimum: 0.01,
           "x-nullable": true,
         },
         environment_values: {
@@ -86362,6 +86743,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/ChatSendMessageResult",
+        },
+      },
+    },
+    CheckLimitV2Request: {
+      type: "object",
+      properties: {
+        resource: {
+          title: "Resource",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        current: {
+          title: "Current",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        increment: {
+          title: "Increment",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        feature: {
+          title: "Feature",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        dimension: {
+          title: "Dimension",
+          type: "string",
+          maxLength: 64,
+          minLength: 1,
+        },
+        amount: {
+          title: "Amount",
+          type: "string",
+          format: "decimal",
+          default: "1.0000",
+        },
+        current_period_usage: {
+          title: "Current period usage",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        period: {
+          title: "Period",
+          type: "string",
+          maxLength: 7,
+          minLength: 1,
         },
       },
     },
@@ -95410,7 +95844,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         max_minutes: {
@@ -95592,9 +96026,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         max_credits: {
           title: "Max credits",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           maximum: 2147483647,
-          minimum: 1,
+          minimum: 0.01,
           "x-nullable": true,
         },
       },
@@ -104098,9 +104533,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Max credits",
           description:
             "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           maximum: 2147483647,
-          minimum: 1,
+          minimum: 0.01,
           "x-nullable": true,
         },
         source_run_id: {
@@ -117294,6 +117730,50 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PlanChangePreviewV2Request: {
+      required: ["plan"],
+      type: "object",
+      properties: {
+        plan: {
+          title: "Plan",
+          type: "string",
+          enum: [
+            "developer",
+            "team",
+            "business",
+            "enterprise",
+            "free",
+            "payg",
+            "boost",
+            "scale",
+            "custom",
+          ],
+        },
+        billing_interval: {
+          title: "Billing interval",
+          type: "string",
+          enum: ["monthly", "annual"],
+          default: "monthly",
+        },
+      },
+    },
+    PlanChangeV2Request: {
+      required: ["plan"],
+      type: "object",
+      properties: {
+        plan: {
+          title: "Plan",
+          type: "string",
+          enum: ["developer", "team", "business", "enterprise"],
+        },
+        billing_interval: {
+          title: "Billing interval",
+          type: "string",
+          enum: ["monthly", "annual"],
+          default: "monthly",
+        },
+      },
+    },
     PlanResponse: {
       required: ["status", "result"],
       type: "object",
@@ -120293,6 +120773,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RetentionPreviewV2Request: {
+      type: "object",
+      properties: {
+        data_type: {
+          title: "Data type",
+          type: "string",
+          enum: [
+            "traces",
+            "gateway_logs",
+            "eval_results",
+            "simulation_recordings",
+          ],
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          maximum: 3650,
+          minimum: 1,
+        },
+        period: {
+          title: "Period",
+          type: "string",
+          maxLength: 7,
+          minLength: 1,
+        },
+        gateway_log_storage_mode: {
+          title: "Gateway log storage mode",
+          type: "string",
+          enum: ["off", "raw_050", "observe_100"],
+        },
+      },
+    },
+    RetentionUpdateV2Request: {
+      type: "object",
+      properties: {
+        data_type: {
+          title: "Data type",
+          type: "string",
+          enum: [
+            "traces",
+            "gateway_logs",
+            "eval_results",
+            "simulation_recordings",
+          ],
+        },
+        days: {
+          title: "Days",
+          type: "integer",
+          maximum: 3650,
+          minimum: 1,
+        },
+        period: {
+          title: "Period",
+          type: "string",
+          maxLength: 7,
+          minLength: 1,
+        },
+        gateway_log_storage_mode: {
+          title: "Gateway log storage mode",
+          type: "string",
+          enum: ["off", "raw_050", "observe_100"],
+        },
+        confirm_days: {
+          title: "Confirm days",
+          type: "integer",
+          maximum: 3650,
+          minimum: 1,
+        },
+      },
+    },
     ReviewItemRequest: {
       required: ["action"],
       type: "object",
@@ -122160,7 +122710,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         max_credits: {
           title: "Max credits",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           readOnly: true,
           "x-nullable": true,
         },
@@ -126028,9 +126579,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         max_run_credits: {
           title: "Max run credits",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           maximum: 2147483647,
-          minimum: 1,
+          minimum: 0.01,
           "x-nullable": true,
         },
         updated_at: {
@@ -126055,9 +126607,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         max_run_credits: {
           title: "Max run credits",
-          type: "integer",
+          type: "number",
+          format: "decimal",
           maximum: 2147483647,
-          minimum: 1,
+          minimum: 0.01,
           "x-nullable": true,
         },
       },
@@ -131501,6 +132054,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SpendLimitV2Request: {
+      type: "object",
+      properties: {
+        hard_cap_usd: {
+          title: "Hard cap usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        alert_thresholds: {
+          type: "array",
+          items: {
+            type: "integer",
+            maximum: 100,
+            minimum: 1,
+          },
+        },
+      },
+    },
     SpendSummaryResponse: {
       required: ["status", "result"],
       type: "object",
@@ -134773,6 +135345,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    UpdateBillingDetailsV2Request: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          "x-nullable": true,
+        },
+        company: {
+          title: "Company",
+          type: "string",
+          "x-nullable": true,
+        },
+        billing_address1: {
+          title: "Billing address1",
+          type: "string",
+          "x-nullable": true,
+        },
+        billing_address2: {
+          title: "Billing address2",
+          type: "string",
+          "x-nullable": true,
+        },
+        city: {
+          title: "City",
+          type: "string",
+          "x-nullable": true,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          "x-nullable": true,
+        },
+        country: {
+          title: "Country",
+          type: "string",
+          "x-nullable": true,
+        },
+        postal_code: {
+          title: "Postal code",
+          type: "string",
+          "x-nullable": true,
+        },
+        tax_id: {
+          title: "Tax id",
+          type: "string",
+          "x-nullable": true,
+        },
+        hard_cap_usd: {
+          title: "Hard cap usd",
+          type: "string",
+          format: "decimal",
+          "x-nullable": true,
+        },
+        alert_thresholds: {
+          type: "array",
+          items: {
+            type: "integer",
+            maximum: 100,
+            minimum: 1,
+          },
+        },
+      },
+    },
     UpdateColumnConfig: {
       required: ["eval_id"],
       type: "object",
@@ -135047,62 +135689,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    UpdateOrganizationBillingRequest: {
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          "x-nullable": true,
-        },
-        email: {
-          title: "Email",
-          type: "string",
-          format: "email",
-          "x-nullable": true,
-        },
-        company: {
-          title: "Company",
-          type: "string",
-          "x-nullable": true,
-        },
-        billing_address1: {
-          title: "Billing address1",
-          type: "string",
-          "x-nullable": true,
-        },
-        billing_address2: {
-          title: "Billing address2",
-          type: "string",
-          "x-nullable": true,
-        },
-        city: {
-          title: "City",
-          type: "string",
-          "x-nullable": true,
-        },
-        state: {
-          title: "State",
-          type: "string",
-          "x-nullable": true,
-        },
-        country: {
-          title: "Country",
-          type: "string",
-          "x-nullable": true,
-        },
-        postal_code: {
-          title: "Postal code",
-          type: "string",
-          "x-nullable": true,
-        },
-        tax_id: {
-          title: "Tax id",
-          type: "string",
-          "x-nullable": true,
-        },
-      },
-    },
     UpdatePort: {
       required: ["display_name"],
       type: "object",
@@ -135225,6 +135811,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "workspace_member",
             "workspace_viewer",
           ],
+        },
+      },
+    },
+    UpgradeRequest: {
+      type: "object",
+      properties: {
+        plan: {
+          title: "Plan",
+          type: "string",
+          enum: ["developer", "team", "business", "enterprise", "payg"],
+        },
+        billing_interval: {
+          title: "Billing interval",
+          type: "string",
+          enum: ["monthly", "annual"],
         },
       },
     },
@@ -137241,6 +137842,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/UsersResult",
+        },
+      },
+    },
+    V2UsageIngestRequest: {
+      required: ["events"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          maxItems: 1000,
+          minItems: 1,
         },
       },
     },
@@ -140501,7 +141120,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         max_minutes: {
@@ -140654,7 +141273,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         budget_credits: {
           title: "Budget credits",
           type: "integer",
-          maximum: 50000,
+          maximum: 500,
           minimum: 1,
         },
         max_minutes: {
@@ -166887,7 +167506,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         action: {
           title: "Action",
           type: "string",
-          enum: ["text_call", "voice_call"],
+          enum: [
+            "text_call",
+            "voice_call",
+            "rl_environment_model_usd",
+            "rl_environment_model_micros",
+          ],
         },
         scenario_key: {
           title: "Scenario key",
@@ -166931,6 +167555,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "policy",
             "trainer",
           ],
+          "x-nullable": true,
+        },
+        provider_cost_usd: {
+          title: "Provider cost usd",
+          type: "number",
+          minimum: 0,
           "x-nullable": true,
         },
       },
