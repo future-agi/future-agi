@@ -524,7 +524,9 @@ def _resolve_selected_span_ids(
             return [str(span_id) for span_id in span_ids]
         return _span_ids_for_span_ids(request, span_ids, project_id=project)
     if session_ids and len(session_ids) > 0:
-        resolved = _root_span_ids_for_session_ids(session_ids, project_id=project)
+        resolved = _root_span_ids_for_session_ids(
+            request, session_ids, project_id=project
+        )
         if not resolved and not raw_span_ids_for_bulk:
             raise ValueError("No rows match the selection.")
         return resolved
@@ -657,14 +659,14 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
     return []
 
 
-def _root_span_ids_for_session_ids(session_ids, project_id):
+def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
     """Return one root span id per trace in the given sessions.
 
     Sessions come in the order asked, each session's traces oldest first.
-    The read is pinned to ``project_id``, which the caller has already checked
-    against the request's organization and workspace. It reads ids only, at
-    most the row ceiling plus one trace, under one request wall, so a larger
-    selection is refused before any span content is read.
+    When ``project_id`` is omitted, derives it from the request's workspace
+    projects. Reads ids only, at most the row ceiling plus one trace, under
+    one request wall, so a larger selection is refused before any span
+    content is read.
 
     Every session asked for must hold a retained trace of the project, and
     every root id must name a single trace there; otherwise the request is
@@ -674,8 +676,17 @@ def _root_span_ids_for_session_ids(session_ids, project_id):
     """
     from tracer.services.analysis_retention import retained_spans
 
-    wanted = list(dict.fromkeys(str(session_id) for session_id in session_ids))
+    wanted = list(dict.fromkeys(str(session_id) for session_id in (session_ids or [])))
     if not wanted:
+        return []
+
+    if not project_id and request is not None:
+        org = _request_organization(request)
+        workspace = _request_workspace(request)
+        project_id = _project_id_from_selected_ids(
+            None, None, org, workspace, session_ids=wanted
+        )
+    if not project_id:
         return []
 
     # The same row ceiling as a filtered select-all.
