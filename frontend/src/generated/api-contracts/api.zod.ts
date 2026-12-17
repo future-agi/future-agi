@@ -110260,12 +110260,18 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       split: zod.string().min(1).optional(),
       release: zod.union([zod.looseObject({}), zod.null()]).optional(),
       reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      weighted_reward_definition: zod
+        .union([zod.string().min(1), zod.null()])
+        .optional(),
       grading: zod.union([zod.looseObject({}), zod.null()]).optional(),
       status: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended: zod.union([zod.string().min(1), zod.null()]).optional(),
       reward: zod.union([zod.number(), zod.null()]).optional(),
       scored: zod.boolean().optional(),
       cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      training_run: zod.union([zod.string().min(1), zod.null()]).optional(),
+      round: zod.union([zod.number(), zod.null()]).optional(),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]).optional(),
       opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
@@ -110310,6 +110316,18 @@ export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -110336,6 +110354,18 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),
@@ -110978,6 +111008,18 @@ export const SimulateApiRlUiAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -111004,6 +111046,18 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),

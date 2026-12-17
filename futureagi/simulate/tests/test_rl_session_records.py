@@ -874,3 +874,220 @@ def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
     assert section["binding"] is None
     assert section["agent"]["agent_version_id"] is None
     assert section["environment"][0]["name"] == ENV
+
+
+class TestWeightedRewardRecords:
+    """record_call and session_view handling of weighted_reward."""
+
+    @staticmethod
+    def _session(lock, *, test_evaluation=None, weighted_reward=""):
+        session = rl_sessions.open_session_for(
+            rl_sessions.Playable.of(lock),
+            organization=lock.environment.organization,
+            api_key=None,
+            test_evaluation=test_evaluation,
+            weighted_reward=weighted_reward,
+        )
+        session.task = "t1"
+        session.save(update_fields=["task"])
+        return session
+
+    @staticmethod
+    def _finished_answer(block):
+        return {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": 0.0,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": True,
+                        "status": "failed",
+                        "reward_definition": "futureagi.reward.v2",
+                        "weighted_reward": block,
+                    }
+                },
+            },
+        }
+
+    def test_record_call_strips_weighted_reward_for_test_evaluation_session(
+        self, trainer, lock, settings, monkeypatch
+    ):
+        from simulate.services import rl_test_trials
+        from simulate.tests.test_rl_evaluation_policy_only import _evaluation, _start
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        monkeypatch.setattr(rl_test_trials, "_kick", lambda eid: None)
+        evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-u70"}))
+        session = self._session(lock, test_evaluation=evaluation)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.4,
+                "reason": "partial",
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert "weighted_reward" not in (session.grading or {})
+
+    def test_record_call_and_session_view_keep_weighted_reward_for_train_session(
+        self, lock
+    ):
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        block = {
+            "definition": rl_sessions.WEIGHTED_REWARD_V1,
+            "value": 0.4,
+            "reason": "partial",
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(self._finished_answer(block)))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert session.grading["weighted_reward"]["value"] == 0.4
+        view = rl_sessions.session_view(session)
+        assert view["reward"] == 0.0
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["grading"]["weighted_reward"] == block
+
+    def test_session_view_returns_none_when_session_did_not_ask(self, lock):
+        session = self._session(lock)
+        view = rl_sessions.session_view(session)
+        assert view["weighted_reward_definition"] is None
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.444444,
+                "reason": "partial",
+                "partial_cap": 0.5,
+                "score": {
+                    "value": 0.8,
+                    "pass_threshold": 0.9,
+                    "verifier_id": "cer.v1",
+                },
+            },
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "baseline_unreadable",
+            },
+        ],
+    )
+    def test_record_call_and_session_view_preserve_scored_and_null_blocks(
+        self, lock, block
+    ):
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(self._finished_answer(block)))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert session.grading["weighted_reward"] == block
+        view = rl_sessions.session_view(session)
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["grading"]["weighted_reward"] == block
+
+    def test_record_call_logs_warning_when_opted_in_weighted_reward_unavailable(
+        self, lock, monkeypatch
+    ):
+        warnings = []
+        monkeypatch.setattr(
+            rl_sessions.logger,
+            "warning",
+            lambda event, **kw: warnings.append((event, kw)),
+        )
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "computation_failed",
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        assert (
+            "rl_weighted_reward_unavailable",
+            {
+                "session_id": str(session.id),
+                "reason": "computation_failed",
+            },
+        ) in warnings
+
+    def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
+        self, lock, monkeypatch
+    ):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.25,
+                "reason": "partial",
+                "sub_goals": {
+                    "g1": {
+                        "role": "progress",
+                        "weight": 2.0,
+                        "met": True,
+                        "reason": "secret",
+                    },
+                    "g2": {
+                        "role": "guard",
+                        "met": False,
+                    },
+                },
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.grading["weighted_reward"]["sub_goals"] == {
+            "g1": {"met": True},
+            "g2": {"met": False},
+        }
+
+    def test_redact_stored_grading_direct(self, lock, monkeypatch):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        redacted = rl_sessions._redact_stored_grading(
+            session,
+            {
+                "observations": {
+                    "sub_goal_reasons": {"g1": "x"},
+                    "sub_goals": {"g1": True},
+                },
+                "weighted_reward": {
+                    "value": 0.25,
+                    "sub_goals": {
+                        "g1": {
+                            "role": "progress",
+                            "weight": 2.0,
+                            "met": True,
+                            "reason": "r",
+                        }
+                    },
+                },
+            },
+        )
+        assert redacted["observations"] == {"sub_goals": {"g1": True}}
+        assert redacted["weighted_reward"]["sub_goals"] == {"g1": {"met": True}}

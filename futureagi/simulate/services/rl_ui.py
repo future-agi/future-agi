@@ -767,6 +767,19 @@ def _hosted_step_counts(
     return {row["call_execution_id"]: row["cnt"] for row in rows}
 
 
+def _weighted_reward_fields(session: RlSession | None) -> dict[str, Any]:
+    """Extract the stored weighted_reward block and definition id for UI attempt payloads."""
+    if session is None:
+        return {"weighted_reward": None, "weighted_reward_definition": None}
+    raw_weighted = (session.grading or {}).get(rl_sessions.WEIGHTED_REWARD_KEY)
+    return {
+        "weighted_reward": (
+            dict(raw_weighted) if isinstance(raw_weighted, Mapping) else None
+        ),
+        "weighted_reward_definition": session.weighted_reward or None,
+    }
+
+
 def attempts(
     request,
     *,
@@ -853,6 +866,7 @@ def attempts(
                 "reward": float(session.reward)
                 if scored and session.reward is not None
                 else None,
+                **_weighted_reward_fields(session),
                 "status": session.outcome,
                 "not_scored_reason": not_scored_reason,
                 "steps": len(session.moves or []),
@@ -908,6 +922,7 @@ def attempts(
                 "title": title,
                 "result": result_label,
                 "reward": value,
+                **_weighted_reward_fields(None),
                 "status": status,
                 "not_scored_reason": not_scored_reason,
                 "steps": hosted_steps_map.get(execution.call_execution_id, 0),
@@ -1129,6 +1144,7 @@ def attempt_detail(
             else None,
             "reward_version": grading.get("reward_definition")
             or (session.release or {}).get("reward_version"),
+            **_weighted_reward_fields(session),
             "credits": rl_credits.format_credits(credits_map.get(session.id)),
             "round": session.round,
             "checkpoint": session.checkpoint or None,
@@ -1174,6 +1190,7 @@ def attempt_detail(
         "result": result_label,
         "reward": value,
         "reward_version": rl_runs.REWARD_DEFINITION,
+        **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),
         "checkpoint": run_meta.get("checkpoint") or None,

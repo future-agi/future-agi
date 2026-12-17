@@ -124547,6 +124547,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        weighted_reward: {
+          $ref: "#/definitions/RlUiWeightedReward",
+        },
+        weighted_reward_definition: {
+          title: "Weighted reward definition",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         credits: {
           title: "Credits",
           type: "string",
@@ -180036,6 +180045,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        weighted_reward_definition: {
+          title: "Weighted reward definition",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         grading: {
           title: "Grading",
           type: "object",
@@ -180064,6 +180079,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         cancel_reason: {
           title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        training_run: {
+          title: "Training run",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        round: {
+          title: "Round",
+          type: "integer",
+          "x-nullable": true,
+        },
+        checkpoint: {
+          title: "Checkpoint",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -180382,6 +180414,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlUiWeightedReward: {
+      required: ["definition", "value"],
+      type: "object",
+      properties: {
+        definition: {
+          title: "Definition",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        partial_cap: {
+          title: "Partial cap",
+          type: "number",
+          "x-nullable": true,
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        sub_goals: {
+          title: "Sub goals",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        score: {
+          title: "Score",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     RlUiAttemptRow: {
       required: [
         "attempt_ref",
@@ -180445,6 +180529,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reward: {
           title: "Reward",
           type: "number",
+          "x-nullable": true,
+        },
+        weighted_reward: {
+          $ref: "#/definitions/RlUiWeightedReward",
+        },
+        weighted_reward_definition: {
+          title: "Weighted reward definition",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
         status: {
