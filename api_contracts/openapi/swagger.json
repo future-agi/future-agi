@@ -10721,6 +10721,125 @@
                 }
             ]
         },
+        "/agentcc/connectors/virtual-bundles/": {
+            "get": {
+                "operationId": "agentcc_connectors_virtual-bundles_list",
+                "description": "GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist\nmulti-connector Virtual MCP bundles at ``/mcp/v/<slug>``.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorVirtualBundleListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_connectors_virtual-bundles_create",
+                "description": "GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist\nmulti-connector Virtual MCP bundles at ``/mcp/v/<slug>``.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorVirtualBundleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorVirtualBundleResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/console-models/": {
             "get": {
                 "operationId": "agentcc_console-models_list",
@@ -142782,6 +142901,259 @@
                 }
             }
         },
+        "ConnectorVirtualBundleSummary": {
+            "required": [
+                "slug",
+                "endpoint_path",
+                "title",
+                "description",
+                "members",
+                "mode",
+                "require_approval_for_write"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "endpoint_path": {
+                    "title": "Endpoint path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "require_approval_for_write": {
+                    "title": "Require approval for write",
+                    "type": "boolean"
+                },
+                "approval": {
+                    "title": "Approval",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "ConnectorVirtualBundleListResult": {
+            "required": [
+                "bundles"
+            ],
+            "type": "object",
+            "properties": {
+                "bundles": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorVirtualBundleSummary"
+                    }
+                }
+            }
+        },
+        "ConnectorVirtualBundleListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorVirtualBundleListResult"
+                }
+            }
+        },
+        "ConnectorVirtualBundleRequest": {
+            "required": [
+                "slug",
+                "connectors"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{1,47}$",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 120
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 120
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 300
+                },
+                "connectors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 32,
+                    "minItems": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "search",
+                        "direct",
+                        "router"
+                    ],
+                    "default": "search"
+                },
+                "require_approval_for_write": {
+                    "title": "Require approval for write",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "approval_policy": {
+                    "title": "Approval policy",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "ConnectorVirtualBundleResult": {
+            "required": [
+                "slug",
+                "endpoint_path",
+                "title",
+                "description",
+                "members",
+                "mode",
+                "require_approval_for_write",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "endpoint_path": {
+                    "title": "Endpoint path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "require_approval_for_write": {
+                    "title": "Require approval for write",
+                    "type": "boolean"
+                },
+                "approval": {
+                    "title": "Approval",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorVirtualBundleResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorVirtualBundleResult"
+                }
+            }
+        },
         "_ConsoleModelsResult": {
             "required": [
                 "sources",
@@ -142974,6 +143346,25 @@
                     "format": "date-time",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "last_error": {
+                    "title": "Last error",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_error_at": {
+                    "title": "Last error at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "delivery_worker_available": {
+                    "title": "Delivery worker available",
+                    "type": "string",
+                    "readOnly": true
                 },
                 "created_at": {
                     "title": "Created at",
@@ -146621,7 +147012,9 @@
                         "invite.cancelled",
                         "workspace_member.added",
                         "workspace_member.removed",
-                        "workspace_member.role_updated"
+                        "workspace_member.role_updated",
+                        "waitlist.granted",
+                        "waitlist.rejected"
                     ],
                     "readOnly": true
                 },
@@ -185099,6 +185492,7 @@
                 "key": {
                     "title": "Key",
                     "type": "string",
+                    "maxLength": 2500,
                     "x-nullable": true
                 },
                 "created_at": {

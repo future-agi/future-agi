@@ -2968,6 +2968,99 @@ export interface ConnectorCatalogAppResponseApi {
   result: ConnectorCatalogAppResponseApiResult;
 }
 
+export type ConnectorVirtualBundleSummaryApiApproval = {
+  [key: string]: string;
+};
+
+export interface ConnectorVirtualBundleSummaryApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  virtual_server_id?: string;
+  /** @minLength 1 */
+  endpoint_path: string;
+  /** @minLength 1 */
+  title: string;
+  description: string;
+  members: string[];
+  /** @minLength 1 */
+  mode: string;
+  require_approval_for_write: boolean;
+  approval?: ConnectorVirtualBundleSummaryApiApproval;
+}
+
+export interface ConnectorVirtualBundleListResultApi {
+  bundles: ConnectorVirtualBundleSummaryApi[];
+}
+
+export interface ConnectorVirtualBundleListResponseApi {
+  status: boolean;
+  result: ConnectorVirtualBundleListResultApi;
+}
+
+export type ConnectorVirtualBundleRequestApiMode =
+  (typeof ConnectorVirtualBundleRequestApiMode)[keyof typeof ConnectorVirtualBundleRequestApiMode];
+
+export const ConnectorVirtualBundleRequestApiMode = {
+  search: "search",
+  direct: "direct",
+  router: "router",
+} as const;
+
+export type ConnectorVirtualBundleRequestApiApprovalPolicy = {
+  [key: string]: string;
+};
+
+export interface ConnectorVirtualBundleRequestApi {
+  /**
+   * @minLength 1
+   * @pattern ^[a-z0-9][a-z0-9_-]{1,47}$
+   */
+  slug: string;
+  /** @maxLength 120 */
+  title?: string;
+  /** @maxLength 120 */
+  name?: string;
+  /** @maxLength 300 */
+  description?: string;
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  connectors: string[];
+  mode?: ConnectorVirtualBundleRequestApiMode;
+  require_approval_for_write?: boolean;
+  approval_policy?: ConnectorVirtualBundleRequestApiApprovalPolicy;
+}
+
+export type ConnectorVirtualBundleResultApiApproval = { [key: string]: string };
+
+export interface ConnectorVirtualBundleResultApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  virtual_server_id?: string;
+  /** @minLength 1 */
+  endpoint_path: string;
+  /** @minLength 1 */
+  title: string;
+  description: string;
+  members: string[];
+  /** @minLength 1 */
+  mode: string;
+  require_approval_for_write: boolean;
+  approval?: ConnectorVirtualBundleResultApiApproval;
+  version: number;
+  gateway_synced: boolean;
+  /** @minLength 1 */
+  gateway_warning?: string;
+}
+
+export interface ConnectorVirtualBundleResponseApi {
+  status: boolean;
+  result: ConnectorVirtualBundleResultApi;
+}
+
 export type _ConsoleModelsResultApiSources = { [key: string]: string };
 
 export type _ConsoleModelsResultApiModelsItem = { [key: string]: unknown };
@@ -3058,6 +3151,10 @@ export interface AgentccEmailAlertApi {
    */
   cooldown_minutes?: number;
   readonly last_triggered_at?: string;
+  /** @minLength 1 */
+  readonly last_error?: string;
+  readonly last_error_at?: string;
+  readonly delivery_worker_available?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -4554,6 +4651,8 @@ export const AuditLogApiAction = {
   workspace_memberadded: "workspace_member.added",
   workspace_memberremoved: "workspace_member.removed",
   workspace_memberrole_updated: "workspace_member.role_updated",
+  waitlistgranted: "waitlist.granted",
+  waitlistrejected: "waitlist.rejected",
 } as const;
 
 export type AuditLogApiScope =
@@ -17013,6 +17112,7 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
+  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;

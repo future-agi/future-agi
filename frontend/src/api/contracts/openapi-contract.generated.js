@@ -5981,6 +5981,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/connectors/virtual-bundles/": {
+      get: {
+        operationId: "agentcc_connectors_virtual-bundles_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorVirtualBundleListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_connectors_virtual-bundles_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ConnectorVirtualBundleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorVirtualBundleResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/console-models/": {
       get: {
         operationId: "agentcc_console-models_list",
@@ -15076,6 +15140,200 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/dataset-folders/": {
+      get: {
+        operationId: "model-hub_dataset-folders_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_dataset-folders_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/move-datasets/": {
+      post: {
+        operationId: "model-hub_dataset-folders_move-datasets_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderMoveDatasets",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderMoveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/{folder_id}/": {
+      get: {
+        operationId: "model-hub_dataset-folders_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_dataset-folders_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_dataset-folders_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DevelopDatasetMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/dataset-optimization/": {
       get: {
         operationId: "model-hub_dataset-optimization_list",
@@ -15867,6 +16125,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/query/": {
+      get: {
+        operationId: "model-hub_datasets_query_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+          search_text: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 65536,
+              default: "",
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          starred_first: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: true,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetQueryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/add-api-column/": {
       post: {
         operationId: "model-hub_datasets_add-api-column_create",
@@ -16356,6 +16700,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/PreviewDatasetOperationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/star/": {
+      post: {
+        operationId: "model-hub_datasets_star_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_datasets_star_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -39353,6 +39763,478 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/audit/": {
+      get: {
+        operationId: "omega-rollout_admin_audit_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          product: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "console",
+                "sandboxes",
+                "deployments",
+                "studio_tab",
+                "hub",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["requested", "invited", "declined"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AuditList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/": {
+      get: {
+        operationId: "omega-rollout_admin_products_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/": {
+      patch: {
+        operationId: "omega-rollout_admin_products_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ProductChange",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/access/": {
+      get: {
+        operationId: "omega-rollout_admin_products_access_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "omega-rollout_admin_products_access_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccessChange",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/access/remove/": {
+      post: {
+        operationId: "omega-rollout_admin_products_access_remove_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccessRemove",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/kill/": {
+      post: {
+        operationId: "omega-rollout_admin_products_kill_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Kill",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/restore/": {
+      post: {
+        operationId: "omega-rollout_admin_products_restore_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Reason",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/waitlist/": {
+      get: {
+        operationId: "omega-rollout_admin_waitlist_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          product: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "console",
+                "sandboxes",
+                "deployments",
+                "studio_tab",
+                "hub",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["requested", "invited", "declined"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/waitlist/{request_id}/decision/": {
+      post: {
+        operationId: "omega-rollout_admin_waitlist_decision_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WaitlistDecision",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/early-access/": {
+      get: {
+        operationId: "omega-rollout_early-access_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EarlyAccess",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-rollout_early-access_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EarlyAccessRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EarlyAccess",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -75262,6 +76144,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccessChange: {
+      required: ["reason", "organization_id", "effect"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        effect: {
+          title: "Effect",
+          type: "string",
+          enum: ["allow", "deny"],
+        },
+        cohort: {
+          title: "Cohort",
+          type: "string",
+          enum: ["staff", "partner", "waitlist"],
+          default: "partner",
+        },
+      },
+    },
+    AccessList: {
+      required: ["product", "entries"],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        entries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccessEntry",
+          },
+        },
+      },
+    },
+    AccessRemove: {
+      required: ["reason", "organization_id"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
     AccountPoolCreateRequest: {
       type: "object",
       properties: {
@@ -81807,6 +82763,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        last_error: {
+          title: "Last error",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        last_error_at: {
+          title: "Last error at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        delivery_worker_available: {
+          title: "Delivery worker available",
+          type: "string",
+          readOnly: true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -84539,6 +85514,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AuditList: {
+      required: ["events"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AuditEvent",
+          },
+        },
+      },
+    },
     AuditLog: {
       type: "object",
       properties: {
@@ -84568,6 +85555,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "workspace_member.added",
             "workspace_member.removed",
             "workspace_member.role_updated",
+            "waitlist.granted",
+            "waitlist.rejected",
           ],
           readOnly: true,
         },
@@ -88733,6 +89722,91 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorVirtualBundleListResult",
+        },
+      },
+    },
+    ConnectorVirtualBundleRequest: {
+      required: ["slug", "connectors"],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          pattern: "^[a-z0-9][a-z0-9_-]{1,47}$",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 300,
+        },
+        connectors: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 64,
+            minLength: 1,
+          },
+          maxItems: 32,
+          minItems: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["search", "direct", "router"],
+          default: "search",
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        approval_policy: {
+          title: "Approval policy",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    ConnectorVirtualBundleResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ConnectorVirtualBundleResult",
+        },
+      },
+    },
     ConsoleModelsResponse: {
       required: ["result"],
       type: "object",
@@ -91194,6 +92268,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetQueryResult",
+        },
+      },
+    },
     DatasetRowDataRequest: {
       required: ["row_id"],
       type: "object",
@@ -91659,6 +92746,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Run immediately",
           type: "boolean",
           default: true,
+        },
+      },
+    },
+    DatasetStarRequest: {
+      type: "object",
+      properties: {},
+    },
+    DatasetStarResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetStarResult",
         },
       },
     },
@@ -93249,6 +94353,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DynamicColumnMessageResult",
+        },
+      },
+    },
+    EarlyAccess: {
+      required: ["can_request", "products"],
+      type: "object",
+      properties: {
+        can_request: {
+          title: "Can request",
+          type: "boolean",
+        },
+        products: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EarlyAccessProduct",
+          },
+        },
+      },
+    },
+    EarlyAccessRequest: {
+      required: ["product"],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 1000,
         },
       },
     },
@@ -98802,6 +99939,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/FileUploadResult",
+        },
+      },
+    },
+    FolderListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderListResult",
+        },
+      },
+    },
+    FolderMoveDatasets: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderMoveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderMoveResult",
+        },
+      },
+    },
+    FolderPath: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+      },
+    },
+    FolderResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderItem",
         },
       },
     },
@@ -112004,6 +113213,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    Kill: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        pause_installs: {
+          title: "Pause installs",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     KnowledgeBase: {
       required: ["name", "chunk_size"],
       type: "object",
@@ -118892,6 +120118,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProductChange: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["S0", "S1", "S2", "S3"],
+        },
+        percentage: {
+          title: "Percentage",
+          type: "integer",
+          maximum: 100,
+          minimum: 0,
+        },
+      },
+    },
+    ProductList: {
+      required: ["epoch", "products"],
+      type: "object",
+      properties: {
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        products: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ProductState",
+          },
+        },
+      },
+    },
     ProductionProjectConflictResponse: {
       type: "object",
       properties: {
@@ -120706,6 +121971,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
@@ -121077,6 +122343,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/RBACMessageResult",
+        },
+      },
+    },
+    Reason: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
         },
       },
     },
@@ -139200,6 +140478,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WaitlistDecision: {
+      required: ["reason", "invite"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        invite: {
+          title: "Invite",
+          type: "boolean",
+        },
+      },
+    },
+    WaitlistList: {
+      required: ["requests"],
+      type: "object",
+      properties: {
+        requests: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WaitlistEntry",
+          },
+        },
+      },
+    },
     WalletBalanceResponse: {
       required: ["wallet_balance"],
       type: "object",
@@ -140711,6 +142017,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "email",
           minLength: 1,
+        },
+      },
+    },
+    AccessEntry: {
+      required: [
+        "id",
+        "organization_id",
+        "organization_name",
+        "workspace_id",
+        "effect",
+        "cohort",
+        "reason",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        effect: {
+          title: "Effect",
+          type: "string",
+          minLength: 1,
+        },
+        cohort: {
+          title: "Cohort",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -146769,6 +148129,93 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AuditEvent: {
+      required: [
+        "id",
+        "action",
+        "product",
+        "actor",
+        "organization_id",
+        "workspace_id",
+        "before",
+        "after",
+        "reason",
+        "counts",
+        "epoch",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        product: {
+          title: "Product",
+          type: "string",
+          minLength: 1,
+        },
+        actor: {
+          title: "Actor",
+          type: "string",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        after: {
+          title: "After",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
     AutoReloadSettingsData: {
       required: [
         "autoreload_enabled",
@@ -149987,6 +151434,96 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleListResult: {
+      required: ["bundles"],
+      type: "object",
+      properties: {
+        bundles: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ConnectorVirtualBundleSummary",
+          },
+        },
+      },
+    },
+    ConnectorVirtualBundleResult: {
+      required: [
+        "slug",
+        "endpoint_path",
+        "title",
+        "description",
+        "members",
+        "mode",
+        "require_approval_for_write",
+        "version",
+        "gateway_synced",
+      ],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_path: {
+          title: "Endpoint path",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        members: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+        },
+        approval: {
+          title: "Approval",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     _ConsoleModelsResult: {
       required: ["sources", "models", "total", "truncated", "attestation"],
       type: "object",
@@ -151857,6 +153394,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryResult: {
+      required: [
+        "datasets",
+        "total_pages",
+        "total_count",
+        "groups",
+        "folders",
+        "facets",
+        "metadata_types",
+        "left_out",
+      ],
+      type: "object",
+      properties: {
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryItem",
+          },
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+          minimum: 0,
+        },
+        total_count: {
+          title: "Total count",
+          type: "integer",
+          minimum: 0,
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryGroup",
+          },
+          "x-nullable": true,
+        },
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryFolder",
+          },
+        },
+        facets: {
+          title: "Facets",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        metadata_types: {
+          title: "Metadata types",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        left_out: {
+          title: "Left out",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+      },
+    },
     DatasetRowDataResult: {
       required: ["next", "current"],
       type: "object",
@@ -151962,6 +153566,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
           "x-nullable": true,
+        },
+      },
+    },
+    DatasetStarResult: {
+      required: ["dataset_id", "starred"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
         },
       },
     },
@@ -153369,6 +154988,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    EarlyAccessProduct: {
+      required: [
+        "product",
+        "label",
+        "admitted",
+        "state",
+        "request_status",
+        "requested_at",
+      ],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        admitted: {
+          title: "Admitted",
+          type: "boolean",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        request_status: {
+          title: "Request status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -157807,6 +159471,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    FolderListResult: {
+      required: ["folders", "all_count", "no_folder_count", "starred_count"],
+      type: "object",
+      properties: {
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FolderItem",
+          },
+        },
+        all_count: {
+          title: "All count",
+          type: "integer",
+        },
+        no_folder_count: {
+          title: "No folder count",
+          type: "integer",
+        },
+        starred_count: {
+          title: "Starred count",
+          type: "integer",
+        },
+      },
+    },
+    FolderMoveResult: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderItem: {
+      required: ["id", "path", "count", "total"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
         },
       },
     },
@@ -174417,6 +176148,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scoped credits",
           type: "object",
           "x-nullable": true,
+        },
+      },
+    },
+    ProductState: {
+      required: [
+        "product",
+        "label",
+        "stage",
+        "percentage",
+        "paused",
+        "installs_paused",
+        "epoch",
+        "allowed_orgs",
+        "denied_entries",
+        "open_requests",
+      ],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["S0", "S1", "S2", "S3"],
+        },
+        percentage: {
+          title: "Percentage",
+          type: "integer",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        installs_paused: {
+          title: "Installs paused",
+          type: "boolean",
+        },
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        allowed_orgs: {
+          title: "Allowed orgs",
+          type: "integer",
+        },
+        denied_entries: {
+          title: "Denied entries",
+          type: "integer",
+        },
+        open_requests: {
+          title: "Open requests",
+          type: "integer",
         },
       },
     },
@@ -193890,6 +195681,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WaitlistEntry: {
+      required: [
+        "id",
+        "product",
+        "organization_id",
+        "organization_name",
+        "requested_by",
+        "note",
+        "status",
+        "created_at",
+        "decided_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+        },
+        requested_by: {
+          title: "Requested by",
+          type: "string",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
     ActivityPageOut: {
       required: ["results", "next_cursor"],
       type: "object",
@@ -197484,6 +199334,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorVirtualBundleSummary: {
+      required: [
+        "slug",
+        "endpoint_path",
+        "title",
+        "description",
+        "members",
+        "mode",
+        "require_approval_for_write",
+      ],
+      type: "object",
+      properties: {
+        slug: {
+          title: "Slug",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_path: {
+          title: "Endpoint path",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        members: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        require_approval_for_write: {
+          title: "Require approval for write",
+          type: "boolean",
+        },
+        approval: {
+          title: "Approval",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     FalconMessage: {
       required: ["conversation", "role"],
       type: "object",
@@ -198549,6 +200462,191 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             $ref: "#/definitions/DatasetOptimizationTrialEvalScore",
           },
+        },
+      },
+    },
+    DatasetQueryFolder: {
+      required: ["path", "count", "total"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetQueryGroup: {
+      required: ["key", "label", "count", "below_baseline", "datasets"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        below_baseline: {
+          title: "Below baseline",
+          type: "integer",
+          minimum: 0,
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryItem",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    DatasetQueryItem: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "tags",
+        "metadata",
+        "starred",
+        "agent_ids",
+        "agents",
+        "folder",
+        "folder_id",
+        "number_of_datapoints",
+        "number_of_experiments",
+        "number_of_optimisations",
+        "derived_datasets",
+        "created_at",
+        "dataset_type",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+          },
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
+        },
+        agent_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        agents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAgent",
+          },
+        },
+        folder: {
+          title: "Folder",
+          type: "string",
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        number_of_datapoints: {
+          title: "Number of datapoints",
+          type: "integer",
+        },
+        number_of_experiments: {
+          title: "Number of experiments",
+          type: "integer",
+        },
+        number_of_optimisations: {
+          title: "Number of optimisations",
+          type: "integer",
+        },
+        derived_datasets: {
+          title: "Derived datasets",
+          type: "integer",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        created_by_name: {
+          title: "Created by name",
+          type: "string",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          description:
+            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
+          type: "string",
+          minLength: 1,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_type: {
+          title: "Dataset type",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -223542,6 +225640,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Percentage change",
           type: "number",
           "x-nullable": true,
+        },
+      },
+    },
+    DatasetAgent: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
