@@ -526,6 +526,16 @@
       "pattern": "futureagi/tracer/services/export_destination.py",
       "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
       "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
+    },
+    {
+      "pattern": "futureagi/accounts/host_events/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions and CREATE/DROP TRIGGER statements for the accounts_host_event_outbox; install/uninstall run them only through the Django schema_editor when connection.vendor is postgresql, called from accounts migration 0049 (which carries its own reviewed UPDATE_SAFETY declaration). Never sent to ClickHouse.",
+      "sha256": "3cd66dd7ee3796f075fc44f90f6ac122a6725596243cfbb7152b06230c9aff12"
+    },
+    {
+      "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
+      "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
     }
   ]
 }

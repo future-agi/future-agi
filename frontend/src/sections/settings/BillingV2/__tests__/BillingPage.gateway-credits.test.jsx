@@ -56,7 +56,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 });
 
 vi.mock("../gateway-credits/GatewayCreditsSection", () => ({
-  default: () => {
+  default: function MockGatewayCreditsSection() {
     const { isError } = useQuery({
       queryKey: ["gateway-credits", "summary"],
       queryFn: () => Promise.resolve(),
