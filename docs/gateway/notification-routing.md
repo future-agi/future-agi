@@ -14,21 +14,37 @@ A filter has three optional parts:
 
 | Part             | Matches                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
-| `api_keys`       | The gateway key the request used, by key name or key id.                                          |
+| `api_keys`       | The gateway key the request used, by its gateway key id (see below).                              |
 | `metadata`       | `x-agentcc-metadata` values, by key: `application`, `service`, or any other key such as `featureId`. |
 | `status_classes` | How the request failed: `4xx`, `5xx` or `provider`.                                                |
 
 - A part that is absent or empty matches every request.
 - A request must match **every** part that is set.
 - Within a part, **any one** value matches.
+- Matching is **exact and case-sensitive**: `Checkout` does not match
+  `checkout`, and no prefix or wildcard matching is done.
 
 ```json
 {
-  "api_keys": ["checkout-prod"],
+  "api_keys": ["key_8f2c41d0"],
   "metadata": { "application": ["checkout"], "featureId": ["f-42"] },
   "status_classes": ["5xx", "provider"]
 }
 ```
+
+### Keys
+
+A key in `api_keys` is the key's **gateway key id** (`gateway_key_id` on the
+API key, `auth_key_id` in the request log), not the platform's own row id.
+It is the id the gateway has when it evaluates an alert rule, and the one the
+platform reads off each request log for webhooks and email alerts, so the
+same filter means the same key in all three. The console's key picker shows
+key names and stores ids, so renaming a key keeps its filter, and two keys of
+one name (in different workspaces) are told apart.
+
+A key name also matches, so filters saved by name before keep working. A
+name is not unique in an organization and stops matching when the key is
+renamed, so pick keys from the list rather than typing names.
 
 The `application` and `service` keys are the same metadata the request logs
 filter by. Send them on each request:

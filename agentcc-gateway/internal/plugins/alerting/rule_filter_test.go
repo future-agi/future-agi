@@ -21,7 +21,7 @@ func routedOrgAlerting(t *testing.T, checkoutURL, billingURL string) *tenant.Org
 			 "filters":{"metadata":{"application":["checkout"]},"status_classes":["5xx"]}},
 			{"name":"billing-key","metric":"request_count","condition":">=","threshold":1,"cooldown":"0s",
 			 "channels":["billing"],
-			 "filters":{"api_keys":["billing-prod"]}}
+			 "filters":{"api_keys":["id-billing-prod"]}}
 		],
 		"channels":[
 			{"name":"checkout","type":"webhook","url":"` + checkoutURL + `"},
@@ -86,12 +86,31 @@ func TestOrgRuleFiltersRouteAlertsToTheirChannel(t *testing.T) {
 		t.Fatalf("payload filters = %v, want the rule's metadata and status class filter", payload["filters"])
 	}
 
-	// Any request of the billing key reaches the billing channel. (The
+	// Any request of the billing key (named by its gateway key id, as the
+	// console's picker stores it) reaches the billing channel. (The
 	// checkout rule, with its 0s cooldown and its error still in the window,
 	// fires again on this evaluation; its channel is not the billing one.)
 	p.ProcessResponse(context.Background(), routedRequest("org-a", "billing-prod", "", nil))
 	if m := len(billing.Bodies()); m != 1 {
 		t.Fatalf("a billing request sent %d billing alerts, want 1", m)
+	}
+}
+
+// A rule's key filter reads the gateway key id the request was served with
+// (auth_key_id, the platform's gateway_key_id) and, for filters saved by name
+// before the console stored ids, the key's name.
+func TestRequestFactsKeyIdentity(t *testing.T) {
+	rc := routedRequest("org-a", "billing-prod", "", nil)
+	facts := requestFacts(rc)
+	if facts.KeyID != "id-billing-prod" || facts.KeyName != "billing-prod" {
+		t.Fatalf("request facts key = %q/%q, want the gateway key id and name", facts.KeyID, facts.KeyName)
+	}
+	byID := ruleFilter(&tenant.AlertRuleFilter{APIKeys: []string{"id-billing-prod"}})
+	byName := ruleFilter(&tenant.AlertRuleFilter{APIKeys: []string{"billing-prod"}})
+	other := ruleFilter(&tenant.AlertRuleFilter{APIKeys: []string{"id-checkout-prod"}})
+	if !byID.Matches(facts) || !byName.Matches(facts) || other.Matches(facts) {
+		t.Fatalf("key filter: by id %v, by name %v, other key %v; want true, true, false",
+			byID.Matches(facts), byName.Matches(facts), other.Matches(facts))
 	}
 }
 

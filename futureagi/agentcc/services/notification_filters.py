@@ -1,12 +1,18 @@
 """Notification filters: which gateway requests a webhook, an email alert or
 an alert rule hears about (TH-15429).
 
-A filter has three optional parts. ``api_keys`` lists gateway key ids or key
-names; ``metadata`` maps an ``x-agentcc-metadata`` key (``application``,
+A filter has three optional parts. ``api_keys`` lists gateway key ids (the
+log's ``auth_key_id``, ``AgentccAPIKey.gateway_key_id``): the identity the
+gateway has when it evaluates an alert rule, and one the platform resolves to
+a key, so an id means the same key in both runtimes. The console's picker
+stores ids and shows names. A key name also matches, so filters saved by name
+before keep working, but a name is not unique in an organization and stops
+matching when the key is renamed. ``metadata`` maps an ``x-agentcc-metadata`` key (``application``,
 ``service``, ``featureId`` ...) to the values that match; ``status_classes``
 lists ``4xx``, ``5xx`` or ``provider``. A part that is absent or empty matches
 every request. A request must match every part that is set, and any one value
-within a part.
+within a part. Matching is exact and case-sensitive: ``Prod`` does not match
+``prod``.
 
 The status class narrows ``error.occurred`` only: a webhook that filters on
 5xx still hears ``guardrail.triggered`` for the keys and metadata it names. The
@@ -132,6 +138,14 @@ def entry_status_code(entry: Mapping) -> int:
         return 0
 
 
+def entry_is_error(entry: Mapping) -> bool:
+    """Whether a log entry is a failed request. A client cancellation (499) is not."""
+    status = entry_status_code(entry)
+    if status == CLIENT_CANCELLED_STATUS_CODE:
+        return False
+    return bool(entry.get("is_error", False)) or status >= 400
+
+
 def status_class(entry: Mapping) -> str:
     """The class of a failed request: provider, 4xx or 5xx; "" if it did not fail.
 
@@ -139,11 +153,9 @@ def status_class(entry: Mapping) -> str:
     answered badly or not at all (its error_category), is provider whatever
     its status. A client cancellation (499) is not a failure.
     """
+    if not entry_is_error(entry):
+        return ""
     status = entry_status_code(entry)
-    if status == CLIENT_CANCELLED_STATUS_CODE:
-        return ""
-    if not (bool(entry.get("is_error", False)) or status >= 400):
-        return ""
     if (
         entry.get("error_source") == STATUS_PROVIDER
         or entry.get("error_category") == STATUS_PROVIDER
@@ -169,8 +181,8 @@ def matches(
 ) -> bool:
     """Whether a log entry's event passes the filter.
 
-    ``key_names`` are the names and ids the entry's gateway key is known by
-    (its gateway key id, its platform id and its name).
+    ``key_names`` are the entry's gateway key id and, when the platform knows
+    the key, its name.
     """
     if not filters:
         return True

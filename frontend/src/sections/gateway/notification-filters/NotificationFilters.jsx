@@ -21,8 +21,102 @@ import {
   cleanFilters,
   describeFilters,
   hasFilters,
+  keyChoices,
+  keyLabeler,
+  keyValueFor,
   otherMetadataRows,
 } from "./filterModel";
+
+const KEY_CHOICE = PropTypes.shape({
+  id: PropTypes.string.isRequired,
+  name: PropTypes.string.isRequired,
+});
+
+// The API key part: offers the org's keys by name and stores each one's
+// gateway key id, the id the gateway and the request logs match on. Two keys
+// of one name are told apart by the id shown under the name. A value saved
+// by name before shows as that name; typed text naming exactly one key is
+// stored as its id.
+function KeysField({ value, choices, onChange }) {
+  const label = keyLabeler(choices);
+  const byId = new Map(choices.map((c) => [c.id, c]));
+  return (
+    <Autocomplete
+      multiple
+      freeSolo
+      autoSelect
+      filterSelectedOptions
+      options={choices}
+      value={value.map((v) => byId.get(v) ?? v)}
+      getOptionLabel={(option) =>
+        typeof option === "string" ? label(option) : option.name
+      }
+      isOptionEqualToValue={(option, selected) =>
+        option.id === (typeof selected === "string" ? selected : selected.id)
+      }
+      onChange={(_, next) =>
+        onChange(
+          next
+            .map((item) =>
+              typeof item === "string" ? keyValueFor(choices, item) : item.id,
+            )
+            .filter(Boolean),
+        )
+      }
+      renderOption={({ key, ...optionProps }, option) => (
+        <li key={key ?? option.id} {...optionProps}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography typography="s1" component="div">
+              {option.name}
+            </Typography>
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              component="div"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              {option.id}
+            </Typography>
+          </Box>
+        </li>
+      )}
+      renderTags={(tags, getTagProps) =>
+        tags.map((tag, index) => {
+          const { key, ...tagProps } = getTagProps({ index });
+          const id = typeof tag === "string" ? tag : tag.id;
+          return (
+            <Chip
+              key={key}
+              size="small"
+              variant="outlined"
+              label={typeof tag === "string" ? label(tag) : tag.name}
+              title={id}
+              {...tagProps}
+            />
+          );
+        })
+      }
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          size="small"
+          label="API keys"
+          helperText="Pick keys by name; each is matched by its gateway key id, so renaming a key keeps its filter. A request of any one of them matches."
+          inputProps={{
+            ...params.inputProps,
+            "data-testid": "filter-api-keys",
+          }}
+        />
+      )}
+    />
+  );
+}
+
+KeysField.propTypes = {
+  value: PropTypes.arrayOf(PropTypes.string).isRequired,
+  choices: PropTypes.arrayOf(KEY_CHOICE).isRequired,
+  onChange: PropTypes.func.isRequired,
+};
 
 function ValuesField({ label, value, options, onChange, helperText, testId }) {
   return (
@@ -156,13 +250,10 @@ function FilterFields({
       sx={{ mt: 1.5 }}
       data-testid="notification-filter-fields"
     >
-      <ValuesField
-        label="API keys"
+      <KeysField
         value={value.api_keys || []}
-        options={keyOptions}
+        choices={keyOptions}
         onChange={(list) => emit({ ...value, api_keys: list })}
-        helperText="Key names or ids. A request of any one of them matches."
-        testId="filter-api-keys"
       />
       <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -284,44 +375,27 @@ function FilterFields({
 FilterFields.propTypes = {
   value: PropTypes.object.isRequired,
   onChange: PropTypes.func.isRequired,
-  keyOptions: PropTypes.arrayOf(PropTypes.string).isRequired,
+  keyOptions: PropTypes.arrayOf(KEY_CHOICE).isRequired,
   applicationOptions: PropTypes.arrayOf(PropTypes.string).isRequired,
   serviceOptions: PropTypes.arrayOf(PropTypes.string).isRequired,
   statusNote: PropTypes.node,
 };
 
-// Suggests the org's key names and the application and service values seen
-// in recent request logs. Mounted only when a query client is there, so a
-// form rendered on its own still works (it just offers no suggestions).
+// Suggests the application and service values seen in recent request logs.
+// Mounted only when a query client is there, so a form rendered on its own
+// still works (it just offers no suggestions).
 function SuggestedFilterFields(props) {
-  const { data: keys = [] } = useApiKeys(undefined, {
-    enabled: true,
-    meta: { errorHandled: true },
-  });
   const { data: seen } = useMetadataValues();
-  const keyOptions = [
-    ...new Set(keys.map((key) => key?.name).filter(Boolean)),
-  ].sort();
   return (
     <FilterFields
       {...props}
-      keyOptions={keyOptions}
       applicationOptions={seen?.application ?? []}
       serviceOptions={seen?.service ?? []}
     />
   );
 }
 
-/**
- * Filters a notification by API key, request metadata and status class.
- * Controlled: `value` is the filter object, `onChange` gets the cleaned one.
- */
-export default function NotificationFilters({
-  value,
-  onChange,
-  subject,
-  statusNote,
-}) {
+function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
   const filters = value || {};
   const [open, setOpen] = useState(() => hasFilters(filters));
   const toggled = useRef(false);
@@ -330,9 +404,13 @@ export default function NotificationFilters({
   useEffect(() => {
     if (filtered && !toggled.current) setOpen(true);
   }, [filtered]);
-  const queryClient = useContext(QueryClientContext);
-  const summary = describeFilters(filters);
-  const fieldProps = { value: filters, onChange, statusNote };
+  const summary = describeFilters(filters, keyLabeler(keys));
+  const fieldProps = {
+    value: filters,
+    onChange,
+    statusNote,
+    keyOptions: keys,
+  };
 
   return (
     <Box data-testid="notification-filters">
@@ -370,17 +448,48 @@ export default function NotificationFilters({
         </Button>
       </Stack>
       {open &&
-        (queryClient ? (
+        (suggest ? (
           <SuggestedFilterFields {...fieldProps} />
         ) : (
           <FilterFields
             {...fieldProps}
-            keyOptions={[]}
             applicationOptions={[]}
             serviceOptions={[]}
           />
         ))}
     </Box>
+  );
+}
+
+FiltersPanel.propTypes = {
+  value: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+  subject: PropTypes.string.isRequired,
+  statusNote: PropTypes.node,
+  keys: PropTypes.arrayOf(KEY_CHOICE).isRequired,
+  suggest: PropTypes.bool,
+};
+
+// Reads the org's keys, so the picker and the summary can show names for
+// the gateway key ids a filter stores.
+function FiltersPanelWithKeys(props) {
+  const { data: keys = [] } = useApiKeys(undefined, {
+    enabled: true,
+    meta: { errorHandled: true },
+  });
+  return <FiltersPanel {...props} keys={keyChoices(keys)} suggest />;
+}
+
+/**
+ * Filters a notification by API key, request metadata and status class.
+ * Controlled: `value` is the filter object, `onChange` gets the cleaned one.
+ */
+export default function NotificationFilters(props) {
+  const queryClient = useContext(QueryClientContext);
+  return queryClient ? (
+    <FiltersPanelWithKeys {...props} />
+  ) : (
+    <FiltersPanel {...props} keys={[]} />
   );
 }
 

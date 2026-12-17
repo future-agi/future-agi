@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+from agentcc.serializers.notification_filters import NotificationFiltersSerializer
 from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.org_config_secrets import (
     OrgConfigTextRefused,
@@ -22,6 +23,8 @@ VALID_EVENTS = [e[0] for e in AgentccWebhook.EVENT_CHOICES]
 
 
 class AgentccWebhookSerializer(serializers.ModelSerializer):
+    filters = NotificationFiltersSerializer(required=False)
+
     class Meta:
         model = AgentccWebhook
         fields = [

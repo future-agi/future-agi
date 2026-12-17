@@ -53,6 +53,7 @@ import {
 } from "./alertingModel";
 import { EMPTY } from "../utils/formatters";
 import { buildAlertRulePatch } from "./alertRuleUpdates";
+import useKeyLabel from "../notification-filters/useKeyLabel";
 
 // Alerts: the rules the gateway evaluates and the channels it notifies, as
 // two tabs of one page (/monitoring/rules, /monitoring/channels). Each rule
@@ -198,6 +199,8 @@ export default function AlertsSection({ tab = "rules" }) {
   // confirms: { kind: "rule" | "channel", item, name }.
   const [deleteTarget, setDeleteTarget] = useState(null);
   const { canEdit } = useGatewayAdmin();
+  // A rule's key filter stores gateway key ids; rows show the keys' names.
+  const keyLabel = useKeyLabel();
 
   const rules = useMemo(() => extractAlertRules(config), [config]);
   const alertingEnabled = (config?.alerting || config?.alerts)?.enabled;
@@ -376,7 +379,7 @@ export default function AlertsSection({ tab = "rules" }) {
         minWidth: 180,
         flex: 1.8,
         sortable: false,
-        valueGetter: ({ data }) => describeRule(data),
+        valueGetter: ({ data }) => describeRule(data, keyLabel),
         cellRenderer: ({ value }) => <Clipped value={value} />,
       },
       {
@@ -505,7 +508,15 @@ export default function AlertsSection({ tab = "rules" }) {
         ),
       },
     ],
-    [canEdit, configError, editTarget, ruleStatus, toggleRule, writeBusy],
+    [
+      canEdit,
+      configError,
+      editTarget,
+      keyLabel,
+      ruleStatus,
+      toggleRule,
+      writeBusy,
+    ],
   );
 
   const channelColumns = useMemo(
@@ -698,7 +709,7 @@ export default function AlertsSection({ tab = "rules" }) {
             getId={(row) => String(row.name)}
             renderTitle={(row) => row.name}
             renderMeta={(row) => [
-              describeRule(row),
+              describeRule(row, keyLabel),
               `Cooldown ${row.cooldown || `${DEFAULT_ALERT_COOLDOWN} (default)`} · Severity ${effectiveAlertSeverity(row.severity)}`,
               `Notifies ${Array.isArray(row.channels) && row.channels.length ? row.channels.join(", ") : "nobody"}`,
             ]}

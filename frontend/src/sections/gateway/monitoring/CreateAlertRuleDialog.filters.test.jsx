@@ -18,7 +18,9 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
-  useApiKeys: () => ({ data: [{ name: "billing-prod" }] }),
+  useApiKeys: () => ({
+    data: [{ name: "billing-prod", gatewayKeyId: "gk-billing" }],
+  }),
 }));
 vi.mock("../logs/hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [] } }),
@@ -43,7 +45,7 @@ describe("CreateAlertRuleDialog: filters", () => {
     await user.type(screen.getByLabelText(/Threshold/), "3");
     await user.click(screen.getByRole("button", { name: "Add filters" }));
     await user.click(screen.getByLabelText("API keys"));
-    await user.click(screen.getByRole("option", { name: "billing-prod" }));
+    await user.click(screen.getByRole("option", { name: /billing-prod/ }));
     await user.click(
       screen.getByRole("checkbox", { name: "Status class 4xx" }),
     );
@@ -53,7 +55,8 @@ describe("CreateAlertRuleDialog: filters", () => {
     expect(config.alerting.rules.at(-1)).toEqual(
       expect.objectContaining({
         name: "billing-4xx",
-        filters: { api_keys: ["billing-prod"], status_classes: ["4xx"] },
+        // The gateway key id, which the gateway matches on.
+        filters: { api_keys: ["gk-billing"], status_classes: ["4xx"] },
       }),
     );
   });
@@ -99,14 +102,20 @@ describe("CreateAlertRuleDialog: filters", () => {
   });
 
   it("names a rule's filter where it says when the rule fires", () => {
-    expect(
-      describeRule({
-        metric: "error_count",
-        condition: ">=",
-        threshold: 3,
-        window: "5m",
-        filters: { api_keys: ["billing-prod"], status_classes: ["4xx"] },
-      }),
-    ).toMatch(/over 5m · Keys billing-prod · Status 4xx$/);
+    const rule = {
+      metric: "error_count",
+      condition: ">=",
+      threshold: 3,
+      window: "5m",
+      filters: { api_keys: ["gk-billing"], status_classes: ["4xx"] },
+    };
+    expect(describeRule(rule)).toMatch(
+      /over 5m · Keys gk-billing · Status 4xx$/,
+    );
+    // With the org's keys known, the row names the key.
+    const keyLabel = (id) => (id === "gk-billing" ? "billing-prod" : id);
+    expect(describeRule(rule, keyLabel)).toMatch(
+      /over 5m · Keys billing-prod · Status 4xx$/,
+    );
   });
 });

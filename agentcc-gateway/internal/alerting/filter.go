@@ -12,7 +12,10 @@ const (
 
 // Request is what a rule filter reads from one request.
 type Request struct {
-	// KeyID and KeyName are the gateway key the request was served with.
+	// KeyID and KeyName are the gateway key the request was served with:
+	// KeyID is its gateway key id (auth_key_id), the id the platform stores
+	// as AgentccAPIKey.gateway_key_id and logs as auth_key_id, so a filter's
+	// key id means the same key here and in webhook and email filters.
 	KeyID   string
 	KeyName string
 	// Metadata is the request's metadata, x-agentcc-metadata included.
@@ -23,9 +26,11 @@ type Request struct {
 
 // Filter narrows the requests a rule counts. An empty part matches every
 // request; a request must match each part that is set. Within a part any one
-// value matches.
+// value matches. Matching is exact and case-sensitive.
 type Filter struct {
-	// APIKeys holds key ids or key names.
+	// APIKeys holds gateway key ids, as the console's picker stores them. A
+	// key name also matches, so a filter saved by name before keeps working,
+	// but a name is not unique in an org and stops matching on a rename.
 	APIKeys []string `json:"api_keys,omitempty"`
 	// Metadata maps a metadata key (application, service, featureId) to the
 	// values that match.

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PropTypes from "prop-types";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
@@ -7,7 +8,12 @@ import NotificationFilters from "./NotificationFilters";
 
 vi.mock("../keys/hooks/useApiKeys", () => ({
   useApiKeys: () => ({
-    data: [{ name: "checkout-prod" }, { name: "billing-prod" }],
+    data: [
+      { name: "checkout-prod", gatewayKeyId: "gk-checkout" },
+      { name: "billing-prod", gatewayKeyId: "gk-billing-a" },
+      // Another workspace's key of the same name.
+      { name: "billing-prod", gatewayKeyId: "gk-billing-b" },
+    ],
   }),
 }));
 vi.mock("../logs/hooks/useMetadataValues", () => ({
@@ -31,6 +37,11 @@ function Harness({ initial = {}, onChange }) {
   );
 }
 
+Harness.propTypes = {
+  initial: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+};
+
 describe("NotificationFilters", () => {
   it("starts closed with no filter and says every request is sent", () => {
     render(<Harness onChange={vi.fn()} />);
@@ -48,7 +59,7 @@ describe("NotificationFilters", () => {
     await user.click(screen.getByRole("button", { name: "Add filters" }));
 
     await user.click(screen.getByLabelText("API keys"));
-    await user.click(screen.getByRole("option", { name: "checkout-prod" }));
+    await user.click(screen.getByRole("option", { name: /checkout-prod/ }));
     await user.type(screen.getByLabelText("Application"), "checkout{Enter}");
     await user.click(
       screen.getByRole("button", { name: "Add metadata filter" }),
@@ -66,7 +77,8 @@ describe("NotificationFilters", () => {
     );
 
     expect(onChange).toHaveBeenLastCalledWith({
-      api_keys: ["checkout-prod"],
+      // Stored by gateway key id, shown by name.
+      api_keys: ["gk-checkout"],
       metadata: { application: ["checkout"], featureId: ["f-1", "f-2"] },
       status_classes: ["5xx"],
     });
@@ -75,6 +87,48 @@ describe("NotificationFilters", () => {
     ).toHaveTextContent(
       "Only requests matching: Keys checkout-prod · application checkout · featureId f-1, f-2 · Status 5xx",
     );
+  });
+
+  it("tells two keys of one name apart by their gateway key ids", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Add filters" }));
+    await user.click(screen.getByLabelText("API keys"));
+
+    const options = screen.getAllByRole("option", { name: /billing-prod/ });
+    expect(options.map((o) => o.textContent)).toEqual([
+      "billing-prodgk-billing-a",
+      "billing-prodgk-billing-b",
+    ]);
+    await user.click(options[1]);
+    expect(onChange).toHaveBeenLastCalledWith({ api_keys: ["gk-billing-b"] });
+    expect(
+      screen.getByTestId("notification-filters-summary"),
+    ).toHaveTextContent("Only requests matching: Keys billing-prod");
+  });
+
+  it("stores a typed key name as that key's id, and a typed id as it is", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Add filters" }));
+    await user.type(screen.getByLabelText("API keys"), "checkout-prod{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith({ api_keys: ["gk-checkout"] });
+    await user.type(screen.getByLabelText("API keys"), "gk-config-7{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith({
+      api_keys: ["gk-checkout", "gk-config-7"],
+    });
+  });
+
+  it("keeps a filter saved by key name, shown as that name", () => {
+    render(
+      <Harness initial={{ api_keys: ["billing-prod"] }} onChange={vi.fn()} />,
+    );
+    expect(
+      screen.getByTestId("notification-filters-summary"),
+    ).toHaveTextContent("Only requests matching: Keys billing-prod");
+    expect(screen.getByRole("button", { name: "billing-prod" })).toBeVisible();
   });
 
   it("opens on a saved filter and can clear it back to every request", async () => {

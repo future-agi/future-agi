@@ -6,7 +6,9 @@ import userEvent from "@testing-library/user-event";
 import CreateEditWebhookDialog from "../CreateEditWebhookDialog";
 
 vi.mock("../../keys/hooks/useApiKeys", () => ({
-  useApiKeys: () => ({ data: [{ name: "checkout-prod" }] }),
+  useApiKeys: () => ({
+    data: [{ name: "checkout-prod", gatewayKeyId: "gk-checkout" }],
+  }),
 }));
 vi.mock("../../logs/hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: ["checkout"], service: [] } }),
@@ -50,7 +52,7 @@ describe("Webhook dialog: filters", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     const filters = {
-      api_keys: ["checkout-prod"],
+      api_keys: ["gk-checkout"],
       status_classes: ["provider"],
     };
     render(

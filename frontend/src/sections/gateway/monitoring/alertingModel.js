@@ -48,7 +48,7 @@ export const channelTypeLabel = (type) =>
 
 /** "Error Count >= 5 over 5m", then the requests it counts when filtered:
  * "· application checkout · Status 5xx". */
-export function describeRule(rule) {
+export function describeRule(rule, keyLabel) {
   const parts = [
     metricLabel(rule?.metric),
     rule?.condition || ">",
@@ -56,7 +56,7 @@ export function describeRule(rule) {
   ];
   const text = parts.join(" ");
   const when = rule?.window ? `${text} over ${rule.window}` : text;
-  const filtered = describeFilters(rule?.filters);
+  const filtered = describeFilters(rule?.filters, keyLabel);
   return filtered ? `${when} · ${filtered}` : when;
 }
 

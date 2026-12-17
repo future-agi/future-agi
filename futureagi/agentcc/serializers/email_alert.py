@@ -3,6 +3,7 @@ import logging
 from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
+from agentcc.serializers.notification_filters import NotificationFiltersSerializer
 from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
     SMTP_PRIVATE_HOST_ERROR,
@@ -24,6 +25,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     # Whether a Temporal worker is sending event emails, set by the list view
     # (None elsewhere): with none, events are not emailed.
     delivery_worker_available = serializers.SerializerMethodField()
+    filters = NotificationFiltersSerializer(read_only=True)
 
     class Meta:
         model = AgentccEmailAlert
@@ -85,6 +87,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
 
 class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     provider_config = serializers.JSONField(required=False, default=dict)
+    filters = NotificationFiltersSerializer(required=False)
 
     class Meta:
         model = AgentccEmailAlert

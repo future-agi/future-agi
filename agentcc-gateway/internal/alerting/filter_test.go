@@ -20,8 +20,13 @@ func TestFilterMatches(t *testing.T) {
 	}{
 		{"nil filter matches", nil, true},
 		{"empty filter matches", &Filter{}, true},
-		{"key by name", &Filter{APIKeys: []string{"checkout-prod"}}, true},
-		{"key by id", &Filter{APIKeys: []string{"key_abc"}}, true},
+		{"key by gateway key id", &Filter{APIKeys: []string{"key_abc"}}, true},
+		{"key by name (saved before ids)", &Filter{APIKeys: []string{"checkout-prod"}}, true},
+		// The platform's own row id never reaches the gateway, so it never
+		// matches; the console stores gateway key ids instead.
+		{"platform row id", &Filter{APIKeys: []string{"6f0c0e4e-0000-4000-8000-000000000001"}}, false},
+		{"key is case-sensitive", &Filter{APIKeys: []string{"Checkout-Prod"}}, false},
+		{"metadata is case-sensitive", &Filter{Metadata: map[string][]string{"application": {"Checkout"}}}, false},
 		{"other key", &Filter{APIKeys: []string{"billing-prod"}}, false},
 		{"application matches", &Filter{Metadata: map[string][]string{"application": {"search", "checkout"}}}, true},
 		{"application differs", &Filter{Metadata: map[string][]string{"application": {"search"}}}, false},

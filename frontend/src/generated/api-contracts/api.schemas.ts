@@ -3348,7 +3348,28 @@ export const AgentccEmailAlertApiProvider = {
   smtp: "smtp",
 } as const;
 
-export type AgentccEmailAlertApiFilters = { [key: string]: unknown };
+export type NotificationFiltersApiStatusClassesItem =
+  (typeof NotificationFiltersApiStatusClassesItem)[keyof typeof NotificationFiltersApiStatusClassesItem];
+
+export const NotificationFiltersApiStatusClassesItem = {
+  "4xx": "4xx",
+  "5xx": "5xx",
+  provider: "provider",
+} as const;
+
+/**
+ * x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.
+ */
+export type NotificationFiltersApiMetadata = { [key: string]: string[] };
+
+export interface NotificationFiltersApi {
+  /** Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive. */
+  api_keys?: string[];
+  /** x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive. */
+  metadata?: NotificationFiltersApiMetadata;
+  /** 4xx, 5xx or provider. Narrows error.occurred only. */
+  status_classes?: NotificationFiltersApiStatusClassesItem[];
+}
 
 export interface AgentccEmailAlertApi {
   readonly id?: string;
@@ -3369,7 +3390,7 @@ export interface AgentccEmailAlertApi {
    * @maximum 2147483647
    */
   cooldown_minutes?: number;
-  filters?: AgentccEmailAlertApiFilters;
+  filters?: NotificationFiltersApi;
   readonly last_triggered_at?: string;
   /** @minLength 1 */
   readonly last_error?: string;
@@ -4996,8 +5017,6 @@ export type AgentccWebhookApiEvents = { [key: string]: unknown };
 
 export type AgentccWebhookApiHeaders = { [key: string]: unknown };
 
-export type AgentccWebhookApiFilters = { [key: string]: unknown };
-
 export interface AgentccWebhookApi {
   readonly id?: string;
   readonly organization?: string;
@@ -5017,7 +5036,7 @@ export interface AgentccWebhookApi {
   is_active?: boolean;
   headers?: AgentccWebhookApiHeaders;
   description?: string;
-  filters?: AgentccWebhookApiFilters;
+  filters?: NotificationFiltersApi;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
