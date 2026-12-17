@@ -126,6 +126,8 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
   }, { timeout: UI_READY });
 
   await test.step('api: backend refuses wider surfaces and missing protected paths with 400 epoch_wider_than_agent', async () => {
+    // budget_credits is in $1 credits and capped at 500, so a $15 budget passes the budget
+    // check and each refusal below comes from the agent's Constraints alone.
     const widerSurface = await actor.api.request<{ error?: string }>('post', '/simulate/api/agent-fix-runs/', {
       data: {
         source_run_id: seed.testExecutionId,
@@ -133,7 +135,7 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
         protected_scenario_keys: seed.passingKeys,
         surfaces: ['prompt', 'tools'],
         locked_paths: [seed.protectedFile],
-        budget_credits: 1500,
+        budget_credits: 15,
         max_minutes: 60,
       },
     });
@@ -147,7 +149,7 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
         protected_scenario_keys: seed.passingKeys,
         surfaces: ['prompt'],
         locked_paths: [],
-        budget_credits: 1500,
+        budget_credits: 15,
         max_minutes: 60,
       },
     });

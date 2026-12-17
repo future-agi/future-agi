@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -198,6 +198,7 @@ def issue_ephemeral_sandbox_key(
     models: Sequence[str],
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
@@ -232,7 +233,13 @@ def issue_ephemeral_sandbox_key(
     spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
 
+    # budget_limit_usd + budget_period "grant" are the gateway's key budget
+    # (keyscope): the key stops at spend_cap for its whole life. No "scopes"
+    # entry: a scoped key could not reach /v1/messages, which the Claude
+    # harness gateway (ALK_CLAUDE_GATEWAY_URL) calls with this key.
     metadata = {
+        "budget_limit_usd": f"{spend_cap:.2f}",
+        "budget_period": "grant",
         "scope": "simulate_sandbox",
         "run_id": str(run_id),
         "ephemeral": "true",
@@ -240,6 +247,12 @@ def issue_ephemeral_sandbox_key(
         "ttl_seconds": str(clamped_ttl),
         "max_spend_usd": f"{spend_cap:.2f}",
     }
+    if extra_metadata:
+        for k, v in extra_metadata.items():
+            key_str = str(k or "").strip()
+            val_str = str(v or "").strip()
+            if key_str and val_str:
+                metadata[key_str] = val_str
     try:
         resp = client.create_key(
             name=f"sandbox-{str(run_id)[:40]}",
