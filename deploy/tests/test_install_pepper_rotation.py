@@ -266,3 +266,57 @@ def test_generator_failure_leaves_env_unchanged(tmp_path: Path, writer: str) -> 
     result = run_writer(tmp_path, writer, fresh=False, fail_generator=True)
     assert result.returncode != 0
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "EXTRA_NOTE: hello\n",
+        'CLICKHOUSE_PASSWORD="line1\nline2"\n',
+        'OTHER="x" ANOTHER=1\n',
+    ],
+    ids=["colon-line", "multiline-quoted", "after-closing-quote"],
+)
+def test_compose_valid_unrelated_lines_preserve_custom_and_rotate_weak_pepper(
+    tmp_path: Path, writer: str, extra: str
+) -> None:
+    custom = "b" * 64
+    path = tmp_path / ".env"
+    custom_text = BASE + extra + f"{CURRENT}={custom}\n"
+    path.write_text(custom_text, encoding="utf-8")
+    path.chmod(0o600)
+    res_custom = run_writer(tmp_path, writer, fresh=False)
+    assert res_custom.returncode == 0, res_custom.stderr
+    assert path.read_text(encoding="utf-8") == custom_text
+
+    weak_text = BASE + extra + f"{CURRENT}={PUBLISHED}\n"
+    path.write_text(weak_text, encoding="utf-8")
+    path.chmod(0o600)
+    res_weak = run_writer(tmp_path, writer, fresh=False)
+    assert res_weak.returncode == 0, res_weak.stderr
+    after_text = path.read_text(encoding="utf-8")
+    assert extra in after_text
+    assert re.search(rf"(?m)^{CURRENT}=[0-9a-f]{{64}}$", after_text)
+    assert re.search(rf"(?m)^{RETIRED}='?{re.escape(PUBLISHED)}'?$", after_text)
+
+
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        f"{CURRENT}=${{OTHER_PEPPER}}\n",
+        f'{CURRENT}="escaped\\pepper"\n',
+        f"{CURRENT}='unclosed-pepper\n",
+    ],
+    ids=["interpolation", "double-quote-escape", "unclosed-quote"],
+)
+def test_unsafe_pepper_definition_refuses_without_modifying_env(
+    tmp_path: Path, writer: str, bad_line: str
+) -> None:
+    path = tmp_path / ".env"
+    content = BASE + bad_line
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o600)
+    before = path.read_bytes()
+    res = run_writer(tmp_path, writer, fresh=False)
+    assert res.returncode != 0
+    assert path.read_bytes() == before

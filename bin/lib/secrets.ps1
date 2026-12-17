@@ -32,35 +32,30 @@ function Stop-PepperDotenv {
   throw 'Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged'
 }
 
-# Same bounded Compose dotenv grammar as pepper_env_value in secrets.sh. Never
-# evaluate the file. Refuse unsupported syntax before changing either pepper;
-# check other lines for multiline quotes that could hide a target assignment.
+# Read Var from .env via env.ps1's Compose dotenv parser, refusing only when
+# Var's own definition cannot be decoded safely without Compose (interpolation
+# outside single quotes, escapes inside double quotes, doubled backslashes in
+# single quotes, embedded CR/LF, or an unclosed quote). Unrelated lines follow
+# Compose's full dotenv grammar and are never rejected here.
 function Get-PepperEnvValue {
   param([string]$Var)
-  $value = ''
-  foreach ($line in (Read-EnvLines)) {
-    if ($line -match '^\s*(#.*)?$') { continue }
-    if ($line -cnotmatch '^\s*(export\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$') { Stop-PepperDotenv }
-    $key = $Matches[2]
-    $raw = $Matches[3]
-    if ($key -ceq $Var -and -not $line.StartsWith("$Var=", [System.StringComparison]::Ordinal)) { Stop-PepperDotenv }
-    $quote = if ($raw.Length) { $raw.Substring(0, 1) } else { '' }
-    if ($quote -ceq "'") {
-      if ($raw -notmatch "^'([^']*)'\s*(#.*)?$") { Stop-PepperDotenv }
-      $decoded = $Matches[1]
-      if ($decoded.EndsWith('\', [System.StringComparison]::Ordinal)) { Stop-PepperDotenv }
-    } elseif ($quote -ceq '"') {
-      if ($raw -notmatch '^"(([^"\\]|\\.)*)"\s*(#.*)?$') { Stop-PepperDotenv }
-      $decoded = $Matches[1]
-    } else {
-      $decoded = ($raw -replace '\s+#.*$', '').TrimEnd()
+  if (-not (Test-Path '.env')) { return '' }
+  $raw = Get-EnvRawValue $Var
+  if ($null -eq $raw) { return '' }
+  $trimmed = $raw.TrimStart((Get-EnvIsSpaceChars))
+  $quote = ''
+  if ($trimmed.Length -gt 0 -and ($trimmed[0] -ceq [char]"'" -or $trimmed[0] -ceq [char]'"')) {
+    if ((Get-EnvQuoteClose $trimmed[0] $trimmed.Substring(1)) -ge 0) {
+      $quote = [string]$trimmed[0]
     }
-    if ($key -cne $Var) { continue }
-    if (($quote -cne "'" -and $decoded.Contains('$')) -or
-        ($quote -ceq '"' -and $decoded.Contains('\')) -or
-        ($quote -ceq "'" -and $decoded.Contains('\\')) -or
-        $decoded.Contains("`r")) { Stop-PepperDotenv }
-    $value = $decoded
+  }
+  $value = ConvertFrom-EnvRawValue $raw
+  if (($quote -cne "'" -and $value.Contains('$')) -or
+      ($quote -ceq '"' -and $raw.Contains('\')) -or
+      ($quote -ceq "'" -and $value.Contains('\\')) -or
+      $value.Contains("`r") -or $value.Contains("`n") -or
+      ($quote -ceq '' -and $value.Length -gt 0 -and ($value[0] -ceq [char]"'" -or $value[0] -ceq [char]'"'))) {
+    Stop-PepperDotenv
   }
   return $value
 }
@@ -84,6 +79,8 @@ function Set-FreshApiSecretPepper {
   if ($newPepper -cnotmatch '^[0-9a-f]{64}$') {
     throw 'Could not generate FI_API_SECRET_PEPPER; .env unchanged'
   }
+  $refusal = Get-EnvWriteRefusal 'FI_API_SECRET_PEPPER'
+  if ($refusal) { throw $refusal }
   Set-EnvValue 'FI_API_SECRET_PEPPER' $newPepper
   Ok 'Generated FI_API_SECRET_PEPPER'
 }
@@ -113,6 +110,10 @@ function Rotate-PublishedApiSecretPepper {
   $newPepper = New-HexSecret 32
   if ($newPepper -cnotmatch '^[0-9a-f]{64}$') {
     throw 'Could not generate FI_API_SECRET_PEPPER; .env unchanged'
+  }
+  foreach ($key in @('FI_API_SECRET_PEPPERS_RETIRED', 'FI_API_SECRET_PEPPER')) {
+    $refusal = Get-EnvWriteRefusal $key
+    if ($refusal) { throw $refusal }
   }
   Set-EnvValue 'FI_API_SECRET_PEPPERS_RETIRED' ($retired -join ',')
   Set-EnvValue 'FI_API_SECRET_PEPPER' $newPepper

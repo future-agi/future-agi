@@ -36,50 +36,25 @@ fill_secret() { # var, generator
   fi
 }
 
-# A deliberately bounded Compose dotenv reader for pepper rotation, NOT shell source.
-# Decode single-line quotes and inline comments. Reject interpolation/escapes we
-# cannot resolve identically without Compose, and noncanonical target assignments
-# that set_env_var cannot replace. Validate other lines' quote boundaries too:
-# otherwise a multiline value could hide an assignment from our line-based writer.
+# Read VAR from .env via env.sh's Compose dotenv parser, refusing only when
+# VAR's own definition cannot be decoded safely without Compose (interpolation
+# outside single quotes, escapes inside double quotes, doubled backslashes in
+# single quotes, embedded CR/LF, or an unclosed quote). Unrelated lines follow
+# Compose's full dotenv grammar and are never rejected here.
 pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe syntax
-  local var="$1" line key raw decoded value="" quote
-  local assignment='^[[:space:]]*(export[[:space:]]+)?([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$'
-  local single="^'([^']*)'[[:space:]]*(#.*)?$"
-  local double='^"(([^"\\]|\\.)*)"[[:space:]]*(#.*)?$'
+  local var="$1" _ENV_RAW="" _ENV_VALUE="" _ENV_QUOTE=""
   [[ -f .env ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line=${line%$'\r'}
-    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
-    [[ "$line" =~ $assignment ]] || return 1
-    key=${BASH_REMATCH[2]} raw=${BASH_REMATCH[3]}
-    if [[ "$key" == "$var" && "$line" != "$var="* ]]; then return 1; fi
-    quote=${raw:0:1}
-    case "$quote" in
-      "'")
-        [[ "$raw" =~ $single ]] || return 1
-        decoded=${BASH_REMATCH[1]}
-        # An escaped closing quote is not a closing boundary.
-        [[ "$decoded" != *\\ ]] || return 1
-        ;;
-      '"')
-        [[ "$raw" =~ $double ]] || return 1
-        decoded=${BASH_REMATCH[1]}
-        ;;
-      *)
-        # Only a hash preceded by whitespace inside the value starts a
-        # comment. A hash at the beginning of the trimmed value is literal.
-        decoded=${raw%%[[:space:]]#*}
-        decoded="${decoded%"${decoded##*[![:space:]]}"}"
-        ;;
-    esac
-    [[ "$key" == "$var" ]] || continue
-    if [[ "$quote" != "'" && "$decoded" == *'$'* ]] ||
-       [[ "$quote" == '"' && "$decoded" == *\\* ]] ||
-       [[ "$quote" == "'" && "$decoded" == *\\\\* ]] ||
-       [[ "$decoded" == *$'\r'* ]]; then return 1; fi
-    value=$decoded
-  done < .env
-  printf '%s' "$value"
+  [[ -r .env ]] || return 1
+  _env_raw "$var" || return 0
+  _env_parse_value "$_ENV_RAW"
+  if [[ "$_ENV_QUOTE" != "'" && "$_ENV_VALUE" == *'$'* ]] ||
+     [[ "$_ENV_QUOTE" == '"' && "$_ENV_RAW" == *\\* ]] ||
+     [[ "$_ENV_QUOTE" == "'" && "$_ENV_VALUE" == *\\\\* ]] ||
+     [[ "$_ENV_VALUE" == *$'\r'* || "$_ENV_VALUE" == *$'\n'* ]] ||
+     [[ -z "$_ENV_QUOTE" && ( "${_ENV_VALUE:0:1}" == "'" || "${_ENV_VALUE:0:1}" == '"' ) ]]; then
+    return 1
+  fi
+  printf '%s' "$_ENV_VALUE"
 }
 
 pepper_dotenv_error() {
@@ -104,6 +79,7 @@ fill_fresh_api_secret_pepper() {
     warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
     return 1
   fi
+  env_can_set_var FI_API_SECRET_PEPPER || return 1
   set_env_var FI_API_SECRET_PEPPER "$new_pepper"
   ok "Generated FI_API_SECRET_PEPPER"
 }
@@ -148,6 +124,8 @@ rotate_published_api_secret_pepper() {
   fi
   # Retire first so an interrupted rotation is safe to finish. Single quotes
   # keep hashes, dollar signs and comments literal when Compose reads the result.
+  env_can_set_var FI_API_SECRET_PEPPERS_RETIRED || return 1
+  env_can_set_var FI_API_SECRET_PEPPER || return 1
   set_env_var FI_API_SECRET_PEPPERS_RETIRED "$retired"
   set_env_var FI_API_SECRET_PEPPER "$new_pepper"
   ok "Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)"

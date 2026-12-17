@@ -112,6 +112,7 @@ def values(text: str) -> Tuple[Optional[str], Optional[str]]:
             or (definition.quote == '"' and "\\" in raw)
             or (definition.quote == "'" and "\\\\" in value)
             or "\r" in value
+            or "\n" in value
             or (definition.quote == "" and value[:1] in ("'", '"'))
         ):
             raise PepperRefused(
@@ -157,8 +158,9 @@ def production_text(env_name: str, setup_command: Optional[str]) -> str:
 
     first = (
         f"{env_name} has no {PEPPER} of its own (it is unset, empty, the published "
-        "default or a CHANGEME- placeholder), and the production Compose files "
-        "require one, so nothing can be planned"
+        "default or a CHANGEME- placeholder), and deploy/docker-compose.production.yml "
+        "overrides it to empty rather than shipping a default, so bin/update --production "
+        "refuses to plan until one is configured"
     )
     if setup_command is not None:
         how = (
@@ -178,6 +180,6 @@ def set_text(env_name: str) -> str:
 
     return (
         f"Set {PEPPER} to a new value and kept the previous one in {RETIRED}, in a "
-        f"change of {env_name} of its own made before the backup; API keys sealed under "
+        f"change of {env_name} of its own made before the rollout; API keys sealed under "
         "the previous value still verify"
     )

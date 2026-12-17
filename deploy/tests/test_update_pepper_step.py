@@ -89,6 +89,24 @@ CASES = (
         "refused",
         None,
     ),
+    (
+        "colon line with operator pepper",
+        f"EXTRA_NOTE: hello\n{PEPPER}={OPERATOR}\n",
+        "unchanged",
+        None,
+    ),
+    (
+        "multiline unrelated value with published pepper",
+        f'CLICKHOUSE_PASSWORD="line1\nline2"\n{PEPPER}={PUBLISHED}\n',
+        "rotated",
+        [PUBLISHED],
+    ),
+    (
+        "assignment after closing quote with published pepper",
+        f'OTHER="x" ANOTHER=1\n{PEPPER}={PUBLISHED}\n',
+        "rotated",
+        [PUBLISHED],
+    ),
 )
 
 # bin/lib/secrets.sh's rule as bin/install runs it (output helpers print no
@@ -248,7 +266,7 @@ class PepperStepCase(UpdaterCase):
 
 
 class PepperStepTests(PepperStepCase):
-    def test_a_v1_58_env_gets_its_own_pepper_in_one_commit_before_the_backup_and_up(
+    def test_a_v1_58_env_gets_its_own_pepper_in_one_commit_after_backup_and_before_up(
         self,
     ):
         self.assertNotIn(PEPPER.encode(), self.env_bytes())
@@ -269,22 +287,45 @@ class PepperStepTests(PepperStepCase):
             for index, entry in enumerate(self.log)
             if entry[0] == "compose" and entry[1][0] == "up"
         ]
-        self.assertLess(first_write, backup)
-        self.assertTrue(ups and backup < ups[0])
-        # The backup ran on the env with the pepper; the update's snapshot was taken after it.
+        self.assertLess(backup, first_write)
+        self.assertTrue(ups and first_write < ups[0])
+        # The backup ran before .env was touched; the version snapshot includes the rotated pepper.
         seen = self.hook.observed[0]["env"]
-        self.assertTrue(
-            text_values(seen.decode()).get(PEPPER) == values[PEPPER],
-            "the backup saw no pepper",
-        )
-        snapshot = json.loads(self.state.journal_texts[0])["env_recovery"]
-        self.assertEqual(snapshot["before_sha256"], hashlib.sha256(seen).hexdigest())
+        self.assertEqual(seen, self.original)
         self.assertEqual(self.last_receipt()["status"], "succeeded")
         for text in (self.state_text(), self.out.getvalue()):
             self.assertTrue(
                 values[PEPPER] not in text, "the pepper reached state or output"
             )
         self.assertIn(f"Set {PEPPER}", self.out.getvalue())
+
+    def test_failed_backup_and_stage_do_not_write_the_pepper(self):
+        from deploy.update.apply import UpdateError
+
+        # Failed backup leaves a v1.58 .env byte-identical (no pepper written).
+        self.hook.returncode = 7
+        with self.assertRaises(UpdateError):
+            self.apply()
+        self.assertEqual(self.env_bytes(), self.original)
+        self.assertEqual(self.env_writes(), [])
+
+        # --stage writes only the version tag and skips the pepper; finishing apply writes it before up.
+        self.hook.returncode = 0
+        self.updater().apply(
+            lambda history: self.plan(),
+            {"version": TARGET},
+            backup_command=BACKUP,
+            stage=True,
+        )
+        self.assertNotIn(PEPPER.encode(), self.env_bytes())
+        self.assertTrue(self.version_writes_only())
+        del self.log[:]
+        self.apply()
+        values = self.env_values()
+        self.assertTrue(
+            HEX64.fullmatch(values.get(PEPPER) or ""), "finishing stage set no pepper"
+        )
+        self.assertEqual(retired(values), [PUBLISHED])
 
     def test_a_second_apply_changes_no_pepper(self):
         self.apply()
@@ -342,28 +383,48 @@ class PepperStepTests(PepperStepCase):
                 self.assertEqual((self.env_writes(), self.hook.calls), ([], []))
                 self.assertIsNone(self.journal())
 
-    def test_an_automatic_update_refuses_before_its_backup_and_changes_nothing(self):
+    def test_an_automatic_update_rotates_legacy_pepper_and_refuses_unsafe_or_exported(
+        self,
+    ):
         from deploy.update.orchestrator import GuardRefused
 
-        for automatic in (False, True):
-            with self.subTest(enrolled=automatic):
-                self.build()
-                updater = self.guarded(automatic=automatic)
-                with self.assertRaises(GuardRefused) as caught:
-                    if automatic:
-                        updater.apply(lambda history: self.plan(), {"version": TARGET})
-                    else:
-                        self.apply(updater=updater)
-                self.assertEqual(
-                    caught.exception.reason_code, ReasonCode.REQUIRED_ENV_MISSING
-                )
-                # Refused before the backup boundary: no attempt reserved, no backup taken.
-                self.assertEqual(self.boundaries, ["before_recovery"])
-                self.assertTrue(
-                    self.env_bytes() == self.original, "the env file changed"
-                )
-                self.assertEqual((self.env_writes(), self.hook.calls), ([], []))
-                self.assertIsNone(self.journal())
+        # Valid legacy v1.58 .env without a pepper rotates atomically during the guarded run.
+        self.build()
+        self.apply(updater=self.guarded())
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        values = self.env_values()
+        self.assertTrue(HEX64.fullmatch(values.get(PEPPER) or ""))
+        self.assertEqual(retired(values), [PUBLISHED])
+        for text in (self.state_text(), self.out.getvalue()):
+            self.assertNotIn(values[PEPPER], text)
+
+        # Exported pepper or unsafe dotenv syntax refuses before backup and changes nothing.
+        for label, extra, env_vars in (
+            ("exported", "", {PEPPER: PUBLISHED}),
+            ("interpolation", f"{PEPPER}=${{OTHER}}\n", {}),
+            ("unquotable_retired", f'{RETIRED}="o\'ld"\n', {}),
+        ):
+            for automatic in (False, True):
+                with self.subTest(case=label, enrolled=automatic):
+                    self.with_lines(extra)
+                    self.inst.environ = dict(env_vars)
+                    updater = self.guarded(automatic=automatic)
+                    with self.assertRaises(GuardRefused) as caught:
+                        if automatic:
+                            updater.apply(
+                                lambda history: self.plan(), {"version": TARGET}
+                            )
+                        else:
+                            self.apply(updater=updater)
+                    self.assertEqual(
+                        caught.exception.reason_code, ReasonCode.REQUIRED_ENV_MISSING
+                    )
+                    self.assertEqual(self.boundaries, ["before_recovery"])
+                    self.assertTrue(
+                        self.env_bytes() == self.original, "the env file changed"
+                    )
+                    self.assertEqual((self.env_writes(), self.hook.calls), ([], []))
+                    self.assertIsNone(self.journal())
 
     def test_an_automatic_update_of_an_install_with_its_own_pepper_goes_ahead(self):
         self.with_lines(f"{PEPPER}={OPERATOR}\n")
@@ -371,7 +432,9 @@ class PepperStepTests(PepperStepCase):
         self.assertEqual(self.last_receipt()["status"], "succeeded")
         self.assertTrue(self.env_values()[PEPPER] == OPERATOR, "the pepper changed")
 
-    def test_the_refusal_line_for_automatic_updates_names_the_command(self):
+    def test_the_refusal_line_for_automatic_updates_documents_rotation_and_refusal(
+        self,
+    ):
         readme = (ROOT / "deploy/update/README.md").read_text(encoding="utf-8")
         rows = [
             line
@@ -380,11 +443,8 @@ class PepperStepTests(PepperStepCase):
         ]
         self.assertEqual(len(rows), 1)
         self.assertIn(PEPPER, rows[0])
-        self.assertIn("`./bin/update apply`", rows[0])
-        # An auto-update operator is told that the one manual apply ends automatic updates.
-        self.assertIn("turns automatic updates off", rows[0])
-        self.assertIn("`configuration_changed`", rows[0])
-        self.assertIn("no command that turns them back on", rows[0])
+        self.assertIn(RETIRED, rows[0])
+        self.assertIn("rotated automatically", rows[0])
 
     def test_production_without_a_pepper_of_its_own_refuses_before_planning(self):
         for lines in (
@@ -432,6 +492,8 @@ class RepositoryTests(unittest.TestCase):
         )
         self.assertIn("`bin/update apply`", text)
         self.assertIn("automatic updates", text)
+        self.assertIn("deploy/docker-compose.production.yml", text)
+        self.assertIn("manage.py seal_org_api_keys", text)
 
 
 if __name__ == "__main__":
