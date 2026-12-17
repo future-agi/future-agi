@@ -3,7 +3,6 @@
 import json
 import secrets
 from contextvars import ContextVar
-from typing import ClassVar
 
 from accounts.views.signup import user_signup
 from django.db.models.query import QuerySet
