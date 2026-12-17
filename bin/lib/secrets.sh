@@ -36,6 +36,125 @@ fill_secret() { # var, generator
   fi
 }
 
+# A deliberately bounded Compose dotenv reader for pepper rotation, NOT shell source.
+# Decode single-line quotes and inline comments. Reject interpolation/escapes we
+# cannot resolve identically without Compose, and noncanonical target assignments
+# that set_env_var cannot replace. Validate other lines' quote boundaries too:
+# otherwise a multiline value could hide an assignment from our line-based writer.
+pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe syntax
+  local var="$1" line key raw decoded value="" quote
+  local assignment='^[[:space:]]*(export[[:space:]]+)?([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$'
+  local single="^'([^']*)'[[:space:]]*(#.*)?$"
+  local double='^"(([^"\\]|\\.)*)"[[:space:]]*(#.*)?$'
+  [[ -f .env ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    [[ "$line" =~ $assignment ]] || return 1
+    key=${BASH_REMATCH[2]} raw=${BASH_REMATCH[3]}
+    if [[ "$key" == "$var" && "$line" != "$var="* ]]; then return 1; fi
+    quote=${raw:0:1}
+    case "$quote" in
+      "'")
+        [[ "$raw" =~ $single ]] || return 1
+        decoded=${BASH_REMATCH[1]}
+        # An escaped closing quote is not a closing boundary.
+        [[ "$decoded" != *\\ ]] || return 1
+        ;;
+      '"')
+        [[ "$raw" =~ $double ]] || return 1
+        decoded=${BASH_REMATCH[1]}
+        ;;
+      *)
+        # Only a hash preceded by whitespace inside the value starts a
+        # comment. A hash at the beginning of the trimmed value is literal.
+        decoded=${raw%%[[:space:]]#*}
+        decoded="${decoded%"${decoded##*[![:space:]]}"}"
+        ;;
+    esac
+    [[ "$key" == "$var" ]] || continue
+    if [[ "$quote" != "'" && "$decoded" == *'$'* ]] ||
+       [[ "$quote" == '"' && "$decoded" == *\\* ]] ||
+       [[ "$quote" == "'" && "$decoded" == *\\\\* ]] ||
+       [[ "$decoded" == *$'\r'* ]]; then return 1; fi
+    value=$decoded
+  done < .env
+  printf '%s' "$value"
+}
+
+pepper_dotenv_error() {
+  warn "Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged"
+}
+
+# Fresh install: generate a 64-hex FI_API_SECRET_PEPPER when unset, empty,
+# published-default, or CHANGEME-*, without retiring the published default.
+fill_fresh_api_secret_pepper() {
+  local published=local-dev-only-api-secret-pepper-replace-me
+  local current new_pepper
+  if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
+    if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell before generating one; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* ]]; then return 0; fi
+  new_pepper=$(gen_secret) || return $?
+  if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
+    return 1
+  fi
+  set_env_var FI_API_SECRET_PEPPER "$new_pepper"
+  ok "Generated FI_API_SECRET_PEPPER"
+}
+
+# Existing install / upgrade: any install may already have API keys sealed under
+# the pepper Compose used (the compose default when .env has none, else .env's
+# value). An unset, empty, published or CHANGEME-* pepper is replaced, with that
+# value kept in FI_API_SECRET_PEPPERS_RETIRED first; any other nonempty value
+# belongs to the operator and is preserved untouched.
+rotate_published_api_secret_pepper() {
+  local published=local-dev-only-api-secret-pepper-replace-me
+  local current previous new_pepper part retired=""
+  local -a entries=()
+  if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
+    if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell before rotation; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* ]]; then return 0; fi
+  if [[ ${FI_API_SECRET_PEPPERS_RETIRED+x} ]]; then
+    warn "Unset FI_API_SECRET_PEPPERS_RETIRED in the shell before rotating FI_API_SECRET_PEPPER; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  previous=$(pepper_env_value FI_API_SECRET_PEPPERS_RETIRED) || { pepper_dotenv_error; return 1; }
+  IFS=, read -r -a entries < <(printf '%s\n' "${previous},${current:-$published}")
+  for part in "${entries[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    if [[ -n "$part" && ",$retired," != *,"$part",* ]]; then
+      if [[ "$part" == *"'"* || "$part" == *\\\\* || "$part" == *\\ ]]; then
+        pepper_dotenv_error; return 1
+      fi
+      retired+="${retired:+,}${part}"
+    fi
+  done
+  new_pepper=$(gen_secret) || return $?
+  if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
+    return 1
+  fi
+  # Retire first so an interrupted rotation is safe to finish. Single quotes
+  # keep hashes, dollar signs and comments literal when Compose reads the result.
+  set_env_var FI_API_SECRET_PEPPERS_RETIRED "$retired"
+  set_env_var FI_API_SECRET_PEPPER "$new_pepper"
+  ok "Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)"
+}
+
+# FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
+# installs; rotated with the previous value retired on upgrades).
 INSTALL_SECRETS=(
   SECRET_KEY
   PG_PASSWORD
@@ -121,6 +240,11 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
         preflight_fail "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres → ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md › Secrets that must be changed"
       fi
     fi
+  fi
+  if (( fresh == 1 )); then
+    fill_fresh_api_secret_pepper
+  else
+    rotate_published_api_secret_pepper
   fi
   fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret

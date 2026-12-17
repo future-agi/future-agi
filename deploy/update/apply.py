@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile
+from . import envfile, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -64,7 +64,7 @@ from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_director
 from .plan import (BLOCKED, UP_TO_DATE, _manifest_of, cd_prefix, classify_strays, command_prefix, install_command,
                    jobs_text, on_release, plan_text, selected_keys, stray_states, unfinished)
 from .readiness import NotReady, Readiness, standalone_settings
-from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub
+from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub, secret_values
 from .settings import Settings
 
 STAGES_BEFORE_ROLLOUT = ("prepare", "env_written", "pulled")
@@ -553,6 +553,21 @@ def preview_recovery(installation: Installation, journal: Mapping[str, Any],
         status = "interrupted_during_rollout"
     return dict(journal, status=status), notes
 
+
+
+def production_pepper_refusal(installation: Installation) -> Optional[str]:
+    """Why bin/update --production refuses before planning (None: it does not).
+
+    The production overlay requires a pepper of the install's own,
+    and bin/update never writes a production env file: deploy/setup.sh sets
+    one, by the same rule (pepper.py).
+    """
+
+    if not installation.production or not pepper.replaced(installation.env.get(pepper.PEPPER)):
+        return None
+    env_name = installation.relative(installation.env_file)
+    command = f"{cd_prefix(installation)}./deploy/setup.sh --skip-up" if env_name == PRODUCTION_ENV else None
+    return pepper.production_text(env_name, command)
 
 class Updater:
     def __init__(self, installation: Installation, settings: Settings, state: StateDir, *,
@@ -1518,6 +1533,73 @@ class Updater:
             f"verifies the release; restarts nothing), run the release's initialization jobs with "
             f"{self._init_jobs()}, then {self._command('apply')}. Nothing was changed")
 
+    def _pepper_refusal(self) -> None:
+        """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
+
+        Production installs were sent to deploy/setup.sh before planning. An
+        unattended run never writes the pepper: it refuses with
+        required_env_missing while the install has none of its own, and the
+        operator runs `bin/update apply` by hand (README, the reason table). A
+        manual run refuses a shell export of either name, which Compose would
+        prefer to the env file, and env file syntax the step cannot rewrite.
+        """
+
+        if self.installation.production:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            try:
+                needed = pepper.replaced(pepper.read_values(self.installation.env_file)[0])
+            except (pepper.PepperRefused, envfile.EnvFileError):
+                needed = True
+            if needed:
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING)
+            return
+        names = pepper.exported(self.installation.environ)
+        if names:
+            raise Blocked(pepper.exported_text(names, self._env_name()))
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            if pepper.replaced(current):
+                pepper.retired_list(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_pepper(self) -> bool:
+        """Give an install still on a published API secret pepper its own, in an env commit of its own.
+
+        pepper.py's rule (bin/install's): an unset, empty, published or
+        CHANGEME- FI_API_SECRET_PEPPER gets a new value, and the previous one
+        joins FI_API_SECRET_PEPPERS_RETIRED, both in ONE commit through the
+        primitives the update's own commit uses. It runs after the refusals and
+        before the backup and the update's env snapshot, so a restore of that
+        snapshot keeps it. Returns whether it wrote anything. Unattended and
+        production runs never write it.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return False
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            changes = pepper.rotation(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        if changes is None:
+            return False
+        path = self._env_path()
+        literal = {key: envfile.Literal(value) for key, value in changes.items()}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {pepper.PEPPER} stopped before the backup") from exc
+        self.installation.reload_env()
+        # A later failure's text may quote the new values: receipts scrub them too.
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(pepper.set_text(self._env_name()))
+        return True
+
     def _refusal(self, plan: Mapping[str, Any], manifest: Mapping[str, Any], resumed: Optional[Mapping[str, Any]],
                  staged: Optional[Mapping[str, Any]], *, stage: bool, dry_run: bool, backup_command: Optional[str],
                  allow_no_backup: bool) -> Optional[Blocked]:
@@ -1549,6 +1631,7 @@ class Updater:
                         raise GuardRefused(ReasonCode.BACKUP_REQUIRED) from None
                 else:
                     self._backup_preflight(backup_command, allow_no_backup)
+            self._pepper_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -2178,6 +2261,10 @@ class Updater:
                 require(not stage and not dry_run and not allow_no_backup and backup_command is None,
                         ReasonCode.CONTROL_INVALID)
                 return self._apply_automatic_scope_locked(make_plan, manifest)
+            if self.installation.production and self.automation_guard is None:
+                refused = production_pepper_refusal(self.installation)
+                if refused is not None:
+                    raise Blocked(refused)
             notes: List[str] = []
             if not dry_run:
                 self._guard('before_recovery')
@@ -2223,6 +2310,7 @@ class Updater:
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
+            self._set_pepper()
             self._guard('before_backup')
             target = plan["target_version"]
             items = plan["components"]

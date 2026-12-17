@@ -28,6 +28,98 @@ function New-FernetKey {
 function Test-Placeholder { param([string]$Var) ((Get-EnvValue $Var) -match '^CHANGEME-') }
 function Test-SecretUnset { param([string]$Var) $v = Get-EnvValue $Var; (-not $v) -or ($v -match '^CHANGEME-') }
 
+function Stop-PepperDotenv {
+  throw 'Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged'
+}
+
+# Same bounded Compose dotenv grammar as pepper_env_value in secrets.sh. Never
+# evaluate the file. Refuse unsupported syntax before changing either pepper;
+# check other lines for multiline quotes that could hide a target assignment.
+function Get-PepperEnvValue {
+  param([string]$Var)
+  $value = ''
+  foreach ($line in (Read-EnvLines)) {
+    if ($line -match '^\s*(#.*)?$') { continue }
+    if ($line -cnotmatch '^\s*(export\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$') { Stop-PepperDotenv }
+    $key = $Matches[2]
+    $raw = $Matches[3]
+    if ($key -ceq $Var -and -not $line.StartsWith("$Var=", [System.StringComparison]::Ordinal)) { Stop-PepperDotenv }
+    $quote = if ($raw.Length) { $raw.Substring(0, 1) } else { '' }
+    if ($quote -ceq "'") {
+      if ($raw -notmatch "^'([^']*)'\s*(#.*)?$") { Stop-PepperDotenv }
+      $decoded = $Matches[1]
+      if ($decoded.EndsWith('\', [System.StringComparison]::Ordinal)) { Stop-PepperDotenv }
+    } elseif ($quote -ceq '"') {
+      if ($raw -notmatch '^"(([^"\\]|\\.)*)"\s*(#.*)?$') { Stop-PepperDotenv }
+      $decoded = $Matches[1]
+    } else {
+      $decoded = ($raw -replace '\s+#.*$', '').TrimEnd()
+    }
+    if ($key -cne $Var) { continue }
+    if (($quote -cne "'" -and $decoded.Contains('$')) -or
+        ($quote -ceq '"' -and $decoded.Contains('\')) -or
+        ($quote -ceq "'" -and $decoded.Contains('\\')) -or
+        $decoded.Contains("`r")) { Stop-PepperDotenv }
+    $value = $decoded
+  }
+  return $value
+}
+
+function Test-ReplaceablePepper {
+  param([string]$Value, [string]$Published)
+  (-not $Value) -or [string]::Equals($Value, $Published, [System.StringComparison]::Ordinal) -or
+    $Value.StartsWith('CHANGEME-', [System.StringComparison]::Ordinal)
+}
+
+function Set-FreshApiSecretPepper {
+  $published = 'local-dev-only-api-secret-pepper-replace-me'
+  if (Test-Path Env:FI_API_SECRET_PEPPER) {
+    $current = [Environment]::GetEnvironmentVariable('FI_API_SECRET_PEPPER')
+    if (-not (Test-ReplaceablePepper $current $published)) { return }
+    throw 'Unset FI_API_SECRET_PEPPER in the shell before generating one; it overrides .env. Peppers unchanged'
+  }
+  $current = Get-PepperEnvValue 'FI_API_SECRET_PEPPER'
+  if (-not (Test-ReplaceablePepper $current $published)) { return }
+  $newPepper = New-HexSecret 32
+  if ($newPepper -cnotmatch '^[0-9a-f]{64}$') {
+    throw 'Could not generate FI_API_SECRET_PEPPER; .env unchanged'
+  }
+  Set-EnvValue 'FI_API_SECRET_PEPPER' $newPepper
+  Ok 'Generated FI_API_SECRET_PEPPER'
+}
+
+function Rotate-PublishedApiSecretPepper {
+  $published = 'local-dev-only-api-secret-pepper-replace-me'
+  if (Test-Path Env:FI_API_SECRET_PEPPER) {
+    $current = [Environment]::GetEnvironmentVariable('FI_API_SECRET_PEPPER')
+    if (-not (Test-ReplaceablePepper $current $published)) { return }
+    throw 'Unset FI_API_SECRET_PEPPER in the shell before rotation; it overrides .env. Peppers unchanged'
+  }
+  $current = Get-PepperEnvValue 'FI_API_SECRET_PEPPER'
+  if (-not (Test-ReplaceablePepper $current $published)) { return }
+  $used = if ($current) { $current } else { $published }
+  if (Test-Path Env:FI_API_SECRET_PEPPERS_RETIRED) {
+    throw 'Unset FI_API_SECRET_PEPPERS_RETIRED in the shell before rotating FI_API_SECRET_PEPPER; it overrides .env. Peppers unchanged'
+  }
+  $retired = [System.Collections.Generic.List[string]]::new()
+  $entries = @((Get-PepperEnvValue 'FI_API_SECRET_PEPPERS_RETIRED') -split ',') + @($used)
+  foreach ($part in $entries) {
+    $part = $part.Trim()
+    if ($part -and -not $retired.Contains($part)) {
+      if ($part.Contains("'") -or $part.Contains('\\') -or $part.EndsWith('\', [System.StringComparison]::Ordinal)) { Stop-PepperDotenv }
+      $retired.Add($part)
+    }
+  }
+  $newPepper = New-HexSecret 32
+  if ($newPepper -cnotmatch '^[0-9a-f]{64}$') {
+    throw 'Could not generate FI_API_SECRET_PEPPER; .env unchanged'
+  }
+  Set-EnvValue 'FI_API_SECRET_PEPPERS_RETIRED' ($retired -join ',')
+  Set-EnvValue 'FI_API_SECRET_PEPPER' $newPepper
+  Ok 'Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)'
+}
+
+# FI_API_SECRET_PEPPER is handled separately in Write-Secrets.
 $installSecrets = @('SECRET_KEY', 'PG_PASSWORD', 'MINIO_ROOT_PASSWORD', 'AGENTCC_INTERNAL_API_KEY', 'AGENTCC_ADMIN_TOKEN', 'CH_PASSWORD')
 
 # The password this project's clickhouse container runs with: empty when its
@@ -115,6 +207,11 @@ function Write-Secrets {
         Fail-Preflight "CH_PASSWORD differs from the password this install's ClickHouse runs with. Starting now would change that password, while what was set up with the old one keeps it: on Distributed the Postgres -> ClickHouse sync, and, when CH_PASSWORD is now empty, the dictionaries every span insert reads. Set CH_PASSWORD back to the password ClickHouse runs with (empty on installs made before the installer generated one), or see INSTALLATION.md > Secrets that must be changed"
       }
     }
+  }
+  if ($Fresh) {
+    Set-FreshApiSecretPepper
+  } else {
+    Rotate-PublishedApiSecretPepper
   }
   if (Test-SecretUnset 'INTEGRATION_ENCRYPTION_KEY') {
     Set-EnvValue 'INTEGRATION_ENCRYPTION_KEY' (New-FernetKey)
