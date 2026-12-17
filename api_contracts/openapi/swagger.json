@@ -12034,6 +12034,55 @@
                 }
             ]
         },
+        "/agentcc/gateways/{id}/mcp-prompts/get/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-prompts_get_mcp_prompt",
+                "description": "Render an MCP prompt through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPPromptGetResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/gateways/{id}/mcp-resources/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_resources",
@@ -12056,6 +12105,55 @@
                 "tags": [
                     "agentcc"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/gateways/{id}/mcp-resources/read/": {
+            "post": {
+                "operationId": "agentcc_gateways_mcp-resources_read_mcp_resource",
+                "description": "Read an MCP resource through the org-scoped gateway admin endpoint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPResourceReadResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -17075,7 +17173,7 @@
             "get": {
                 "operationId": "api_health_clickhouse_list",
                 "summary": "Health check endpoint for the ClickHouse analytics backend.",
-                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nNo authentication required (intended for infrastructure monitoring).",
+                "description": "Returns JSON with:\n- status: healthy | degraded | unhealthy | disabled\n- clickhouse_connected: bool\n- cdc_lag: per-table replication lag in seconds; -1 means unverified\n- cdc_lag_verified: optional per-table boolean. In outbox mode with an empty\n  outbox, every ready mirror reports lag 0 and verified true, even if the\n  mirror is empty. No ClickHouse sample is taken or metadata coverage evaluated.\n  In PeerDB mode or with a non-empty outbox, verification requires complete\n  coverage and an observed sync timestamp on every relevant destination.\n  Incomplete coverage alone does not degrade health; metadata denial during\n  sampling does.\n- routing: per-query-type routing configuration\n\nUnauthenticated readiness checks receive only the readiness status.\nInternal monitoring callers authenticated with ``INTERNAL_API_SECRET``\nreceive the full replication and routing diagnostics.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -33904,6 +34002,13 @@
                             "user",
                             "previously_configured"
                         ]
+                    },
+                    {
+                        "name": "experiment_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -36304,7 +36409,7 @@
             "patch": {
                 "operationId": "model-hub_eval-templates_composite_partial_update",
                 "summary": "PATCH — partial update of a composite eval.",
-                "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).",
+                "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).\n\nChild pins merge per child: omitting child_pinned_versions, passing null or {},\nor omitting a retained child keeps its live pin; mapping a child to null or \"\"\nclears its pin; deleted or mismatched retained pins return 400.",
                 "parameters": [
                     {
                         "name": "data",
@@ -78241,6 +78346,53 @@
                 }
             ]
         },
+        "/simulate/agent-definitions/{agent_id}/versions/changelog/": {
+            "get": {
+                "operationId": "simulate_agent-definitions_versions_changelog_list",
+                "description": "Get the full chronological release changelog with change summaries across all versions.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/AgentChangelogItem"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/agent-definitions/{agent_id}/versions/create/": {
             "post": {
                 "operationId": "simulate_agent-definitions_versions_create_create",
@@ -78304,6 +78456,73 @@
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/agent-definitions/{agent_id}/versions/diff/": {
+            "get": {
+                "operationId": "simulate_agent-definitions_versions_diff_list",
+                "description": "Compare two agent versions (system prompt diff, parameter diff, performance deltas).",
+                "parameters": [
+                    {
+                        "name": "base_version_id",
+                        "in": "query",
+                        "description": "UUID of the baseline version (e.g. prior version)",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "target_version_id",
+                        "in": "query",
+                        "description": "UUID of the target version to compare against baseline",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentVersionDiffResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
             },
             "parameters": [
                 {
@@ -78982,6 +79201,85 @@
                 },
                 {
                     "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/diff/{target_version_id}/": {
+            "get": {
+                "operationId": "simulate_agent-definitions_versions_diff_read",
+                "description": "Compare two agent versions (system prompt diff, parameter diff, performance deltas).",
+                "parameters": [
+                    {
+                        "name": "base_version_id",
+                        "in": "query",
+                        "description": "UUID of the baseline version (e.g. prior version)",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "target_version_id",
+                        "in": "query",
+                        "description": "UUID of the target version to compare against baseline",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentVersionDiffResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "target_version_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -145823,6 +146121,156 @@
             },
             "description": "Failed probes return a result object with status (unreachable), error, and last_health_check (ISO 8601 completion time). Request validation and other errors return a string result without a probe timestamp."
         },
+        "GatewayMCPPromptGetRequest": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "GatewayMCPPromptMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "GatewayMCPPromptGetResult": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPPromptMessage"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPPromptGetResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPPromptGetResult"
+                }
+            }
+        },
+        "GatewayMCPResourceReadRequest": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                }
+            }
+        },
+        "GatewayMCPResourceContent": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "blob": {
+                    "title": "Blob",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResult": {
+            "type": "object",
+            "properties": {
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPResourceContent"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GatewayMCPResourceReadResult"
+                }
+            }
+        },
         "GatewayMCPStatusResult": {
             "required": [
                 "enabled",
@@ -184496,6 +184944,19 @@
                         "format": "uuid"
                     },
                     "default": []
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "column_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": []
                 }
             }
         },
@@ -215768,6 +216229,105 @@
                 }
             }
         },
+        "AgentChangelogItem": {
+            "required": [
+                "id",
+                "version_number",
+                "version_name",
+                "status",
+                "commit_message",
+                "release_notes",
+                "score",
+                "pass_rate",
+                "test_count",
+                "changes_summary",
+                "created_at",
+                "is_active",
+                "is_latest"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Version UUID",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "description": "Version number",
+                    "type": "integer"
+                },
+                "version_name": {
+                    "title": "Version name",
+                    "description": "Display version name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Version status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "commit_message": {
+                    "title": "Commit message",
+                    "description": "Commit message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "release_notes": {
+                    "title": "Release notes",
+                    "description": "Release notes",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "description": "Performance score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "description": "Test pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "test_count": {
+                    "title": "Test count",
+                    "description": "Test count",
+                    "type": "integer"
+                },
+                "changes_summary": {
+                    "description": "Summary of changes from prior version",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "description": "ISO timestamp",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "description": "True if currently active version",
+                    "type": "boolean"
+                },
+                "is_latest": {
+                    "title": "Is latest",
+                    "description": "True if latest version",
+                    "type": "boolean"
+                }
+            }
+        },
         "AgentVersionCreateRequest": {
             "type": "object",
             "properties": {
@@ -215919,6 +216479,327 @@
                 },
                 "version": {
                     "$ref": "#/definitions/AgentVersionResponse"
+                }
+            }
+        },
+        "VersionMeta": {
+            "description": "Base version metadata",
+            "required": [
+                "id",
+                "version_number",
+                "version_name",
+                "status",
+                "score",
+                "pass_rate",
+                "test_count",
+                "commit_message",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Version UUID",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "description": "Version number",
+                    "type": "integer"
+                },
+                "version_name": {
+                    "title": "Version name",
+                    "description": "Display version name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "Version status (active, draft, etc.)",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "description": "Overall score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "description": "Pass rate percentage",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "test_count": {
+                    "title": "Test count",
+                    "description": "Number of tests run",
+                    "type": "integer"
+                },
+                "commit_message": {
+                    "title": "Commit message",
+                    "description": "Commit message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "description": "ISO timestamp",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptChunk": {
+            "description": "Structured line-by-line diff chunks",
+            "required": [
+                "type",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "description": "Diff chunk line type",
+                    "type": "string",
+                    "enum": [
+                        "unchanged",
+                        "added",
+                        "removed"
+                    ]
+                },
+                "line": {
+                    "title": "Line",
+                    "description": "Content of the line",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "PromptDiff": {
+            "description": "Prompt text difference",
+            "required": [
+                "has_changes",
+                "added_lines",
+                "removed_lines",
+                "unified_diff",
+                "chunks"
+            ],
+            "type": "object",
+            "properties": {
+                "has_changes": {
+                    "title": "Has changes",
+                    "description": "True if any prompt differences exist",
+                    "type": "boolean"
+                },
+                "added_lines": {
+                    "title": "Added lines",
+                    "description": "Total lines added",
+                    "type": "integer"
+                },
+                "removed_lines": {
+                    "title": "Removed lines",
+                    "description": "Total lines removed",
+                    "type": "integer"
+                },
+                "unified_diff": {
+                    "title": "Unified diff",
+                    "description": "Standard unified diff representation",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "chunks": {
+                    "description": "Structured line-by-line diff chunks",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptChunk"
+                    }
+                }
+            }
+        },
+        "ParameterDiff": {
+            "description": "Configuration parameter changes",
+            "required": [
+                "key",
+                "change_type"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "description": "Configuration attribute name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "change_type": {
+                    "title": "Change type",
+                    "description": "Type of change",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed",
+                        "modified"
+                    ]
+                },
+                "base_value": {
+                    "title": "Base value",
+                    "description": "Value in base version",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "target_value": {
+                    "title": "Target value",
+                    "description": "Value in target version",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "MetricDeltaItem": {
+            "description": "Overall score comparison",
+            "required": [
+                "base",
+                "target",
+                "delta"
+            ],
+            "type": "object",
+            "properties": {
+                "base": {
+                    "title": "Base",
+                    "description": "Value in base version",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "target": {
+                    "title": "Target",
+                    "description": "Value in target version",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "description": "Difference (target - base)",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TemplateDelta": {
+            "description": "Per-template metric score deltas",
+            "required": [
+                "template_id",
+                "template_name",
+                "base_average_score",
+                "target_average_score",
+                "score_delta"
+            ],
+            "type": "object",
+            "properties": {
+                "template_id": {
+                    "title": "Template id",
+                    "description": "Evaluation template ID",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "template_name": {
+                    "title": "Template name",
+                    "description": "Evaluation template name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "base_average_score": {
+                    "title": "Base average score",
+                    "description": "Base average score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "target_average_score": {
+                    "title": "Target average score",
+                    "description": "Target average score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "score_delta": {
+                    "title": "Score delta",
+                    "description": "Score delta",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "PerformanceDelta": {
+            "description": "Performance metric deltas",
+            "required": [
+                "score",
+                "pass_rate",
+                "test_count"
+            ],
+            "type": "object",
+            "properties": {
+                "score": {
+                    "$ref": "#/definitions/MetricDeltaItem"
+                },
+                "pass_rate": {
+                    "$ref": "#/definitions/MetricDeltaItem"
+                },
+                "test_count": {
+                    "title": "Test count",
+                    "description": "Test count comparison",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "template_deltas": {
+                    "description": "Per-template metric score deltas",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TemplateDelta"
+                    }
+                }
+            }
+        },
+        "AgentVersionDiffResponse": {
+            "required": [
+                "base_version",
+                "target_version",
+                "prompt_diff",
+                "parameter_diffs",
+                "performance_delta",
+                "summary"
+            ],
+            "type": "object",
+            "properties": {
+                "base_version": {
+                    "$ref": "#/definitions/VersionMeta"
+                },
+                "target_version": {
+                    "$ref": "#/definitions/VersionMeta"
+                },
+                "prompt_diff": {
+                    "$ref": "#/definitions/PromptDiff"
+                },
+                "parameter_diffs": {
+                    "description": "Configuration parameter changes",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ParameterDiff"
+                    }
+                },
+                "performance_delta": {
+                    "$ref": "#/definitions/PerformanceDelta"
+                },
+                "summary": {
+                    "description": "High-level human-readable change bullet points",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
