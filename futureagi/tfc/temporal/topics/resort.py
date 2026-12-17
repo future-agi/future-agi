@@ -425,17 +425,23 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
     # be compared either: the topic waits for a later re-sort.
     unseeded = {key for key in pending_ids if key not in vectors}
 
-    # The topics that show as sorting: the ones the change asked for, those
-    # already sorting, and one that had no centroid and now has a seed. A
-    # topic nobody asked to sort that nothing could seed is left as it was,
-    # never marked sorting (it would read "Sorting" for good).
+    # The topics that show as sorting: the ones the change asked for, and any
+    # other that now has a seed. A topic nobody asked to sort that nothing
+    # can seed is never marked sorting (it would read "Sorting" for good);
+    # one an earlier pass left sorting that way is finished here, with the
+    # reason.
     tracked = [
         topic
         for topic in pending
-        if str(topic.id) in requested
-        or _sorting(topic)
-        or str(topic.id) not in unseeded
+        if str(topic.id) in requested or str(topic.id) not in unseeded
     ]
+    stuck_at = now.isoformat()
+    for topic in pending:
+        if topic not in tracked and _sorting(topic):
+            _set_progress(
+                topic,
+                {**topic.sort_progress, "error": "no_seed", "finished_at": stuck_at},
+            )
     total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
     started = now.isoformat()
     for topic in tracked:

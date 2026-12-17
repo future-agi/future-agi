@@ -416,6 +416,43 @@ def test_a_source_stays_while_a_part_still_sorts(observe_project, world, monkeyp
     assert source.sort_progress["finished_at"] is None
 
 
+def test_a_topic_an_earlier_pass_left_sorting_is_finished(
+    observe_project, world, monkeypatch
+):
+    """QA's lens: every topic read "Sorting 30 days · 0%" for good, because
+    an earlier pass marked each centroid-less topic sorting and could not
+    seed it. A later pass of another change finishes those, with the reason,
+    and leaves their sessions where they are."""
+    from tracer.services.topics import add_preview
+
+    monkeypatch.setattr(
+        add_preview,
+        "lens_sample",
+        lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
+    )
+    orders = topic(observe_project, "Orders", sort_progress=SORTING)
+    added = topic(
+        observe_project,
+        "Price match",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("o1", X, topic_id=orders.id)
+    world.fact("u3", Y)
+
+    run(observe_project, [added.id])
+
+    orders.refresh_from_db()
+    assert orders.sort_progress["finished_at"]
+    assert orders.sort_progress["error"] == "no_seed"
+    assert world.current["o1"]["topic_id"] == str(orders.id)
+    added.refresh_from_db()
+    assert added.sort_progress["finished_at"]
+    assert "error" not in added.sort_progress
+
+
 def test_a_failed_pass_leaves_no_topic_sorting(observe_project, world, monkeypatch):
     orders = topic(observe_project, "Orders")
     centroid(observe_project, orders, X)
