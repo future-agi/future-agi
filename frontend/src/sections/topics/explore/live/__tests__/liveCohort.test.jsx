@@ -26,7 +26,7 @@ vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: h.sessions,
   useTranscript: vi.fn(),
 }));
-vi.mock("../../topic/TopicFixPlan", () => ({
+vi.mock("../../topic/loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
     return null;

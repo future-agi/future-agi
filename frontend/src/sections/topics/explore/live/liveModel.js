@@ -418,6 +418,8 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
           ? { date: day, label: card.marker.name, release: true }
           : null,
       goal: aligned ? card.goal ?? null : null,
+      // Why the goal is where it is, for its tooltip.
+      goalWhy: aligned ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
       headline: aligned && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
@@ -645,20 +647,27 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
   return path;
 }
 
-// The text "Copy feature request" puts on the clipboard: the topic, what is
-// missing and how many sessions (or the project's own unit, "runs") asked
-// for it.
-export function featureRequest(topic) {
+// The text "Copy feature request" puts on the clipboard (overview.js:1290,
+// SPEC.md:62): how many sessions (or the project's own unit, "runs") asked
+// for the topic, how many of them went unresolved, and that the agent has
+// no tool for it. The topic's name and numbers only, never a session's
+// words. `days` names the period: 7 is "this week".
+export function featureRequest(topic, { days } = {}) {
   const many = topic.units?.many || "sessions";
-  return [
-    `Feature request: ${topic.name}`,
-    topic.tooltip,
-    Number.isFinite(topic.sessions)
-      ? `${topic.sessions.toLocaleString("en-US")} ${many} in this period.`
-      : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const period = days === 7 ? "this week" : "in this period";
+  const asked = Number.isFinite(topic.sessions)
+    ? `${topic.sessions.toLocaleString("en-US")} ${many}`
+    : `Some ${many}`;
+  const unresolved = topic.outcomes?.unresolved;
+  const share =
+    Number.isFinite(unresolved) && topic.sessions > 0
+      ? Math.round((100 * unresolved) / topic.sessions)
+      : null;
+  const outcome =
+    share == null
+      ? "."
+      : ` and the AI could not do it (${share}% unresolved).`;
+  return `${asked} asked for “${topic.name}” ${period}${outcome} The agent has no tool for it.`;
 }
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;

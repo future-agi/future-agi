@@ -164,7 +164,7 @@ const CREATED = { text: "Eval created", variant: "success" };
 // The create hands back { id, matchedStatus }. matchedStatus is set when the
 // server returned a matching live task instead of saving a new one; a paused
 // match answers nothing until it is resumed (as in KeepAnswering).
-function createdNotice(matchedStatus) {
+export function createdNotice(matchedStatus) {
   if (matchedStatus === undefined) return CREATED;
   if (matchedStatus === "paused")
     return {
@@ -175,7 +175,7 @@ function createdNotice(matchedStatus) {
 }
 
 /** Why a Create eval confirm failed, by how far it got. */
-function stepError(error, phase) {
+export function stepError(error, phase) {
   if (phase === "check")
     return "Couldn't check for an existing task. Nothing was created.";
   if (phase === "start")
@@ -191,12 +191,12 @@ function stepError(error, phase) {
   return getSafeActionErrorMessage(error, UNCONFIRMED);
 }
 
-const sessionsText = (plan) =>
+export const sessionsText = (plan) =>
   plan.size != null && plan.population > plan.rows
     ? `${formatCount(plan.rows)} of ${formatCount(plan.population)} sessions`
     : `${formatCount(plan.rows)} ${plan.rows === 1 ? "session" : "sessions"}`;
 
-function planNotice(plan) {
+export function planNotice(plan) {
   if (!plan) return null;
   if (!plan.population) return "No sessions in this report's scope yet.";
   if (plan.creditLimited) return "Not enough credits left for this run.";

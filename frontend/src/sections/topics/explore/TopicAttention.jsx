@@ -78,6 +78,13 @@ const KEEP_IN_VIEW = {
 // no fix that a simulation can test.
 const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
 
+// The goal's tooltip: why it is there, as the server says it ("Suggested
+// goal: the 92% of the week before."), else that it is suggested.
+export const goalTip = (why) =>
+  why
+    ? `Suggested goal: ${String(why).replace(/\.?$/, ".")}`
+    : "Suggested goal";
+
 // The live lead's way into its saved explanation, by the measure's
 // direction. A worse move keeps its literal words: "Why it dropped" where
 // higher is better, "Why it rose" where lower is better. A better move reads
@@ -1284,7 +1291,7 @@ export default function TopicAttention({
               />
             )}
             {goalText && (
-              <Tooltip title="Suggested goal" arrow describeChild>
+              <Tooltip title={goalTip(lead.goalWhy)} arrow describeChild>
                 <Box
                   component="span"
                   sx={{

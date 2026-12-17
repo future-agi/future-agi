@@ -52,7 +52,7 @@ import { Choice, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
 import { DetailChart } from "../TopicDetailSummary";
 import OutcomeBar from "../OutcomeBars";
-import TopicFixPlan from "./TopicFixPlan";
+import LiveCloseLoop from "./loop/LiveCloseLoop";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { headerChips } from "./TopicFacts";
@@ -1008,6 +1008,14 @@ function ScopedTopic({ cohort, filters, start, end }) {
   // and filters it was set for stay.
   const listGoal = params.has("goal") ? Number(params.get("goal")) : null;
   const goal = Number.isFinite(data.goal) ? data.goal : listGoal;
+  // Close the loop's goal is on the resolution rate; why it is there comes
+  // with the server's goal only.
+  const rateGoal =
+    measure === "resolution_rate" && goal > 0 && goal <= 1 ? goal : null;
+  const rateWhy =
+    rateGoal != null && Number.isFinite(data.goal)
+      ? data.goal_why || null
+      : null;
   // The window the changes are measured against, as the server names it
   // ("Previous 7 days", "Same day last week").
   const comparedWith =
@@ -1382,20 +1390,23 @@ function ScopedTopic({ cohort, filters, start, end }) {
         )
       ),
     loop: (
-      <TopicFixPlan
+      <LiveCloseLoop
         projectId={projectId}
         topic={topic}
         lens={lens}
         unit={data.unit}
+        units={data.unit_label || undefined}
         window={range}
         basic={basic}
         key={basic ? "errors" : "resolution"}
-        goal={
-          measure === "resolution_rate" && goal > 0 && goal <= 1 ? goal : null
-        }
+        goal={rateGoal}
+        goalWhy={rateWhy}
+        countGoal={data.count_goal ?? null}
+        route={data.route ?? null}
+        errors={Number.isFinite(data.errors) ? data.errors : null}
+        silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}
-        onEval={() => handoff(true)}
       />
     ),
     cause: !cohort && topic.root_cause?.text && (
@@ -1541,18 +1552,28 @@ function ScopedTopic({ cohort, filters, start, end }) {
             </Tooltip>
           )}
           {canRun && topic.sessions > 0 && (
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={<Iconify icon="solar:routing-2-linear" />}
-              onClick={() =>
-                document
-                  .getElementById(CLOSE_LOOP_ID)
-                  ?.scrollIntoView({ behavior: "smooth" })
+            <Tooltip
+              title={
+                data.route
+                  ? "The plan below: route it to a cheaper model"
+                  : "The 4-step plan below"
               }
+              arrow
+              describeChild
             >
-              Fix plan
-            </Button>
+              <Button
+                size="small"
+                variant="contained"
+                startIcon={<Iconify icon="solar:routing-2-linear" />}
+                onClick={() =>
+                  document
+                    .getElementById(CLOSE_LOOP_ID)
+                    ?.scrollIntoView({ behavior: "smooth" })
+                }
+              >
+                {data.route ? "Cut the cost" : "Fix plan"}
+              </Button>
+            </Tooltip>
           )}
           <TopicMenu
             projectId={projectId}

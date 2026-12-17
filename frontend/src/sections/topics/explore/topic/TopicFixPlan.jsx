@@ -28,6 +28,7 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { CLOSE_LOOP_ID, CreateEvalStep, StepTile } from "./CloseLoop";
 import { useEvalStep, evalQuestion } from "./closeLoopApi";
+import { watchKind } from "./loop/loopModel";
 
 const ObserveHandoff = lazy(
   () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
@@ -57,15 +58,8 @@ const DIALOG_ACTIONS = new Set(["simulate", "watch"]);
 const READY_ENVIRONMENT = new Set(["completed", "ready"]);
 const takesCases = (env) => !env.status || READY_ENVIRONMENT.has(env.status);
 
-// The alert a live resolution step saves: "back above" while the topic is
-// under the threshold, so it is not met before anything changes; "drops
-// below" once it is at or over it. Error alerts always watch for a climb.
-export function watchKind({ basic, now, threshold }) {
-  if (basic) return "measure_above";
-  return Number.isFinite(now) && now * 100 < threshold
-    ? "measure_above"
-    : "measure_below";
-}
+// The alert a resolution step saves (loop/loopModel).
+export { watchKind };
 
 /** "Resolution now 61%" on a 0-100% bar, with the goal marked on it. */
 function GoalBar({ now, goal }) {
