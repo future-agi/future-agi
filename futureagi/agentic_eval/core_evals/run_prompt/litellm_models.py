@@ -29,6 +29,19 @@ class UnavailableModelError(ValueError):
         super().__init__(unavailable_model_message(model_name))
 
 
+class ModelNotInCatalog(UnavailableModelError):
+    """The model is neither in the catalog nor one of the organization's
+    custom models. Its text is the catalog's own (``unavailable_model_message``);
+    callers that need to name the model read ``model_name``. It is an
+    ``UnavailableModelError``, so handlers of either name catch it."""
+
+    def __init__(self, model_name):
+        super().__init__(model_name)
+
+    def __reduce__(self):
+        return type(self), (self.model_name,)
+
+
 def unavailable_model_message(model_name=None):
     """User-facing catalog-miss text. Name the model whenever one was given:
     the failing model is often not the one on screen (an eval's saved judge

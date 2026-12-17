@@ -1,18 +1,34 @@
 """
-Sync billing.yaml → PlanEntitlement DB rows.
+Sync billing.yaml entitlement defaults to PostgreSQL PlanEntitlement table.
 
-Reads the entitlements section from billing.yaml and upserts default rows
-(organization=NULL). Never touches per-org overrides (organization IS NOT NULL).
+Only touches default entitlements (organization=NULL). Never touches per-org overrides (organization IS NOT NULL).
 
 Usage:
     python manage.py sync_billing_config
     python manage.py sync_billing_config --dry-run
 """
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from ee.usage.models.usage import PlanChoices, PlanEntitlement
 from ee.usage.services.config import BillingConfig
+
+
+def _resolve_default_entitlement(feature: str, plan_key: str):
+    """Prefer an active default row; fall back to the newest soft-deleted twin."""
+    filters = {"feature": feature, "plan": plan_key, "organization__isnull": True}
+    active = (
+        PlanEntitlement.objects.filter(**filters, deleted=False)
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
+    if active is not None:
+        return active
+    return (
+        PlanEntitlement._base_manager.filter(**filters, deleted=True)
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
 
 
 class Command(BaseCommand):
@@ -61,20 +77,16 @@ class Command(BaseCommand):
                     errors += 1
                     continue
 
-                if dry_run:
-                    # Check if row exists
-                    existing = PlanEntitlement.objects.filter(
-                        feature=feature,
-                        plan=plan_key,
-                        organization__isnull=True,
-                        deleted=False,
-                    ).first()
+                existing = _resolve_default_entitlement(feature, plan_key)
 
+                if dry_run:
                     if existing is None:
                         self.stdout.write(f"  CREATE: {feature}/{plan_key} = {value}")
                         created += 1
-                    elif (existing.value_int != defaults.get("value_int")) or (
-                        existing.value_bool != defaults.get("value_bool")
+                    elif (
+                        existing.deleted
+                        or (existing.value_int != defaults.get("value_int"))
+                        or (existing.value_bool != defaults.get("value_bool"))
                     ):
                         old_val = (
                             existing.value_int
@@ -88,15 +100,28 @@ class Command(BaseCommand):
                     else:
                         unchanged += 1
                 else:
-                    _, was_created = PlanEntitlement.objects.update_or_create(
-                        feature=feature,
-                        plan=plan_key,
-                        organization=None,
-                        defaults=defaults,
-                    )
-                    if was_created:
+                    if existing is None:
+                        PlanEntitlement.objects.create(
+                            feature=feature,
+                            plan=plan_key,
+                            organization=None,
+                            **defaults,
+                        )
                         created += 1
                     else:
+                        existing.value_int = defaults["value_int"]
+                        existing.value_bool = defaults["value_bool"]
+                        existing.deleted = False
+                        existing.deleted_at = None
+                        existing.save(
+                            update_fields=[
+                                "value_int",
+                                "value_bool",
+                                "deleted",
+                                "deleted_at",
+                                "updated_at",
+                            ]
+                        )
                         updated += 1
 
         # Summary
@@ -130,4 +155,9 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  SAML SSO: {verb} {saml_summary['grandfathered']} org(s) "
                 f"({saml_summary['skipped_existing']} already had explicit overrides)"
+            )
+
+        if errors > 0:
+            raise CommandError(
+                f"sync_billing_config failed with {errors} invalid billing.yaml entry error(s)."
             )
