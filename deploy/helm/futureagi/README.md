@@ -716,14 +716,18 @@ The URLs follow from the hosts (https for TLS hosts) and set `BASE_URL`,
 `FRONTEND_URL`, `APP_URL` (the UI's URL: invite and password-reset links
 point there), the CSRF origins, the UI's API URL and
 `FI_COLLECTOR_PUBLIC_URL`. Without them they are `http://localhost:8000`,
-`http://localhost:3000` and `http://localhost:4318`, the port-forwards. Once
-the URLs are public, `ALLOWED_HOSTS` becomes the API host (plus localhost,
-the in-cluster names and the pod's own IP, which load balancers that
-health-check pods directly send as the Host: an AWS ALB with
-`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; list any additional
-hostnames in `config.allowedHosts` or browser origins in
-`config.corsAllowedOrigins` explicitly (wildcard `"*"` is refused when a public
-URL, Ingress, or Gateway API route is configured).
+`http://localhost:3000` and `http://localhost:4318`, the port-forwards.
+`ALLOWED_HOSTS` is the API host plus localhost, the in-cluster names and the
+pod's own IP (which load balancers that health-check pods directly send as
+the Host: an AWS ALB with `target-type: ip`, GKE), and `CORS_ALLOWED_ORIGINS`
+the UI's origin (`http://localhost:3000` while it is port-forwarded, and
+`https://localhost:3000` with `frontend.tls.enabled`): never
+`*` by default. List any additional hostnames in `config.allowedHosts` or
+browser origins in `config.corsAllowedOrigins` explicitly. Only an install
+without public URLs may set either to `"*"` for the old allow-all behaviour;
+with a public URL, an Ingress or a Gateway API route the chart refuses it.
+A production install on an external PostgreSQL needs public URLs (or
+explicit `config.allowedHosts` and `config.corsAllowedOrigins`).
 
 ### Gateway API (recommended)
 
@@ -1194,6 +1198,29 @@ upgrade.
 Some bundled datastore settings cannot change after install: see
 [Install-time settings](#install-time-settings).
 
+### Secure network defaults
+
+Releases from this one on change three defaults. Check them before upgrading:
+
+- **`networkPolicy.enabled` is `true`.** The datastores, the LLM gateway (on
+  a ClusterIP Service), serving and the code sandbox accept traffic only from
+  this release's pods. A client in another namespace that called them
+  directly (a bundled PostgreSQL or Redis used by another app, say) is
+  refused: move it into the release or set `networkPolicy.enabled: false`.
+  Clusters whose network plugin does not enforce NetworkPolicies are
+  unaffected.
+- **`ALLOWED_HOSTS` is never `*` by default.** Without a public API URL it is
+  localhost, the in-cluster names and the pod's IP. A request with any other
+  Host (a LoadBalancer IP with no `urls.api`, say) gets `400 Bad Request`:
+  set `urls.api` or list the names in `config.allowedHosts`.
+- **`CORS_ALLOWED_ORIGINS` is never every origin by default.** Without a
+  public UI URL it is `http://localhost:3000` (and `https://localhost:3000`
+  with `frontend.tls.enabled`) plus `config.extraCsrfOrigins`.
+
+A production install on an external PostgreSQL without public URLs, or one
+with public URLs and `*` in `config.allowedHosts` or
+`config.corsAllowedOrigins`, now fails the render and says what to set.
+
 ### Moving to the first published chart
 
 From an install made with a git checkout of this chart:
@@ -1373,14 +1400,16 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   off, code evals are refused, including built-in code-backed evals (`is_json`,
   `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
   and eval code never runs inside worker pods.
-- `networkPolicy.enabled` limits the datastores, gateway, serving and the
-  sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
-  reach the UI, API and collector, and blocks the sandbox from every private,
+- `networkPolicy.enabled` (on by default) limits the datastores, gateway,
+  serving and the sandbox to this release's pods, lets
+  `networkPolicy.ingressFrom` (or anyone) reach the UI, API and collector,
+  and blocks the sandbox from every private,
   link-local and metadata address. A component whose Service is a
   `LoadBalancer` or `NodePort` accepts any source on its Service ports, since
   its clients arrive from outside the cluster.
-- With public URLs, `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited
-  to your hosts (see [Exposing it](#exposing-it)).
+- `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited to your hosts, or
+  to localhost while the install is port-forwarded, never `*` by default (see
+  [Exposing it](#exposing-it)).
 - Stored files are downloaded by plain object URLs, so the bucket lets
   anyone who can reach its endpoint read an object whose URL they know
   (never list or write). Keep that endpoint inside the network your users
@@ -1507,8 +1536,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `urls.objects` | `""` | Public URL browsers download stored files from [MINIO_URL]; used when `objectStorage.backend` is `minio`. Empty: derived from `ingress.objects.host` with `ingress.enabled`, else the external endpoint, else `http://localhost:<objectStorage.bundled.service.downloadPort>` (9005). |
 | `config.envType` | `"production"` | [ENV_TYPE] `production`: JSON logs, DEBUG off, refuses published default secrets. `local`: colored console logs. |
 | `config.logLevel` | `"INFO"` | [LOG_LEVEL] of the backend, workers and bootstrap job. |
-| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: the API host once the API has a public URL (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`), else `*`. |
-| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
+| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
+| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
 | `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content. |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
@@ -1978,7 +2007,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.timeouts.request` | `"300s"` | Route timeout of API requests (Gateway API duration, e.g. `300s`). Empty: the Gateway's default, often 15 s, which cuts long requests. |
 | `gatewayApi.timeouts.websocket` | `"24h"` | Route timeout of the WebSocket paths (`/ws/`). `0s` disables it where the Gateway supports that; some also need a backend or client traffic policy for idle connections (README). |
 | `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
-| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
+| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. On by default; `false` only where the cluster enforces isolation another way. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |
