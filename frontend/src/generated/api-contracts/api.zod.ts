@@ -10356,6 +10356,49 @@ export const AiToolsToolsListResponse = zod.object({
   }),
 });
 
+/**
+ * List audit events for an organization administered by the caller.
+ */
+export const ApiAuditLogsListQueryParams = zod.object({
+  page: zod
+    .number()
+    .optional()
+    .describe("A page number within the paginated result set."),
+  limit: zod
+    .number()
+    .optional()
+    .describe("Number of results to return per page."),
+});
+
+export const ApiAuditLogsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.url().optional(),
+  previous: zod.url().optional(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+      action: zod
+        .enum([
+          "member.invited",
+          "member.removed",
+          "member.role_updated",
+          "member.reactivated",
+          "member.deactivated",
+          "invite.resent",
+          "invite.cancelled",
+          "workspace_member.added",
+          "workspace_member.removed",
+          "workspace_member.role_updated",
+        ])
+        .optional(),
+      scope: zod.enum(["organization", "workspace"]).optional(),
+      actor_id: zod.guid().optional(),
+      target_id: zod.guid().optional(),
+    }),
+  ),
+});
+
 export const apiCapabilitiesListResponseMetricsEnabledDefault = false;
 export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
   false;

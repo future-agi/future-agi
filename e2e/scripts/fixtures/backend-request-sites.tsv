@@ -157,6 +157,7 @@ flows/observe/user-code-literal.spec.ts	factory req=request	1	collector
 flows/sdk-ingestion/eval-structure-scope.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
 flows/sdk-ingestion/eval-structure-scope.spec.ts	send request.get `${E2E.apiUrl}${SDK_EVAL}${encodeURIComponent(evalId	1	reviewed first-hop expression
 flows/sdk-ingestion/eval-structure-scope.spec.ts	send request.get `${E2E.apiUrl}${SDK_EVAL}${own.eval_id}/`	1	reviewed first-hop expression
+flows/settings/audit-logs-list.spec.ts	factory req=pwRequest	1	ApiClient
 flows/settings/api-key-expiry.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	3	reviewed first-hop expression
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	1	reviewed first-hop expression
