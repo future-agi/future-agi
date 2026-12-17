@@ -11,6 +11,10 @@ from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from agentcc.views.blocklist import AgentccBlocklistViewSet
 from agentcc.views.console_models import ConsoleModelsView
+from agentcc.views.console_run import (
+    ConsoleRunAuthorizationsView,
+    ConsoleRunSignView,
+)
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
@@ -105,6 +109,16 @@ urlpatterns = [
         "console-models/",
         ConsoleModelsView.as_view(),
         name="agentcc-console-models",
+    ),
+    path(
+        "console-run/authorizations/",
+        ConsoleRunAuthorizationsView.as_view(),
+        name="agentcc-console-run-authorizations",
+    ),
+    path(
+        "console-run/sign/",
+        ConsoleRunSignView.as_view(),
+        name="agentcc-console-run-sign",
     ),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
     path(

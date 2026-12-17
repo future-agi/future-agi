@@ -38,9 +38,6 @@ const GATEWAY_ACCOUNT_POOLS = gatewayException(
 const GATEWAY_BILLING_CREDITS = gatewayException(
   "AI Gateway managed-credits billing summary route; dev does not serve /agentcc/managed-credits/ yet (tracked in #11757).",
 );
-const GATEWAY_CONSOLE_MODELS = gatewayException(
-  "Agent workspace Console model list and run-authorization API; backend PR pending.",
-);
 
 const ACCOUNTS_STEP_UP = Object.freeze({
   group: "accounts",
@@ -81,7 +78,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
   "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
   "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
-  "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
