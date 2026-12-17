@@ -19,15 +19,16 @@ const HUB = '/dashboard/insights';
 const runRead = (id: string) => `/tracer/insights/runs/${id}/`;
 // src/hooks/useCapabilities.js reads this.
 const CAPABILITIES = '/api/capabilities/';
-// Findings.jsx: the findings section, a finding's chevron, and the warning a
-// finding set that did not hold up shows under the findings.
+// Findings.jsx: the findings section, and the warning a finding set that did
+// not hold up shows under the findings. In the hub a finding's row is its own
+// toggle (HubFinding: role=button, aria-expanded).
 const FINDINGS = 'Findings';
-const SHOW_DETAILS = 'Show details';
-const HIDE_DETAILS = 'Hide details';
 const NOT_CONFIRMED = /could not be confirmed/;
-// MethodNote.jsx: the section's toggle and its Checks row.
+// MethodNote.jsx: in the hub "How this report was made" is an ⓘ beside the
+// meta line (MethodInfo) that opens the same rows, Checks among them, in a
+// dialog.
 const METHOD = 'How this report was made';
-const CHECKS_VALUE = '#insights-method dt:text-is("Checks") + dd';
+const CHECKS_VALUE = 'dt:text-is("Checks") + dd';
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
@@ -59,7 +60,9 @@ const HIGH_HEADLINE = 'Order lookups stall when the order number is already give
 const HIGH_DETAIL = 'The agent asks for the order number again in three conversations.';
 const LEAD = 'Shipping questions get a generic answer.';
 const REST = 'The agent never reads the tracking status back to the customer.';
-const CHECKS = '2 findings verified · 1 dropped';
+// The hub's method dialog words the verdict as the line under Observe's
+// findings does (insightsFindings.js verificationNote, with the run's engine).
+const CHECKS = '2 findings checked by an independent verifier against the statistics and cited examples · 1 dropped';
 const RESULT = {
   totals: { count: 5, sessions: 5 },
   excluded: 0,
@@ -137,7 +140,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
       'with the project picked, the tab row\'s Reports shows /dashboard/insights/:id/reports with the project\'s newest report open unasked: the URL names it, and its rail card "Open report <question>" is the current one (aria-current page)',
       'the findings list the high-severity finding first',
       'collapsed, the finding with no headline shows its first sentence and not the rest',
-      'its Show details opens the rest and turns into Hide details',
+      'clicking its row opens the rest',
       'no "could not be confirmed" warning shows under the findings',
       `the Checks row reads "${CHECKS}"`,
     ],
@@ -145,7 +148,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
 }, async ({ page, actor, probe }, testInfo) => {
   // Nine UI_READY browser stages 540 s: the sign-in, counted twice (its goto under the default
   // timeout and signInThroughPage's own wait); the sidebar to the pick page; the picker; the tab
-  // row's Reports; the findings list; the collapsed finding; Show details; "How this report was
+  // row's Reports; the findings list; the collapsed finding; its row; "How this report was
   // made". The run read is armed just before the picker with 2 * UI_READY: the page makes it as
   // the report opens after the pick, so it has to answer within the picker and tab row stages'
   // two budgets, and what is left of its window at the findings stage is time those two stages
@@ -242,20 +245,20 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     await testInfo.attach('findings-collapsed', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: its Show details opens the rest', async () => {
-    const toggle = leadOnly.getByRole('button', { name: SHOW_DETAILS, exact: true });
-    await ui(toggle).toHaveAttribute('aria-expanded', 'false');
+  await test.step('UI: clicking its row opens the rest', async () => {
+    const toggle = leadOnly.getByRole('button', { expanded: false });
+    await ui(toggle).toHaveCount(1);
     await toggle.click();
     await ui(leadOnly.getByText(REST, { exact: true })).toBeVisible();
-    await ui(leadOnly.getByRole('button', { name: HIDE_DETAILS, exact: true }))
-      .toHaveAttribute('aria-expanded', 'true');
+    await ui(leadOnly.getByRole('button', { expanded: true })).toHaveCount(1);
   });
 
   await test.step('UI: "How this report was made" says the verifier checked the findings', async () => {
     const method = page.getByRole('button', { name: METHOD, exact: true });
     await method.click();
     await ui(method).toHaveAttribute('aria-expanded', 'true');
-    await ui(page.locator(CHECKS_VALUE)).toHaveText(CHECKS);
+    const dialog = page.getByRole('dialog', { name: METHOD, exact: true });
+    await ui(dialog.locator(CHECKS_VALUE)).toHaveText(CHECKS);
     await testInfo.attach('method-note', { body: await page.screenshot(), contentType: 'image/png' });
   });
 });

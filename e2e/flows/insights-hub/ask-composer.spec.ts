@@ -119,7 +119,7 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
       'open Insights from the sidebar and pick the project in the header\'s project picker',
       'open the Ask tab from the tab row and choose Ask about recent traces',
       'open the date menu, read each preset\'s count, and close the menu with Escape',
-      'type a question and click Ask Jev',
+      'type a question and click Ask',
       'send a fifth trace to the project while the confirm drawer is open',
       'click Read all 4 in the drawer',
       'click Read a sample in the drawer the server\'s count opens',
@@ -134,7 +134,7 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     browserChecks: [
       'the sidebar\'s Insights links to /dashboard/insights and opens the hub\'s "Pick a project" page; picking the project opens it at /dashboard/insights/:id/, and the tab row\'s Ask, not marked Enterprise, opens the composer at /dashboard/insights/:id/ask',
       'the date menu shows each of Past 7D to Past 12M with 4, Today and Yesterday each with a count, and Custom range with none',
-      'Ask Jev opens a side drawer "Read all 4 traces?" offering a sample of 3, with Back, Read a sample and Read all 4, no inline Start, and no start request sent',
+      'Ask opens a side drawer "Read all 4 traces?" offering a sample of 3, with Back, Read a sample and Read all 4, no inline Start, and no start request sent',
       'the server\'s count opens the drawer again as "Read all 5 traces?", with Read all 5 and the same sample of 3',
       'Read a sample opens the run in the hub, at /dashboard/insights/:id/ask?run=<task_id>',
     ],
@@ -256,10 +256,11 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
   });
 
   const actions = page.getByTestId('ask-actions');
-  const askJev = actions.getByRole('button', { name: `Ask Jev about ${TRACES} traces`, exact: true });
+  // In the hub the button reads Ask; what it reads and costs is its tooltip.
+  const askJev = actions.getByRole('button', { name: 'Ask', exact: true });
   const drawer = page.getByTestId('ask-confirm-drawer');
 
-  await test.step('UI: Ask Jev opens the confirm drawer, with a sample of 3 offered', async () => {
+  await test.step('UI: Ask opens the confirm drawer, with a sample of 3 offered', async () => {
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
     await ui(askJev).toBeEnabled();
     await askJev.click();
