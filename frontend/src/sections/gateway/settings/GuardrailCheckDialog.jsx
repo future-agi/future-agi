@@ -484,6 +484,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={labelMap[v] || v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))
@@ -523,6 +524,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))
