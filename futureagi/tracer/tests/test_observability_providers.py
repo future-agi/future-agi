@@ -3501,6 +3501,7 @@ class TestGetCallLogsForRowsWithoutHostedHistory:
         with pytest.raises(NotImplementedError):
             ObservabilityService.get_call_logs(provider)
 
+
 @pytest.mark.django_db
 class TestRetellCopyBaseAndDiscardedPredecessor:
     """Copy-base recording on UI saves and discarded production predecessor checks."""
@@ -3508,12 +3509,13 @@ class TestRetellCopyBaseAndDiscardedPredecessor:
     def test_copy_resending_provider_without_credentials_records_retell_copy_base(
         self, organization, workspace, settings
     ):
+        from simulate.types.agent_definition import ProviderCredentialsInput
+
         from simulate.models.agent_definition import (
             AgentDefinition,
             ProviderCredentials,
         )
         from simulate.services.voice_binding_writer import load_source, plan_write
-        from simulate.types.agent_definition import ProviderCredentialsInput
 
         settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
         agent = AgentDefinition.objects.create(
@@ -3542,9 +3544,10 @@ class TestRetellCopyBaseAndDiscardedPredecessor:
     def test_copy_switching_provider_to_retell_without_credentials_omits_copy_base(
         self, organization, workspace, settings
     ):
+        from simulate.types.agent_definition import ProviderCredentialsInput
+
         from simulate.models.agent_definition import AgentDefinition
         from simulate.services.voice_binding_writer import load_source, plan_write
-        from simulate.types.agent_definition import ProviderCredentialsInput
 
         settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
         agent = AgentDefinition.objects.create(
@@ -3572,6 +3575,7 @@ class TestRetellCopyBaseAndDiscardedPredecessor:
             AgentDefinition,
             ProviderCredentials,
         )
+        from tracer.models.observability_provider import ObservabilityProvider
 
         settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
         agent = AgentDefinition.objects.create(
