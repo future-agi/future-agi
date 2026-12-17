@@ -59,8 +59,8 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
       stats.catalogListedConnectorCount,
     );
     // Every parity tool is either indexed or excluded. Connectors whose
-    // upstream host is used only by sunset catalog providers are excluded, so
-    // the routable set is a strict subset of the catalog's inline tools.
+    // upstream host is recorded dead in dead-hosts.json are excluded, so the
+    // routable set is a strict subset of the catalog's inline tools.
     expect(stats.toolCount + stats.excludedToolCount).toBe(
       CATALOG_PARITY_STATS.indexedSchemaToolCount,
     );
@@ -97,9 +97,8 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     const akeneoRes = routeCatalogTools("akeneo products", { topK: 5 });
     expect(akeneoRes.matches.some((m) => m.connector === "akeneo")).toBe(true);
 
-    // Dead or sunset hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
+    // Dead hosts (dead-hosts.json) AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
     for (const [query, blocked] of [
-      ["invoke AWS Lambda function", "aws-lambda"],
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
       ["create a GitHub pull request", "github"],
