@@ -678,10 +678,10 @@ def test_settle_stop_only_queue_closes_chat_question_with_closed_reason(
     ctx = _checked(organization, django_capture_on_commit_callbacks)
     ran = {"command_message_id": str(ctx.check.id)}
     question_id = str(uuid4())
-    _events(ctx, ctx.build.sequence, ("turn_started", ran, None))
+    _events(ctx, ctx.check.sequence, ("turn_started", ran, None))
     _events(
         ctx,
-        ctx.build.sequence,
+        ctx.check.sequence,
         ("question_requested", {"prompt": "Which agent?", "options": []}, question_id),
     )
     assert _conversation(ctx).blocking_input["message_id"] == question_id
@@ -1115,7 +1115,9 @@ def test_replayed_failed_or_interrupted_rebuild_never_promotes(
     assert nudge.state == HarnessNudge.State.RUNNING
     assert (nudge.draft_snapshot or {}).get("turn_sequence") == LATER
 
-    HostedHarnessConversationEvent.no_workspace_objects.filter(id=ended.id).update(
+    HostedHarnessConversationEvent.no_workspace_objects.filter(
+        event_id=ended.event_id
+    ).update(
         created_at=timezone.now()
         - rebuild.NUDGE_LANDING_RETRY_AFTER
         - timedelta(seconds=30)
