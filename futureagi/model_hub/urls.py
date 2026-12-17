@@ -245,6 +245,11 @@ from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.separate_evals import (
     EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
 )
+from model_hub.views.task_comparison import (
+    ResultsMatchView,
+    TaskCompareView,
+    TaskReviewView,
+)
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
 
@@ -1289,6 +1294,19 @@ urlpatterns = [
         DatasetRowRunsView.as_view(),
         name="dataset-row-runs",
     ),
+    # One task side by side across runs, its per-user review state, and two
+    # runs' rows matched by a key across datasets.
+    path(
+        "datasets/<uuid:dataset_id>/task-compare/",
+        TaskCompareView.as_view(),
+        name="dataset-task-compare",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/task-compare/review/",
+        TaskReviewView.as_view(),
+        name="dataset-task-review",
+    ),
+    path("results/match/", ResultsMatchView.as_view(), name="results-match"),
     # Selected result copies; the new target is deliberately not a UUID.
     path(
         "datasets/new/rows/from-results/",
