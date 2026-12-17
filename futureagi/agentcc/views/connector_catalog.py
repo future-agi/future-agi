@@ -685,14 +685,74 @@ _URL_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SERVER_ID_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 
 
+def _annotate_managed_provider_readiness(
+    app_id: str,
+    provider: Mapping[str, Any],
+    *,
+    rest_runtime_configured: bool | None = None,
+) -> dict[str, Any]:
+    """Attach per-provider ``credential`` and ``managed_ready`` metadata for
+    ``managed_vendor`` providers without mutating cached catalog entries."""
+    if not managed_catalog.is_managed_vendor_provider(provider):
+        return dict(provider)
+
+    problem = managed_catalog.managed_provider_readiness_problem(
+        app_id,
+        provider,
+        rest_runtime_configured=rest_runtime_configured,
+    )
+    existing_connect = provider.get("connect")
+    connect_blocked = (
+        isinstance(existing_connect, Mapping)
+        and existing_connect.get("served") is False
+    )
+    is_ready = problem is None and not connect_blocked
+
+    spec = managed_catalog.managed_vendor_spec(provider) or {}
+    existing_cred = provider.get("credential")
+    cred: dict[str, Any] = (
+        dict(existing_cred) if isinstance(existing_cred, Mapping) else {}
+    )
+    cred.setdefault("mode", "none")
+    cred.setdefault("label", "Managed by Future AGI")
+    if spec.get("managed_by"):
+        cred.setdefault("managed_by", spec["managed_by"])
+    if spec.get("billing_model"):
+        cred.setdefault("billing_model", spec["billing_model"])
+    cred["kind"] = managed_catalog.MANAGED_VENDOR_AUTH_KIND
+    cred["managed_by_platform"] = True
+    cred["managed_ready"] = is_ready
+
+    connect: dict[str, Any] = (
+        dict(existing_connect) if isinstance(existing_connect, Mapping) else {}
+    )
+    if is_ready:
+        connect["served"] = True
+        connect.setdefault("state", "ready")
+        connect.pop("reason", None)
+    else:
+        connect["served"] = False
+        connect.setdefault("state", "unavailable")
+        if problem is not None:
+            connect["reason"] = problem[0]
+
+    return {
+        **provider,
+        "managed_ready": is_ready,
+        "credential": cred,
+        "connect": connect,
+    }
+
+
 def _apply_effective_managed_readiness(
     app: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
-    """Re-rank an app card against live managed-provider readiness so
-    ``default_provider`` and ``supports_managed_instant`` reflect whether
-    platform keys, the gateway managed-key channel, and REST runtime are wired."""
+    """Re-rank an app card against live managed-provider readiness and emit
+    per-provider ``credential.kind="managed_vendor"`` + ``managed_ready`` so
+    ``default_provider``, ``supports_managed_instant``, and frontend provider
+    readiness checks reflect live server configuration."""
     app_id = str(app.get("id") or "")
     providers = [p for p in (app.get("providers") or []) if isinstance(p, dict)]
     has_managed = any(managed_catalog.is_managed_vendor_provider(p) for p in providers)
@@ -705,7 +765,13 @@ def _apply_effective_managed_readiness(
         else _rest_runtime_configured()
     )
 
-    def _ready_fn(prov: dict[str, Any]) -> bool:
+    def _ready_fn(prov: Mapping[str, Any]) -> bool:
+        existing_connect = prov.get("connect")
+        if (
+            isinstance(existing_connect, Mapping)
+            and existing_connect.get("served") is False
+        ):
+            return False
         return managed_catalog.is_managed_provider_ready(
             app_id,
             prov,
@@ -717,9 +783,18 @@ def _apply_effective_managed_readiness(
         rest_runtime_configured=runtime_flag,
         managed_ready_fn=_ready_fn,
     )
-    eff_providers = effective.get("providers") or []
+    eff_providers = [
+        _annotate_managed_provider_readiness(
+            app_id,
+            p,
+            rest_runtime_configured=runtime_flag,
+        )
+        for p in (effective.get("providers") or [])
+        if isinstance(p, Mapping)
+    ]
+    effective["providers"] = eff_providers
     managed_ready = any(
-        managed_catalog.is_managed_vendor_provider(p) and _ready_fn(p)
+        managed_catalog.is_managed_vendor_provider(p) and p.get("managed_ready") is True
         for p in eff_providers
     )
     default_id = effective.get("default_provider")
