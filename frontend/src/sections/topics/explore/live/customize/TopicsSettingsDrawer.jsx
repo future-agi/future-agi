@@ -30,7 +30,6 @@ import {
 } from "../../api/configApi";
 import {
   createTopicAlert,
-  deleteTopicAlert,
   refreshAlerts,
   updateTopicAlert,
   useTopicAlerts,
@@ -41,6 +40,7 @@ import { CountBars, InfoTip } from "./customizeParts";
 import {
   LANGUAGES,
   READING_MODELS,
+  alertChanges,
   lensesBody,
   lensesChanged,
   projectAlerts,
@@ -179,34 +179,18 @@ export default function TopicsSettingsDrawer({
   const setAlert = (field) => (value) =>
     setAlerts((before) => ({ ...before, [field]: value }));
 
+  // Only what was changed is sent: a switch turned on creates or unmutes
+  // its alert, one turned off mutes it (never deletes it), a new
+  // threshold or webhook updates it. A muted alert left off stays as is.
   const syncAlerts = async () => {
     if (!alerts) return;
-    const webhook = alerts.webhook.trim();
-    const wanted = {
-      new_topic: alerts.newTopic ? 0 : null,
-      measure_drop_points: alerts.drop ? Number(alerts.dropPts) / 100 : null,
-      volume_jump: alerts.grow ? Number(alerts.growPct) : null,
-    };
-    for (const [kind, threshold] of Object.entries(wanted)) {
-      const current = saved[kind];
-      if (threshold == null) {
-        if (current) await deleteTopicAlert(current.id);
-      } else if (!current) {
-        await createTopicAlert({
-          project_id: projectId,
-          kind,
-          threshold,
-          ...(webhook ? { slack_webhook_url: webhook } : {}),
-        });
-      } else {
-        await updateTopicAlert(current.id, {
-          threshold,
-          is_mute: false,
-          ...(webhook ? { slack_webhook_url: webhook } : {}),
-        });
-      }
+    const changes = alertChanges(saved, alerts);
+    for (const change of changes) {
+      if (change.create)
+        await createTopicAlert({ project_id: projectId, ...change.create });
+      else await updateTopicAlert(change.id, change.update);
     }
-    refreshAlerts(client, projectId);
+    if (changes.length) refreshAlerts(client, projectId);
   };
 
   const apply = async () => {

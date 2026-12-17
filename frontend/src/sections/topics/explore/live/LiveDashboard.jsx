@@ -844,9 +844,11 @@ function ReadyDashboard({
     setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
-  // Edit topics draws the list as bars, with no split.
+  // Edit topics draws the list as bars, with no split, in your order (most
+  // sessions first until someone sets one), so moving a topic never
+  // re-reads the list under another sort.
   const startEditing = () => {
-    change({ view: null });
+    change({ view: null, sort: POSITION_SORT.id });
     setSplit(null);
     setEditing(true);
   };

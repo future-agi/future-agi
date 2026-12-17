@@ -95,6 +95,43 @@ export function projectAlerts(alerts) {
   return byKind;
 }
 
+/**
+ * The alert writes a settings save makes, only for what changed: `saved`
+ * is projectAlerts' kinds, `form` the switches, thresholds and webhook.
+ * A switch turned on creates its alert (or unmutes it), one turned off
+ * mutes it, a new threshold or webhook updates it. Each is `{create}` or
+ * `{id, update}`.
+ */
+export function alertChanges(saved, form) {
+  const webhook = form.webhook.trim();
+  const hook = webhook ? { slack_webhook_url: webhook } : {};
+  const wanted = [
+    ["new_topic", form.newTopic, 0],
+    ["measure_drop_points", form.drop, Number(form.dropPts) / 100],
+    ["volume_jump", form.grow, Number(form.growPct)],
+  ];
+  const changes = [];
+  wanted.forEach(([kind, on, threshold]) => {
+    const alert = saved[kind];
+    const wasOn = Boolean(alert) && alert.status === "on";
+    if (!alert) {
+      if (on) changes.push({ create: { kind, threshold, ...hook } });
+      return;
+    }
+    if (!on) {
+      if (wasOn) changes.push({ id: alert.id, update: { is_mute: true } });
+      return;
+    }
+    const moved = kind !== "new_topic" && alert.threshold !== threshold;
+    if (!wasOn || moved || webhook)
+      changes.push({
+        id: alert.id,
+        update: { threshold, is_mute: false, ...hook },
+      });
+  });
+  return changes;
+}
+
 /** Where Topics alerts go, for the ⋯ menu's Alerts. */
 export function alertsText(alerts, many) {
   const kinds = projectAlerts(alerts);

@@ -20,7 +20,6 @@ const CAPABILITY_PREVIEW = Object.freeze({
   [CAPABILITY.FALCON_AI]: "falconAI",
   [CAPABILITY.INSTANT_EVAL]: "instantEval",
   [CAPABILITY.INSIGHTS]: "insights",
-  [CAPABILITY.TOPICS]: "topics",
   [CAPABILITY.FIX_MY_AGENT]: "fixMyAgent",
   [CAPABILITY.OPTIMIZATION]: "optimization",
   [CAPABILITY.DATA_MASKING]: "dataMasking",
@@ -38,7 +37,9 @@ const GateLoading = () => (
 );
 
 // `label` names the feature in the fallback, so a user never reads its key.
-export default function CapabilityGate({ feature, label, children }) {
+// `preview` names the upgrade card to show when it differs from the
+// feature's own: Topics is granted by Insights but has its own card.
+export default function CapabilityGate({ feature, label, preview, children }) {
   const { data, isLoading, isError, refetch } = useCapabilities();
 
   if (isLoading) {
@@ -82,7 +83,7 @@ export default function CapabilityGate({ feature, label, children }) {
 
   const reasonCode = featureData?.reason_code;
 
-  const previewFeature = CAPABILITY_PREVIEW[feature];
+  const previewFeature = preview ?? CAPABILITY_PREVIEW[feature];
   if (previewFeature) {
     return (
       <Suspense fallback={<GateLoading />}>
@@ -126,5 +127,6 @@ export default function CapabilityGate({ feature, label, children }) {
 CapabilityGate.propTypes = {
   feature: PropTypes.string.isRequired,
   label: PropTypes.string,
+  preview: PropTypes.string,
   children: PropTypes.node,
 };

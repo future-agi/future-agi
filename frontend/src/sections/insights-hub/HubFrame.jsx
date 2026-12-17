@@ -819,7 +819,8 @@ export default function HubFrame({
   const setProject = useCallback(
     (id) => {
       if (id !== undefined && id !== (projectId ?? null))
-        navigate(hubPath(id, activeTab));
+        // All projects is Topics' cross-project overview.
+        navigate(hubPath(id, id ? activeTab : HUB_TABS.TOPICS));
     },
     [navigate, projectId, activeTab],
   );

@@ -205,7 +205,7 @@ describe("lensModel", () => {
         name: "plan",
         question: "Which plan is it?",
         icon: "solar:tag-linear",
-        tip: "From the attribute “plan”",
+        tip: "Suggested by your attribute “plan”",
       },
     ]);
   });

@@ -42,6 +42,8 @@ import { reviewTotals, mergeTargets } from "./reviewModel";
 // scrolls to it and marks it briefly.
 
 const FLASH_MS = 1600;
+// Mini-maps read for the first cards only: one request each.
+const MAX_MAPS = 6;
 const CAUGHT_UP_HELP =
   "Topics looks for new groups every night. New ones wait here for you.";
 
@@ -168,7 +170,7 @@ MergeMenu.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-function Suggestion({ item, projectId, canWrite, topics, units, flash }) {
+function Suggestion({ item, projectId, canWrite, topics, units, flash, map }) {
   const decision = useReviewDecision();
   const [anchor, setAnchor] = useState(null);
   const decide = async (action, into = null) => {
@@ -262,7 +264,7 @@ function Suggestion({ item, projectId, canWrite, topics, units, flash }) {
           label={`${units.many} a day: ${daily.join(", ")}`}
         />
       )}
-      <MiniMap projectId={projectId} reviewId={item.id} />
+      {map && <MiniMap projectId={projectId} reviewId={item.id} />}
       {item.quotes?.slice(0, 1).map(({ quote }) => (
         <Typography
           key={quote}
@@ -329,16 +331,18 @@ Suggestion.propTypes = {
   topics: PropTypes.array.isRequired,
   units: PropTypes.object.isRequired,
   flash: PropTypes.bool,
+  // Whether to read and draw its mini-map (the first few cards only).
+  map: PropTypes.bool,
 };
 
 export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
   const query = useTopicReview(projectId);
   const canWrite = useCanStartRuns();
   const items = query.data?.items ?? [];
-  // The topics a suggestion can merge into: What users want this week.
+  // The topics a suggestion can merge into: its grouping's, this week.
   const want = useLiveRead(
     "overview",
-    { project_id: projectId, lens: "want" },
+    { project_id: projectId, lens: items[0]?.lens ?? "want" },
     canWrite && items.length > 0,
   );
   const topics = want.data?.topics ?? [];
@@ -388,7 +392,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
             title={`Groups Topics found in ${units.many} that fit no existing topic. Until you decide, their ${units.many} count under Other. Added topics go to What users want.`}
           />
         </Stack>
-        {items.map((item) => (
+        {items.map((item, i) => (
           <Suggestion
             key={item.id}
             item={item}
@@ -397,6 +401,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
             topics={topics}
             units={units}
             flash={flash === item.id}
+            map={i < MAX_MAPS || item.id === focusId}
           />
         ))}
       </Stack>

@@ -51,7 +51,6 @@ export const CAPABILITY = Object.freeze({
   OMEGA_PART_HOSTED_DEPLOYMENTS: "omega_part_hosted_deployments",
   INSTANT_EVAL: "instant_eval",
   INSIGHTS: "insights",
-  TOPICS: "topics",
   FIX_MY_AGENT: "fix_my_agent",
   // Service states reported directly by the capabilities view.
   CUSTOM_CODE_EVALS: "custom_code_evals",

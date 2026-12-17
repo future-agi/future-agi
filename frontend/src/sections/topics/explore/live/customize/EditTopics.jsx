@@ -483,7 +483,8 @@ export default function EditTopics({
                   data-topic-id={topic.id}
                   onClick={(event) => {
                     if (catchAll || renaming === topic.id) return;
-                    if (event.target.closest("button,input,a")) return;
+                    const control = "button,input,a,[role=button]";
+                    if (event.target.closest(control)) return;
                     toggle(topic.id);
                   }}
                   sx={{

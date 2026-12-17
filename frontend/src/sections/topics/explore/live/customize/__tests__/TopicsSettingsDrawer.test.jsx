@@ -41,6 +41,7 @@ vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
 
 import TopicsSettingsDrawer from "../TopicsSettingsDrawer";
 import {
+  alertChanges,
   alertsText,
   lensesBody,
   lensesChanged,
@@ -236,6 +237,27 @@ describe("settingsModel", () => {
       "want",
       "short",
       "plan",
+    ]);
+  });
+  it("mutes an alert turned off, never deletes it, and leaves a muted one alone", () => {
+    const saved = {
+      new_topic: { id: "a1", status: "on", threshold: 0 },
+      volume_jump: { id: "a2", status: "muted", threshold: 50 },
+    };
+    const form = {
+      webhook: "",
+      newTopic: false,
+      drop: false,
+      dropPts: "10",
+      grow: false,
+      growPct: "50",
+    };
+    expect(alertChanges(saved, form)).toEqual([
+      { id: "a1", update: { is_mute: true } },
+    ]);
+    expect(alertChanges(saved, { ...form, grow: true })).toEqual([
+      { id: "a1", update: { is_mute: true } },
+      { id: "a2", update: { threshold: 50, is_mute: false } },
     ]);
   });
   it("words the saved settings and where alerts go", () => {

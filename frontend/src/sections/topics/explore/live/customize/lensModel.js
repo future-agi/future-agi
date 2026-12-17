@@ -28,9 +28,10 @@ export const GROUPING_PICKS = [
   },
 ];
 /**
- * Picks from the project's own attributes: the ones Split by suggests
- * (they set the project's units apart most), each as a grouping by its
- * values.
+ * Picks suggested by the project's own attributes: the ones Split by
+ * suggests (they set the project's units apart most). Like any grouping,
+ * Topics answers the question by reading each unit, not by copying the
+ * stored value.
  */
 export function attributePicks(result) {
   return (result?.suggested ?? [])
@@ -41,7 +42,7 @@ export function attributePicks(result) {
       name: s.label,
       question: `Which ${s.label} is it?`,
       icon: "solar:tag-linear",
-      tip: `From the attribute “${s.label}”`,
+      tip: `Suggested by your attribute “${s.label}”`,
     }));
 }
 // The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
