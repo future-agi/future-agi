@@ -199,7 +199,7 @@ def backfill_encrypted_monitor_webhooks(
     while True:
         with transaction.atomic(using=db_alias):
             where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
-            params: list[object] = [prefix_like] * len(columns)
+            params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
             if last_id is not None:
                 where_sql = sql.SQL("{pk} > %s AND ({pred})").format(
                     pk=pk_ident, pred=plaintext_pred
@@ -228,7 +228,7 @@ def backfill_encrypted_monitor_webhooks(
                     pk = row[0]
                     last_id = pk
                     assignments: list[sql.Composable] = []
-                    update_params: list[object] = []
+                    update_params: list[str | uuid.UUID] = []
                     for col_name, raw_value in zip(columns, row[1:], strict=True):
                         if raw_value and not str(raw_value).startswith(
                             ENCRYPTED_DELIVERY_PREFIX
