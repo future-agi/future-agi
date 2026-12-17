@@ -61,6 +61,7 @@ export function useDatasetAvailability(datasetId, { list, listLoading }) {
     retry: (count, error) => isDatasetGoneError(error) && count < 3,
     retryDelay: (attempt) => 400 * 2 ** attempt,
     staleTime: 30000,
+    refetchOnMount: "always",
     meta: { errorHandled: true },
   });
   return {

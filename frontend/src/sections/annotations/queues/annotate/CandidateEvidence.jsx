@@ -33,7 +33,11 @@ export default function CandidateEvidence({ candidate, blind, traceUrl }) {
             }}
           >
             <Iconify
-              icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+              icon={
+                open
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={14}
             />
             Eval reasons ({reasons.length})
@@ -53,7 +57,7 @@ export default function CandidateEvidence({ candidate, blind, traceUrl }) {
                     component="span"
                     sx={{
                       fontWeight: 600,
-                      color: r.pass ? "success.dark" : "error.main",
+                      color: r.pass ? "status.success.fg" : "status.danger.fg",
                     }}
                   >
                     {r.name} · {r.pass ? "Pass" : "Fail"}
@@ -83,9 +87,9 @@ export default function CandidateEvidence({ candidate, blind, traceUrl }) {
             gap: 0.5,
           }}
         >
-          <Iconify icon="mdi:timeline-text-outline" width={14} />
+          <Iconify icon="solar:route-linear" width={14} />
           Open trace
-          <Iconify icon="mdi:open-in-new" width={12} />
+          <Iconify icon="solar:square-top-down-linear" width={12} />
         </Link>
       ) : null}
     </Stack>

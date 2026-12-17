@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Box, Grid, useTheme } from "@mui/material";
 import { chartAxisColors, seriesColor } from "src/theme/data-colors";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";

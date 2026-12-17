@@ -828,7 +828,7 @@ class TestWhoReadsIt:
         monkeypatch.setattr(
             harness_agent_versions,
             "_shared_definition",
-            lambda *_args: SimpleNamespace(id=uuid.uuid4()),
+            lambda *_args, **_kwargs: SimpleNamespace(id=uuid.uuid4()),
         )
         monkeypatch.setattr(
             harness_agent_versions, "environment_owned", lambda *_args: True

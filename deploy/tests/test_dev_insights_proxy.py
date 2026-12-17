@@ -35,9 +35,10 @@ class InsightsProxyTests(unittest.TestCase):
                 self.assertIsNone(self.route.fullmatch(path))
         self.assertIn("proxy_read_timeout 210s;", self.ask["body"])
         self.assertEqual(self.template.count("proxy_read_timeout 210s;"), 1)
+        # The OTLP traces location, the skills collection and the default location.
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
 
     def test_preserves_other_deadlines_and_never_replays_paid_post(self):
@@ -82,7 +83,7 @@ class EpochModelProxyTests(unittest.TestCase):
         self.assertEqual(self.template.count("proxy_read_timeout 960s;"), 1)
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
 
     def test_preserves_other_deadlines_and_never_replays_paid_epoch_model_post(self):
@@ -142,7 +143,7 @@ class WebSocketProxyTests(unittest.TestCase):
         self.assertEqual(self.template.count("proxy_send_timeout 3600s;"), 1)
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
         self.assertNotIn("proxy_set_header Upgrade", self.default_location["body"])
 
