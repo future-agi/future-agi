@@ -444,6 +444,8 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.provider_credential import AgentccProviderCredential
         from model_hub.models.api_key import ApiKey, SecretModel
         from model_hub.models.custom_models import CustomAIModel
+        from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+        from model_hub.models.version_evaluations import VersionEvaluation
         from simulate.models.agent_definition import ProviderCredentials
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
@@ -474,6 +476,9 @@ class TestIntegrationsReencryptLifecycle:
             (ProjectOtlpForwarding, ("headers_encrypted",)),
             (ApiKey, ("key",)),
             (SecretModel, ("key",)),
+            (RemoteEvalConfig, ("encrypted_credentials",)),
+            (RemoteEvalJob, ("encrypted_credentials",)),
+            (VersionEvaluation, ("encrypted_credential",)),
         )
         assert reencrypt.ENC_JSON_COLUMNS == (
             (ApiKey, "config_json"),

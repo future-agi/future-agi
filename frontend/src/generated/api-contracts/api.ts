@@ -477,6 +477,7 @@ import type {
   DatasetOptimizationApi,
   DatasetOptimizationCreateApi,
   DatasetOptimizationDetailApiResponseApi,
+  DatasetQueryResponseApi,
   DatasetRowDataRequestApi,
   DatasetRowDataResponseApi,
   DatasetRowDiffRequestApi,
@@ -489,6 +490,8 @@ import type {
   DatasetSourcePreviewApi,
   DatasetSourceResponseApi,
   DatasetSourceTaskRequestApi,
+  DatasetStarRequestApi,
+  DatasetStarResponseApi,
   DatasetStaticColumnRequestApi,
   DatasetTableResponseApi,
   DatasetUpdateCellValueRequestApi,
@@ -695,6 +698,11 @@ import type {
   FetchAssistantResponseApi,
   FetchGraphResponseApi,
   FileUploadResponseApi,
+  FolderListResponseApi,
+  FolderMoveDatasetsApi,
+  FolderMoveResponseApi,
+  FolderPathApi,
+  FolderResponseApi,
   GCPMarketplaceSignupRequestApi,
   GCPMarketplaceSignupResponseApi,
   GatewayBatchCancelResponseApi,
@@ -1144,6 +1152,7 @@ import type {
   ModelHubApiModelsListListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDatasetsQueryListParams,
   ModelHubDevelopsColumnRunsStatusListParams,
   ModelHubDevelopsGetDatasetTableListParams,
   ModelHubDevelopsGetDatasetsListParams,
@@ -33401,6 +33410,441 @@ export const modelHubCustomModelsUpdateMetricCreate = async (
   );
 };
 
+export type modelHubDatasetFoldersListResponse200 = {
+  data: FolderListResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetFoldersListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersListResponseSuccess =
+  modelHubDatasetFoldersListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersListResponseError = (
+  | modelHubDatasetFoldersListResponse400
+  | modelHubDatasetFoldersListResponse403
+  | modelHubDatasetFoldersListResponse404
+  | modelHubDatasetFoldersListResponse409
+  | modelHubDatasetFoldersListResponse500
+  | modelHubDatasetFoldersListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersListResponse =
+  | modelHubDatasetFoldersListResponseSuccess
+  | modelHubDatasetFoldersListResponseError;
+
+export const getModelHubDatasetFoldersListUrl = () => {
+  return `/model-hub/dataset-folders/`;
+};
+
+export const modelHubDatasetFoldersList = async (
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersListResponse> => {
+  return apiMutator<modelHubDatasetFoldersListResponse>(
+    getModelHubDatasetFoldersListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetFoldersCreateResponse201 = {
+  data: FolderResponseApi;
+  status: 201;
+};
+
+export type modelHubDatasetFoldersCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersCreateResponseSuccess =
+  modelHubDatasetFoldersCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersCreateResponseError = (
+  | modelHubDatasetFoldersCreateResponse400
+  | modelHubDatasetFoldersCreateResponse403
+  | modelHubDatasetFoldersCreateResponse404
+  | modelHubDatasetFoldersCreateResponse409
+  | modelHubDatasetFoldersCreateResponse500
+  | modelHubDatasetFoldersCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersCreateResponse =
+  | modelHubDatasetFoldersCreateResponseSuccess
+  | modelHubDatasetFoldersCreateResponseError;
+
+export const getModelHubDatasetFoldersCreateUrl = () => {
+  return `/model-hub/dataset-folders/`;
+};
+
+export const modelHubDatasetFoldersCreate = async (
+  folderPathApi: FolderPathApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersCreateResponse> => {
+  return apiMutator<modelHubDatasetFoldersCreateResponse>(
+    getModelHubDatasetFoldersCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(folderPathApi),
+    },
+  );
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse200 = {
+  data: FolderMoveResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponseSuccess =
+  modelHubDatasetFoldersMoveDatasetsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersMoveDatasetsCreateResponseError = (
+  | modelHubDatasetFoldersMoveDatasetsCreateResponse400
+  | modelHubDatasetFoldersMoveDatasetsCreateResponse403
+  | modelHubDatasetFoldersMoveDatasetsCreateResponse404
+  | modelHubDatasetFoldersMoveDatasetsCreateResponse409
+  | modelHubDatasetFoldersMoveDatasetsCreateResponse500
+  | modelHubDatasetFoldersMoveDatasetsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersMoveDatasetsCreateResponse =
+  | modelHubDatasetFoldersMoveDatasetsCreateResponseSuccess
+  | modelHubDatasetFoldersMoveDatasetsCreateResponseError;
+
+export const getModelHubDatasetFoldersMoveDatasetsCreateUrl = () => {
+  return `/model-hub/dataset-folders/move-datasets/`;
+};
+
+export const modelHubDatasetFoldersMoveDatasetsCreate = async (
+  folderMoveDatasetsApi: FolderMoveDatasetsApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersMoveDatasetsCreateResponse> => {
+  return apiMutator<modelHubDatasetFoldersMoveDatasetsCreateResponse>(
+    getModelHubDatasetFoldersMoveDatasetsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(folderMoveDatasetsApi),
+    },
+  );
+};
+
+export type modelHubDatasetFoldersReadResponse200 = {
+  data: FolderResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetFoldersReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersReadResponseSuccess =
+  modelHubDatasetFoldersReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersReadResponseError = (
+  | modelHubDatasetFoldersReadResponse400
+  | modelHubDatasetFoldersReadResponse403
+  | modelHubDatasetFoldersReadResponse404
+  | modelHubDatasetFoldersReadResponse409
+  | modelHubDatasetFoldersReadResponse500
+  | modelHubDatasetFoldersReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersReadResponse =
+  | modelHubDatasetFoldersReadResponseSuccess
+  | modelHubDatasetFoldersReadResponseError;
+
+export const getModelHubDatasetFoldersReadUrl = (folderId: string) => {
+  return `/model-hub/dataset-folders/${folderId}/`;
+};
+
+export const modelHubDatasetFoldersRead = async (
+  folderId: string,
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersReadResponse> => {
+  return apiMutator<modelHubDatasetFoldersReadResponse>(
+    getModelHubDatasetFoldersReadUrl(folderId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse200 = {
+  data: FolderResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponseSuccess =
+  modelHubDatasetFoldersPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersPartialUpdateResponseError = (
+  | modelHubDatasetFoldersPartialUpdateResponse400
+  | modelHubDatasetFoldersPartialUpdateResponse403
+  | modelHubDatasetFoldersPartialUpdateResponse404
+  | modelHubDatasetFoldersPartialUpdateResponse409
+  | modelHubDatasetFoldersPartialUpdateResponse500
+  | modelHubDatasetFoldersPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersPartialUpdateResponse =
+  | modelHubDatasetFoldersPartialUpdateResponseSuccess
+  | modelHubDatasetFoldersPartialUpdateResponseError;
+
+export const getModelHubDatasetFoldersPartialUpdateUrl = (folderId: string) => {
+  return `/model-hub/dataset-folders/${folderId}/`;
+};
+
+export const modelHubDatasetFoldersPartialUpdate = async (
+  folderId: string,
+  folderPathApi: FolderPathApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersPartialUpdateResponse> => {
+  return apiMutator<modelHubDatasetFoldersPartialUpdateResponse>(
+    getModelHubDatasetFoldersPartialUpdateUrl(folderId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(folderPathApi),
+    },
+  );
+};
+
+export type modelHubDatasetFoldersDeleteResponse200 = {
+  data: DevelopDatasetMessageResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetFoldersDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetFoldersDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetFoldersDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetFoldersDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetFoldersDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetFoldersDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetFoldersDeleteResponseSuccess =
+  modelHubDatasetFoldersDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetFoldersDeleteResponseError = (
+  | modelHubDatasetFoldersDeleteResponse400
+  | modelHubDatasetFoldersDeleteResponse403
+  | modelHubDatasetFoldersDeleteResponse404
+  | modelHubDatasetFoldersDeleteResponse409
+  | modelHubDatasetFoldersDeleteResponse500
+  | modelHubDatasetFoldersDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetFoldersDeleteResponse =
+  | modelHubDatasetFoldersDeleteResponseSuccess
+  | modelHubDatasetFoldersDeleteResponseError;
+
+export const getModelHubDatasetFoldersDeleteUrl = (folderId: string) => {
+  return `/model-hub/dataset-folders/${folderId}/`;
+};
+
+export const modelHubDatasetFoldersDelete = async (
+  folderId: string,
+  datasetStarRequestApi: DatasetStarRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetFoldersDeleteResponse> => {
+  return apiMutator<modelHubDatasetFoldersDeleteResponse>(
+    getModelHubDatasetFoldersDeleteUrl(folderId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetStarRequestApi),
+    },
+  );
+};
+
 export type modelHubDatasetOptimizationListResponse200 = {
   data: ModelHubDatasetOptimizationList200;
   status: 200;
@@ -35166,6 +35610,95 @@ export const modelHubDatasetsHuggingfaceListCreate = async (
   );
 };
 
+export type modelHubDatasetsQueryListResponse200 = {
+  data: DatasetQueryResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsQueryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsQueryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsQueryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsQueryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsQueryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsQueryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsQueryListResponseSuccess =
+  modelHubDatasetsQueryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsQueryListResponseError = (
+  | modelHubDatasetsQueryListResponse400
+  | modelHubDatasetsQueryListResponse403
+  | modelHubDatasetsQueryListResponse404
+  | modelHubDatasetsQueryListResponse409
+  | modelHubDatasetsQueryListResponse500
+  | modelHubDatasetsQueryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsQueryListResponse =
+  | modelHubDatasetsQueryListResponseSuccess
+  | modelHubDatasetsQueryListResponseError;
+
+export const getModelHubDatasetsQueryListUrl = (
+  params?: ModelHubDatasetsQueryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/query/?${stringifiedParams}`
+    : `/model-hub/datasets/query/`;
+};
+
+export const modelHubDatasetsQueryList = async (
+  params?: ModelHubDatasetsQueryListParams,
+  options?: RequestInit,
+): Promise<modelHubDatasetsQueryListResponse> => {
+  return apiMutator<modelHubDatasetsQueryListResponse>(
+    getModelHubDatasetsQueryListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubDatasetsAddApiColumnCreateResponse200 = {
   data: DynamicColumnCreateResponseApi;
   status: 200;
@@ -36308,6 +36841,154 @@ export const modelHubDatasetsPreviewCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(previewDatasetOperationRequestApi),
+    },
+  );
+};
+
+export type modelHubDatasetsStarCreateResponse200 = {
+  data: DatasetStarResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsStarCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsStarCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsStarCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsStarCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsStarCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsStarCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsStarCreateResponseSuccess =
+  modelHubDatasetsStarCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsStarCreateResponseError = (
+  | modelHubDatasetsStarCreateResponse400
+  | modelHubDatasetsStarCreateResponse403
+  | modelHubDatasetsStarCreateResponse404
+  | modelHubDatasetsStarCreateResponse409
+  | modelHubDatasetsStarCreateResponse500
+  | modelHubDatasetsStarCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsStarCreateResponse =
+  | modelHubDatasetsStarCreateResponseSuccess
+  | modelHubDatasetsStarCreateResponseError;
+
+export const getModelHubDatasetsStarCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/star/`;
+};
+
+export const modelHubDatasetsStarCreate = async (
+  datasetId: string,
+  datasetStarRequestApi: DatasetStarRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsStarCreateResponse> => {
+  return apiMutator<modelHubDatasetsStarCreateResponse>(
+    getModelHubDatasetsStarCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetStarRequestApi),
+    },
+  );
+};
+
+export type modelHubDatasetsStarDeleteResponse200 = {
+  data: DatasetStarResponseApi;
+  status: 200;
+};
+
+export type modelHubDatasetsStarDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDatasetsStarDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDatasetsStarDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDatasetsStarDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDatasetsStarDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDatasetsStarDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDatasetsStarDeleteResponseSuccess =
+  modelHubDatasetsStarDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDatasetsStarDeleteResponseError = (
+  | modelHubDatasetsStarDeleteResponse400
+  | modelHubDatasetsStarDeleteResponse403
+  | modelHubDatasetsStarDeleteResponse404
+  | modelHubDatasetsStarDeleteResponse409
+  | modelHubDatasetsStarDeleteResponse500
+  | modelHubDatasetsStarDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDatasetsStarDeleteResponse =
+  | modelHubDatasetsStarDeleteResponseSuccess
+  | modelHubDatasetsStarDeleteResponseError;
+
+export const getModelHubDatasetsStarDeleteUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/star/`;
+};
+
+export const modelHubDatasetsStarDelete = async (
+  datasetId: string,
+  datasetStarRequestApi: DatasetStarRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDatasetsStarDeleteResponse> => {
+  return apiMutator<modelHubDatasetsStarDeleteResponse>(
+    getModelHubDatasetsStarDeleteUrl(datasetId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetStarRequestApi),
     },
   );
 };

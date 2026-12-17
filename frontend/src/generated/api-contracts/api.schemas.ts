@@ -8473,6 +8473,7 @@ export const QueueItemApiSourceType = {
   prototype_run: "prototype_run",
   call_execution: "call_execution",
   trace_session: "trace_session",
+  pairwise: "pairwise",
 } as const;
 
 export type QueueItemApiStatus =
@@ -9960,6 +9961,68 @@ export interface CustomAIModelDefaultMetricRequestApi {
   metric_id: string;
 }
 
+export interface FolderItemApi {
+  id: string;
+  /** @minLength 1 */
+  path: string;
+  count: number;
+  total: number;
+}
+
+export interface FolderListResultApi {
+  folders: FolderItemApi[];
+  all_count: number;
+  no_folder_count: number;
+  starred_count: number;
+}
+
+export interface FolderListResponseApi {
+  status: boolean;
+  result: FolderListResultApi;
+}
+
+export interface FolderPathApi {
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  path: string;
+}
+
+export interface FolderResponseApi {
+  status: boolean;
+  result: FolderItemApi;
+}
+
+export interface FolderMoveDatasetsApi {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  dataset_ids: string[];
+  folder_id: string;
+}
+
+export interface FolderMoveResultApi {
+  dataset_ids: string[];
+  folder_id: string;
+}
+
+export interface FolderMoveResponseApi {
+  status: boolean;
+  result: FolderMoveResultApi;
+}
+
+export interface DatasetStarRequestApi {
+  [key: string]: unknown;
+}
+
+export interface DevelopDatasetMessageResponseApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+}
+
 export type DatasetOptimizationListApiOptimizerAlgorithm =
   (typeof DatasetOptimizationListApiOptimizerAlgorithm)[keyof typeof DatasetOptimizationListApiOptimizerAlgorithm];
 
@@ -10471,6 +10534,92 @@ export interface HuggingFaceDatasetListResponseApi {
   result: HuggingFaceDatasetListResponseResultApi;
 }
 
+export interface DatasetAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type DatasetQueryItemApiMetadata = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetQueryItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  tags: string[];
+  metadata: DatasetQueryItemApiMetadata;
+  /** @minLength 1 */
+  kind?: string;
+  starred: boolean;
+  agent_ids: string[];
+  agents: DatasetAgentApi[];
+  folder: string;
+  folder_id: string;
+  number_of_datapoints: number;
+  number_of_experiments: number;
+  number_of_optimisations: number;
+  derived_datasets: number;
+  created_by?: string;
+  created_by_name?: string;
+  /**
+   * Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.
+   * @minLength 1
+   */
+  source?: string;
+  updated_at?: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  dataset_type: string;
+}
+
+export interface DatasetQueryGroupApi {
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minimum 0 */
+  count: number;
+  /** @minimum 0 */
+  below_baseline: number;
+  datasets: DatasetQueryItemApi[];
+}
+
+export interface DatasetQueryFolderApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 0 */
+  count: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+export type DatasetQueryResultApiFacets = { [key: string]: string };
+
+export type DatasetQueryResultApiMetadataTypes = { [key: string]: string };
+
+export type DatasetQueryResultApiLeftOut = { [key: string]: number };
+
+export interface DatasetQueryResultApi {
+  datasets: DatasetQueryItemApi[];
+  /** @minimum 0 */
+  total_pages: number;
+  /** @minimum 0 */
+  total_count: number;
+  groups: DatasetQueryGroupApi[];
+  folders: DatasetQueryFolderApi[];
+  facets: DatasetQueryResultApiFacets;
+  metadata_types: DatasetQueryResultApiMetadataTypes;
+  left_out: DatasetQueryResultApiLeftOut;
+}
+
+export interface DatasetQueryResponseApi {
+  status: boolean;
+  result: DatasetQueryResultApi;
+}
+
 export type AddApiColumnRequestApiConfig = { [key: string]: unknown };
 
 export interface AddApiColumnRequestApi {
@@ -10591,12 +10740,6 @@ export interface CompareExperimentEvalRequestApi {
   experiment_id?: string;
   composite_weight_overrides?: CompareExperimentEvalRequestApiCompositeWeightOverrides;
   dataset_ids?: string[];
-}
-
-export interface DevelopDatasetMessageResponseApi {
-  status: boolean;
-  /** @minLength 1 */
-  result: string;
 }
 
 export interface CompareStartEvalsRequestApi {
@@ -10835,6 +10978,16 @@ export interface PreviewDatasetOperationResultApi {
 export interface PreviewDatasetOperationResponseApi {
   status: boolean;
   result: PreviewDatasetOperationResultApi;
+}
+
+export interface DatasetStarResultApi {
+  dataset_id: string;
+  starred: boolean;
+}
+
+export interface DatasetStarResponseApi {
+  status: boolean;
+  result: DatasetStarResultApi;
 }
 
 export interface DeleteEvalTemplateApi {
@@ -16831,7 +16984,6 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
-  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -69606,6 +69758,29 @@ export type ModelHubDatasetOptimizationList200 = {
   next?: string;
   previous?: string;
   results: DatasetOptimizationListApi[];
+};
+
+export type ModelHubDatasetsQueryListParams = {
+  /**
+   * @minimum 0
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+  search_text?: string;
+  sort?: string;
+  /**
+   * @maxLength 65536
+   */
+  filters?: string;
+  /**
+   * @maxLength 128
+   */
+  group_by?: string;
+  starred_first?: boolean;
 };
 
 export type ModelHubDevelopsGetDatasetsListParams = {

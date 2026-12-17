@@ -1,6 +1,7 @@
 import copy
 import uuid
 
+from django.core.validators import RegexValidator
 from django.db import models
 
 from accounts.models import Organization, User
@@ -25,6 +26,19 @@ class CustomAIModel(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     user_model_id = models.CharField(max_length=255, null=False)
+    match_pattern = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        validators=[
+            RegexValidator(
+                r"^[^\s?\[\]]*\Z",
+                "Use only * as a wildcard; no whitespace, ? or brackets.",
+            )
+        ],
+    )
+    match_priority = models.IntegerField(default=0, db_default=0)
     deleted = models.BooleanField(default=False)
     key_config = models.JSONField(null=True, blank=True)
     provider = models.CharField(
@@ -144,3 +158,43 @@ class CustomAIModel(BaseModel):
 
     def __str__(self):
         return str(self.id)
+
+
+class CustomAIModelPrice(models.Model):
+    """Append-only, effective-dated price of a custom model, in USD per 1M
+    tokens. A NULL cache rate uses the input rate and a NULL reasoning rate
+    the output rate; 0 is an explicit free rate."""
+
+    DETAIL_RATE_FIELDS = (
+        "cache_read_token_cost",
+        "cache_write_token_cost",
+        "reasoning_token_cost",
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    custom_model = models.ForeignKey(
+        CustomAIModel, on_delete=models.CASCADE, related_name="price_history"
+    )
+    effective_from = models.DateTimeField()
+    input_token_cost = models.FloatField()
+    output_token_cost = models.FloatField()
+    cache_read_token_cost = models.FloatField(null=True, blank=True)
+    cache_write_token_cost = models.FloatField(null=True, blank=True)
+    reasoning_token_cost = models.FloatField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        db_table = "model_hub_customaimodelprice"
+        ordering = ["effective_from"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["custom_model", "effective_from"],
+                name="custom_model_price_effective_unique",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.custom_model_id}@{self.effective_from.isoformat()}"

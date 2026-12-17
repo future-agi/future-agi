@@ -118,8 +118,6 @@ describe("api surface contract", () => {
       "/accounts/step-up/passkey/",
       "/accounts/step-up/passkey/options/",
       "/accounts/step-up/password/",
-      "/model-hub/dataset-folders/",
-      "/model-hub/dataset-folders/move-datasets/",
       "/model-hub/datasets/{dataset_id}/classification/",
       "/model-hub/datasets/{dataset_id}/result-reviews/",
       "/model-hub/datasets/{dataset_id}/schema/",
@@ -139,6 +137,12 @@ describe("api surface contract", () => {
       "/model-hub/r4/endpoints/test/",
       "/tracer/dataset/preview_sources/",
     ]);
+    for (const contractedFolderPath of [
+      "/model-hub/dataset-folders/",
+      "/model-hub/dataset-folders/move-datasets/",
+    ]) {
+      expect(isContractedApiPath(contractedFolderPath)).toBe(true);
+    }
     for (const [template, meta] of entries) {
       expect(isContractedApiPath(template)).toBe(false);
       expect(meta.status).toBe("active_uncontracted");
