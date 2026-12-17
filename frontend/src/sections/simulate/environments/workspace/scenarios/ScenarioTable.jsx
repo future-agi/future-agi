@@ -245,8 +245,10 @@ export default function ScenarioTable({
       size="small"
       sx={{
         tableLayout: "fixed",
-        width: "100%",
-        minWidth: tableWidth,
+        // A % width makes Chrome size the table as 1,000,000px inside a
+        // max-content parent, so set the px width and stretch with minWidth.
+        width: tableWidth,
+        minWidth: "100%",
         borderCollapse: "separate",
         borderSpacing: 0,
       }}
@@ -570,7 +572,10 @@ export default function ScenarioTable({
                           <SourceChip
                             label={rowSourceLabel(row, batch)}
                             evidence={Boolean(row?.evidenceOrigin)}
-                            href={evidenceOriginHref(row?.evidenceOrigin, envId)}
+                            href={evidenceOriginHref(
+                              row?.evidenceOrigin,
+                              envId,
+                            )}
                           />
                           <UnsavedMark row={row} />
                           <LifecycleMark

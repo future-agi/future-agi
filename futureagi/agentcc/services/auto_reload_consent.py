@@ -1,39 +1,45 @@
-"""Consent boundary for the main-owned auto-top-up claim path.
+"""Bind auto-reload consent to the settings saved under the ledger account lock."""
 
-Integration requirement: ee.usage.services.auto_topup.claim_auto_topup must call
-has_current_auto_reload_consent(account) immediately after _locked(org), inside
-its existing transaction, and return None on False, BEFORE reserving a claim.
-Do not catch database failures and continue charging. Settings and claims share
-the account row lock, so a settings disable or change serializes with claims.
-A charge already claimed before disable may complete, as the terms disclose.
-
-The legacy configure_auto_topup writer is NOT sufficient authorization: main
-must record the authenticated actor's receipt using this boundary after checking
-the current terms, or refuse enabling. Never synthesize consent for old rows.
-Saved-method writers must take the same account lock. A method replacement
-requires a new explicit acknowledgement; receipts are never rebound in place.
-"""
-
+from django.db import transaction
 from django.db.models import F
 
+from accounts.models import Organization, User
 from agentcc.auto_reload_terms import (
     AUTO_RELOAD_CONSENT_VERSION,
     AutoReloadConsentError,
     require_current_consent_version,
 )
 from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
+from tfc.constants.levels import Level
+from tfc.routers import primary_required
 
 
 def require_consent_actor(actor):
-    if not getattr(actor, "is_authenticated", False) or not getattr(actor, "pk", None):
+    if (
+        not isinstance(actor, User)
+        or not actor.is_authenticated
+        or not actor.is_active
+        or not actor.pk
+        or actor._state.adding
+    ):
         raise AutoReloadConsentError(
             "auto_reload_consent_actor_required",
             "An authenticated user must acknowledge the auto-reload terms.",
         )
 
 
+def require_consent_admin(actor, organization_id):
+    """Only an active admin or owner of the organization may accept the terms."""
+    organization = Organization.objects.filter(pk=organization_id).first()
+    level = actor.get_membership_level(organization) if organization else None
+    if level is None or level < Level.ADMIN:
+        raise AutoReloadConsentError(
+            "auto_reload_consent_admin_required",
+            "An organization admin must acknowledge the auto-reload terms.",
+        )
+
+
 def _payment_method_id(account):
-    """Only the server-persisted method can be bound; no client fallback."""
     value = getattr(account, "autoreload_payment_method_id", None)
     if (
         not isinstance(value, str)
@@ -46,13 +52,22 @@ def _payment_method_id(account):
 
 
 def record_auto_reload_consent(account, *, version, actor, accepted_at):
-    """Append, never overwrite, under the caller's transaction and account lock.
-
-    The caller must write this version/time to the ledger account in the SAME
-    transaction. A failed receipt write must roll back the account settings too.
-    """
+    """Append a receipt in the settings transaction so both writes commit together."""
     require_current_consent_version(version)
     require_consent_actor(actor)
+    require_consent_admin(actor, account.organization_id)
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Auto-reload consent requires the settings transaction.")
+    if (
+        not account.autoreload_enabled
+        or account.autoreload_consent_version != version
+        or accepted_at is None
+        or account.autoreload_consent_at != accepted_at
+    ):
+        raise AutoReloadConsentError(
+            "auto_reload_consent_mismatch",
+            "Auto-reload consent must match the saved settings.",
+        )
     payment_method_id = _payment_method_id(account)
     if payment_method_id is None:
         raise AutoReloadConsentError(
@@ -71,13 +86,9 @@ def record_auto_reload_consent(account, *, version, actor, accepted_at):
     )
 
 
+@primary_required
 def get_current_auto_reload_consent(account):
-    """Return the exact value-bound receipt, never a manufactured authorization.
-
-    Pass the freshly fetched account under its row lock for enqueue/claim use.
-    Settings and saved-method writers must take that same lock. Receipt rows
-    remain append-only; a later claim must recheck, not trust an earlier enqueue.
-    """
+    """Read the receipt on the primary, not from a potentially delayed replica."""
     if (
         account is None
         or not account.autoreload_enabled
@@ -100,10 +111,5 @@ def get_current_auto_reload_consent(account):
 
 
 def has_current_auto_reload_consent(account):
-    """Fail closed for absent, stale, actor-less or mismatched authorization.
-
-    This is a read-only predicate, not a replacement for the ledger's claim lock,
-    limits, balance check or idempotency. Pass the locked, freshly fetched row.
-    The ledger version/time alone never count as proof of a user's agreement.
-    """
+    """Claims must pass the locked account and let database errors abort the claim."""
     return get_current_auto_reload_consent(account) is not None

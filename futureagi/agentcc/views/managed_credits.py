@@ -42,6 +42,7 @@ setting BILLING_LEDGER_ACCEPT_LIVE accepts live money.
 
 import csv
 import importlib
+import os
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -138,14 +139,11 @@ CHECKOUT_MODULE = "ee.cloud.billing.managed_credits_checkout"
 # The usage event type of a managed call's spend (the ledger's admission check).
 MANAGED_SPEND_EVENT_TYPE = "gateway_managed_spend"
 CURRENCY = "USD"
-# Nothing in this build runs a managed-credit auto-reload: no caller starts
-# one and cloud billing has no reload adapter. So the settings save refuses
-# turning it on, before writing anything, and every summary reports it as not
-# available, instead of taking an agreement to charges that cannot happen.
-# Stored settings and consent receipts are kept exactly as they are.
-AUTO_RELOAD_AVAILABLE = False
-AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
-AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
+# Auto-reload availability (AUTO_RELOAD_AVAILABLE, is_auto_reload_available)
+# is resolved below from settings, BILLING_V2_AUTO_RELOAD_ENABLED, or the cloud
+# auto-topup runner module, and fails closed when none of them enables it.
+# While unavailable, the settings save refuses turning it on before writing
+# anything, and every summary reports it as not available.
 # The admin GET's account fields that all read 0 for an org with no account
 # hash (the gateway's handleOrgCredits: "an org never pushed reads as zeros").
 _UNPUSHED_ACCOUNT_FIELDS = (
@@ -189,6 +187,42 @@ class AutoReloadUnavailable(ManagedCreditsApiError):
 
 
 # --- enterprise boundaries --------------------------------------------------------
+
+
+def _default_auto_reload_available() -> bool:
+    """Resolve whether automatic managed-credit reloads are enabled.
+
+    Checks ``settings.AUTO_RELOAD_AVAILABLE`` first, then env
+    ``BILLING_V2_AUTO_RELOAD_ENABLED``, and otherwise returns True only when
+    the Cloud auto-topup runner module is installed (fail-closed otherwise).
+    """
+    override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
+    if override is not None:
+        return bool(override)
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
+    if env_raw is not None and env_raw.strip() != "":
+        return env_raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        importlib.import_module("ee.cloud.billing.managed_auto_topup")
+        return True
+    except ImportError:
+        return False
+
+
+AUTO_RELOAD_AVAILABLE: bool = _default_auto_reload_available()
+AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
+AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
+
+
+def is_auto_reload_available() -> bool:
+    """Runtime-dynamic availability check honoring settings/env/module override."""
+    override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
+    if override is not None:
+        return bool(override)
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
+    if env_raw is not None and env_raw.strip() != "":
+        return env_raw.strip().lower() in ("1", "true", "yes", "on")
+    return bool(AUTO_RELOAD_AVAILABLE)
 
 
 def _ledger() -> ModuleType:
@@ -395,7 +429,7 @@ def _gateway_lacks_account(state: dict, account: Any) -> bool:
 
 def _settings(account: Any, min_topup: Decimal) -> dict:
     disabled_reason = account.autoreload_disabled_reason if account else ""
-    if not AUTO_RELOAD_AVAILABLE:
+    if not is_auto_reload_available():
         # Whatever is stored, no reload runs. "enabled" stays the stored value.
         disabled_reason = AUTO_RELOAD_UNAVAILABLE
     elif (
@@ -663,7 +697,7 @@ def save_settings(
     write: no account, setting or receipt changes.
     """
     auto = data["auto_reload"]
-    if auto["enabled"] and not AUTO_RELOAD_AVAILABLE:
+    if auto["enabled"] and not is_auto_reload_available():
         raise AutoReloadUnavailable()
     if auto["enabled"]:
         try:
@@ -696,6 +730,10 @@ def save_settings(
             accepted_at = timezone.now()
             account.autoreload_threshold_micros = fields["autoreload_threshold_micros"]
             account.autoreload_amount_micros = fields["autoreload_amount_micros"]
+            # The receipt binds to the settings being saved in this transaction.
+            account.autoreload_enabled = True
+            account.autoreload_consent_version = auto["consent_version"]
+            account.autoreload_consent_at = accepted_at
             try:
                 record_auto_reload_consent(
                     account,
@@ -1096,7 +1134,7 @@ def _settings_validation_error(errors):
         for error in auto_errors.get("consent_version", []):
             code = getattr(error, "code", None)
             if code in {"auto_reload_consent_required", "auto_reload_consent_outdated"}:
-                if not AUTO_RELOAD_AVAILABLE:
+                if not is_auto_reload_available():
                     # Only an enabled save asks for consent: refuse turning
                     # auto-reload on instead of asking for an agreement.
                     refusal = AutoReloadUnavailable()

@@ -18,7 +18,8 @@ const DoubleClickEditCell = ({ dataset }) => {
   };
   const open = Boolean(params);
   const [, setImageZoomModal] = React.useState(false);
-  const dataType = params?.colDef?.dataType;
+  const dataType =
+    params?.colDef?.context?.dataType ?? params?.colDef?.dataType;
   const queryClient = useQueryClient();
 
   const onCellValueChanged = onCellValueChangedWrapper(queryClient, dataset);

@@ -149,7 +149,7 @@ export default function AnnotateEndScreen({
               <Button
                 variant="text"
                 startIcon={
-                  <Iconify icon="mdi:database-plus-outline" width={18} />
+                  <Iconify icon="solar:database-linear" width={18} />
                 }
                 onClick={onExport}
               >

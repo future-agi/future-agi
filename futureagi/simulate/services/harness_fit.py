@@ -11,6 +11,7 @@ once. The same model reads the agent's instructions against the world's rules an
 conflict with the instruction quoted; a quote the instructions don't hold is dropped.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -313,6 +314,22 @@ def _missing_fields(required: set[str], available: list[str]) -> list[str]:
     )
 
 
+def is_chat_endpoint_agent(agent_version) -> bool:
+    """A self-hosted HTTP chat endpoint (an "others" text agent with an http(s) URL). It has no
+    tools of its own, so the world's tools stay unpaired and the agent is reached by its URL."""
+    definition = getattr(agent_version, "agent_definition", None)
+    if definition is None:
+        return False
+    connector = str(getattr(definition, "provider", "") or "").strip().lower()
+    agent_type = str(getattr(definition, "agent_type", "") or "").strip().lower()
+    endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+    return (
+        connector == "others"
+        and agent_type == "text"
+        and endpoint_url.startswith(("http://", "https://"))
+    )
+
+
 def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any]:
     """The agent as its provider defines it: its own tools (bindable), its platform actions,
     its instructions and the digest of the profile they were read from. A code agent is defined
@@ -325,6 +342,19 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
         )
     definition = agent_version.agent_definition
     connector = str(definition.provider or "").strip().lower()
+    if is_chat_endpoint_agent(agent_version):
+        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        instructions = str(getattr(definition, "description", "") or "").strip()
+        model_name = str(getattr(definition, "model", "") or "").strip()
+        digest = hashlib.sha256(
+            f"http:{endpoint_url}:{model_name}:{instructions}".encode()
+        ).hexdigest()
+        return {
+            "tools": [],
+            "platform_actions": [],
+            "instructions": instructions,
+            "digest": digest,
+        }
     provider = CONNECTOR_PROVIDERS.get(connector)
     profile = profile_for_version(agent_version) if provider else None
     if provider is None or profile is None:

@@ -21,23 +21,28 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 
-if TYPE_CHECKING:
-    from agentcc.services.managed_tool_pricing import ResolvedToolPrice
-
 try:
-    from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
+    from agentcc.services.managed_tool_pricing import (
+        ManagedToolPriceCard,
+        resolve_managed_tool_rate,
+    )
 except ImportError:
+    ManagedToolPriceCard = Any  # type: ignore[misc, assignment]
 
     def resolve_managed_tool_rate(
-        app_id: str, tool_name: str = "", *, now: datetime | None = None
-    ) -> ResolvedToolPrice | None:
+        app_id: str,
+        tool_name: str = "",
+        *,
+        at: Any = None,
+    ) -> ManagedToolPriceCard | None:
+        del app_id, tool_name, at
         raise RuntimeError(
             "Managed tool pricing service is unavailable; refusing to settle at $0."
         )

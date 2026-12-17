@@ -19,6 +19,7 @@ from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
 from agentcc.views.managed_models import AgentccManagedModelsViewSet
+from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
 from agentcc.views.org_config import AgentccOrgConfigViewSet
 from agentcc.views.org_config_bulk import OrgConfigBulkView
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -164,5 +165,14 @@ urlpatterns = [
     path("", include("agentcc.urls_connector_oauth_clients")),
     # Connected Accounts (BYO API-key + OAuth2 account pools) proxy to Go Gateway.
     path("", include("agentcc.urls_account_pools")),
+    # The gateway polls the live (database-backed) feed routed by
+    # urls_mcp_connect above, authenticated by X-Agentcc-MCP-Internal. This
+    # staff/admin-token view of the verified code catalog keeps its route name
+    # and contract entry but resolves after it.
+    path(
+        "internal/mcp/tool-price-cards/",
+        ManagedToolPriceCardsInternalView.as_view(),
+        name="agentcc-internal-mcp-tool-price-cards",
+    ),
     *router.urls,
 ]

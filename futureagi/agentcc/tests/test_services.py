@@ -754,6 +754,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_missed_revoke",
                     "key_prefix": "sk-agentcc-1...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -785,6 +786,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_deleted",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -822,6 +824,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_2",
                     "key_prefix": "sk-agentcc-9...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -847,6 +850,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "expiring",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                     # The gateway writes a key's expiry in RFC 3339, with up
                     # to nine fractional digits.
@@ -857,6 +861,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "plain",
                     "key_prefix": "sk-agentcc-4...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                 },
             ]
@@ -903,6 +908,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_other_org",
                     "key_prefix": "sk-agentcc-3...",
                     "status": gateway_status,
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
