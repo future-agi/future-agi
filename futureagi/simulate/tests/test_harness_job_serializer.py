@@ -12,6 +12,7 @@ from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessJobInfoSerializer,
     HarnessPreflightSerializer,
+    HarnessStageOutputSerializer,
 )
 from simulate.serializers.harness_release import HarnessReleaseAgentRequestSerializer
 from simulate.services.harness_releases import adaptation_payload
@@ -64,6 +65,38 @@ def test_the_create_and_preflight_bodies_accept_the_observability_choice(
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["metadata"]["observability_enabled"] is True
     assert serializer.validated_data["metadata"]["name"] == "x"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"nested": [True, None]}, [{"scenario_key": "a"}], "text", 1.5, False, None],
+)
+def test_stage_output_preserves_json_data(value):
+    output = {
+        "id": str(uuid4()),
+        "title": "Stage",
+        "summary": "",
+        "kind": "result",
+        "data": value,
+    }
+
+    assert HarnessStageOutputSerializer(output).data == output
+
+
+def test_stage_output_data_is_a_required_json_value():
+    field = HarnessStageOutputSerializer().fields["data"]
+
+    assert isinstance(field, JsonValueField)
+    assert field.required
+
+
+def test_stage_output_requires_json_data_in_the_generated_contract():
+    definition = _swagger_definitions()["HarnessStageOutput"]
+    data = definition["properties"]["data"]
+
+    assert "data" in definition["required"]
+    assert data["x-json-value"] is True
+    assert data.get("x-nullable") is not False
 
 
 def test_a_null_metadata_value_is_still_accepted():

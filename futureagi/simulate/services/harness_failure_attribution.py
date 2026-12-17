@@ -22,6 +22,11 @@ from typing import Any, Literal
 from django.conf import settings
 from django.db import models
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.services.harness_source_inspection import (
     SECRET_CONTENT_PATTERNS as SECRET_CONTENT_PATTERNS,
 )
@@ -225,11 +230,7 @@ COPY: Mapping[str, str] = {
     "design_unfinished": (
         "The design ran out of time. Continue it from where it stopped."
     ),
-    "egress_blocked": (
-        "Your agent tried to reach a host that isn't allowed in the sandbox. "
-        "Add the required host to allowed egress domains (or configure it via "
-        "a *_BASE_URL credential) and retry."
-    ),
+    EGRESS_BLOCKED: egress_blocked_message(),
     "cua_endpoint_unreachable": (
         "We couldn't get a reply from your CUA endpoint. Check that it's "
         "running and reachable over public HTTPS, then try again."
@@ -1031,7 +1032,7 @@ _SURFACE_MISMATCH_ENV_CODES: frozenset[str] = frozenset(
 
 def enrich_guest_from_failure_dict(
     guest: GuestFailureRecord | None,
-    failure: Mapping[str, Any] | None,
+    failure: Mapping[str, Any] | None = None,
 ) -> GuestFailureRecord | None:
     """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
     when ``guest`` has no already-mapped reason or v1 cause. Trusts
@@ -1352,6 +1353,7 @@ def render_code_sentence(
 
 def _format_public_failure(
     *,
+    failure: Mapping[str, Any] | None = None,
     attribution: Attribution,
     code: str,
     fields: Mapping[str, Any] | None,
@@ -1388,7 +1390,11 @@ def _format_public_failure(
     if attribution == Attribution.USER_ACTIONABLE:
         from simulate.services.harness_designs import CONTINUABLE
 
-        sentence = render_code_sentence(code, clean_fields, language=language)
+        sentence = (
+            egress_blocked_message(blocked_hosts_from(failure))
+            if code == EGRESS_BLOCKED
+            else render_code_sentence(code, clean_fields, language=language)
+        )
         message = sentence or "Check your agent repository and try again."
         if code in CONTINUABLE:
             title = (
@@ -1632,6 +1638,7 @@ def public_failure_for_dict(
             attr == Attribution.PLATFORM_INTERNAL and evidence_source == "platform"
         )
         return _format_public_failure(
+            failure=trusted_terminal,
             attribution=attr,
             code=pub_code,
             fields=raw_fields if isinstance(raw_fields, Mapping) else {},
@@ -1646,6 +1653,7 @@ def public_failure_for_dict(
     # D3: Never claim charge_waived=True unless an attributed attempt explicitly
     # recorded PLATFORM_INTERNAL with platform evidence.
     return _format_public_failure(
+        failure=failure_dict,
         attribution=verdict.attribution,
         code=verdict.code,
         fields=verdict.fields,
@@ -1736,6 +1744,8 @@ def public_sentence_for_receipt_failure(
     if not isinstance(failure, Mapping) or not failure:
         return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
     code = str(failure.get("code") or "").strip() or None
+    if code == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if code is not None and code in _RECEIPT_FAILURE_COPY:
         return _RECEIPT_FAILURE_COPY[code]
     return public_sentence_for_code(code)

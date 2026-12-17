@@ -36899,7 +36899,10 @@ export interface HarnessJobEventApi {
   emitted_at: string;
 }
 
-export type HarnessStageOutputApiData = { [key: string]: unknown };
+/**
+ * Any valid JSON value.
+ */
+export type HarnessStageOutputApiData = JsonValueApi;
 
 export interface HarnessStageOutputApi {
   id: string;
@@ -36908,6 +36911,7 @@ export interface HarnessStageOutputApi {
   summary: string;
   /** @minLength 1 */
   kind: string;
+  /** Any valid JSON value. */
   data: HarnessStageOutputApiData;
 }
 
@@ -69856,8 +69860,14 @@ export interface TraceVoiceCallDetailResponseApi {
   result: TraceVoiceCallDetailResultApi;
 }
 
+/**
+ * A tag name, or a {name, color} object.
+ */
+export type TraceTagsUpdateApiTagsItem = { [key: string]: unknown };
+
 export interface TraceTagsUpdateApi {
-  tags: string[];
+  /** @maxItems 50 */
+  tags: TraceTagsUpdateApiTagsItem[];
 }
 
 export type UserAlertMonitorLogApiType =

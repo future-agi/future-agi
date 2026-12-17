@@ -219,6 +219,11 @@ def test_voice_call_list_v2_count_no_legacy():
 
 
 def test_voice_call_list_v2_content_no_legacy():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
     root_identity = (
         PROJECT_ID,
         "trace-1",
@@ -229,9 +234,11 @@ def test_voice_call_list_v2_content_no_legacy():
         1_785_369_600_000_000,
         2,
     )
-    sql, params = _voice_call_builder().build_content_query(
-        span_ids=["sp1"], root_identities=[root_identity]
-    )
+    # The dev statement, built with no read-state probe (no database here).
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        sql, params = _voice_call_builder().build_content_query(
+            span_ids=["sp1"], root_identities=[root_identity]
+        )
     assert "FROM spans" in sql
     assert params["content_root_identities"] == (root_identity,)
     _assert_no_legacy(sql, "VoiceCallList.build_content_query")

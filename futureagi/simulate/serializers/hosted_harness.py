@@ -4,7 +4,11 @@ import math
 
 from rest_framework import serializers
 
-from simulate.constants.hosted_harness import HARNESS_SUB_GOAL_REASON_MAX_LENGTH
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
+    blocked_hosts_from,
+)
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkTrialArtifactsSerializer,
     HarnessBenchmarkVerdictSerializer,
@@ -210,6 +214,14 @@ class HarnessFailureSerializer(serializers.Serializer):
     stage = serializers.CharField(max_length=64)
     code = serializers.CharField(max_length=128)
     message = serializers.CharField(max_length=2000)
+
+    def to_internal_value(self, data):
+        failure = super().to_internal_value(data)
+        if failure["code"] == EGRESS_BLOCKED:
+            hosts = blocked_hosts_from(data)
+            if hosts:
+                failure["details"] = {"blocked_hosts": hosts}
+        return failure
 
 
 class HarnessResultReceiptSerializer(serializers.Serializer):
