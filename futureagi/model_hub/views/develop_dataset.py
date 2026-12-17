@@ -307,6 +307,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -1017,26 +1018,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -3751,6 +3743,7 @@ class GetDatasetTableView(APIView):
                 "synthetic_dataset": (
                     True if dataset.synthetic_dataset_config else False
                 ),
+                "failure_reason": dataset.failure_reason or None,
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
@@ -8980,8 +8973,6 @@ class GetEvalStructureView(APIView):
         final_mapping = {}
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
-
-        from model_hub.utils.eval_list import instance_description_from_config
 
         eval_data = {
             "id": str(eval.id),
@@ -15697,26 +15688,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(
@@ -17147,8 +17129,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:

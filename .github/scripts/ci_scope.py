@@ -51,6 +51,9 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    "frontend/src/sections/omega/embed/reauth-stepup.js",
+    # tracer/tests/test_why_tool_lane.py checks its tool proof against it.
+    "frontend/src/sections/topics/why/__tests__/toolControl.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.

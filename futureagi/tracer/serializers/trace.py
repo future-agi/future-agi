@@ -3,6 +3,7 @@ import json
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
+from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -491,6 +492,47 @@ class TraceNavigationResponseSerializer(serializers.Serializer):
 class TracePropertiesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.CharField())
+
+
+class TraceEvalNamesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    eval_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+
+
+class TraceEvalOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    output_type = serializers.ChoiceField(choices=EvalOutputType.choices)
+    choices = serializers.ListField(child=JsonValueField(), allow_null=True)
+
+
+class TraceEvalNamesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceEvalOptionSerializer(many=True)
+
+
+class _ExtraSessionCellsMixin:
+    """Validate and preserve tenant-defined session table cells."""
+
+    def to_internal_value(self, data):
+        validated = super().to_internal_value(data)
+        dynamic_cell = JsonValueField(allow_null=True)
+        for key, value in data.items():
+            if key not in self.fields:
+                validated[key] = dynamic_cell.run_validation(value)
+        return validated
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if isinstance(instance, dict):
+            dynamic_cell = JsonValueField(allow_null=True)
+            for key, value in instance.items():
+                if key not in self.fields:
+                    representation[key] = dynamic_cell.to_representation(value)
+        return representation
 
 
 class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):

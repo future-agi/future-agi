@@ -48,6 +48,7 @@ import {
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 import ConnectedModelsPickerSection from "src/sections/gateway/providers/ConnectedModelsPickerSection";
+import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import ConnectedAccountTestDialog from "src/sections/gateway/providers/ConnectedAccountTestDialog";
 import { getProviderLogoFilterSx } from "./modelLogo";
 import DecisionModelSection from "./DecisionModelSection";
@@ -872,30 +873,36 @@ const ModelSelector = ({
     isLoading: falconLoading,
     isError: falconError,
   } = useFeatureAllowed(CAPABILITY.FALCON_AI);
-  const connectorsAvailable = falconAllowed && !falconLoading && !falconError;
+  const falconConnectorsAvailable =
+    falconAllowed && !falconLoading && !falconError;
 
   const effectiveMode = isJevModel ? "quick" : mode;
   const currentMode = MODES.find((m) => m.value === effectiveMode) || MODES[1];
 
-  // Fetch real MCP connectors from Falcon AI API. Falcon AI needs a
-  // license/plan; skip the call when locked so the 402 doesn't fire a
-  // snackbar.
-  const { data: connectorsData } = useInfiniteQuery({
-    queryKey: ["falcon-mcp-connectors"],
-    queryFn: () => axios.get(endpoints.falconAI.connectors),
-    getNextPageParam: () => null,
-    initialPageParam: 1,
+  // Load Gateway connectors without a Falcon license gate; only include
+  // legacy Falcon connector rows when the Falcon capability is allowed so
+  // unlicensed deployments do not trigger 402 responses.
+  const { data: connectorsData } = useQuery({
+    queryKey: ["eval-mcp-connectors", falconConnectorsAvailable],
+    queryFn: () =>
+      fetchConnectors({ includeLegacy: falconConnectorsAvailable }),
     staleTime: 60000,
-    enabled: connectorsAvailable,
+    enabled: !isPrototypeMode(),
+    placeholderData: (previousData) => previousData,
   });
 
   const connectors = useMemo(() => {
-    const results =
-      connectorsData?.pages?.[0]?.data?.results ||
-      connectorsData?.pages?.[0]?.data ||
-      [];
+    const results = connectorsData?.results || [];
     return Array.isArray(results) ? results : [];
   }, [connectorsData]);
+
+  const connectorsById = useMemo(() => {
+    const map = connectorsData?.byId;
+    return map && typeof map === "object" ? map : {};
+  }, [connectorsData]);
+
+  const connectorsAvailable =
+    !isPrototypeMode() && (falconConnectorsAvailable || connectors.length > 0);
 
   const {
     data: kbData,
@@ -1203,8 +1210,10 @@ const ModelSelector = ({
       )}
       {showPlus &&
         activeConnectorIds.map((cId) => {
-          const conn = connectors.find((c) => c.id === cId);
-          if (!conn) return null;
+          const conn =
+            connectors.find((c) => c.id === cId) || connectorsById[cId];
+          const chipLabel = conn?.name || cId;
+          const isVerified = Boolean(conn?.is_verified);
           return (
             <Chip
               key={cId}
@@ -1218,13 +1227,13 @@ const ModelSelector = ({
                     // eslint-disable-next-line no-restricted-syntax -- ds: status dot size
                     borderRadius: "50%",
                     ml: 0.5,
-                    backgroundColor: conn.is_verified
+                    backgroundColor: isVerified
                       ? "status.success.solid"
                       : "text.disabled",
                   }}
                 />
               }
-              label={conn.name}
+              label={chipLabel}
               disabled={isJevModel || disabled}
               onDelete={() =>
                 setActiveConnectorIds((p) => p.filter((x) => x !== cId))
@@ -1680,11 +1689,10 @@ const ModelSelector = ({
           <Divider sx={{ my: 0.5 }} />
 
           {[
-            // Connectors are Falcon AI's MCP connectors, managed on its
-            // falcon-ai-connectors settings page: the menu offers them, and
-            // open connector management with them, only where the capabilities answer
-            // says Falcon AI is allowed.
-            ...(falconAllowed && !isPrototypeMode()
+            // Offer Connectors whenever Gateway connections are available or
+            // Falcon AI is allowed (settings management link stays gated on
+            // Falcon AI capability below).
+            ...(connectorsAvailable
               ? [
                   {
                     key: "connectors",
@@ -1843,24 +1851,28 @@ const ModelSelector = ({
                     </Typography>
                   </MenuItem>
                 )}
-                <Divider sx={{ my: 0.5 }} />
-                <MenuItem
-                  onClick={() => {
-                    setPlusAnchor(null);
-                    setPlusSubmenu(null);
-                    navigate(paths.dashboard.settings.falconAIConnectors);
-                  }}
-                  sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
-                >
-                  <Iconify
-                    icon="solar:settings-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                  <Typography variant="body2" sx={{ fontSize: "12px" }}>
-                    Manage connectors
-                  </Typography>
-                </MenuItem>
+                {falconConnectorsAvailable && (
+                  <>
+                    <Divider sx={{ my: 0.5 }} />
+                    <MenuItem
+                      onClick={() => {
+                        setPlusAnchor(null);
+                        setPlusSubmenu(null);
+                        navigate(paths.dashboard.settings.falconAIConnectors);
+                      }}
+                      sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
+                    >
+                      <Iconify
+                        icon="solar:settings-linear"
+                        width={16}
+                        sx={{ color: "text.secondary" }}
+                      />
+                      <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                        Manage connectors
+                      </Typography>
+                    </MenuItem>
+                  </>
+                )}
               </>
             )}
             {/* ══ Knowledge Base submenu ══ */}

@@ -2,9 +2,11 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import ButtonBase from "@mui/material/ButtonBase";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Tab from "@mui/material/Tab";
 import { CustomTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
@@ -27,6 +29,25 @@ const CLIENT_TABS = [
   { id: "codex", label: "Codex" },
   { id: "omega-cli", label: "Omega CLI" },
   { id: "sdk", label: "Python / TS SDK" },
+];
+
+const AUTH_MODES = [
+  {
+    id: "oauth",
+    title: "Sign in with OAuth (Recommended)",
+    icon: "solar:shield-keyhole-linear",
+    badge: "Browser login · Zero static keys",
+    description:
+      "Paste just the MCP URL into Claude Code, Cursor, or Windsurf and sign in via browser OAuth 2.1.",
+  },
+  {
+    id: "token",
+    title: "API Key / Scoped Token",
+    icon: "solar:key-minimalistic-linear",
+    badge: "Headless · CI & SDKs",
+    description:
+      "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
+  },
 ];
 
 export function buildUniversalMcpUrl(baseUrl) {
@@ -438,48 +459,72 @@ export default function UniversalMcpModal({
           <Typography typography="s2" fontWeight={600} color="text.primary">
             Authentication mode
           </Typography>
-          <Box
-            role="radiogroup"
+          <RadioGroup
             aria-label="Universal MCP authentication mode"
+            value={authMode}
+            onChange={(event) => setAuthMode(event.target.value)}
             sx={{
               display: "grid",
               gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
               gap: 1.25,
             }}
           >
-            {[
-              {
-                id: "oauth",
-                title: "Sign in with OAuth (Recommended)",
-                icon: "solar:shield-keyhole-linear",
-                badge: "Browser login · Zero static keys",
-                description:
-                  "Paste just the MCP URL into Claude Code, Cursor, or Windsurf and sign in via browser OAuth 2.1.",
-              },
-              {
-                id: "token",
-                title: "API Key / Scoped Token",
-                icon: "solar:key-minimalistic-linear",
-                badge: "Headless · CI & SDKs",
-                description:
-                  "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
-              },
-            ].map((item) => {
+            {AUTH_MODES.map((item) => {
               const selected = authMode === item.id;
               return (
-                <ButtonBase
+                <FormControlLabel
                   key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
+                  value={item.id}
                   data-testid={`universal-mcp-auth-${item.id}`}
-                  onClick={() => setAuthMode(item.id)}
+                  control={<Radio size="small" />}
+                  labelPlacement="start"
+                  label={
+                    <Box
+                      component="span"
+                      sx={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: 0.65,
+                        minWidth: 0,
+                      }}
+                    >
+                      <Box
+                        component="span"
+                        sx={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 0.75,
+                        }}
+                      >
+                        <Iconify
+                          icon={item.icon}
+                          width={16}
+                          color={selected ? "primary.main" : "text.secondary"}
+                        />
+                        <Typography
+                          component="span"
+                          typography="s2"
+                          fontWeight={600}
+                        >
+                          {item.title}
+                        </Typography>
+                      </Box>
+                      <Typography
+                        component="span"
+                        typography="s3"
+                        color="text.secondary"
+                        sx={{ lineHeight: 1.45 }}
+                      >
+                        {item.description}
+                      </Typography>
+                    </Box>
+                  }
                   sx={{
-                    display: "flex",
-                    flexDirection: "column",
+                    m: 0,
                     alignItems: "flex-start",
-                    textAlign: "left",
-                    gap: 0.65,
+                    justifyContent: "space-between",
+                    gap: 1,
                     p: 1.35,
                     borderRadius: 1.5,
                     border: "1px solid",
@@ -488,71 +533,18 @@ export default function UniversalMcpModal({
                       ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
                       : "background.paper",
                     transition: "all 130ms ease",
+                    "& .MuiFormControlLabel-label": { flex: 1, minWidth: 0 },
+                    "& .MuiRadio-root": { p: 0.25 },
+                    "&:has(input:focus-visible)": {
+                      outline: "2px solid",
+                      outlineColor: "primary.main",
+                      outlineOffset: 2,
+                    },
                   }}
-                >
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      width: "100%",
-                      gap: 1,
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 0.75,
-                      }}
-                    >
-                      <Iconify
-                        icon={item.icon}
-                        width={16}
-                        color={selected ? "primary.main" : "text.secondary"}
-                      />
-                      <Typography typography="s2" fontWeight={600}>
-                        {item.title}
-                      </Typography>
-                    </Box>
-                    <Box
-                      sx={{
-                        width: 16,
-                        height: 16,
-                        borderRadius: "50%",
-                        border: "2px solid",
-                        borderColor: selected
-                          ? "primary.main"
-                          : "text.disabled",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
-                      }}
-                    >
-                      {selected && (
-                        <Box
-                          sx={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: "50%",
-                            bgcolor: "primary.main",
-                          }}
-                        />
-                      )}
-                    </Box>
-                  </Box>
-                  <Typography
-                    typography="s3"
-                    color="text.secondary"
-                    sx={{ lineHeight: 1.45 }}
-                  >
-                    {item.description}
-                  </Typography>
-                </ButtonBase>
+                />
               );
             })}
-          </Box>
+          </RadioGroup>
         </Box>
 
         {/* 3. Connection Visibility Scope Toggle */}
@@ -560,23 +552,12 @@ export default function UniversalMcpModal({
           <Typography typography="s2" fontWeight={600} color="text.primary">
             Connection visibility scope
           </Typography>
-          <Box
-            role="radiogroup"
+          <RadioGroup
+            row
             aria-label="Universal MCP connection visibility"
-            sx={{
-              display: "inline-flex",
-              flexWrap: "wrap",
-              gap: 0.75,
-              p: 0.5,
-              borderRadius: 1.25,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.025)
-                : alpha(theme.palette.grey[500], 0.055),
-              alignSelf: "flex-start",
-              maxWidth: "100%",
-            }}
+            value={visibility}
+            onChange={(event) => setVisibility(event.target.value)}
+            sx={{ columnGap: 2, rowGap: 0.5 }}
           >
             {[
               {
@@ -587,37 +568,17 @@ export default function UniversalMcpModal({
                 id: "workspace",
                 label: `Workspace apps only (${workspaceCount})`,
               },
-            ].map((opt) => {
-              const active = visibility === opt.id;
-              return (
-                <ButtonBase
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-testid={`universal-mcp-scope-${opt.id}`}
-                  onClick={() => setVisibility(opt.id)}
-                  sx={{
-                    px: 1.4,
-                    py: 0.65,
-                    borderRadius: 1,
-                    fontSize: 13,
-                    fontWeight: active ? 600 : 500,
-                    fontVariantNumeric: "tabular-nums",
-                    color: active ? "text.primary" : "text.secondary",
-                    bgcolor: active ? "background.paper" : "transparent",
-                    boxShadow: active
-                      ? isDark
-                        ? "0 1px 3px rgba(0,0,0,0.45)"
-                        : "0 1px 3px rgba(15,23,42,0.08)"
-                      : "none",
-                  }}
-                >
-                  {opt.label}
-                </ButtonBase>
-              );
-            })}
-          </Box>
+            ].map((opt) => (
+              <FormControlLabel
+                key={opt.id}
+                value={opt.id}
+                data-testid={`universal-mcp-scope-${opt.id}`}
+                control={<Radio size="small" />}
+                label={opt.label}
+                sx={{ m: 0, fontVariantNumeric: "tabular-nums" }}
+              />
+            ))}
+          </RadioGroup>
         </Box>
 
         {/* 4. 1-Click Copy Client Config Tabs */}
