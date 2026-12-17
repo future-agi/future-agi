@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0046_merge_round2_accounts_leaves"),
-        ("prism", "0041_agentcc_mcp_credential"),
+        ("prism", "0042_agentcc_mcp_credential"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
