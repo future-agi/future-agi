@@ -145,12 +145,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
     MODEL_HUB_EXPERIMENTS,
-  "/tracer/dataset/preview_sources/": Object.freeze({
-    group: "tracer",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Dataset source preview route not yet in backend Swagger.",
-    next: NEXT_WORKSPACE_API_STEP,
-  }),
   "/model-hub/experiments/v2/{experiment_id}/run-control/": MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/": MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/": MODEL_HUB_EXPERIMENTS,
