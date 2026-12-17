@@ -1971,7 +1971,7 @@ def test_parked_non_secret_env_var_answer_mints_child_version_and_keeps_build_in
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2018,7 +2018,7 @@ def test_chained_non_secret_env_var_answers_preserve_both_values_on_child_versio
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2037,7 +2037,7 @@ def test_chained_non_secret_env_var_answers_preserve_both_values_on_child_versio
         subject="AGENT_VERSION",
         secret=False,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000002",
@@ -2076,7 +2076,7 @@ def test_chained_secret_answers_preserve_both_values_on_child_version(
         secret=True,
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_secret(
             job,
             question_id="q_a1b2c3d4e5f60001",
@@ -2095,7 +2095,7 @@ def test_chained_secret_answers_preserve_both_values_on_child_version(
         subject="TAVILY_API_KEY",
         secret=True,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_secret(
             job,
             question_id="q_a1b2c3d4e5f60002",
@@ -2138,7 +2138,7 @@ def test_non_secret_env_var_answer_reaches_run_with_certify_off(
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2252,7 +2252,7 @@ def test_choose_build_override_answer_creates_no_agent_version(
     )
     before_versions = AgentVersion.no_workspace_objects.count()
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_override00000001",
@@ -2294,7 +2294,7 @@ def test_non_secret_env_var_answer_versioning_off_or_unpinned_mints_ref_without_
         organization=organization
     ).count()
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2331,9 +2331,12 @@ def test_parked_non_secret_env_var_rollback_deletes_minted_secret_and_restores_p
         organization=organization
     ).count()
 
-    with patch(
-        "simulate.services.harness_build_retry.resume_parked_build",
-        side_effect=RuntimeError("temporal unavailable"),
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_build_retry.resume_parked_build",
+            side_effect=RuntimeError("temporal unavailable"),
+        ),
     ):
         with pytest.raises(RuntimeError, match="temporal unavailable"):
             answer_build_question(
@@ -2367,7 +2370,7 @@ def test_exit_76_auto_resume_failure_restores_previous_pending_agent_version_in_
     job, conv, _parent = _make_versioned_parked_env_job(
         organization, workspace, user, settings
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2567,7 +2570,7 @@ def test_exit_76_auto_resume_failure_clears_only_version_and_orders_multi_remain
         question_id="q_ffffffff00000001",
         subject="FIRST_VAR",
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv3,
             question_id="q_ffffffff00000001",
@@ -2585,7 +2588,7 @@ def test_exit_76_auto_resume_failure_clears_only_version_and_orders_multi_remain
         subject="SECOND_VAR",
         secret=False,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv3,
             question_id="q_0000000000000002",
@@ -2677,9 +2680,12 @@ def test_non_secret_env_var_store_failure_uses_non_secret_copy_and_preserves_pol
     ).count()
 
     # Transient backend failure -> non-secret error code & copy, minted secret cleaned up.
-    with patch(
-        "simulate.services.harness_agent_versions.change_credentials",
-        side_effect=RuntimeError("db write failed"),
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_agent_versions.change_credentials",
+            side_effect=RuntimeError("db write failed"),
+        ),
     ):
         with pytest.raises(HostedHarnessError) as exc_info:
             answer_build_question(
@@ -2699,12 +2705,15 @@ def test_non_secret_env_var_store_failure_uses_non_secret_copy_and_preserves_pol
     )
 
     # Deterministic policy HostedHarnessError -> preserved directly, minted secret cleaned up.
-    with patch(
-        "simulate.services.harness_agent_versions.change_credentials",
-        side_effect=HostedHarnessError(
-            "value_made_by_environment",
-            "APP_URL is managed by the environment.",
-            status_code=422,
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_agent_versions.change_credentials",
+            side_effect=HostedHarnessError(
+                "value_made_by_environment",
+                "APP_URL is managed by the environment.",
+                status_code=422,
+            ),
         ),
     ):
         with pytest.raises(HostedHarnessError) as policy_exc:
