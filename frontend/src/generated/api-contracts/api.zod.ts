@@ -55992,6 +55992,410 @@ export const OmegaHubV1SubmissionsWithdrawCreateBody = zod
   .looseObject({})
   .describe("No body: send nothing, or {}.");
 
+export const OmegaRolloutAdminAuditListQueryParams = zod.object({
+  product: zod
+    .enum(["console", "sandboxes", "deployments", "studio_tab", "hub"])
+    .optional(),
+  status: zod.enum(["requested", "invited", "declined"]).optional(),
+});
+
+export const OmegaRolloutAdminAuditListResponse = zod.object({
+  events: zod.array(
+    zod.object({
+      id: zod.guid(),
+      action: zod.string().min(1),
+      product: zod.string().min(1),
+      actor: zod.string(),
+      organization_id: zod.guid(),
+      workspace_id: zod.guid(),
+      before: zod.record(zod.string(), zod.string()),
+      after: zod.record(zod.string(), zod.string()),
+      reason: zod.string(),
+      counts: zod.record(zod.string(), zod.string()),
+      epoch: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsListResponse = zod.object({
+  epoch: zod.number(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      stage: zod.enum(["S0", "S1", "S2", "S3"]),
+      percentage: zod.number(),
+      paused: zod.boolean(),
+      installs_paused: zod.boolean(),
+      epoch: zod.number(),
+      allowed_orgs: zod.number(),
+      denied_entries: zod.number(),
+      open_requests: zod.number(),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsPartialUpdateParams = zod.object({
+  product: zod.string(),
+});
+
+export const omegaRolloutAdminProductsPartialUpdateBodyReasonMax = 2000;
+
+export const omegaRolloutAdminProductsPartialUpdateBodyPercentageMin = 0;
+export const omegaRolloutAdminProductsPartialUpdateBodyPercentageMax = 100;
+
+export const OmegaRolloutAdminProductsPartialUpdateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminProductsPartialUpdateBodyReasonMax),
+  stage: zod.enum(["S0", "S1", "S2", "S3"]).optional(),
+  percentage: zod
+    .number()
+    .min(omegaRolloutAdminProductsPartialUpdateBodyPercentageMin)
+    .max(omegaRolloutAdminProductsPartialUpdateBodyPercentageMax)
+    .optional(),
+});
+
+export const OmegaRolloutAdminProductsPartialUpdateResponse = zod.object({
+  epoch: zod.number(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      stage: zod.enum(["S0", "S1", "S2", "S3"]),
+      percentage: zod.number(),
+      paused: zod.boolean(),
+      installs_paused: zod.boolean(),
+      epoch: zod.number(),
+      allowed_orgs: zod.number(),
+      denied_entries: zod.number(),
+      open_requests: zod.number(),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsAccessListParams = zod.object({
+  product: zod.string(),
+});
+
+export const OmegaRolloutAdminProductsAccessListResponse = zod.object({
+  product: zod.enum([
+    "console",
+    "sandboxes",
+    "deployments",
+    "studio_tab",
+    "hub",
+  ]),
+  entries: zod.array(
+    zod.object({
+      id: zod.guid(),
+      organization_id: zod.guid(),
+      organization_name: zod.string(),
+      workspace_id: zod.guid(),
+      effect: zod.string().min(1),
+      cohort: zod.string().min(1),
+      reason: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsAccessUpdateParams = zod.object({
+  product: zod.string(),
+});
+
+export const omegaRolloutAdminProductsAccessUpdateBodyReasonMax = 2000;
+
+export const omegaRolloutAdminProductsAccessUpdateBodyCohortDefault = `partner`;
+
+export const OmegaRolloutAdminProductsAccessUpdateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminProductsAccessUpdateBodyReasonMax),
+  organization_id: zod.guid(),
+  workspace_id: zod.guid().optional(),
+  effect: zod.enum(["allow", "deny"]),
+  cohort: zod
+    .enum(["staff", "partner", "waitlist"])
+    .default(omegaRolloutAdminProductsAccessUpdateBodyCohortDefault),
+});
+
+export const OmegaRolloutAdminProductsAccessUpdateResponse = zod.object({
+  product: zod.enum([
+    "console",
+    "sandboxes",
+    "deployments",
+    "studio_tab",
+    "hub",
+  ]),
+  entries: zod.array(
+    zod.object({
+      id: zod.guid(),
+      organization_id: zod.guid(),
+      organization_name: zod.string(),
+      workspace_id: zod.guid(),
+      effect: zod.string().min(1),
+      cohort: zod.string().min(1),
+      reason: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsAccessRemoveCreateParams = zod.object({
+  product: zod.string(),
+});
+
+export const omegaRolloutAdminProductsAccessRemoveCreateBodyReasonMax = 2000;
+
+export const OmegaRolloutAdminProductsAccessRemoveCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminProductsAccessRemoveCreateBodyReasonMax),
+  organization_id: zod.guid(),
+  workspace_id: zod.guid().optional(),
+});
+
+export const OmegaRolloutAdminProductsAccessRemoveCreateResponse = zod.object({
+  product: zod.enum([
+    "console",
+    "sandboxes",
+    "deployments",
+    "studio_tab",
+    "hub",
+  ]),
+  entries: zod.array(
+    zod.object({
+      id: zod.guid(),
+      organization_id: zod.guid(),
+      organization_name: zod.string(),
+      workspace_id: zod.guid(),
+      effect: zod.string().min(1),
+      cohort: zod.string().min(1),
+      reason: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsKillCreateParams = zod.object({
+  product: zod.string(),
+});
+
+export const omegaRolloutAdminProductsKillCreateBodyReasonMax = 2000;
+
+export const omegaRolloutAdminProductsKillCreateBodyPauseInstallsDefault =
+  false;
+
+export const OmegaRolloutAdminProductsKillCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminProductsKillCreateBodyReasonMax),
+  pause_installs: zod
+    .boolean()
+    .default(omegaRolloutAdminProductsKillCreateBodyPauseInstallsDefault),
+});
+
+export const OmegaRolloutAdminProductsKillCreateResponse = zod.object({
+  epoch: zod.number(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      stage: zod.enum(["S0", "S1", "S2", "S3"]),
+      percentage: zod.number(),
+      paused: zod.boolean(),
+      installs_paused: zod.boolean(),
+      epoch: zod.number(),
+      allowed_orgs: zod.number(),
+      denied_entries: zod.number(),
+      open_requests: zod.number(),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminProductsRestoreCreateParams = zod.object({
+  product: zod.string(),
+});
+
+export const omegaRolloutAdminProductsRestoreCreateBodyReasonMax = 2000;
+
+export const OmegaRolloutAdminProductsRestoreCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminProductsRestoreCreateBodyReasonMax),
+});
+
+export const OmegaRolloutAdminProductsRestoreCreateResponse = zod.object({
+  epoch: zod.number(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      stage: zod.enum(["S0", "S1", "S2", "S3"]),
+      percentage: zod.number(),
+      paused: zod.boolean(),
+      installs_paused: zod.boolean(),
+      epoch: zod.number(),
+      allowed_orgs: zod.number(),
+      denied_entries: zod.number(),
+      open_requests: zod.number(),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminWaitlistListQueryParams = zod.object({
+  product: zod
+    .enum(["console", "sandboxes", "deployments", "studio_tab", "hub"])
+    .optional(),
+  status: zod.enum(["requested", "invited", "declined"]).optional(),
+});
+
+export const OmegaRolloutAdminWaitlistListResponse = zod.object({
+  requests: zod.array(
+    zod.object({
+      id: zod.guid(),
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      organization_id: zod.guid(),
+      organization_name: zod.string(),
+      requested_by: zod.string(),
+      note: zod.string(),
+      status: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+      decided_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutAdminWaitlistDecisionCreateParams = zod.object({
+  request_id: zod.string(),
+});
+
+export const omegaRolloutAdminWaitlistDecisionCreateBodyReasonMax = 2000;
+
+export const OmegaRolloutAdminWaitlistDecisionCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .max(omegaRolloutAdminWaitlistDecisionCreateBodyReasonMax),
+  invite: zod.boolean(),
+});
+
+export const OmegaRolloutAdminWaitlistDecisionCreateResponse = zod.object({
+  requests: zod.array(
+    zod.object({
+      id: zod.guid(),
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      organization_id: zod.guid(),
+      organization_name: zod.string(),
+      requested_by: zod.string(),
+      note: zod.string(),
+      status: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+      decided_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const OmegaRolloutEarlyAccessListResponse = zod.object({
+  can_request: zod.boolean(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      admitted: zod.boolean(),
+      state: zod.string().min(1),
+      request_status: zod.string().min(1),
+      requested_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const omegaRolloutEarlyAccessCreateBodyNoteDefault = ``;
+export const omegaRolloutEarlyAccessCreateBodyNoteMax = 1000;
+
+export const OmegaRolloutEarlyAccessCreateBody = zod.object({
+  product: zod.enum([
+    "console",
+    "sandboxes",
+    "deployments",
+    "studio_tab",
+    "hub",
+  ]),
+  note: zod
+    .string()
+    .max(omegaRolloutEarlyAccessCreateBodyNoteMax)
+    .default(omegaRolloutEarlyAccessCreateBodyNoteDefault),
+});
+
+export const OmegaRolloutEarlyAccessCreateResponse = zod.object({
+  can_request: zod.boolean(),
+  products: zod.array(
+    zod.object({
+      product: zod.enum([
+        "console",
+        "sandboxes",
+        "deployments",
+        "studio_tab",
+        "hub",
+      ]),
+      label: zod.string().min(1),
+      admitted: zod.boolean(),
+      state: zod.string().min(1),
+      request_status: zod.string().min(1),
+      requested_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
 export const Saml2AuthAcsCreateBody = zod.object({
   SAMLResponse: zod
     .string()

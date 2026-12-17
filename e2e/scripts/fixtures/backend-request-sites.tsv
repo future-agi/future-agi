@@ -165,6 +165,9 @@ flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	1	reviewed first-hop expression
 flows/settings/client-libraries.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_INFO}`	1	reviewed first-hop expression
+flows/settings/early-access-request.spec.ts	binding actor,probe,request	1	backendRequestContext
+flows/settings/early-access-request.spec.ts	send request.get `${E2E.apiUrl}${EARLY_ACCESS}`	1	reviewed first-hop expression
+flows/settings/early-access-request.spec.ts	send request.post `${E2E.apiUrl}${EARLY_ACCESS}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
