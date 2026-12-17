@@ -998,6 +998,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                   />
                 )}
                 availabilityNote={ways.note}
+                availabilityHint={ways.operatorHint}
                 channelNote={connectNoteFor(modality)}
                 head={false}
                 selectedId={pickedWay}

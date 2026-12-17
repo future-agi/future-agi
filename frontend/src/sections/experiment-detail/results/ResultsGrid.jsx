@@ -12,7 +12,7 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { usePairwise } from "src/api/develop/pairwise";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -65,7 +65,7 @@ function NoRowsOverlay({ context }) {
     <Box sx={{ pointerEvents: "auto", maxWidth: 520 }}>
       <EmptyState
         compact
-        icon="mdi:filter-remove-outline"
+        icon="solar:filter-linear"
         title={e.title ?? "No rows match these filters"}
         body={e.body}
         actions={e.actions}

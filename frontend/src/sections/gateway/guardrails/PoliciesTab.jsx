@@ -119,6 +119,7 @@ export default function PoliciesTab({ gatewayId }) {
         {visible.length > 0 && (
           <Button
             variant="contained"
+            color="primary"
             size="small"
             startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={() => setCreating(true)}
@@ -140,6 +141,7 @@ export default function PoliciesTab({ gatewayId }) {
           action={
             <Button
               variant="contained"
+              color="primary"
               size="small"
               onClick={() => setCreating(true)}
             >

@@ -17,7 +17,7 @@ import TableCell from "@mui/material/TableCell";
 import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import Tabs from "@mui/material/Tabs";
+import { CustomTabs } from "src/components/tabs/tabs";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
@@ -712,7 +712,7 @@ export default function McpAnalyticsDashboard({
               }}
             >
               <Box sx={{ borderBottom: 1, borderColor: "divider", px: 1.5 }}>
-                <Tabs
+                <CustomTabs
                   value={subTab}
                   onChange={(_, next) => setSubTab(next)}
                   data-testid="mcp-analytics-subtabs"
@@ -737,7 +737,7 @@ export default function McpAnalyticsDashboard({
                     label={`Recent Calls (${data.recent_calls?.length ?? 0})`}
                     data-testid="mcp-analytics-subtab-recent"
                   />
-                </Tabs>
+                </CustomTabs>
               </Box>
 
               {subTab === "connector" && (

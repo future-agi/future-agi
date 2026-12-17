@@ -14,6 +14,7 @@ import {
   Switch,
   Autocomplete,
   Chip,
+  Alert,
   Divider,
   CircularProgress,
 } from "@mui/material";
@@ -24,6 +25,8 @@ import { logger } from "src/utils/logger";
 import {
   MASK_ACTION_WARNING,
   actionChoicesText,
+  isCloudFutureAgiBaseUrl,
+  isSelfHostedOrigin,
   builtinConfigHelp,
   checkActionsFor,
   hasBuiltinConfigEditor,
@@ -481,6 +484,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={labelMap[v] || v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))
@@ -520,6 +524,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))
@@ -575,17 +580,31 @@ const GuardrailCheckDialog = ({
 
       default: // text
         return (
-          <TextField
-            key={key}
-            label={label}
-            value={value}
-            onChange={(e) => handleFieldChange(key, e.target.value)}
-            required={required}
-            fullWidth
-            size="small"
-            placeholder={placeholder || field.defaultValue}
-            helperText={helperText}
-          />
+          <Stack key={key} spacing={1}>
+            <TextField
+              label={label}
+              value={value}
+              onChange={(e) => handleFieldChange(key, e.target.value)}
+              required={required}
+              fullWidth
+              size="small"
+              placeholder={placeholder || field.defaultValue}
+              helperText={helperText}
+            />
+            {checkName === "futureagi-eval" &&
+              key === "base_url" &&
+              isSelfHostedOrigin() &&
+              isCloudFutureAgiBaseUrl(value) && (
+                <Alert
+                  severity="warning"
+                  data-testid="selfhost-cloud-base-url-warning"
+                >
+                  This URL points to Future AGI Cloud (*.futureagi.com) from a
+                  self-hosted installation. Leave Base URL empty to evaluate
+                  locally on this platform.
+                </Alert>
+              )}
+          </Stack>
         );
     }
   };

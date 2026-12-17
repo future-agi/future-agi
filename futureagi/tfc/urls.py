@@ -214,7 +214,6 @@ urlpatterns = [
 ]
 
 if has_ee("ee.usage"):
-    urlpatterns += [path("usage/", include("ee.usage.urls"))]
     from tfc.deployment_telemetry.config import is_cloud_deployment
 
     if is_cloud_deployment():
@@ -248,6 +247,12 @@ if has_ee("ee.usage"):
             structlog.get_logger(__name__).warning(
                 "cloud_url_mount_skipped", exc_info=True
             )
+
+    # After ee.cloud.urls: Django takes the first match, so on Cloud the cloud
+    # views of custom-billing/, v2/sandbox-entitlement/ and ledger/v1/events/
+    # win, and these open-app views still answer every route ee.cloud does not
+    # serve (for example on an ee.cloud that predates those routes).
+    urlpatterns += [path("usage/", include("ee.usage.urls"))]
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 
