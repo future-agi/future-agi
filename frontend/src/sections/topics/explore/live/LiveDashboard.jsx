@@ -66,6 +66,18 @@ import {
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
 import LiveInsights from "./LiveInsights";
+import LiveSplitView from "./LiveSplitView";
+import { rowsWithoutSplitKey } from "./splitView";
+import { propertyFromSuggestion } from "../api/splitApi";
+
+// A suggested split ({key, label}) as the split it starts: attribute keys
+// read raw, as the picker lists them.
+const splitFromKey = (item) => {
+  const property = propertyFromSuggestion(item);
+  return property && property.type === "attribute"
+    ? { ...property, label: property.key }
+    : property;
+};
 
 const LiveMap = lazy(() => import("./LiveMap"));
 const LiveSplit = lazy(() => import("./LiveSplit"));
@@ -816,6 +828,24 @@ function ReadyDashboard({
       />
     </Stack>
   );
+  // Split view: every topic's values of the Split by property as dots, or
+  // why there is nothing to split and the way on.
+  const splitView = breakdown && (
+    <LiveSplitView
+      breakdown={breakdown}
+      topics={shown}
+      measure={model.measure}
+      lens={lens}
+      units={counted}
+      topicPath={topicPath}
+      filterCount={filters.length}
+      onBack={() => setSplit(null)}
+      onSplit={(item) => setSplit(splitFromKey(item))}
+      onRemoveFilter={() =>
+        setRows(rowsWithoutSplitKey(rows, breakdown.property?.key))
+      }
+    />
+  );
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
@@ -876,12 +906,7 @@ function ReadyDashboard({
     body = (
       <>
         {stale}
-        <Alert
-          severity="info"
-          action={<Button onClick={() => setSplit(null)}>Clear split</Button>}
-        >
-          {breakdown.blocked.message}
-        </Alert>
+        {splitView}
       </>
     );
   else if (noSessions || !shown.length)
@@ -927,27 +952,26 @@ function ReadyDashboard({
               filtered={narrowed}
             />
           ))}
-        {breakdown?.note && (
-          <Typography variant="s1" color="text.secondary">
-            {breakdown.note}
-          </Typography>
-        )}
         {filters.length > 0 && (
           <Typography variant="s1" color="text.secondary">
             Topic details keep these filters in this tab.
           </Typography>
         )}
-        <Results
-          key={lensId + view}
-          topics={shown}
-          model={model}
-          view={view}
-          lens={lens}
-          topicPath={topicPath}
-          onOpen={(t) => open(t)}
-          handoffs={handoffs}
-          releases={releases}
-        />
+        {breakdown ? (
+          splitView
+        ) : (
+          <Results
+            key={lensId + view}
+            topics={shown}
+            model={model}
+            view={view}
+            lens={lens}
+            topicPath={topicPath}
+            onOpen={(t) => open(t)}
+            handoffs={handoffs}
+            releases={releases}
+          />
+        )}
         {view === "bars" && explore}
       </>
     );
@@ -1000,7 +1024,9 @@ function ReadyDashboard({
                 onSelect={(id) => change({ measure: id })}
               />
             )}
-          {grid && (
+          {/* Split by on any view but Hardest hit, which compares groups
+              its own way; a split draws on the outcome bars. */}
+          {view !== "hurt" && (
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}
