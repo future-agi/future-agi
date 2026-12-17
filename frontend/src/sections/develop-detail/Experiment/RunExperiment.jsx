@@ -1,5 +1,13 @@
 import { LoadingButton } from "@mui/lab";
-import { Box, Button, Divider, IconButton, Link, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Divider,
+  IconButton,
+  Link,
+  Stack,
+  Typography,
+} from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useState, useEffect, useRef, useMemo } from "react";
@@ -577,7 +585,7 @@ const RunExperiment = ({
     queryKey: ["experiment-suggested-name", dataset],
     queryFn: () => axios.get(endpoints.develop.experiment.suggestName(dataset)),
     enabled: !selectedExperiment && openRunExperiment,
-    select: (d) => d.data?.result?.suggestedName,
+    select: (d) => d.data?.result?.suggested_name,
   });
 
   const onClose = () => {

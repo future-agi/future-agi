@@ -3,8 +3,9 @@
 For callers that need a real HTTP client (sessions, JSON-RPC over HTTP, OAuth
 endpoints) to a URL someone else supplied. Each new TCP connection resolves the
 host, refuses it unless every A/AAAA record is allowed (see
-``tfc.utils.ssrf_guard.classify_ip``), and connects to that same address, so a
-second DNS answer cannot redirect it. TLS still verifies and sends SNI for the
+``tfc.utils.ssrf_guard.classify_ip``), and connects only to addresses validated
+from that one answer, so a second DNS answer cannot redirect it. TLS still
+verifies and sends SNI for the
 URL's hostname. Redirects are not followed unless the caller asks, and then
 every hop's connection goes through the same check. Proxies from the
 environment are ignored, because a proxy would make the checked address
@@ -15,6 +16,7 @@ import ipaddress
 import os
 import socket
 import ssl
+import time
 from collections.abc import Callable
 from urllib.parse import urlparse
 
@@ -23,12 +25,15 @@ import httpcore
 import httpx
 
 from tfc.utils.ssrf_guard import (
+    MAX_CONNECT_CANDIDATES,
     METADATA_HOSTNAMES,
+    CheckedAddress,
     HostNotResolved,
     SsrfBlocked,
     _reject_unsafe_ip,
     _resolve_pinned_ip,
     _validated_ips,
+    checked_addresses,
 )
 
 # Names that only resolve inside a deployment: Kubernetes service names,
@@ -113,7 +118,10 @@ def pinned_address(
         addresses = _validated_ips(
             host, (str(info[4][0]) for info in infos), allow_private
         )
-        return _reject_refused_ips(host, addresses, refuse_address, port)[0]
+        checked = _reject_refused_ips(host, addresses, refuse_address, port)
+        pinned = CheckedAddress(checked[0])
+        pinned.addresses = tuple(checked)
+        return pinned
     if allow_private:
         return _resolve_pinned_ip(host, True)
     return _resolve_pinned_ip(host)
@@ -182,6 +190,21 @@ def check_outbound_url(
         raise
 
 
+def _dial_plan(address: str, timeout):
+    """``(address, connect timeout)`` for up to ``MAX_CONNECT_CANDIDATES`` of
+    the checked addresses, in turn. All attempts share the caller's one
+    connect budget; a later address is only dialled while some of it is left.
+    The host is never looked up again."""
+    deadline = None if timeout is None else time.monotonic() + timeout
+    candidates = checked_addresses(address)[:MAX_CONNECT_CANDIDATES]
+    for index, candidate in enumerate(candidates):
+        if index and deadline is not None:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                return
+        yield candidate, timeout
+
+
 class _PinnedBackend(httpcore.NetworkBackend):
     def __init__(
         self,
@@ -204,13 +227,19 @@ class _PinnedBackend(httpcore.NetworkBackend):
             )
         else:
             address = pinned_address(host, allow_private=self._allow_private)
-        return self._inner.connect_tcp(
-            address,
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        for candidate, budget in _dial_plan(address, timeout):
+            try:
+                return self._inner.connect_tcp(
+                    candidate,
+                    port,
+                    timeout=budget,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except httpcore.ConnectError as exc:
+                # No TCP connection, so nothing was sent: try the next one.
+                error = exc
+        raise error
 
     def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise SsrfBlocked("Unix socket connections are not allowed.")
@@ -243,7 +272,8 @@ class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
                     )
                 else:
                     addresses = await _async_pinned_addresses(host, self._allow_private)
-                for index, address in enumerate(addresses):
+                candidates = addresses[:MAX_CONNECT_CANDIDATES]
+                for index, address in enumerate(candidates):
                     remaining = None
                     if timeout is not None:
                         remaining = budget.deadline - anyio.current_time()
@@ -257,8 +287,8 @@ class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
                             local_address=local_address,
                             socket_options=socket_options,
                         )
-                    except (httpcore.ConnectError, httpcore.ConnectTimeout):
-                        if index == len(addresses) - 1:
+                    except httpcore.ConnectError:
+                        if index == len(candidates) - 1:
                             raise
         except TimeoutError as exc:
             raise httpcore.ConnectTimeout("Connect deadline exceeded") from exc

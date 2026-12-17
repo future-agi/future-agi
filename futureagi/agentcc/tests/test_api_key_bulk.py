@@ -109,6 +109,21 @@ class TestAPIKeyBulkPayload:
         assert item["key_prefix"] == "sk-agentcc-e..."
         assert item["metadata"]["org_id"] == str(organization.id)
 
+    def test_bulk_sync_carries_the_stored_created_at(
+        self, admin_client, organization, workspace
+    ):
+        key = _make_key(organization, workspace, "key_created", "9" * 64, None)
+        key.refresh_from_db()
+
+        (item,) = [
+            item
+            for item in admin_client.get("/agentcc/api-keys/bulk/").json()["result"]
+            if item["id"] == "key_created"
+        ]
+
+        sent = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+        assert sent == key.created_at
+
     def test_every_field_served_is_declared(
         self, admin_client, organization, workspace
     ):
@@ -136,6 +151,7 @@ class TestAPIKeyBulkPayload:
             allowed_providers=["openai"],
             metadata={"env": "prod"},
             metadata_enforcement="reject",
+            created_at=None,
             expires_at=None,
             organization_id=org_id,
             user_id=user_id,
@@ -354,7 +370,9 @@ class TestAPIKeyBulkPaginationAndQueryShape:
             sql_lower.startswith('select "agentcc_api_key"."id"')
             and "order by 1 asc" in sql_lower
         )
-        assert "created_at" not in sql_lower
+        # The export projects created_at so the gateway keeps it, but never
+        # sorts by it.
+        assert "created_at" not in sql_lower.rsplit("order by", 1)[-1]
         assert '"last_used_at"' not in sql_lower
 
     def test_keyset_pagination_traverses_all_live_keys_without_gaps_or_dupes(

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loox-reviews"
-version: "1.0.0"
+version: "1.0.1"
 name: "Loox"
 description: "Visual photo and video product reviews and referral app for DTC ecommerce storefronts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.loox.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.loox.io/"

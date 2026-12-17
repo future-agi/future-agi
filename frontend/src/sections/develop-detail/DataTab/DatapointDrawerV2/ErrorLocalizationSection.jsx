@@ -256,7 +256,11 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
                 : "rgba(255, 86, 48, 0.04)",
           }}
         >
-          <Typography variant="caption" fontWeight={600} color="status.danger.fg">
+          <Typography
+            variant="caption"
+            fontWeight={600}
+            color="status.danger.fg"
+          >
             Error localization failed
           </Typography>
           {pollData?.error_message && (

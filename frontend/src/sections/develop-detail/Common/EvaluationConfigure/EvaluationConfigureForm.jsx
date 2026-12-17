@@ -35,6 +35,7 @@ import RulePromptInput from "./RulePromptInput";
 import ListInput from "./ListInput";
 import EvaluationTest from "./EvaluationTest";
 import { generateValidationSchema } from "./validation";
+import { readInstanceDescription } from "./instanceDescription";
 import ModelSelectInput from "./ModelSelectInput";
 import {
   allowedColumnFilter,
@@ -204,7 +205,8 @@ def main():
   return {
     // Auto-generate name from eval template
     name: editMode ? evalConfig?.name : getEvalBaseName(evalConfig),
-    description: editMode ? evalConfig?.instance_description ?? "" : "",
+    // Instance note only. The template description stays helper text on Name.
+    description: editMode ? readInstanceDescription(evalConfig) : "",
     saveAsTemplate: false,
     config: {
       mapping,

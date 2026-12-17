@@ -15,15 +15,25 @@ from typing import ClassVar
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# What the overlays refuse to start without (no image is published, and the
-# gateway reads its keys and policy from files on a read-only root).
-OVERLAY_ENV = {
-    "OMEGA_GATEWAY_IMAGE": "registry.example/omega-gateway:test",
+# What the overlays refuse to start without: the gateway reads its keys and
+# policy from files on a read-only root.
+REQUIRED_OVERLAY_ENV = {
     "OMEGA_ASSERTION_JWKS_FILE": "/srv/omega/jwks.json",
     "OMEGA_HOST_EVENTS_SECRETS_FILE": "/srv/omega/host-events-secrets.json",
     "OMEGA_GATEWAY_ROUTE_POLICY_FILE": "/srv/omega/route-policy.json",
     "OMEGA_CONSOLE_STATIC_DIR": "/srv/omega/console",
 }
+# No image is published, so OMEGA_GATEWAY_IMAGE is optional: unset, Compose
+# builds the gateway from services/omega-gateway.
+OVERLAY_ENV = {
+    "OMEGA_GATEWAY_IMAGE": "registry.example/omega-gateway:test",
+    **REQUIRED_OVERLAY_ENV,
+}
+LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
+OVERLAY_FILES = (
+    ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
+    ["docker-compose.distributed.yml", "deploy/docker-compose.omega.distributed.yml"],
+)
 
 
 def _compose_run(
@@ -180,21 +190,39 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             self.assertTrue(mounts[target]["read_only"])
             self.assertEqual(gw["environment"][env_name], target)
 
-    def test_overlays_refuse_to_start_without_an_image_or_key_files(self) -> None:
-        for files in (
-            ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
-            [
-                "docker-compose.distributed.yml",
-                "deploy/docker-compose.omega.distributed.yml",
-            ],
-        ):
-            for missing in OVERLAY_ENV:
+    def test_overlays_refuse_to_start_without_key_files(self) -> None:
+        for files in OVERLAY_FILES:
+            for missing in REQUIRED_OVERLAY_ENV:
                 env = {k: v for k, v in OVERLAY_ENV.items() if k != missing}
                 proc = _compose_run(files, "--profile", "omega", env=env)
                 self.assertNotEqual(proc.returncode, 0, (files, missing))
                 self.assertIn(missing, proc.stderr)
                 # No unpublished image is pulled by default.
                 self.assertNotIn("futureagi/omega-gateway:latest", proc.stdout)
+
+    def test_overlays_build_the_gateway_from_source_without_an_image_and_define_healthcheck(
+        self,
+    ) -> None:
+        context = ROOT / "services/omega-gateway"
+        self.assertTrue((context / "Dockerfile").is_file())
+        for files in OVERLAY_FILES:
+            cfg = _compose_config(files, "--profile", "omega", env=REQUIRED_OVERLAY_ENV)
+            gw = cfg["services"]["omega-gateway"]
+            self.assertEqual(gw["image"], LOCAL_GATEWAY_IMAGE, files)
+            self.assertEqual(Path(gw["build"]["context"]), context, files)
+            self.assertEqual(gw["build"].get("dockerfile", "Dockerfile"), "Dockerfile")
+            self.assertIn("healthcheck", gw, files)
+            hc_cmd = " ".join(str(x) for x in gw["healthcheck"].get("test", []))
+            self.assertIn("http://127.0.0.1:8088/healthz", hc_cmd, files)
+            self.assertNotIn("futureagi/omega-gateway:latest", json.dumps(cfg))
+            self._assert_gateway_files_mounted(gw)
+
+            # A set OMEGA_GATEWAY_IMAGE still wins over the local tag.
+            cfg = _compose_config(files, "--profile", "omega", env=OVERLAY_ENV)
+            self.assertEqual(
+                cfg["services"]["omega-gateway"]["image"],
+                OVERLAY_ENV["OMEGA_GATEWAY_IMAGE"],
+            )
 
     def test_frontend_entrypoint_injects_vite_omega_console_and_valid_nginx_omega_conf(
         self,
@@ -257,6 +285,22 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("with no path", bad.stderr)
+
+    def test_frontend_entrypoint_toggles_vite_omega_console_at_runtime(self) -> None:
+        entrypoint = ROOT / "frontend/docker-entrypoint.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.js"
+            for mode in ("", "true", "false"):
+                for config_only in ("false", "true"):
+                    env = {
+                        "PATH": os.environ["PATH"],
+                        "CONFIG_PATH": str(cfg_path),
+                        "FRONTEND_CONFIG_ONLY": config_only,
+                        "VITE_OMEGA_CONSOLE": mode,
+                    }
+                    subprocess.run(["sh", str(entrypoint), "true"], env=env, check=True)
+                    js_text = cfg_path.read_text(encoding="utf-8")
+                    self.assertIn(f'VITE_OMEGA_CONSOLE: "{mode}"', js_text)
 
     def test_standalone_start_writes_balanced_omega_nginx_conf(self) -> None:
         fn_src = _start_fn_source()

@@ -58,9 +58,8 @@ const IsolateMenu = ({ baseline, candidate, runs, readOnly }) => {
         size="small"
         variant="outlined"
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{
-          height: 24,
           px: 1,
           typography: "s2",
           flexShrink: 0,

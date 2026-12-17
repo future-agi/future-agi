@@ -36,6 +36,7 @@ import {
   isHeldForApproval,
   toolLabel,
 } from "./toolCalls";
+import { GATEWAY_MONO } from "../../utils/fonts";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -105,7 +106,7 @@ function WithheldArguments({ fingerprint }) {
         <Typography
           typography="s2"
           aria-label="Arguments keyed fingerprint (HMAC-SHA256)"
-          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+          sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
         >
           {fingerprint}
         </Typography>

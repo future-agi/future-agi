@@ -1,5 +1,15 @@
 import React, { useCallback, useMemo } from "react";
-import { Box, Button, DialogContent, Divider, IconButton, Skeleton, Stack, Typography, useTheme } from "@mui/material";
+import {
+  Box,
+  Button,
+  DialogContent,
+  Divider,
+  IconButton,
+  Skeleton,
+  Stack,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";

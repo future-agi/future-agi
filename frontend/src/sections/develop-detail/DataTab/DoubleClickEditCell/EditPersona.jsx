@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { ShowComponent } from "src/components/show";
 import { PersonaChatSettings } from "src/sections/persona/PersonaCreateEdit/PersonaChatSettings";
 import { AGENT_TYPES } from "src/sections/agents/constants";
+
 const EditPersonaForm = ({
   editPersona,
   onClose,
@@ -138,7 +139,8 @@ const EditPersona = ({
   params,
 }) => {
   const simulationType =
-    params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.metadata
+      ?.simulationType ?? AGENT_TYPES.VOICE;
   return (
     <SideDrawer
       size="md"

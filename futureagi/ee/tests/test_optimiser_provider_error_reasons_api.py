@@ -19,7 +19,6 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from model_hub.models.dataset_optimization_trial_item import (
-    DatasetOptimizationItemEvaluation,
     DatasetOptimizationTrialItem,
 )
 from model_hub.models.develop_dataset import Column, Dataset
@@ -116,6 +115,7 @@ def agent_run_case(organization, workspace):
     )
     execution = TestExecution.no_workspace_objects.create(
         run_test=run_test,
+        agent_optimiser=agent,
         status="completed",
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
@@ -458,8 +458,14 @@ def test_direct_evaluator_execution_failure_persists_neutral_not_measured_over_h
 @pytest.mark.parametrize(
     ("failure", "expected_reason"),
     [
-        ("provider", "provider credentials rejected"),
-        ("function", "evaluation failed"),
+        (
+            "provider",
+            "Not measured: Relevance (Judge unavailable: organization judge credential failed)",
+        ),
+        (
+            "function",
+            "Not measured: Relevance (Judge unavailable: organization judge call failed)",
+        ),
     ],
 )
 def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http(
@@ -515,7 +521,8 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
     ):
         results = evaluator.evaluate([{"agent_prompt": PROMPT, "input": {"q": "hi"}}])
 
-    assert results[0].measured is True
+    fallback_eval.assert_not_called()
+    assert results[0].measured is False
     assert results[0].reason == expected_reason
     assert SYNTHETIC_ARN not in results[0].reason
     assert SYNTHETIC_ARN not in repr(results[0].metadata)
@@ -533,27 +540,19 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         user_eval_metrics=[dataset_run_case.metric],
     )
 
-    item = DatasetOptimizationTrialItem.objects.get(trial=trial, row_id="row-1")
-    assert item.reason == expected_reason
-    assert SYNTHETIC_ARN not in (item.reason or "")
-    assert SYNTHETIC_ARN not in repr(item.metadata)
-
-    item_eval = DatasetOptimizationItemEvaluation.objects.get(
-        trial_item=item,
-        eval_metric=dataset_run_case.metric,
-    )
-    assert item_eval.score == 0.0
-    assert item_eval.reason == expected_reason
-    assert SYNTHETIC_ARN not in (item_eval.reason or "")
+    assert not DatasetOptimizationTrialItem.objects.filter(
+        trial=trial, row_id="row-1"
+    ).exists()
+    stored_rows = trial.metadata["not_measured_rows"]["row-1"]
+    assert len(stored_rows) == 1
+    assert stored_rows[0]["reason"] in expected_reason
+    assert SYNTHETIC_ARN not in repr(trial.metadata)
 
     scenarios_resp = jwt_client.get(
         f"/model-hub/dataset-optimization/{dataset_run_case.run.id}/"
         f"trial/{trial.id}/scenarios/"
     )
     assert scenarios_resp.status_code == status.HTTP_200_OK
-    scenarios_result = scenarios_resp.data["result"]
-    assert [row["id"] for row in scenarios_result["table"]] == [str(item.id)]
-    assert scenarios_result["table"][0][str(dataset_run_case.metric.id)] == 0.0
     assert SYNTHETIC_ARN not in scenarios_resp.content.decode("utf-8")
 
     evals_resp = jwt_client.get(
@@ -561,25 +560,22 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         f"trial/{trial.id}/evaluations/"
     )
     assert evals_resp.status_code == status.HTTP_200_OK
-    eval_table = evals_resp.data["result"]["table"]
-    assert eval_table[0]["id"] == str(dataset_run_case.metric.id)
-    assert eval_table[0]["score"] == 0.0
     assert SYNTHETIC_ARN not in evals_resp.content.decode("utf-8")
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("stage", "expected_reason", "score"),
+    ("stage", "expected_reason"),
     [
-        ("component", "provider credentials rejected", 0.0),
-        ("batch", "evaluation failed", 0.5),
-        ("scenario", "evaluation failed", 0.0),
-        ("activity", "evaluation failed", 0.0),
-        ("collection", "evaluation failed", 0.0),
+        ("component", "not measured"),
+        ("batch", "not measured"),
+        ("scenario", "evaluation failed"),
+        ("activity", "evaluation failed"),
+        ("collection", "evaluation failed"),
     ],
 )
 def test_temporal_simulation_stores_only_neutral_failure_reasons(
-    monkeypatch, agent_run_case, stage, expected_reason, score
+    monkeypatch, agent_run_case, stage, expected_reason
 ):
     """Run the actual activity and trial writer with in-process dispatch."""
     from structlog.testing import capture_logs
@@ -650,7 +646,8 @@ def test_temporal_simulation_stores_only_neutral_failure_reasons(
     assert len(history) == 2
     assert marker not in repr(history)
     assert marker not in repr(logs)
-    assert result.score == score
+    assert result.measured is False
+    assert result.score == 0.0
     trial = save_trial(
         prompt_optimiser_run=agent_run_case.run,
         trial_data={
@@ -662,16 +659,18 @@ def test_temporal_simulation_stores_only_neutral_failure_reasons(
         stepper_state={},
         is_baseline=True,
     )
-    item = TrialItemResult.objects.get(prompt_trial=trial)
-    assert marker not in (item.reason or "")
-    assert marker not in repr(item.metadata)
+    assert not TrialItemResult.objects.filter(prompt_trial=trial).exists()
+    assert not ComponentEvaluation.objects.filter(
+        trial_item_result__prompt_trial=trial
+    ).exists()
+    assert marker not in repr(trial.metadata)
     activity = history[agent_run_case.call_id]
     if stage in ("component", "batch"):
-        component = activity["component_evals"][str(agent_run_case.eval_config.id)]
-        assert component == {"score": score, "reason": expected_reason}
-        stored = ComponentEvaluation.objects.get(trial_item_result=item)
-        assert stored.reason == expected_reason
+        assert activity["measured"] is False
+        assert activity["component_evals"] == {}
+        assert expected_reason in activity["reason"]
     else:
         if stage != "collection":
+            assert activity["measured"] is False
             assert activity["reason"] == expected_reason
-        assert item.reason == expected_reason
+        assert expected_reason in result.reason

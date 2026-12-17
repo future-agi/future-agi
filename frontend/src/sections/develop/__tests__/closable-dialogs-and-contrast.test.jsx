@@ -81,7 +81,13 @@ describe("Datasets popups migrated to ClosableDialog", () => {
     [
       "ManuallyCreateDataset",
       (onClose) =>
-        withClient(<ManuallyCreateDataset open onClose={onClose} refreshGrid={vi.fn()} />),
+        withClient(
+          <ManuallyCreateDataset
+            open
+            onClose={onClose}
+            refreshGrid={vi.fn()}
+          />,
+        ),
     ],
     [
       "HelpCreateSyntheticData",
@@ -90,7 +96,13 @@ describe("Datasets popups migrated to ClosableDialog", () => {
     [
       "AddDatasetDrawer/UploadFileModal",
       (onClose) =>
-        withClient(<UploadDatasetFileModal open onClose={onClose} refreshGrid={vi.fn()} />),
+        withClient(
+          <UploadDatasetFileModal
+            open
+            onClose={onClose}
+            refreshGrid={vi.fn()}
+          />,
+        ),
     ],
     [
       "AddRowDrawer/UploadFileModal",
@@ -105,25 +117,35 @@ describe("Datasets popups migrated to ClosableDialog", () => {
           />,
         ),
     ],
-  ])("%s renders exactly one close cross button wired to onClose", (_, factory) => {
-    const onClose = vi.fn();
-    render(factory(onClose));
-    const closeButtons = screen.getAllByRole("button", { name: /close/i });
-    expect(closeButtons).toHaveLength(1);
-    fireEvent.click(closeButtons[0]);
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe.each(["light", "dark"])("Drawer status token contrast (%s)", (mode) => {
-  const theme = createTheme({ palette: palette(mode) });
-
-  it.each(["danger", "warning", "success", "info"])(
-    "status.%s.fg achieves >= 4.5:1 against paper and neutral drawer surfaces",
-    (role) => {
-      const fg = theme.palette.status[role].fg;
-      expect(contrast(fg, theme.palette.background.paper)).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(fg, theme.palette.background.neutral)).toBeGreaterThanOrEqual(4.5);
+  ])(
+    "%s renders exactly one close cross button wired to onClose",
+    (_, factory) => {
+      const onClose = vi.fn();
+      render(factory(onClose));
+      const closeButtons = screen.getAllByRole("button", { name: /close/i });
+      expect(closeButtons).toHaveLength(1);
+      fireEvent.click(closeButtons[0]);
+      expect(onClose).toHaveBeenCalledTimes(1);
     },
   );
 });
+
+describe.each(["light", "dark"])(
+  "Drawer status token contrast (%s)",
+  (mode) => {
+    const theme = createTheme({ palette: palette(mode) });
+
+    it.each(["danger", "warning", "success", "info"])(
+      "status.%s.fg achieves >= 4.5:1 against paper and neutral drawer surfaces",
+      (role) => {
+        const fg = theme.palette.status[role].fg;
+        expect(
+          contrast(fg, theme.palette.background.paper),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(fg, theme.palette.background.neutral),
+        ).toBeGreaterThanOrEqual(4.5);
+      },
+    );
+  },
+);
