@@ -602,7 +602,7 @@ const TimelineRow = ({
                                     <Iconify
                                       icon={
                                         verdict === null
-                                          ? "mdi:minus-circle-outline"
+                                          ? "solar:minus-circle-linear"
                                           : p
                                             ? "solar:check-circle-linear"
                                             : "solar:danger-circle-linear"
@@ -662,7 +662,7 @@ const TimelineRow = ({
                                   ? "solar:shield-warning-linear"
                                   : ownPass > 0
                                     ? "solar:shield-check-linear"
-                                    : "mdi:shield-outline"
+                                    : "solar:shield-linear"
                               }
                               width={12}
                             />
