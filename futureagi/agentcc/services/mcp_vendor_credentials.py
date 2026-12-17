@@ -20,7 +20,7 @@ from agentcc.mcp_personal_auth import is_individual_member
 from agentcc.models.mcp_vendor import AgentccMCPVendorAudit as Audit
 from agentcc.models.mcp_vendor import AgentccMCPVendorBinding as Binding
 from agentcc.models.mcp_vendor import AgentccMCPVendorConnection as Connection
-from agentcc.services import gateway_client
+from agentcc.services import gateway_client, managed_connector_catalog
 from agentcc.services.credential_manager import decrypt_token
 from agentcc.services.mcp_vendor_composio import Composio
 from agentcc.services.mcp_vendor_http import VendorUnavailable, origin
@@ -44,7 +44,7 @@ def enabled() -> bool:
 
 def internal_mcp_secret() -> str | None:
     """Return the internal gateway secret when configured (>=32 chars, distinct from admin token)."""
-    value = getattr(settings, "AGENTCC_MCP_DJANGO_SECRET", "")
+    value = managed_connector_catalog.internal_mcp_secret()
     if not isinstance(value, str) or len(value) < MIN_INTERNAL_SECRET_CHARS:
         return None
     admin = gateway_client.AGENTCC_ADMIN_TOKEN or ""

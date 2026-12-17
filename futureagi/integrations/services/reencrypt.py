@@ -15,6 +15,9 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
   - ``agentcc.AgentccMCPCredential.encrypted_secret`` and ``encrypted_refresh``
+  - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
+  - ``agentcc.AgentccMCPVendorConnection.encrypted_session`` and ``encrypted_endpoint``
+  - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
@@ -69,6 +72,11 @@ from agentcc.models.account_pool import (
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
@@ -107,6 +115,9 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+    (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+    (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
+    (AgentccMCPVendorCleanup, ("encrypted_session",)),
     (ProviderCredentials, ("api_key", "api_secret")),
     (HarnessCredentialFile, ("encrypted_content",)),
     (HarnessEnvironmentCredentials, ("encrypted_environment",)),
