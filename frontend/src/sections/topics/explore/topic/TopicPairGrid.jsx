@@ -68,9 +68,7 @@ function Cell({ cell, unit, frequency, units, label }) {
           color: cell?.worse ? "error.main" : "text.primary",
           fontWeight: cell?.worse ? 600 : 400,
           bgcolor: (theme) =>
-            cell?.worse
-              ? alpha(theme.palette.error.main, 0.12)
-              : "transparent",
+            cell?.worse ? alpha(theme.palette.error.main, 0.12) : "transparent",
           ...(few && { backgroundImage: stripes, color: "text.disabled" }),
         }}
       >

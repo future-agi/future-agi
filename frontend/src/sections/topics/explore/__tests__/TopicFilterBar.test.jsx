@@ -136,7 +136,9 @@ describe("the topic filter over Sessions", () => {
 
   it("keeps only the meta the bar reads", () => {
     expect(topicFilterMeta({})).toBeNull();
-    const meta = topicFilterMeta({ topic_filter: { matched: "x", share: 0.5 } });
+    const meta = topicFilterMeta({
+      topic_filter: { matched: "x", share: 0.5 },
+    });
     expect(meta).toMatchObject({ matched: null, share: 0.5, sorting: false });
   });
 });

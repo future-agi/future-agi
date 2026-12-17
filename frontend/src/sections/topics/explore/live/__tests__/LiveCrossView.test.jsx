@@ -104,7 +104,9 @@ describe("which requests hit which failures", () => {
     const drawer = await screen.findByRole("dialog", {
       name: "Refund status × Said done but tool failed",
     });
-    expect(await within(drawer).findByText("Where is my refund?")).toBeVisible();
+    expect(
+      await within(drawer).findByText("Where is my refund?"),
+    ).toBeVisible();
     expect(within(drawer).getByRole("link", { name: "Open" })).toHaveAttribute(
       "href",
       `/topics/want/${W1}?example=u1`,
