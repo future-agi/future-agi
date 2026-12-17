@@ -24,7 +24,7 @@ import uuid
 from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 import jinja2
@@ -718,9 +718,16 @@ _RENDER_PDF_URL_RE = re.compile(
 )
 
 
-def _is_numeric_stat(value: object) -> bool:
-    """Return True only for real numeric stat values (excluding booleans)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+_SAFE_OBS_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+
+
+def _is_numeric_stat(value: object) -> TypeGuard[int | float]:
+    """Return True only for real finite numeric stat values (excluding booleans)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _format_root_quick_stats(root: str, data: object) -> str:
@@ -734,11 +741,7 @@ def _format_root_quick_stats(root: str, data: object) -> str:
         return ""
     if root == "trace":
         span_count = data.get("span_count")
-        if (
-            not isinstance(span_count, (int, float))
-            or isinstance(span_count, bool)
-            or span_count <= 0
-        ):
+        if not _is_numeric_stat(span_count) or span_count <= 0:
             return ""
         raw_errors = data.get("error_count", 0)
         error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
@@ -752,17 +755,16 @@ def _format_root_quick_stats(root: str, data: object) -> str:
                 if isinstance(sp, dict):
                     obs_type = sp.get("observation_type", "?")
                     if isinstance(obs_type, str):
-                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+                        safe_type = (
+                            obs_type if _SAFE_OBS_TYPE_RE.match(obs_type) else "?"
+                        )
+                        type_counts[safe_type] = type_counts.get(safe_type, 0) + 1
             if type_counts:
                 out += f"  Span types: {json.dumps(type_counts)}\n"
         return out
 
     trace_count = data.get("trace_count")
-    if (
-        not isinstance(trace_count, (int, float))
-        or isinstance(trace_count, bool)
-        or trace_count <= 0
-    ):
+    if not _is_numeric_stat(trace_count) or trace_count <= 0:
         return ""
     raw_total_spans = data.get("total_spans", 0)
     total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
@@ -1990,15 +1992,31 @@ class AgentEvaluator:
                 _rd = kwargs.get(f"{_root}_context", {})
                 tool_scaffolding += f"**{_root}**:\n"
                 if isinstance(_rd, dict):
-                    if _root == "trace" and _rd.get("span_count"):
+                    if (
+                        _root == "trace"
+                        and _is_numeric_stat(_rd.get("span_count"))
+                        and _rd["span_count"] > 0
+                    ):
+                        raw_errors = _rd.get("error_count", 0)
                         tool_scaffolding += EXPLICIT_TRACE_PATH_LEGACY.format(
                             span_count=_rd["span_count"],
-                            error_count=_rd.get("error_count", 0),
+                            error_count=(
+                                raw_errors if _is_numeric_stat(raw_errors) else 0
+                            ),
                         )
-                    elif _root == "session" and _rd.get("trace_count"):
+                    elif (
+                        _root == "session"
+                        and _is_numeric_stat(_rd.get("trace_count"))
+                        and _rd["trace_count"] > 0
+                    ):
+                        raw_total_spans = _rd.get("total_spans", 0)
                         tool_scaffolding += EXPLICIT_SESSION_PATH_LEGACY.format(
                             trace_count=_rd["trace_count"],
-                            total_spans=_rd.get("total_spans", 0),
+                            total_spans=(
+                                raw_total_spans
+                                if _is_numeric_stat(raw_total_spans)
+                                else 0
+                            ),
                         )
                     elif _root in EXPLICIT_PATH_BY_ROOT_LEGACY:
                         tool_scaffolding += EXPLICIT_PATH_BY_ROOT_LEGACY[_root]
