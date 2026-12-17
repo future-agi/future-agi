@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildVirtualMcpBundlePlan } from "../tool-router-client";
+import {
+  buildVirtualMcpBundlePlan,
+  getToolRouterStats,
+} from "../tool-router-client";
 
 describe("buildVirtualMcpBundlePlan", () => {
   it("never labels runtime-discovered MCP connector bundles as 0 schemas or ~100% savings", () => {
@@ -68,8 +71,12 @@ describe("buildVirtualMcpBundlePlan", () => {
     expect(plan.exposedToolsLabel).toBe("3 router meta-tools");
     expect(plan.tokenSavingsKnown).toBe(true);
     expect(plan.exposedTokens).toBe(420);
-    expect(plan.fullCatalogTokens).toBe(7 * 148);
-    const expectedSavings = Number(((1 - 420 / (7 * 148)) * 100).toFixed(2));
+    // With no override the baseline is the whole indexed tool catalog, and
+    // never less than the bundle's own live-discovered tools.
+    const baseline = Math.max(getToolRouterStats().toolCount * 148, 7 * 148);
+    expect(plan.fullCatalogTokens).toBe(baseline);
+    expect(plan.fullCatalogTokens).toBeGreaterThanOrEqual(7 * 148);
+    const expectedSavings = Number(((1 - 420 / baseline) * 100).toFixed(2));
     expect(plan.tokenSavingsPct).toBe(expectedSavings);
     expect(plan.tokenSavingsLabel).toBe(`${expectedSavings}%`);
   });
@@ -178,5 +185,83 @@ describe("buildVirtualMcpBundlePlan", () => {
     expect(plan.writeApprovalEnforced).toBe(false);
     expect(plan.enforcementNotice).toMatch(/preview-only/i);
     expect(plan.enforcementNotice).toMatch(/virtual_servers/i);
+  });
+
+  it("returns null tokenSavingsPct and Unknown until discovery for empty or dynamic-unknown bundles", () => {
+    const dynamicPlan = buildVirtualMcpBundlePlan({
+      bundleName: "docs-pair",
+      connectors: ["aws-knowledge-mcp-server", "context7"],
+      mode: "direct",
+      allowDynamicConnectors: true,
+      fullCatalogTokens: 20000,
+      baseUrl: "https://gw.example.com/v1",
+    });
+
+    expect(dynamicPlan.tokenSavingsKnown).toBe(false);
+    expect(dynamicPlan.exposedTokens).toBeNull();
+    expect(dynamicPlan.tokenSavingsPct).toBeNull();
+    expect(dynamicPlan.tokenSavingsLabel).toBe("Unknown until discovery");
+    expect(dynamicPlan.directToolsLabel).not.toContain("0 schemas");
+
+    const emptyPlan = buildVirtualMcpBundlePlan({
+      bundleName: "empty-bundle",
+      connectors: [],
+      mode: "direct",
+      fullCatalogTokens: 20000,
+      baseUrl: "https://gw.example.com/v1",
+    });
+
+    expect(emptyPlan.tokenSavingsKnown).toBe(false);
+    expect(emptyPlan.exposedTokens).toBeNull();
+    expect(emptyPlan.tokenSavingsPct).toBeNull();
+    expect(emptyPlan.tokenSavingsLabel).toBe("Unknown until discovery");
+    expect(emptyPlan.directToolsLabel).not.toContain("0 schemas");
+  });
+
+  it("computes consistent tokenSavingsPct and tokenSavingsLabel for 5+2 and router inventories", () => {
+    const directPlan = buildVirtualMcpBundlePlan({
+      bundleName: "docs-pair",
+      connectors: ["aws-knowledge-mcp-server", "context7"],
+      mode: "direct",
+      allowDynamicConnectors: true,
+      connectorToolCounts: {
+        "aws-knowledge-mcp-server": 5,
+        context7: 2,
+      },
+      fullCatalogTokens: 20000,
+      baseUrl: "https://gw.example.com/v1",
+    });
+
+    expect(directPlan.directToolsLabel).toBe("Direct tools (7 schemas)");
+    expect(directPlan.exposedTools).toBe(7);
+    expect(directPlan.totalTools).toBe(7);
+    expect(directPlan.tokenSavingsKnown).toBe(true);
+    expect(directPlan.exposedTokens).toBe(7 * 148);
+    const expectedDirectSavings = Number(
+      ((1 - (7 * 148) / 20000) * 100).toFixed(2),
+    );
+    expect(directPlan.tokenSavingsPct).toBe(expectedDirectSavings);
+    expect(directPlan.tokenSavingsLabel).toBe(`${expectedDirectSavings}%`);
+
+    const routerPlan = buildVirtualMcpBundlePlan({
+      bundleName: "docs-pair",
+      connectors: ["aws-knowledge-mcp-server", "context7"],
+      mode: "router",
+      allowDynamicConnectors: true,
+      connectorToolCounts: {
+        "aws-knowledge-mcp-server": 5,
+        context7: 2,
+      },
+      fullCatalogTokens: 20000,
+      baseUrl: "https://gw.example.com/v1",
+    });
+
+    expect(routerPlan.exposedTools).toBe(3);
+    expect(routerPlan.exposedToolsLabel).toBe("3 router meta-tools");
+    expect(routerPlan.tokenSavingsKnown).toBe(true);
+    expect(routerPlan.exposedTokens).toBe(420);
+    const expectedRouterSavings = Number(((1 - 420 / 20000) * 100).toFixed(2));
+    expect(routerPlan.tokenSavingsPct).toBe(expectedRouterSavings);
+    expect(routerPlan.tokenSavingsLabel).toBe(`${expectedRouterSavings}%`);
   });
 });

@@ -31,25 +31,53 @@ const MAX_POPULAR = 10;
 
 export function MarketplaceMetricsStrip({
   totalApps,
+  uniqueApps = null,
   connectableApps = null,
+  connectionMethods = null,
+  readyConnectionMethods = null,
   verifiedCount = 0,
   totalTools,
   connectedCount = 0,
   upstreamOAuth = true,
 }) {
   if (!totalApps) return null;
+  const appTotal = typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
+  const appNoun = appTotal === 1 ? "unique app" : "unique apps";
   const connectorLabel =
     typeof connectableApps === "number" &&
     connectableApps >= 0 &&
-    connectableApps < totalApps
-      ? `${connectableApps.toLocaleString()} ready · ${totalApps.toLocaleString()} catalog-listed`
-      : `${totalApps.toLocaleString()} catalog-listed connectors`;
+    connectableApps < appTotal
+      ? `${connectableApps.toLocaleString()} ready · ${appTotal.toLocaleString()} ${appNoun}`
+      : `${appTotal.toLocaleString()} ${appNoun}`;
+  const methodTotal =
+    typeof connectionMethods === "number" && connectionMethods > 0
+      ? connectionMethods
+      : 0;
+  const methodNoun =
+    methodTotal === 1 ? "connection method" : "connection methods";
+  const methodLabel =
+    methodTotal > 0
+      ? typeof readyConnectionMethods === "number" &&
+        readyConnectionMethods >= 0 &&
+        readyConnectionMethods < methodTotal
+        ? `${readyConnectionMethods.toLocaleString()} ready · ${methodTotal.toLocaleString()} ${methodNoun}`
+        : `${methodTotal.toLocaleString()} ${methodNoun}`
+      : null;
   const items = [
     {
       icon: "integrations",
       label: connectorLabel,
       tone: "primary",
     },
+    ...(methodLabel
+      ? [
+          {
+            icon: "routing",
+            label: methodLabel,
+            tone: "info",
+          },
+        ]
+      : []),
     ...(verifiedCount > 0
       ? [
           {
@@ -147,7 +175,10 @@ export function MarketplaceMetricsStrip({
 
 MarketplaceMetricsStrip.propTypes = {
   totalApps: PropTypes.number.isRequired,
+  uniqueApps: PropTypes.number,
   connectableApps: PropTypes.number,
+  connectionMethods: PropTypes.number,
+  readyConnectionMethods: PropTypes.number,
   verifiedCount: PropTypes.number,
   totalTools: PropTypes.number.isRequired,
   connectedCount: PropTypes.number,
@@ -160,12 +191,22 @@ export default function PopularConnectorsStrip({
   onOpen,
 }) {
   const popular = useMemo(() => {
-    const byId = new Map((apps || []).map((app) => [app.id, app]));
+    const byId = new Map();
+    for (const app of apps || []) {
+      if (!app) continue;
+      if (app.id && !byId.has(app.id)) byId.set(app.id, app);
+      if (app.canonicalId && !byId.has(app.canonicalId)) byId.set(app.canonicalId, app);
+      for (const vid of app.variantIds || []) {
+        if (vid && !byId.has(vid)) byId.set(vid, app);
+      }
+    }
     const matched = [];
+    const seen = new Set();
     for (const slug of POPULAR_SLUGS) {
       const app = byId.get(slug);
-      if (app && app.status !== APP_STATUS.COMING_SOON) {
+      if (app && !seen.has(app.id) && app.status !== APP_STATUS.COMING_SOON) {
         matched.push(app);
+        seen.add(app.id);
       }
       if (matched.length >= MAX_POPULAR) break;
     }

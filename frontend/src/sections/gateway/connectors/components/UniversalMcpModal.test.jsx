@@ -38,6 +38,31 @@ describe("Universal MCP helpers", () => {
     expect(token).toContain("Authorization");
     expect(token).toContain("AGENTCC_API_KEY");
   });
+
+  it("omits inputs and bearer_token_env_var in OAuth mode for VS Code and Codex", () => {
+    const url = "https://gw.example.com/mcp";
+    const vscodeOauth = buildUniversalClientSnippet({
+      clientId: "vscode",
+      mcpUrl: url,
+      authMode: "oauth",
+      visibility: "all",
+    });
+    const parsed = JSON.parse(vscodeOauth.replace(/^\/\/[^\n]*\n/, ""));
+    expect(parsed.inputs).toBeUndefined();
+    expect(parsed.servers["future-agi-mcp"]).toEqual({
+      type: "http",
+      url,
+    });
+
+    const codexOauth = buildUniversalClientSnippet({
+      clientId: "codex",
+      mcpUrl: url,
+      authMode: "oauth",
+      visibility: "all",
+    });
+    expect(codexOauth).toContain("[mcp_servers.future-agi-mcp]");
+    expect(codexOauth).not.toContain("bearer_token_env_var");
+  });
 });
 
 describe("UniversalMcpModal", () => {
@@ -75,6 +100,24 @@ describe("UniversalMcpModal", () => {
     expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
       ".vscode/mcp.json",
     );
+    const vscodeSnippet = screen.getByTestId("universal-mcp-snippet").textContent;
+    const parsedVscode = JSON.parse(vscodeSnippet.replace(/^\/\/[^\n]*\n/, ""));
+    expect(parsedVscode.inputs).toEqual([
+      expect.objectContaining({
+        id: "agentccApiKey",
+        type: "promptString",
+        password: true,
+      }),
+    ]);
+    expect(
+      parsedVscode.servers["future-agi-workspace"].headers.Authorization,
+    ).toBe("Bearer ${input:agentccApiKey}");
+
+    fireEvent.click(screen.getByTestId("universal-mcp-client-codex"));
+    const codexSnippet = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(codexSnippet).toContain("~/.codex/config.toml");
+    expect(codexSnippet).toContain("[mcp_servers.future-agi-workspace]");
+    expect(codexSnippet).toContain('bearer_token_env_var = "AGENTCC_API_KEY"');
   });
 
   it("unwraps snippetBaseUrl objects without rendering [object Object]", () => {

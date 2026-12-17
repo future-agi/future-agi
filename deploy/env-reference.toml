@@ -123,7 +123,7 @@ fills every key below that is empty or still a `CHANGEME-` placeholder with a
 random value and writes it to `.env`. It keeps configured values. On an
 existing install it fills only `INTEGRATION_ENCRYPTION_KEY`,
 `AGENTCC_WEBHOOK_SECRET`, `CODE_EXECUTOR_API_TOKEN`,
-`SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
+`FI_COLLECTOR_ADMIN_TOKEN`, `SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
 about the rest if they are unset.
 `--wipe-volumes` and `./bin/uninstall --wipe-data` make the next install fresh
 again, and a value already in `.env` is kept even then.
@@ -192,6 +192,12 @@ what breaks.
     default = { S = "empty, and `code-executor` refuses every code eval until `./bin/install` or `.env` supplies one", D = "empty, and `code-executor` refuses every code eval (`CODE_EXECUTOR_API_TOKEN is not set on the code executor`)" }
     setups = ["S", "D", "H"]
     text = "Bearer token `code-executor` requires on every run; the backend and the workers send it. Set the same value for all of them: both read it on start, so it can change at any time. An install updated with `./bin/update` keeps working only once it is set: run `./bin/install` again, or add it to `.env` (`deploy/.env.production` for a production install) and run `docker compose up -d`. Helm: generated in the chart's Secret, or the key of that name in `secrets.existingSecret` when that is set (optional: without it the pods start and code evals are refused)."
+
+    [[part.section.row]]
+    keys = ["FI_COLLECTOR_ADMIN_TOKEN"]
+    default = { S = "empty (when unset, `/metrics` fails closed with `401` and `/healthz` returns status only)", D = "empty (when unset, `/metrics` fails closed with `401` and `/healthz` returns status only)", H = "generated in the chart's Secret, or the key of that name in `secrets.existingSecret`" }
+    setups = ["S", "D", "H"]
+    text = "Bearer token `fi-collector` requires on `/metrics` and detailed diagnostic `/healthz` scrapes; unauthenticated `/healthz` still answers minimal status JSON for probes. `./bin/install` generates one into `.env`; left empty, `/metrics` fails closed with `401`. Helm: generated in the chart's Secret, or the key of that name in `secrets.existingSecret` when that is set."
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_MASTER_KEY"]
@@ -953,6 +959,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A required eval with a score fails when that score is below its pass threshold (from 0 to 1, set per eval, else the eval template's own, else 0.5); a pass/fail eval is decided by its verdict. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+
+    [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_EXECUTOR"]
+    default = "`sandbox`"
+    setups = ["S", "D", "H"]
+    text = "Where container-image world inspection and build pre-check run: `sandbox` (default, runs pure-Python OCI pulls and schema validation inside an isolated helper sandbox) or `in_process` (runs `fi.alk` and Docker inside the backend process for local development and locally built images). Any other value is refused with HTTP 503."
+
+    [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Extra egress domains, comma-separated, that the isolated container-image inspection sandbox may reach on top of the per-registry allowlist (for example, a custom registry CDN or mirror; wildcards like `*.example.com` are supported). The build pre-check sandbox never receives network access."
 
     [[part.section.row]]
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
@@ -1856,7 +1874,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["FRONTEND_PORT"]
     default = "`3000`"
     setups = ["S", "D", "dev"]
-    text = "UI. An unset `APP_URL` follows it."
+    text = "UI (`FI_UI_BIND`, default `127.0.0.1`, in Standalone, Distributed and `docker-compose.frontend.yml`). An unset `APP_URL` follows it."
+
+    [[part.section.row]]
+    keys = ["FI_UI_BIND"]
+    default = "`127.0.0.1`"
+    setups = ["S", "D"]
+    text = "Host bind address for `FRONTEND_PORT` in `docker-compose.yml`, `docker-compose.distributed.yml` and `docker-compose.frontend.yml`. Defaults to loopback (`127.0.0.1`); set `0.0.0.0` to expose the UI on all host interfaces."
 
     [[part.section.row]]
     keys = ["BACKEND_PORT"]
@@ -1868,7 +1892,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["AGENTCC_GATEWAY_PORT"]
     default = "`8090`"
     setups = ["S", "D", "dev"]
-    text = "LLM gateway (OpenAI-compatible)."
+    text = "LLM gateway (`FI_GATEWAY_BIND`, default `127.0.0.1`; OpenAI-compatible)."
+
+    [[part.section.row]]
+    keys = ["FI_GATEWAY_BIND"]
+    default = "`127.0.0.1`"
+    setups = ["S", "D"]
+    text = "Host bind address for `AGENTCC_GATEWAY_PORT`. Defaults to loopback (`127.0.0.1`); set `0.0.0.0` to expose the gateway on all host interfaces."
 
     [[part.section.row]]
     keys = ["FI_COLLECTOR_OTLP_PORT"]
@@ -1933,8 +1963,8 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     [[part.section.row]]
     keys = ["TEMPORAL_PORT"]
     default = "`7233`"
-    setups = ["D", "dev"]
-    text = "Temporal gRPC, `127.0.0.1`."
+    setups = ["dev"]
+    text = "Temporal gRPC, `127.0.0.1` (`./bin/dev --distributed` and E2E; internal `temporal:7233` only in Distributed)."
 
     [[part.section.row]]
     keys = ["TEMPORAL_UI_PORT"]
@@ -2298,6 +2328,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` makes every backend process (API, workers, bootstrap jobs) and the collector refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+
+    [[part.section.row]]
+    keys = ["FI_API_SECRET_PEPPER"]
+    default = { "S D" = "`local-dev-only-api-secret-pepper-replace-me`", H = "`secrets.apiSecretPepper` when set, else `FI_API_SECRET_PEPPER` in `secrets.existingSecret`, else generated" }
+    setups = ["S", "D", "H"]
+    text = "Server-side pepper (at least 32 characters) used to compute and verify HMAC-SHA256 digests (`hmac-sha256$<pepper_id>$<hex>`) of sealed `OrgApiKey` secrets in both Django and `fi-collector`. `docker-compose.yml` and `docker-compose.distributed.yml` ship a public local default (operators should set their own generated pepper in `.env`), and `deploy/docker-compose.production.yml` overrides it to empty. Set the same value on the backend, workers, bootstrap jobs, and `fi-collector`; leaving it empty refuses `manage.py seal_org_api_keys` and leaves newly created keys unsealed until configured."
+
+    [[part.section.row]]
+    keys = ["FI_API_SECRET_PEPPERS_RETIRED"]
+    default = { "S D" = "empty", H = "`secrets.apiSecretPeppersRetired` when set, else `FI_API_SECRET_PEPPERS_RETIRED` in `secrets.existingSecret`, else empty" }
+    setups = ["S", "D", "H"]
+    text = "Comma-separated retired `FI_API_SECRET_PEPPER` values still accepted when verifying existing `OrgApiKey` secret hashes during pepper rotation. Set on Django (backend, workers, bootstrap) and `fi-collector` before rotating `FI_API_SECRET_PEPPER`."
 
     [[part.section.row]]
     keys = ["FI_PII_SCRUB"]

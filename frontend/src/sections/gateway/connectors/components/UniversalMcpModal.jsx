@@ -24,6 +24,7 @@ const CLIENT_TABS = [
   { id: "cursor", label: "Cursor" },
   { id: "windsurf", label: "Windsurf" },
   { id: "vscode", label: "VS Code" },
+  { id: "codex", label: "Codex" },
   { id: "omega-cli", label: "Omega CLI" },
   { id: "sdk", label: "Python / TS SDK" },
 ];
@@ -105,23 +106,47 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
   }
 
   if (clientId === "vscode") {
-    const config = {
-      servers: {
-        [serverName]: isOAuth
-          ? {
+    const config = isOAuth
+      ? {
+          servers: {
+            [serverName]: {
               type: "http",
               url: mcpUrl,
-            }
-          : {
+            },
+          },
+        }
+      : {
+          inputs: [
+            {
+              type: "promptString",
+              id: "agentccApiKey",
+              description: "Future AGI Gateway API key",
+              password: true,
+            },
+          ],
+          servers: {
+            [serverName]: {
               type: "http",
               url: mcpUrl,
               headers: {
                 Authorization: "Bearer ${input:agentccApiKey}",
               },
             },
-      },
-    };
+          },
+        };
     return `// .vscode/mcp.json\n${JSON.stringify(config, null, 2)}`;
+  }
+
+  if (clientId === "codex") {
+    if (isOAuth) {
+      return `# ~/.codex/config.toml (authenticate via gateway OAuth)
+[mcp_servers.${serverName}]
+url = ${JSON.stringify(mcpUrl)}`;
+    }
+    return `# ~/.codex/config.toml (export ${API_KEY_ENV} in your shell first)
+[mcp_servers.${serverName}]
+url = ${JSON.stringify(mcpUrl)}
+bearer_token_env_var = ${JSON.stringify(API_KEY_ENV)}`;
   }
 
   if (clientId === "omega-cli") {
@@ -683,7 +708,10 @@ export default function UniversalMcpModal({
 UniversalMcpModal.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  baseUrl: PropTypes.string,
+  baseUrl: PropTypes.oneOfType([
+    PropTypes.string,
+    PropTypes.shape({ url: PropTypes.string }),
+  ]),
   personalCount: PropTypes.number,
   workspaceCount: PropTypes.number,
   personalTools: PropTypes.number,
