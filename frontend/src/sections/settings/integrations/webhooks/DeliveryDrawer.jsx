@@ -6,12 +6,12 @@ import {
   Button,
   Collapse,
   Divider,
-  Drawer,
   IconButton,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { useRedeliver, useWebhookDelivery } from "src/api/webhooks";
 import { copyToClipboard } from "src/utils/utils";
 import { DELIVERY_STATUS, attemptLine } from "./copy";
@@ -102,13 +102,16 @@ export default function DeliveryDrawer({ deliveryId, endpoint, onClose }) {
   };
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={!!deliveryId}
       onClose={onClose}
-      PaperProps={{ sx: { width: 720, maxWidth: "100vw" } }}
+      size="md"
+      PaperProps={{
+        "aria-label": "Delivery",
+        sx: { width: 720 },
+      }}
     >
-      <Box sx={{ p: 2.5 }} role="dialog" aria-label="Delivery">
+      <Box sx={{ p: 2.5 }}>
         <Stack
           direction="row"
           alignItems="center"
@@ -118,7 +121,7 @@ export default function DeliveryDrawer({ deliveryId, endpoint, onClose }) {
             {d ? `${d.event_type}${d.seq ? ` · #${d.seq}` : ""}` : "Delivery"}
           </Typography>
           <IconButton aria-label="Close" onClick={onClose}>
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Stack>
         {isLoading && <Typography variant="body2">Loading…</Typography>}
@@ -231,7 +234,7 @@ export default function DeliveryDrawer({ deliveryId, endpoint, onClose }) {
           </>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 
 describe("PostHog one-time link codes in event text", () => {
-  it("replaces only the codes in a dialog's invitation and sign-in links", async () => {
+  it("replaces all parameter segments in a dialog's invitation and sign-in links", async () => {
     const send = await beforeSend();
     const shown =
       `Share this invitation: ${APP}/auth/jwt/invitation/accept/${USER}/${CODE} ` +
@@ -87,64 +87,64 @@ describe("PostHog one-time link codes in event text", () => {
 
     expect(sent).toEqual(
       dialogClick(
-        `Share this invitation: ${APP}/auth/jwt/invitation/accept/${USER}/[one-time-code] ` +
+        `Share this invitation: ${APP}/auth/jwt/invitation/accept/[one-time-code]/[one-time-code] ` +
           `or sign in at ${APP}/auth/jwt/login?auth=saml&sso_token=[one-time-code]&next=%2Fdashboard`,
       ),
     );
     expect(JSON.stringify(sent)).not.toContain(CODE);
-    expect(JSON.stringify(sent)).toContain(USER);
+    expect(JSON.stringify(sent)).not.toContain(USER);
   });
 
   it.each([
     [
       "a verification path starting a word",
       `Reset link: /auth/jwt/verify/${USER}/${CODE}`,
-      `Reset link: /auth/jwt/verify/${USER}/[one-time-code]`,
+      "Reset link: /auth/jwt/verify/[one-time-code]/[one-time-code]",
     ],
     [
       "a full set-password URL with a query",
       `${APP}/auth/jwt/invitation/set-password/${USER}/${CODE}?step=2`,
-      `${APP}/auth/jwt/invitation/set-password/${USER}/[one-time-code]?step=2`,
+      `${APP}/auth/jwt/invitation/set-password/[one-time-code]/[one-time-code]?step=2`,
     ],
     [
       "a host followed by a path",
       `Open app.example.test/auth/jwt/verify/${USER}/${CODE} to continue`,
-      `Open app.example.test/auth/jwt/verify/${USER}/[one-time-code] to continue`,
+      "Open app.example.test/auth/jwt/verify/[one-time-code]/[one-time-code] to continue",
     ],
     [
       "a link in double quotes",
       `Copy "${APP}/auth/jwt/invitation/accept/${USER}/${CODE}" and send it`,
-      `Copy "${APP}/auth/jwt/invitation/accept/${USER}/[one-time-code]" and send it`,
+      `Copy "${APP}/auth/jwt/invitation/accept/[one-time-code]/[one-time-code]" and send it`,
     ],
     [
       "a link under a path prefix and in a hash route",
       `${APP}/console/auth/jwt/verify/${USER}/${CODE} ${APP}/#/auth/jwt/verify/${USER}/${CODE}`,
-      `${APP}/console/auth/jwt/verify/${USER}/[one-time-code] ${APP}/#/auth/jwt/verify/${USER}/[one-time-code]`,
+      `${APP}/console/auth/jwt/verify/[one-time-code]/[one-time-code] ${APP}/#/auth/jwt/verify/[one-time-code]/[one-time-code]`,
     ],
     [
       "a path in capitals",
       `/AUTH/JWT/INVITATION/ACCEPT/${USER}/${CODE}`,
-      `/AUTH/JWT/INVITATION/ACCEPT/${USER}/[one-time-code]`,
+      "/AUTH/JWT/INVITATION/ACCEPT/[one-time-code]/[one-time-code]",
     ],
     [
       "a path with percent-encoded letters",
       `${APP}/auth/jwt/%76erify/${USER}/${CODE} /auth/jwt/invitation/set%2Dpassword/${USER}/${CODE}`,
-      `${APP}/auth/jwt/%76erify/${USER}/[one-time-code] /auth/jwt/invitation/set%2Dpassword/${USER}/[one-time-code]`,
+      `${APP}/auth/jwt/%76erify/[one-time-code]/[one-time-code] /auth/jwt/invitation/set%2Dpassword/[one-time-code]/[one-time-code]`,
     ],
     [
       "a percent-encoded URL",
       `https%3A%2F%2Fapp.example.test%2Fauth%2Fjwt%2Fverify%2F${USER}%2F${CODE}`,
-      `https%3A%2F%2Fapp.example.test%2Fauth%2Fjwt%2Fverify%2F${USER}%2F[one-time-code]`,
+      "https%3A%2F%2Fapp.example.test%2Fauth%2Fjwt%2Fverify%2F[one-time-code]%2F[one-time-code]",
     ],
     [
       "a path percent-encoded in a query value",
       `${APP}/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fverify%2F${USER}%2F${CODE}%3Ftab%3D1`,
-      `${APP}/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fverify%2F${USER}%2F[one-time-code]%3Ftab%3D1`,
+      `${APP}/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fverify%2F[one-time-code]%2F[one-time-code]%3Ftab%3D1`,
     ],
     [
       "a path percent-encoded twice in a query value",
       `${APP}/auth/jwt/login?next=%252Fauth%252Fjwt%252Finvitation%252Faccept%252F${USER}%252F${CODE}%2526x%253D1`,
-      `${APP}/auth/jwt/login?next=%252Fauth%252Fjwt%252Finvitation%252Faccept%252F${USER}%252F[one-time-code]%2526x%253D1`,
+      `${APP}/auth/jwt/login?next=%252Fauth%252Fjwt%252Finvitation%252Faccept%252F[one-time-code]%252F[one-time-code]%2526x%253D1`,
     ],
   ])("replaces the code in %s", async (_form, shown, expected) => {
     const send = await beforeSend();
@@ -153,7 +153,50 @@ describe("PostHog one-time link codes in event text", () => {
 
     expect(sent).toEqual(dialogClick(expected));
     expect(JSON.stringify(sent)).not.toContain(CODE);
+    expect(JSON.stringify(sent)).not.toContain(USER);
   });
+
+  it.each([
+    [
+      "verify route",
+      "/auth/jwt/verify",
+      "YjY0dXNlcklkU2VnbWVudFdpdGhGb3J0eUVpZ2h0Q2hhcnMx",
+      "d6f8a2-short15k",
+    ],
+    [
+      "invitation accept route",
+      "/auth/jwt/invitation/accept",
+      "YjY0dXNlcklkU2VnbWVudFdpdGhGb3J0eUVpZ2h0Q2hhcnMy",
+      "gAAAAABnSyntheticValue_x-Yz0123456789abcdef==",
+    ],
+    [
+      "invitation set-password route",
+      "/auth/jwt/invitation/set-password",
+      "YjY0dXNlcklkU2VnbWVudFdpdGhGb3J0eUVpZ2h0Q2hhcnMz",
+      "gAAAAABnSyntheticValue_x-Yz0123456789abcdef=",
+    ],
+  ])(
+    "normalizes both segments in $pathname and $current_url on %s",
+    async (_label, prefix, firstSegment, secondSegment) => {
+      const send = await beforeSend();
+      const rawPath = `${prefix}/${firstSegment}/${secondSegment}`;
+      const expectedPath = `${prefix}/[one-time-code]/[one-time-code]`;
+
+      const sent = send({
+        event: "$pageview",
+        properties: {
+          $pathname: rawPath,
+          $current_url: `${APP}${rawPath}`,
+        },
+      });
+
+      expect(sent.properties.$pathname).toBe(expectedPath);
+      expect(sent.properties.$current_url).toBe(`${APP}${expectedPath}`);
+      expect(JSON.stringify(sent)).not.toContain(firstSegment);
+      expect(JSON.stringify(sent)).not.toContain(secondSegment);
+      expect(send(sent)).toEqual(sent);
+    },
+  );
 
   it.each([...ONE_TIME_SECRET_PARAMS, "SAMLResponse", "RelayState"])(
     "replaces the value of the %s parameter in a link and keeps the others",
@@ -323,7 +366,7 @@ describe("PostHog one-time link codes in event text", () => {
 
     expect(sent.properties).toEqual({
       $copy_type: "copy",
-      $selected_content: `Your link: ${APP}/auth/jwt/invitation/accept/${USER}/[one-time-code]`,
+      $selected_content: `Your link: ${APP}/auth/jwt/invitation/accept/[one-time-code]/[one-time-code]`,
     });
   });
 
@@ -354,7 +397,7 @@ describe("PostHog one-time link codes in event text", () => {
         links: {
           rows: [
             {
-              label: `Verify at /auth/jwt/verify/${USER}/[one-time-code]`,
+              label: "Verify at /auth/jwt/verify/[one-time-code]/[one-time-code]",
               size: 2,
             },
           ],
@@ -382,7 +425,7 @@ describe("PostHog one-time link codes in event text", () => {
     });
 
     expect(sent.properties.$elements_chain).toBe(
-      `div:text="${`${APP}/auth/jwt/verify/${USER}/[one-time-code] `.repeat(2000)}"`,
+      `div:text="${`${APP}/auth/jwt/verify/[one-time-code]/[one-time-code] `.repeat(2000)}"`,
     );
     expect(sent.properties.unfinished).toBe(unfinished);
     expect(sent.properties.encoded).toBe(encoded);
@@ -515,7 +558,7 @@ describe("PostHog page URLs that hold another page's URL", () => {
     ["/auth/jwt/login", "/auth/jwt/login"],
     [
       "/auth/jwt/invitation/accept/id/example",
-      "/auth/jwt/invitation/accept/id/[one-time-code]",
+      "/auth/jwt/invitation/accept/[one-time-code]/[one-time-code]",
     ],
   ])(
     "masks request_id in the return to the MCP authorization page on %s",
@@ -825,7 +868,7 @@ describe("PostHog stored values with one-time link codes", () => {
       u: `${APP}/?sso_token=[one-time-code]&next=%2Fdashboard`,
     });
     expect(store.props.$stored_person_properties).toEqual({
-      last_link: `${APP}/auth/jwt/verify/${USER}/[one-time-code]`,
+      last_link: `${APP}/auth/jwt/verify/[one-time-code]/[one-time-code]`,
       plan: "team",
     });
 
