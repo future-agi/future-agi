@@ -120,6 +120,64 @@ def test_create_synthetic_dataset_marks_columns_and_cells_failed_on_error(
     )
 
 
+def test_create_synthetic_dataset_failure_skips_soft_deleted_columns_and_cells(
+    organization, workspace, user
+):
+    """The failure handler only marks live columns and cells as failed; a
+    soft-deleted RUNNING column and cell keep their status."""
+    dataset, col = _seed_running_synthetic_dataset(organization, workspace, user)
+    deleted_col = Column.no_workspace_objects.create(
+        id=uuid.uuid4(),
+        name="removed",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+        dataset=dataset,
+        status=StatusType.RUNNING.value,
+        deleted=True,
+    )
+    row = Row.no_workspace_objects.filter(dataset=dataset).first()
+    deleted_cell = Cell.no_workspace_objects.create(
+        id=uuid.uuid4(),
+        dataset=dataset,
+        column=deleted_col,
+        row=row,
+        value=None,
+        status=CellStatus.RUNNING.value,
+        deleted=True,
+    )
+
+    with patch(
+        "model_hub.tasks.develop_dataset.SyntheticDataAgent",
+        side_effect=ValueError("synthetic agent unavailable"),
+    ):
+        with pytest.raises(ValueError, match="synthetic agent unavailable"):
+            create_synthetic_dataset._original_func(
+                validated_data={
+                    "dataset": {
+                        "name": dataset.name,
+                        "description": "Soft-delete scope",
+                        "objective": "Failure handler skips deleted rows",
+                        "patterns": [],
+                    },
+                    "columns": [
+                        {"name": "prompt", "data_type": "text", "description": "p"}
+                    ],
+                    "num_rows": 10,
+                },
+                dataset_id=dataset.id,
+                organization_id=organization.id,
+                creating_synthetic_dataset=True,
+                request_uuid=str(uuid.uuid4()),
+            )
+
+    col.refresh_from_db()
+    assert col.status == StatusType.FAILED.value
+    deleted_col.refresh_from_db()
+    assert deleted_col.status == StatusType.RUNNING.value
+    deleted_cell.refresh_from_db()
+    assert deleted_cell.status == CellStatus.RUNNING.value
+
+
 def test_create_synthetic_dataset_view_does_not_swallow_dispatch_failure(
     auth_client, organization, workspace, user, monkeypatch
 ):
