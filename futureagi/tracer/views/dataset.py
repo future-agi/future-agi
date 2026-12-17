@@ -186,6 +186,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 workspace_scope_q("workspace", workspace, org),
                 id=project,
                 organization=org,
+                deleted=False,
             ).exists():
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
@@ -515,6 +516,8 @@ def _resolve_selected_span_ids(
 def _project_id_from_selected_ids(
     trace_ids, span_ids, organization, workspace, *, session_ids=None
 ):
+    if organization is None:
+        return None
     if trace_ids:
         with get_reader() as reader:
             spans = reader.roots_by_trace_ids(
@@ -644,6 +647,8 @@ def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
         return []
 
     org = _request_organization(request)
+    if org is None:
+        return []
     workspace = _request_workspace(request)
     if not project_id:
         project_id = _project_id_from_selected_ids(

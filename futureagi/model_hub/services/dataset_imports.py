@@ -476,7 +476,18 @@ def map_rows(rows, columns, data):
                     "traces",
                     "sessions",
                 ):
-                    value = json.dumps(value, ensure_ascii=False, default=_json_default)
+                    from tracer.services.dataset_bulk import (
+                        unwrap_single_key_text_envelope,
+                    )
+
+                    unwrapped = unwrap_single_key_text_envelope(value)
+                    value = (
+                        unwrapped
+                        if isinstance(unwrapped, str)
+                        else json.dumps(
+                            unwrapped, ensure_ascii=False, default=_json_default
+                        )
+                    )
                 else:
                     raise ValidationError(
                         f'Value does not match column "{column.name}".'
