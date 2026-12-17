@@ -4,11 +4,11 @@ import { flowAnnotation } from "../../lib/flow-meta";
 const UI_READY = 60_000;
 
 test(
-  "GW-E2E-025: gateway overview, models catalog/detail/auto, capabilities redirect, and runs pages render cleanly",
+  "GW-E2E-027: gateway overview, models catalog/detail/auto, capabilities redirect, and runs pages render cleanly",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "GW-E2E-025",
+      id: "GW-E2E-027",
       area: "gateway",
       userGoal:
         "A user browses gateway overview, configured models, model detail, auto routing, and agent runs, and sees clean fallbacks when managed-models routes are not installed",
