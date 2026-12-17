@@ -26,6 +26,26 @@ def get_result(response):
     return data.get("result", data)
 
 
+# Instant eval settings without a question written as text.
+UNWRITTEN_QUESTIONS = (
+    {"question": ["Was it", "resolved?"]},
+    {"question": "   "},
+    {"reads": "transcript"},
+    "Was it resolved?",
+)
+
+
+@pytest.fixture
+def insights_hub(settings):
+    """Switches the Insights hub on or off for a self-hosted install."""
+
+    def switch(on):
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.INSIGHTS_HUB = on
+
+    return switch
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestCustomEvalConfigCreateAPI:
@@ -142,6 +162,63 @@ class TestCustomEvalConfigCreateAPI:
         saved = CustomEvalConfig.objects.get(name="Path Mapping Config")
         assert saved.mapping == {"input": "input.value", "output": "output"}
 
+    def _create_instant(self, auth_client, project, eval_template, name, value):
+        return auth_client.post(
+            "/tracer/custom-eval-config/",
+            {
+                "project": str(project.id),
+                "eval_template": str(eval_template.id),
+                "name": name,
+                "mapping": {"input": "input.value", "output": "output"},
+                "config": {"instant_eval": value},
+            },
+            format="json",
+        )
+
+    def test_create_config_saves_instant_eval_only_with_a_text_question(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """With the Insights hub on, Instant eval settings are an object whose
+        question is text; a bare true or false still marks a config as
+        Instant eval's."""
+        insights_hub(True)
+
+        def create(name, instant_eval):
+            return self._create_instant(
+                auth_client, project, eval_template, name, instant_eval
+            )
+
+        for n, instant_eval in enumerate(UNWRITTEN_QUESTIONS):
+            rejected = create(f"Instant Config {n}", instant_eval)
+            assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+            assert "question written as text" in json.dumps(rejected.json())
+            assert not CustomEvalConfig.objects.filter(
+                name=f"Instant Config {n}"
+            ).exists()
+
+        asked = create("Instant Question", {"question": "Was it resolved?"})
+        assert asked.status_code == status.HTTP_200_OK
+        saved = CustomEvalConfig.objects.get(name="Instant Question")
+        assert saved.config["instant_eval"] == {"question": "Was it resolved?"}
+        marked = create("Instant Marker", True)
+        assert marked.status_code == status.HTTP_200_OK
+
+    def test_create_config_saves_instant_eval_as_before_while_the_hub_is_off(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """With the Insights hub off, the same settings are saved as they
+        always were."""
+        insights_hub(False)
+
+        for n, instant_eval in enumerate(UNWRITTEN_QUESTIONS):
+            name = f"Instant Config {n}"
+            created = self._create_instant(
+                auth_client, project, eval_template, name, instant_eval
+            )
+            assert created.status_code == status.HTTP_200_OK, created.content
+            saved = CustomEvalConfig.objects.get(name=name)
+            assert saved.config["instant_eval"] == instant_eval
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -187,6 +264,67 @@ class TestCustomEvalConfigPartialUpdateAPI:
             "input": "input.value",
             "output": "output",
         }
+
+    def test_partial_update_saves_instant_eval_only_with_a_text_question(
+        self, auth_client, custom_eval_config, insights_hub
+    ):
+        """With the Insights hub on, Instant eval settings are an object whose
+        question is text."""
+        insights_hub(True)
+        existing_config = dict(custom_eval_config.config or {})
+
+        rejected = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"config": {"instant_eval": {"question": 42}}},
+            format="json",
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "question written as text" in json.dumps(rejected.json())
+        custom_eval_config.refresh_from_db()
+        assert (custom_eval_config.config or {}) == existing_config
+
+        accepted = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"config": {"instant_eval": {"question": "Was it resolved?"}}},
+            format="json",
+        )
+        assert accepted.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.config["instant_eval"] == {
+            "question": "Was it resolved?"
+        }
+
+        # Settings saved before this check are kept by an edit that sends
+        # them back unchanged.
+        CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
+            config={"instant_eval": "Was it resolved?"}
+        )
+        kept = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {
+                "mapping": {"input": "input.value", "output": "output"},
+                "config": {"instant_eval": "Was it resolved?"},
+            },
+            format="json",
+        )
+        assert kept.status_code == status.HTTP_200_OK
+
+    def test_partial_update_saves_instant_eval_as_before_while_the_hub_is_off(
+        self, auth_client, custom_eval_config, insights_hub
+    ):
+        """With the Insights hub off, the same edits are saved as they always
+        were."""
+        insights_hub(False)
+
+        for instant_eval in ({"question": 42}, *UNWRITTEN_QUESTIONS):
+            saved = auth_client.patch(
+                f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+                {"config": {"instant_eval": instant_eval}},
+                format="json",
+            )
+            assert saved.status_code == status.HTTP_200_OK, saved.content
+            custom_eval_config.refresh_from_db()
+            assert custom_eval_config.config["instant_eval"] == instant_eval
 
 
 @pytest.mark.integration
