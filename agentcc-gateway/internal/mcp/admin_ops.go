@@ -547,3 +547,106 @@ func strPtr(s string) *string {
 	}
 	return &s
 }
+
+// AdminReadResourceResult is the admin hub's view of an org-scoped resources/read call.
+type AdminReadResourceResult struct {
+	Contents   []ResourceContent `json:"contents,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	ServerID   string            `json:"server_id,omitempty"`
+	Code       string            `json:"code,omitempty"`
+	DurationMs float64           `json:"duration_ms"`
+}
+
+// AdminGetPromptResult is the admin hub's view of an org-scoped prompts/get call.
+type AdminGetPromptResult struct {
+	Description string          `json:"description,omitempty"`
+	Messages    []PromptMessage `json:"messages,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	ServerID    string          `json:"server_id,omitempty"`
+	Code        string          `json:"code,omitempty"`
+	DurationMs  float64         `json:"duration_ms"`
+}
+
+// AdminReadResource reads one MCP resource for orgID through the standard
+// resources/read chain, answering with its contents or the chain's denial.
+func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminReadResourceResult, error) {
+	if _, err := s.orgPool(orgID); err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	params, err := json.Marshal(ReadResourceParams{URI: uri})
+	if err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-resource-read"`),
+		Method:  MethodResourcesRead,
+		Params:  params,
+	}
+	req := withoutCredentials(r)
+	cc := s.newCallContext(req, call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.legacy.resourceURI = uri
+	start := time.Now()
+	s.runChain(cc, resourcesReadChain)
+	out := AdminReadResourceResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.resource != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.resource.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code = d.Code
+		out.Error = d.Error()
+		return out, nil
+	}
+	if cc.legacy.readResult != nil {
+		out.Contents = cc.legacy.readResult.Contents
+	}
+	return out, nil
+}
+
+// AdminGetPrompt renders one MCP prompt for orgID through the standard
+// prompts/get chain, answering with its messages or the chain's denial.
+func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[string]string) (AdminGetPromptResult, error) {
+	if _, err := s.orgPool(orgID); err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	params, err := json.Marshal(GetPromptParams{Name: name, Arguments: args})
+	if err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-prompt-get"`),
+		Method:  MethodPromptsGet,
+		Params:  params,
+	}
+	req := withoutCredentials(r)
+	cc := s.newCallContext(req, call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.legacy.promptName = name
+	cc.legacy.promptArgs = args
+	start := time.Now()
+	s.runChain(cc, promptsGetChain)
+	out := AdminGetPromptResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.prompt != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.prompt.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code = d.Code
+		out.Error = d.Error()
+		return out, nil
+	}
+	if cc.legacy.promptResult != nil {
+		out.Description = cc.legacy.promptResult.Description
+		out.Messages = cc.legacy.promptResult.Messages
+	}
+	return out, nil
+}
