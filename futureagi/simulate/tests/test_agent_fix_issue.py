@@ -1833,6 +1833,8 @@ class TestRunEpoch:
         assert [one["import_id"] for one in epoch.request["evidence"]] == [
             str(job.evidence_import_id)
         ]
+        # Epoch credits are $1 each: the launch's credits are its dollar budget.
+        assert epoch.request["budget_usd"] == float(LAUNCH.budget_credits)
         temporal.start.assert_called_once_with(str(epoch.id))
 
     def test_the_drafts_not_kept_are_discarded(

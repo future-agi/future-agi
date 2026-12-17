@@ -110,3 +110,31 @@ def test_operator_shell_guard_fails_closed(monkeypatch, env, cloud, argv):
     monkeypatch.setattr("model_hub.apps.is_cloud_env", lambda: cloud)
 
     assert explicit_management_mutation_authorized(argv) is False
+
+
+@pytest.mark.unit
+def test_documented_standalone_operator_commands_pass_guard(monkeypatch):
+    """Parse documented manage.py commands from INSTALLATION.md and verify each passes the Standalone production guard."""
+    import pathlib
+    import re
+
+    repo_root = pathlib.Path(__file__).resolve().parents[3]
+    doc = (repo_root / "INSTALLATION.md").read_text(encoding="utf-8")
+    assert "ALLOW_OPERATOR_SHELL=true" in doc
+
+    monkeypatch.setenv("ENV_TYPE", "production")
+    monkeypatch.setenv("NO_STARTUP_DB_MUTATIONS", "true")
+    monkeypatch.delenv("ALLOW_OPERATOR_SHELL", raising=False)
+    monkeypatch.setattr("model_hub.apps.is_cloud_env", lambda: False)
+
+    # Every documented operator bootstrap command without shell opt-in must pass the guard.
+    for cmd in ("create_user", "omega_rollout"):
+        assert re.search(rf"manage\.py\s+{cmd}\b", doc), (
+            f"{cmd} missing from INSTALLATION.md"
+        )
+        assert guarded_management_command(["manage.py", cmd]) is None
+
+    # Refusal message for bare manage.py shell under ENV_TYPE=production names ALLOW_OPERATOR_SHELL=true.
+    monkeypatch.setattr(sys, "argv", ["manage.py", "shell"])
+    with pytest.raises(RuntimeError, match="ALLOW_OPERATOR_SHELL=true"):
+        ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()

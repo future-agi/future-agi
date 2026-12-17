@@ -10,6 +10,14 @@ describe("frameworkLabel", () => {
     expect(frameworkLabel(null)).toBe("Couldn't tell the framework");
   });
 
+  it("formats newly added framework identifiers into human-readable labels", () => {
+    expect(frameworkLabel({ name: "anthropic_sdk" })).toBe("Anthropic SDK");
+    expect(frameworkLabel({ name: "autogen" })).toBe("AutoGen");
+    expect(frameworkLabel({ name: "llamaindex" })).toBe("LlamaIndex");
+    expect(frameworkLabel({ name: "vercel_ai" })).toBe("Vercel AI SDK");
+    expect(frameworkLabel({ name: "mastra" })).toBe("Mastra");
+  });
+
   it("formats LangGraph and LangChain as .js for JS/TS entries while preserving version and Python labels", () => {
     expect(frameworkLabel({ name: "langgraph" }, "src/main.ts")).toBe(
       "LangGraph.js",

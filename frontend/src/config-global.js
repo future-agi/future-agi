@@ -62,18 +62,6 @@ function readRuntimeString(name, buildValue) {
   return typeof value === "string" && value.trim() ? value : buildValue;
 }
 
-// Runtime > build-time, so self-hosted images can receive an AG Grid license
-// key via container env (docker-entrypoint.sh) without rebuilding the bundle.
-export function resolveAgGridLicenseKey(
-  runtime = (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) ||
-    {},
-  env = import.meta.env,
-) {
-  const key =
-    runtime.VITE_AG_GRID_LICENSE_KEY || env.VITE_AG_GRID_LICENSE_KEY || "";
-  return typeof key === "string" ? key.trim() : "";
-}
-
 export function resolveContainerImageWorldsEnabled() {
   // Runtime > build-time; defaults to false until hosted sandbox execution ships.
   const runtime =
@@ -115,6 +103,9 @@ export const DEV_BUILD = Boolean(import.meta.env.DEV);
 /** /config.js did not load, so the API address is unknown (see apiHostFor). */
 export const RUNTIME_CONFIG_MISSING = API.missing;
 export const HELP_LINK = resolveHelpLink();
+// Runtime > build-time, so self-hosted images can receive an AG Grid licence
+// key via container env (docker-entrypoint.sh) without rebuilding the bundle.
+// Empty, the grids run on AG Grid Community (see utils/ag-grid-license.js).
 export const AG_GRID_LICENSE_KEY = readRuntimeString(
   "VITE_AG_GRID_LICENSE_KEY",
   import.meta.env.VITE_AG_GRID_LICENSE_KEY,

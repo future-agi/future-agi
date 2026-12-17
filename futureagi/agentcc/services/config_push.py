@@ -5,6 +5,7 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import functools
+import hashlib
 import json
 import math
 import sys
@@ -882,6 +883,13 @@ def _normalize_provider_credentials(provider_name, decrypted):
     return normalized, sorted(unsupported)
 
 
+# The provider model listing Model Hub stores in extra_config
+# (model_hub.services.gateway_provider_keys.DISCOVERY_EXTRA_CONFIG_KEYS).
+_MODEL_DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {"discovered_models", "models_catalog_authoritative"}
+)
+
+
 def _normalize_provider_extra_config(provider_name, extra_config):
     if not isinstance(extra_config, dict):
         return {}
@@ -892,6 +900,9 @@ def _normalize_provider_extra_config(provider_name, extra_config):
         if key in SECRET_FIELD_SPELLINGS:
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
+            continue
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
+            # Model Hub's stored model listing, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
@@ -2090,6 +2101,29 @@ def _not_sendable_message(error):
         f"The gateway cannot accept this config: {where} holds a number that "
         "is not finite (NaN or Infinity)."
     )
+
+
+def lock_org_payload(org_id: object) -> None:
+    """Serialize gateway-payload measure-and-write transactions per organization.
+
+    Acquire inside ``transaction.atomic()`` before measuring, mutating, or
+    validating providers, org configs, or policies that contribute to the
+    organization's gateway payload. The PostgreSQL advisory lock is held until
+    the enclosing transaction commits or rolls back.
+    """
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    key = getattr(org_id, "pk", None)
+    if key is None:
+        key = getattr(org_id, "id", org_id)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-payload:{key}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
 def validate_org_config(config):

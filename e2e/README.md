@@ -82,6 +82,8 @@ bin/e2e test flows/error-feed/  # Slack alert creation, delivery, and management
 E2E_RECORD_VIDEO=1 bin/e2e test flows/error-feed/  # save browser recordings in test-results
 ```
 
+Set `E2E_GRANIAN_WORKERS` / `E2E_GRANIAN_THREADS` (default 2 / 2) before `bin/e2e up` to tune the API's Granian workers and threads.
+
 `bin/e2e up` composes `docker-compose.distributed.yml` (the distributed topology) with `e2e/stack/docker-compose.e2e.yml`, using
 `e2e/stack/e2e.env` and the Compose project name `futureagi-e2e` (override with
 `E2E_COMPOSE_PROJECT` to keep a separate test volume). It starts an explicit service
@@ -389,8 +391,10 @@ test(
   fixture it uses now.
 - **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
   with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
-  so the test image allows Instant eval, Insights and the Turing models for its organization
-  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  so the test image allows Instant eval, Insights, the Turing models, Error Feed and Epoch
+  for its organization (`stack/backend/settings_e2e.py`); every other organization gets the
+  unlicensed answer. `lib/licensed-customer.ts` also gives `licensedScopeTest`, the
+  `lib/scope-actors.ts` test with licensed owners. The browser still starts signed out and the flow calls
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.

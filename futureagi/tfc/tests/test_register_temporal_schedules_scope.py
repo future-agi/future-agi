@@ -65,6 +65,9 @@ async def test_full_registration_only_cleans_orphans_when_requested(
     monkeypatch.setattr(command_module, "ALL_SCHEDULES", [schedule])
     monkeypatch.setattr(command_module, "get_client", get_client)
     monkeypatch.setattr(command_module, "a_register_schedules", register)
+    # An installed ee.cloud adds its own schedules (contract invoicing on
+    # Billing V2); this test is about the base list only.
+    monkeypatch.setattr("tfc.temporal.schedules.get_ee_cloud_schedules", lambda: [])
 
     await command_module.Command()._handle_async(
         _options(cleanup_orphans=cleanup_orphans)

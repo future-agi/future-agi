@@ -83,7 +83,7 @@ import type {
   AddRunPromptApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
-  AddonRequestApi,
+  AddonV2RequestApi,
   AdminCustomPlanRequestApi,
   AdminCustomPlanResponseApi,
   AdminEntitlementMutationRequestApi,
@@ -291,6 +291,7 @@ import type {
   ApiDetailErrorResponseApi,
   ApiErrorResponseApi,
   ApiErrorWithDetailsResponseApi,
+  ApiKeyApi,
   ApiKeyListResponseApi,
   ApiKeyRequestApi,
   ApiKeyResponseApi,
@@ -311,6 +312,7 @@ import type {
   AssignItemsApi,
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
+  AutoReloadSettingsV2RequestApi,
   AutoReloadUpdateResponseApi,
   AutomationRuleApi,
   AutomationRuleEvaluateAcceptedResponseApi,
@@ -356,6 +358,7 @@ import type {
   ChangePasswordResponseApi,
   ChatSDKCodeResponseApi,
   ChatSendMessageResponseApi,
+  CheckLimitV2RequestApi,
   CheckoutSessionRequestApi,
   CheckoutSessionResponseApi,
   ClaimGroupingRequestApi,
@@ -1403,6 +1406,8 @@ import type {
   PersonaCreateApi,
   PersonaDuplicateRequestApi,
   PersonaDuplicateResponseApi,
+  PlanChangePreviewV2RequestApi,
+  PlanChangeV2RequestApi,
   PlanResponseApi,
   PolicyRequestApi,
   PreviewAnnotationsRequestApi,
@@ -1506,6 +1511,8 @@ import type {
   ResetAnnotationsRequestApi,
   ResumeRequestApi,
   RetentionPolicyUpdateRequestApi,
+  RetentionPreviewV2RequestApi,
+  RetentionUpdateV2RequestApi,
   ReviewItemRequestApi,
   RlAccessErrorApi,
   RlAccessResponseApi,
@@ -2020,6 +2027,7 @@ import type {
   SpanObserveListQueryApi,
   SpanObserveListResponseApi,
   SpanPrototypeListResponseApi,
+  SpendLimitV2RequestApi,
   SpendSummaryResponseApi,
   StartEvalsProcessRequestApi,
   StopUserEvalRequestApi,
@@ -2262,18 +2270,19 @@ import type {
   TwoFactorVerifyApi,
   UpdateAnnotationCellsRequestApi,
   UpdateBillingDetailsResponseApi,
+  UpdateBillingDetailsV2RequestApi,
   UpdateColumnConfigApi,
   UpdateEvalTemplateApi,
   UpdateGroupingAttemptApi,
   UpdateInvestigationAttemptRequestApi,
   UpdateInvestigationAttemptResponseApi,
   UpdateNodeApi,
-  UpdateOrganizationBillingRequestApi,
   UpdatePortApi,
   UpdateRunTestApi,
   UpdateScoreApi,
   UpdateStatusApi,
   UpdateUserApi,
+  UpgradeRequestApi,
   UpgradeToPaygConfirmRequestApi,
   UpgradeToPaygPostResponseApi,
   UploadFileApi,
@@ -2394,6 +2403,7 @@ import type {
   UserSecretKeyApi,
   UsersQueryApi,
   UsersResponseApi,
+  V2UsageIngestRequestApi,
   ValidateCELRequestApi,
   ValidateCELResponseApi,
   ValidateCredentialsApi,
@@ -17718,6 +17728,48 @@ export const agentccGuardrailPoliciesApply = async (
   );
 };
 
+export type agentccInternalMcpToolPriceCardsListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccInternalMcpToolPriceCardsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccInternalMcpToolPriceCardsListResponseSuccess =
+  agentccInternalMcpToolPriceCardsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccInternalMcpToolPriceCardsListResponseError =
+  agentccInternalMcpToolPriceCardsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccInternalMcpToolPriceCardsListResponse =
+  | agentccInternalMcpToolPriceCardsListResponseSuccess
+  | agentccInternalMcpToolPriceCardsListResponseError;
+
+export const getAgentccInternalMcpToolPriceCardsListUrl = () => {
+  return `/agentcc/internal/mcp/tool-price-cards/`;
+};
+
+/**
+ * GET /agentcc/internal/mcp/tool-price-cards/
+ */
+export const agentccInternalMcpToolPriceCardsList = async (
+  options?: RequestInit,
+): Promise<agentccInternalMcpToolPriceCardsListResponse> => {
+  return apiMutator<agentccInternalMcpToolPriceCardsListResponse>(
+    getAgentccInternalMcpToolPriceCardsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccMcpRegistryListResponse200 = {
   data: MCPRegistryListResponseApi;
   status: 200;
@@ -31694,6 +31746,84 @@ export const modelHubApiKeysDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type modelHubApiKeysRefreshModelsResponse200 = {
+  data: ApiKeySuccessResponseApi;
+  status: 200;
+};
+
+export type modelHubApiKeysRefreshModelsResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubApiKeysRefreshModelsResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubApiKeysRefreshModelsResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubApiKeysRefreshModelsResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubApiKeysRefreshModelsResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubApiKeysRefreshModelsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubApiKeysRefreshModelsResponseSuccess =
+  modelHubApiKeysRefreshModelsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubApiKeysRefreshModelsResponseError = (
+  | modelHubApiKeysRefreshModelsResponse400
+  | modelHubApiKeysRefreshModelsResponse403
+  | modelHubApiKeysRefreshModelsResponse404
+  | modelHubApiKeysRefreshModelsResponse409
+  | modelHubApiKeysRefreshModelsResponse500
+  | modelHubApiKeysRefreshModelsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubApiKeysRefreshModelsResponse =
+  | modelHubApiKeysRefreshModelsResponseSuccess
+  | modelHubApiKeysRefreshModelsResponseError;
+
+export const getModelHubApiKeysRefreshModelsUrl = (id: string) => {
+  return `/model-hub/api-keys/${id}/refresh-models/`;
+};
+
+/**
+ * Refresh the models this saved native key can use from the
+provider's model listing. Answers whether a listing was stored.
+ */
+export const modelHubApiKeysRefreshModels = async (
+  id: string,
+  apiKeyApi: NonReadonly<ApiKeyApi>,
+  options?: RequestInit,
+): Promise<modelHubApiKeysRefreshModelsResponse> => {
+  return apiMutator<modelHubApiKeysRefreshModelsResponse>(
+    getModelHubApiKeysRefreshModelsUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(apiKeyApi),
     },
   );
 };
@@ -137416,7 +137546,7 @@ export const getUsageUpdateBillingDetailsCreateUrl = () => {
 };
 
 export const usageUpdateBillingDetailsCreate = async (
-  updateOrganizationBillingRequestApi: UpdateOrganizationBillingRequestApi,
+  updateBillingDetailsV2RequestApi: UpdateBillingDetailsV2RequestApi,
   options?: RequestInit,
 ): Promise<usageUpdateBillingDetailsCreateResponse> => {
   return apiMutator<usageUpdateBillingDetailsCreateResponse>(
@@ -137425,7 +137555,7 @@ export const usageUpdateBillingDetailsCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(updateOrganizationBillingRequestApi),
+      body: JSON.stringify(updateBillingDetailsV2RequestApi),
     },
   );
 };
@@ -137593,7 +137723,7 @@ export const getUsageV2AddAddonCreateUrl = () => {
  * Add or remove an add-on subscription.
  */
 export const usageV2AddAddonCreate = async (
-  addonRequestApi: AddonRequestApi,
+  addonV2RequestApi: AddonV2RequestApi,
   options?: RequestInit,
 ): Promise<usageV2AddAddonCreateResponse> => {
   return apiMutator<usageV2AddAddonCreateResponse>(
@@ -137602,7 +137732,7 @@ export const usageV2AddAddonCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(addonRequestApi),
+      body: JSON.stringify(addonV2RequestApi),
     },
   );
 };
@@ -137836,14 +137966,14 @@ export const getUsageV2AddonCreateUrl = () => {
  * Add or remove an add-on subscription.
  */
 export const usageV2AddonCreate = async (
-  addonRequestApi: AddonRequestApi,
+  addonV2RequestApi: AddonV2RequestApi,
   options?: RequestInit,
 ): Promise<usageV2AddonCreateResponse> => {
   return apiMutator<usageV2AddonCreateResponse>(getUsageV2AddonCreateUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
-    body: JSON.stringify(addonRequestApi),
+    body: JSON.stringify(addonV2RequestApi),
   });
 };
 
@@ -138000,6 +138130,141 @@ export const usageV2AddonDelete = async (
     ...options,
     method: "DELETE",
   });
+};
+
+export type usageV2AutoReloadListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2AutoReloadListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2AutoReloadListResponseSuccess =
+  usageV2AutoReloadListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AutoReloadListResponseError =
+  usageV2AutoReloadListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AutoReloadListResponse =
+  | usageV2AutoReloadListResponseSuccess
+  | usageV2AutoReloadListResponseError;
+
+export const getUsageV2AutoReloadListUrl = () => {
+  return `/usage/v2/auto-reload/`;
+};
+
+/**
+ * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
+& saved payment method), or disable automatic credit reloads.
+ */
+export const usageV2AutoReloadList = async (
+  options?: RequestInit,
+): Promise<usageV2AutoReloadListResponse> => {
+  return apiMutator<usageV2AutoReloadListResponse>(
+    getUsageV2AutoReloadListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2AutoReloadCreateResponse201 = {
+  data: AutoReloadSettingsV2RequestApi;
+  status: 201;
+};
+
+export type usageV2AutoReloadCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2AutoReloadCreateResponseSuccess =
+  usageV2AutoReloadCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AutoReloadCreateResponseError =
+  usageV2AutoReloadCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AutoReloadCreateResponse =
+  | usageV2AutoReloadCreateResponseSuccess
+  | usageV2AutoReloadCreateResponseError;
+
+export const getUsageV2AutoReloadCreateUrl = () => {
+  return `/usage/v2/auto-reload/`;
+};
+
+/**
+ * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
+& saved payment method), or disable automatic credit reloads.
+ */
+export const usageV2AutoReloadCreate = async (
+  autoReloadSettingsV2RequestApi: AutoReloadSettingsV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2AutoReloadCreateResponse> => {
+  return apiMutator<usageV2AutoReloadCreateResponse>(
+    getUsageV2AutoReloadCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(autoReloadSettingsV2RequestApi),
+    },
+  );
+};
+
+export type usageV2AutoReloadUpdateResponse200 = {
+  data: AutoReloadSettingsV2RequestApi;
+  status: 200;
+};
+
+export type usageV2AutoReloadUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2AutoReloadUpdateResponseSuccess =
+  usageV2AutoReloadUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AutoReloadUpdateResponseError =
+  usageV2AutoReloadUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AutoReloadUpdateResponse =
+  | usageV2AutoReloadUpdateResponseSuccess
+  | usageV2AutoReloadUpdateResponseError;
+
+export const getUsageV2AutoReloadUpdateUrl = () => {
+  return `/usage/v2/auto-reload/`;
+};
+
+/**
+ * GET/PUT /usage/v2/auto-reload/: read, enable (with auto-reload-v1 consent
+& saved payment method), or disable automatic credit reloads.
+ */
+export const usageV2AutoReloadUpdate = async (
+  autoReloadSettingsV2RequestApi: AutoReloadSettingsV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2AutoReloadUpdateResponse> => {
+  return apiMutator<usageV2AutoReloadUpdateResponse>(
+    getUsageV2AutoReloadUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(autoReloadSettingsV2RequestApi),
+    },
+  );
 };
 
 export type usageV2BillingOverviewListResponse200 = {
@@ -138406,6 +138671,54 @@ export const usageV2BudgetsDelete = async (
   );
 };
 
+export type usageV2CheckLimitCreateResponse201 = {
+  data: CheckLimitV2RequestApi;
+  status: 201;
+};
+
+export type usageV2CheckLimitCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2CheckLimitCreateResponseSuccess =
+  usageV2CheckLimitCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2CheckLimitCreateResponseError =
+  usageV2CheckLimitCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2CheckLimitCreateResponse =
+  | usageV2CheckLimitCreateResponseSuccess
+  | usageV2CheckLimitCreateResponseError;
+
+export const getUsageV2CheckLimitCreateUrl = () => {
+  return `/usage/v2/check-limit/`;
+};
+
+/**
+ * POST /usage/v2/check-limit/: enforce ladder limits, Security Pack
+features, or Developer free-allowance + wallet admission using authoritative
+server-side DB/Redis counts and accumulated period usage
+(OME-1588 / OME-1593 / OME-1595).
+ */
+export const usageV2CheckLimitCreate = async (
+  checkLimitV2RequestApi: CheckLimitV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2CheckLimitCreateResponse> => {
+  return apiMutator<usageV2CheckLimitCreateResponse>(
+    getUsageV2CheckLimitCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(checkLimitV2RequestApi),
+    },
+  );
+};
+
 export type usageV2DowngradeToFreeCreateResponse200 = {
   data: PlanResponseApi;
   status: 200;
@@ -138490,6 +138803,50 @@ export const usageV2DowngradeToFreeCreate = async (
   );
 };
 
+export type usageV2EffectiveLimitsListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2EffectiveLimitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2EffectiveLimitsListResponseSuccess =
+  usageV2EffectiveLimitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2EffectiveLimitsListResponseError =
+  usageV2EffectiveLimitsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2EffectiveLimitsListResponse =
+  | usageV2EffectiveLimitsListResponseSuccess
+  | usageV2EffectiveLimitsListResponseError;
+
+export const getUsageV2EffectiveLimitsListUrl = () => {
+  return `/usage/v2/effective-limits/`;
+};
+
+/**
+ * GET /usage/v2/effective-limits/: authoritative Pricing V2 ladder limits,
+custom contract overrides, Security Pack gates, free allowances, and wallet
+status for FA, Omega EE admission, Console, and CLI (C0898/C0899/C1425).
+ */
+export const usageV2EffectiveLimitsList = async (
+  options?: RequestInit,
+): Promise<usageV2EffectiveLimitsListResponse> => {
+  return apiMutator<usageV2EffectiveLimitsListResponse>(
+    getUsageV2EffectiveLimitsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type usageV2InvoicesListResponse200 = {
   data: UsageInvoiceListResponseApi;
   status: 200;
@@ -138555,7 +138912,8 @@ export const getUsageV2InvoicesListUrl = () => {
 };
 
 /**
- * Get invoice history for the billing page.
+ * Get invoice history for the billing page (local month-close rows merged
+with Stripe subscription/proration invoices).
  */
 export const usageV2InvoicesList = async (
   options?: RequestInit,
@@ -138631,7 +138989,7 @@ export const getUsageV2InvoicesReadUrl = (invoiceId: string) => {
 };
 
 /**
- * Get invoice detail with line items.
+ * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
  */
 export const usageV2InvoicesRead = async (
   invoiceId: string,
@@ -138639,6 +138997,93 @@ export const usageV2InvoicesRead = async (
 ): Promise<usageV2InvoicesReadResponse> => {
   return apiMutator<usageV2InvoicesReadResponse>(
     getUsageV2InvoicesReadUrl(invoiceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2InvoicesBreakdownListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2InvoicesBreakdownListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2InvoicesBreakdownListResponseSuccess =
+  usageV2InvoicesBreakdownListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2InvoicesBreakdownListResponseError =
+  usageV2InvoicesBreakdownListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2InvoicesBreakdownListResponse =
+  | usageV2InvoicesBreakdownListResponseSuccess
+  | usageV2InvoicesBreakdownListResponseError;
+
+export const getUsageV2InvoicesBreakdownListUrl = (invoiceId: string) => {
+  return `/usage/v2/invoices/${invoiceId}/breakdown/`;
+};
+
+/**
+ * GET /usage/v2/invoices/<id>/breakdown/: the Stripe invoice grouped
+into plan, add-ons, usage, credits, tax and links.
+ */
+export const usageV2InvoicesBreakdownList = async (
+  invoiceId: string,
+  options?: RequestInit,
+): Promise<usageV2InvoicesBreakdownListResponse> => {
+  return apiMutator<usageV2InvoicesBreakdownListResponse>(
+    getUsageV2InvoicesBreakdownListUrl(invoiceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2InvoicesReceiptListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2InvoicesReceiptListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2InvoicesReceiptListResponseSuccess =
+  usageV2InvoicesReceiptListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2InvoicesReceiptListResponseError =
+  usageV2InvoicesReceiptListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2InvoicesReceiptListResponse =
+  | usageV2InvoicesReceiptListResponseSuccess
+  | usageV2InvoicesReceiptListResponseError;
+
+export const getUsageV2InvoicesReceiptListUrl = (invoiceId: string) => {
+  return `/usage/v2/invoices/${invoiceId}/receipt/`;
+};
+
+/**
+ * GET /usage/v2/invoices/<id>/receipt/: a PDF receipt for a paid invoice.
+ */
+export const usageV2InvoicesReceiptList = async (
+  invoiceId: string,
+  options?: RequestInit,
+): Promise<usageV2InvoicesReceiptListResponse> => {
+  return apiMutator<usageV2InvoicesReceiptListResponse>(
+    getUsageV2InvoicesReceiptListUrl(invoiceId),
     {
       ...options,
       method: "GET",
@@ -139464,6 +139909,94 @@ export const usageV2PaymentMethodsDefaultDelete = async (
   );
 };
 
+export type usageV2PlanCreateResponse201 = {
+  data: PlanChangeV2RequestApi;
+  status: 201;
+};
+
+export type usageV2PlanCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2PlanCreateResponseSuccess = usageV2PlanCreateResponse201 & {
+  headers: ApiResponseHeaders;
+};
+export type usageV2PlanCreateResponseError =
+  usageV2PlanCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PlanCreateResponse =
+  | usageV2PlanCreateResponseSuccess
+  | usageV2PlanCreateResponseError;
+
+export const getUsageV2PlanCreateUrl = () => {
+  return `/usage/v2/plan/`;
+};
+
+/**
+ * POST /usage/v2/plan/ {plan, billing_interval}.
+ */
+export const usageV2PlanCreate = async (
+  planChangeV2RequestApi: PlanChangeV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2PlanCreateResponse> => {
+  return apiMutator<usageV2PlanCreateResponse>(getUsageV2PlanCreateUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(planChangeV2RequestApi),
+  });
+};
+
+export type usageV2PlanPreviewCreateResponse201 = {
+  data: PlanChangePreviewV2RequestApi;
+  status: 201;
+};
+
+export type usageV2PlanPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2PlanPreviewCreateResponseSuccess =
+  usageV2PlanPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PlanPreviewCreateResponseError =
+  usageV2PlanPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PlanPreviewCreateResponse =
+  | usageV2PlanPreviewCreateResponseSuccess
+  | usageV2PlanPreviewCreateResponseError;
+
+export const getUsageV2PlanPreviewCreateUrl = () => {
+  return `/usage/v2/plan/preview/`;
+};
+
+/**
+ * POST /usage/v2/plan/preview/ {plan, billing_interval}: preview today's
+prorated charge, recurring price, next renewal date, and any features/add-ons
+lost on change.
+ */
+export const usageV2PlanPreviewCreate = async (
+  planChangePreviewV2RequestApi: PlanChangePreviewV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2PlanPreviewCreateResponse> => {
+  return apiMutator<usageV2PlanPreviewCreateResponse>(
+    getUsageV2PlanPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(planChangePreviewV2RequestApi),
+    },
+  );
+};
+
 export type usageV2PlansAndAddonsListResponse200 = {
   data: UsagePlansAndAddonsResponseApi;
   status: 200;
@@ -139544,6 +140077,49 @@ export const usageV2PlansAndAddonsList = async (
   );
 };
 
+export type usageV2PricingCatalogListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2PricingCatalogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PricingCatalogListResponseSuccess =
+  usageV2PricingCatalogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PricingCatalogListResponseError =
+  usageV2PricingCatalogListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PricingCatalogListResponse =
+  | usageV2PricingCatalogListResponseSuccess
+  | usageV2PricingCatalogListResponseError;
+
+export const getUsageV2PricingCatalogListUrl = () => {
+  return `/usage/v2/pricing-catalog/`;
+};
+
+/**
+ * GET /usage/v2/pricing-catalog/: plans, add-ons, credit and spend-limit
+policy. No price IDs or env names.
+ */
+export const usageV2PricingCatalogList = async (
+  options?: RequestInit,
+): Promise<usageV2PricingCatalogListResponse> => {
+  return apiMutator<usageV2PricingCatalogListResponse>(
+    getUsageV2PricingCatalogListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type usageV2ReinstateAddonCreateResponse200 = {
   data: AddonPostResponseApi;
   status: 200;
@@ -139612,7 +140188,7 @@ export const getUsageV2ReinstateAddonCreateUrl = () => {
  * Add or remove an add-on subscription.
  */
 export const usageV2ReinstateAddonCreate = async (
-  addonRequestApi: AddonRequestApi,
+  addonV2RequestApi: AddonV2RequestApi,
   options?: RequestInit,
 ): Promise<usageV2ReinstateAddonCreateResponse> => {
   return apiMutator<usageV2ReinstateAddonCreateResponse>(
@@ -139621,7 +140197,7 @@ export const usageV2ReinstateAddonCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(addonRequestApi),
+      body: JSON.stringify(addonV2RequestApi),
     },
   );
 };
@@ -139855,7 +140431,7 @@ export const getUsageV2RemoveAddonCreateUrl = () => {
  * Add or remove an add-on subscription.
  */
 export const usageV2RemoveAddonCreate = async (
-  addonRequestApi: AddonRequestApi,
+  addonV2RequestApi: AddonV2RequestApi,
   options?: RequestInit,
 ): Promise<usageV2RemoveAddonCreateResponse> => {
   return apiMutator<usageV2RemoveAddonCreateResponse>(
@@ -139864,7 +140440,7 @@ export const usageV2RemoveAddonCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(addonRequestApi),
+      body: JSON.stringify(addonV2RequestApi),
     },
   );
 };
@@ -140030,6 +140606,273 @@ export const usageV2RemoveAddonDelete = async (
   );
 };
 
+export type usageV2RetentionListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2RetentionListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2RetentionListResponseSuccess =
+  usageV2RetentionListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionListResponseError =
+  usageV2RetentionListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionListResponse =
+  | usageV2RetentionListResponseSuccess
+  | usageV2RetentionListResponseError;
+
+export const getUsageV2RetentionListUrl = () => {
+  return `/usage/v2/retention/`;
+};
+
+/**
+ * GET /usage/v2/retention/: retention per data type, the windows the
+plan allows, measured stored GB and extension cost, pending shortening
+grace windows, and the gateway log storage mode.
+ */
+export const usageV2RetentionList = async (
+  options?: RequestInit,
+): Promise<usageV2RetentionListResponse> => {
+  return apiMutator<usageV2RetentionListResponse>(
+    getUsageV2RetentionListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2RetentionPreviewCreateResponse201 = {
+  data: RetentionPreviewV2RequestApi;
+  status: 201;
+};
+
+export type usageV2RetentionPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2RetentionPreviewCreateResponseSuccess =
+  usageV2RetentionPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionPreviewCreateResponseError =
+  usageV2RetentionPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionPreviewCreateResponse =
+  | usageV2RetentionPreviewCreateResponseSuccess
+  | usageV2RetentionPreviewCreateResponseError;
+
+export const getUsageV2RetentionPreviewCreateUrl = () => {
+  return `/usage/v2/retention/preview/`;
+};
+
+/**
+ * POST /usage/v2/retention/preview/: the monthly cost change of a
+window or a gateway log storage mode; warns when shortening deletes data
+after the grace window. Writes nothing.
+ */
+export const usageV2RetentionPreviewCreate = async (
+  retentionPreviewV2RequestApi: RetentionPreviewV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionPreviewCreateResponse> => {
+  return apiMutator<usageV2RetentionPreviewCreateResponse>(
+    getUsageV2RetentionPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPreviewV2RequestApi),
+    },
+  );
+};
+
+export type usageV2RetentionUpdateCreateResponse201 = {
+  data: RetentionUpdateV2RequestApi;
+  status: 201;
+};
+
+export type usageV2RetentionUpdateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2RetentionUpdateCreateResponseSuccess =
+  usageV2RetentionUpdateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionUpdateCreateResponseError =
+  usageV2RetentionUpdateCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionUpdateCreateResponse =
+  | usageV2RetentionUpdateCreateResponseSuccess
+  | usageV2RetentionUpdateCreateResponseError;
+
+export const getUsageV2RetentionUpdateCreateUrl = () => {
+  return `/usage/v2/retention/update/`;
+};
+
+/**
+ * POST /usage/v2/retention/update/: set a window (longer now; shorter
+after the grace, with ``confirm_days``) and/or the gateway log storage
+mode. Owner/Admin only; one billing change per org at a time.
+ */
+export const usageV2RetentionUpdateCreate = async (
+  retentionUpdateV2RequestApi: RetentionUpdateV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionUpdateCreateResponse> => {
+  return apiMutator<usageV2RetentionUpdateCreateResponse>(
+    getUsageV2RetentionUpdateCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionUpdateV2RequestApi),
+    },
+  );
+};
+
+export type usageV2SandboxEntitlementListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2SandboxEntitlementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2SandboxEntitlementListResponseSuccess =
+  usageV2SandboxEntitlementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2SandboxEntitlementListResponseError =
+  usageV2SandboxEntitlementListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2SandboxEntitlementListResponse =
+  | usageV2SandboxEntitlementListResponseSuccess
+  | usageV2SandboxEntitlementListResponseError;
+
+export const getUsageV2SandboxEntitlementListUrl = () => {
+  return `/usage/v2/sandbox-entitlement/`;
+};
+
+/**
+ * Service-credential endpoint for hosted sandbox billing admission.
+ */
+export const usageV2SandboxEntitlementList = async (
+  options?: RequestInit,
+): Promise<usageV2SandboxEntitlementListResponse> => {
+  return apiMutator<usageV2SandboxEntitlementListResponse>(
+    getUsageV2SandboxEntitlementListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2SpendLimitListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2SpendLimitListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2SpendLimitListResponseSuccess =
+  usageV2SpendLimitListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2SpendLimitListResponseError =
+  usageV2SpendLimitListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2SpendLimitListResponse =
+  | usageV2SpendLimitListResponseSuccess
+  | usageV2SpendLimitListResponseError;
+
+export const getUsageV2SpendLimitListUrl = () => {
+  return `/usage/v2/spend-limit/`;
+};
+
+/**
+ * GET/PUT /usage/v2/spend-limit/: the monthly hard cap and alerts.
+ */
+export const usageV2SpendLimitList = async (
+  options?: RequestInit,
+): Promise<usageV2SpendLimitListResponse> => {
+  return apiMutator<usageV2SpendLimitListResponse>(
+    getUsageV2SpendLimitListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageV2SpendLimitUpdateResponse200 = {
+  data: SpendLimitV2RequestApi;
+  status: 200;
+};
+
+export type usageV2SpendLimitUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2SpendLimitUpdateResponseSuccess =
+  usageV2SpendLimitUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2SpendLimitUpdateResponseError =
+  usageV2SpendLimitUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2SpendLimitUpdateResponse =
+  | usageV2SpendLimitUpdateResponseSuccess
+  | usageV2SpendLimitUpdateResponseError;
+
+export const getUsageV2SpendLimitUpdateUrl = () => {
+  return `/usage/v2/spend-limit/`;
+};
+
+/**
+ * GET/PUT /usage/v2/spend-limit/: the monthly hard cap and alerts.
+ */
+export const usageV2SpendLimitUpdate = async (
+  spendLimitV2RequestApi: SpendLimitV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2SpendLimitUpdateResponse> => {
+  return apiMutator<usageV2SpendLimitUpdateResponse>(
+    getUsageV2SpendLimitUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(spendLimitV2RequestApi),
+    },
+  );
+};
+
 export type usageV2StripeWebhookCreateResponse200 = {
   data: StripeWebhookResponseApi;
   status: 200;
@@ -140179,10 +141022,14 @@ export const getUsageV2UpgradeToPaygCreateUrl = () => {
 };
 
 /**
- * Create a Stripe Checkout session in setup mode for card collection.
+ * A body naming a Pricing V2 plan (``{"plan": "team"|"business",
+"billing_interval": ...}``) changes the plan directly when a card is on
+file, else returns a card-collection checkout that applies the plan on
+return. An empty body (or ``plan: "payg"``) keeps the legacy flow.
+ * @summary Create a Stripe Checkout session in setup mode for card collection.
  */
 export const usageV2UpgradeToPaygCreate = async (
-  usageEmptyRequestApi: UsageEmptyRequestApi,
+  upgradeRequestApi: UpgradeRequestApi,
   options?: RequestInit,
 ): Promise<usageV2UpgradeToPaygCreateResponse> => {
   return apiMutator<usageV2UpgradeToPaygCreateResponse>(
@@ -140191,7 +141038,7 @@ export const usageV2UpgradeToPaygCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(usageEmptyRequestApi),
+      body: JSON.stringify(upgradeRequestApi),
     },
   );
 };
@@ -140274,6 +141121,63 @@ export const usageV2UpgradeToPaygUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(upgradeToPaygConfirmRequestApi),
+    },
+  );
+};
+
+export type usageV2UsageEventsIngestCreateResponse201 = {
+  data: V2UsageIngestRequestApi;
+  status: 201;
+};
+
+export type usageV2UsageEventsIngestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2UsageEventsIngestCreateResponseSuccess =
+  usageV2UsageEventsIngestCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2UsageEventsIngestCreateResponseError =
+  usageV2UsageEventsIngestCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2UsageEventsIngestCreateResponse =
+  | usageV2UsageEventsIngestCreateResponseSuccess
+  | usageV2UsageEventsIngestCreateResponseError;
+
+export const getUsageV2UsageEventsIngestCreateUrl = () => {
+  return `/usage/v2/usage-events/ingest/`;
+};
+
+/**
+ * Uses ``authentication_classes = []`` so ``Bearer fa_ledger_...`` service
+credentials are never rejected with 401 by default DRF authenticators
+(such as ``APIKeyAuthentication``) before reaching ``post()``.
+
+Non-service callers are restricted to authenticated Django staff operators
+who ALSO hold billing-admin (Owner/Admin) scope on their own organization,
+under strict per-request and cumulative daily caps, explicit event-type
+allow-list, current open billing period enforcement, workspace ownership
+validation, and strict same-org isolation (including for superusers).
+Member, Viewer, non-staff Admin/Owner sessions, and workspace API key
+pairs always receive HTTP 403.
+ * @summary POST /usage/v2/usage-events/ingest/: idempotent native V2 & Omega EE
+producer usage ingestion endpoint (OME-1925).
+ */
+export const usageV2UsageEventsIngestCreate = async (
+  v2UsageIngestRequestApi: V2UsageIngestRequestApi,
+  options?: RequestInit,
+): Promise<usageV2UsageEventsIngestCreateResponse> => {
+  return apiMutator<usageV2UsageEventsIngestCreateResponse>(
+    getUsageV2UsageEventsIngestCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(v2UsageIngestRequestApi),
     },
   );
 };
