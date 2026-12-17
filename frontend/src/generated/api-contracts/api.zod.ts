@@ -5926,6 +5926,110 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
   is_active: zod.boolean().optional(),
 });
 
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const AgentccConnectorsAppsAddCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsAddCreateBodyProviderMax = 64;
+
+export const agentccConnectorsAppsAddCreateBodyModeDefault = `agent`;
+export const agentccConnectorsAppsAddCreateBodyUrlVariablesMaxOne = 253;
+
+export const agentccConnectorsAppsAddCreateBodyUrlVariablesDefault = {};
+export const agentccConnectorsAppsAddCreateBodyPartValuesMaxOne = 253;
+
+export const agentccConnectorsAppsAddCreateBodyPartValuesDefault = {};
+export const agentccConnectorsAppsAddCreateBodyCredentialPartsMaxOne = 512;
+
+export const agentccConnectorsAppsAddCreateBodyConnectionScopeMax = 64;
+
+export const agentccConnectorsAppsAddCreateBodyProbeDefault = false;
+
+export const AgentccConnectorsAppsAddCreateBody = zod.object({
+  provider: zod
+    .string()
+    .max(agentccConnectorsAppsAddCreateBodyProviderMax)
+    .optional(),
+  mode: zod
+    .enum(["agent", "user"])
+    .default(agentccConnectorsAppsAddCreateBodyModeDefault),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsAddCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsAddCreateBodyUrlVariablesDefault),
+  part_values: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsAddCreateBodyPartValuesMaxOne),
+    )
+    .default(agentccConnectorsAppsAddCreateBodyPartValuesDefault),
+  credential: zod.looseObject({}).optional(),
+  credential_parts: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsAddCreateBodyCredentialPartsMaxOne),
+    )
+    .optional(),
+  connection_scope: zod
+    .string()
+    .max(agentccConnectorsAppsAddCreateBodyConnectionScopeMax)
+    .optional(),
+  probe: zod.boolean().default(agentccConnectorsAppsAddCreateBodyProbeDefault),
+});
+
+export const AgentccConnectorsAppsAddCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    app_id: zod.string().min(1),
+    provider: zod.string().min(1),
+    catalog_ref: zod.string().min(1),
+    url: zod.string().min(1),
+    managed_by_platform: zod.boolean(),
+    billing_mode: zod.string(),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+    probe: zod.record(zod.string(), zod.string()).optional(),
+  }),
+});
+
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const AgentccConnectorsAppsAddDeleteParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    app: zod.string().min(1),
+    removed_servers: zod.array(zod.string().min(1)),
+    removed_virtual_servers: zod.array(zod.string().min(1)),
+    revoked_credentials: zod.array(zod.string().min(1)),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
 export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
   "^[a-z][a-z0-9-]{0,31}$",
 );

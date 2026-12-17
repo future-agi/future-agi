@@ -72,12 +72,23 @@ def masked_mcp_settings(mcp: Any) -> Any:
     if not isinstance(servers, dict):
         return masked
     for server in servers.values():
-        auth = server.get("auth") if isinstance(server, dict) else None
-        if not isinstance(auth, dict):
+        if not isinstance(server, dict):
             continue
-        for key in MCP_CREDENTIAL_KEYS:
-            if _holds_value(auth.get(key)):
-                auth[key] = MCP_CREDENTIAL_PLACEHOLDER
+        auth = server.get("auth")
+        if isinstance(auth, dict):
+            for key in MCP_CREDENTIAL_KEYS:
+                if _holds_value(auth.get(key)):
+                    auth[key] = MCP_CREDENTIAL_PLACEHOLDER
+        cred = server.get("credential")
+        secret = cred.get("secret") if isinstance(cred, dict) else None
+        if isinstance(secret, dict):
+            if _holds_value(secret.get("value")):
+                secret["value"] = MCP_CREDENTIAL_PLACEHOLDER
+            parts = secret.get("parts")
+            if isinstance(parts, list):
+                for part in parts:
+                    if isinstance(part, dict) and _holds_value(part.get("value")):
+                        part["value"] = MCP_CREDENTIAL_PLACEHOLDER
     return masked
 
 
@@ -120,28 +131,82 @@ def mcp_server_with_saved_credentials(server_id: str, sent: Any, saved: Any) -> 
     ``sent`` raises MCPTextRefused first, naming paths only.
     """
     _refuse_unsavable_text(sent, f"mcp.servers.{server_id}")
+    result = sent
     auth = sent.get("auth") if isinstance(sent, Mapping) else None
-    if not isinstance(auth, Mapping):
-        return sent
-    sent_back = [
-        key
-        for key in MCP_CREDENTIAL_KEYS
-        if auth.get(key) == MCP_CREDENTIAL_PLACEHOLDER
-    ]
-    if not sent_back:
-        return sent
-    saved_auth = saved.get("auth") if isinstance(saved, Mapping) else None
-    restored = dict(auth)
-    for key in sent_back:
-        prior = saved_auth.get(key) if isinstance(saved_auth, Mapping) else None
-        if not _holds_value(prior) or sent.get("url") != saved.get("url"):
-            message = (
-                f"Enter mcp.servers.{server_id}.auth.{key} again. A saved value "
-                "is kept only for the same server and URL."
+    if isinstance(auth, Mapping):
+        sent_back = [
+            key
+            for key in MCP_CREDENTIAL_KEYS
+            if auth.get(key) == MCP_CREDENTIAL_PLACEHOLDER
+        ]
+        if sent_back:
+            saved_auth = saved.get("auth") if isinstance(saved, Mapping) else None
+            restored = dict(auth)
+            for key in sent_back:
+                prior = saved_auth.get(key) if isinstance(saved_auth, Mapping) else None
+                if not _holds_value(prior) or sent.get("url") != saved.get("url"):
+                    message = (
+                        f"Enter mcp.servers.{server_id}.auth.{key} again. A saved value "
+                        "is kept only for the same server and URL."
+                    )
+                    raise MCPCredentialNotKept(message)
+                restored[key] = prior
+            result = {**result, "auth": restored}
+
+    cred = result.get("credential") if isinstance(result, Mapping) else None
+    secret = cred.get("secret") if isinstance(cred, Mapping) else None
+    if isinstance(cred, Mapping) and isinstance(secret, Mapping):
+        saved_cred = saved.get("credential") if isinstance(saved, Mapping) else None
+        saved_secret = (
+            saved_cred.get("secret") if isinstance(saved_cred, Mapping) else None
+        )
+        restored_secret = dict(secret)
+        changed = False
+        if secret.get("value") == MCP_CREDENTIAL_PLACEHOLDER:
+            prior = (
+                saved_secret.get("value") if isinstance(saved_secret, Mapping) else None
             )
-            raise MCPCredentialNotKept(message)
-        restored[key] = prior
-    return {**sent, "auth": restored}
+            if not _holds_value(prior) or sent.get("url") != saved.get("url"):
+                raise MCPCredentialNotKept(
+                    f"Enter mcp.servers.{server_id}.credential.secret.value again. "
+                    "A saved value is kept only for the same server and URL."
+                )
+            restored_secret["value"] = prior
+            changed = True
+        parts = secret.get("parts")
+        if isinstance(parts, list):
+            saved_parts_raw = (
+                saved_secret.get("parts") if isinstance(saved_secret, Mapping) else None
+            )
+            saved_parts = saved_parts_raw if isinstance(saved_parts_raw, list) else []
+            saved_by_key = {
+                (p.get("in"), p.get("name")): p.get("value")
+                for p in saved_parts
+                if isinstance(p, Mapping)
+            }
+            new_parts = []
+            parts_changed = False
+            for idx, part in enumerate(parts):
+                if (
+                    isinstance(part, Mapping)
+                    and part.get("value") == MCP_CREDENTIAL_PLACEHOLDER
+                ):
+                    prior = saved_by_key.get((part.get("in"), part.get("name")))
+                    if not _holds_value(prior) or sent.get("url") != saved.get("url"):
+                        raise MCPCredentialNotKept(
+                            f"Enter mcp.servers.{server_id}.credential.secret.parts[{idx}].value "
+                            "again. A saved value is kept only for the same server and URL."
+                        )
+                    new_parts.append({**part, "value": prior})
+                    parts_changed = True
+                else:
+                    new_parts.append(part)
+            if parts_changed:
+                restored_secret["parts"] = new_parts
+                changed = True
+        if changed:
+            result = {**result, "credential": {**cred, "secret": restored_secret}}
+    return result
 
 
 def mcp_with_saved_credentials(sent: Any, saved: Any) -> Any:

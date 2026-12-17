@@ -2608,11 +2608,11 @@ export const endpoints = {
         },
       ),
     connectorAdd: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorAddApp: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorConnection: (appId) =>

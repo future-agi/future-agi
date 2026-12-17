@@ -3051,6 +3051,75 @@ export interface AgentccBlocklistApi {
   readonly updated_at?: string;
 }
 
+export type ConnectorAddRequestApiMode =
+  (typeof ConnectorAddRequestApiMode)[keyof typeof ConnectorAddRequestApiMode];
+
+export const ConnectorAddRequestApiMode = {
+  agent: "agent",
+  user: "user",
+} as const;
+
+export type ConnectorAddRequestApiUrlVariables = { [key: string]: string };
+
+export type ConnectorAddRequestApiPartValues = { [key: string]: string };
+
+export type ConnectorAddRequestApiCredential = { [key: string]: unknown };
+
+export type ConnectorAddRequestApiCredentialParts = { [key: string]: string };
+
+export interface ConnectorAddRequestApi {
+  /** @maxLength 64 */
+  provider?: string;
+  mode?: ConnectorAddRequestApiMode;
+  url_variables?: ConnectorAddRequestApiUrlVariables;
+  part_values?: ConnectorAddRequestApiPartValues;
+  credential?: ConnectorAddRequestApiCredential;
+  credential_parts?: ConnectorAddRequestApiCredentialParts;
+  /** @maxLength 64 */
+  connection_scope?: string;
+  probe?: boolean;
+}
+
+export type ConnectorAddResultApiProbe = { [key: string]: string };
+
+export interface ConnectorAddResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  app_id: string;
+  /** @minLength 1 */
+  provider: string;
+  /** @minLength 1 */
+  catalog_ref: string;
+  /** @minLength 1 */
+  url: string;
+  managed_by_platform: boolean;
+  billing_mode: string;
+  version: number;
+  gateway_synced: boolean;
+  probe?: ConnectorAddResultApiProbe;
+}
+
+export interface ConnectorAddResponseApi {
+  status: boolean;
+  result: ConnectorAddResultApi;
+}
+
+export interface ConnectorRemoveResultApi {
+  /** @minLength 1 */
+  app: string;
+  removed_servers: string[];
+  removed_virtual_servers: string[];
+  revoked_credentials: string[];
+  version: number;
+  gateway_synced: boolean;
+}
+
+export interface ConnectorRemoveResponseApi {
+  status: boolean;
+  result: ConnectorRemoveResultApi;
+}
+
 export type ConnectorCatalogListResponseApiResultsItem = {
   [key: string]: string;
 };
