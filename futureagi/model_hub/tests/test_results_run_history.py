@@ -1,4 +1,5 @@
 """W10-EXPERIMENTS-DATASETS-L01: catalog groups match immutable reader plans."""
+
 import pytest
 
 from model_hub.models.dataset_versions import DatasetVersion
@@ -7,12 +8,15 @@ from model_hub.services import results_catalog
 from model_hub.services.experiment_run_writes import _RUN_KEY, RunWriteError
 from model_hub.tests.test_results_launch_reads import read, result, run_for, seed
 
-pytestmark = [pytest.mark.django_db,
-              pytest.mark.usefixtures("urlconf_loaded_without_workspace_context")]
+pytestmark = [
+    pytest.mark.django_db,
+    pytest.mark.usefixtures("urlconf_loaded_without_workspace_context"),
+]
 
 
 def test_catalog_separates_subset_retry_without_losing_original_runs(
-        auth_client, organization, workspace, user):
+    auth_client, organization, workspace, user
+):
     dataset, version, examples = seed(organization, workspace, user, count=2)
     original = run_for(version, examples, ordinal=1)
     compatible = run_for(version, list(reversed(examples)), ordinal=2)
@@ -27,7 +31,9 @@ def test_catalog_separates_subset_retry_without_losing_original_runs(
 
     rows = result(read(auth_client, dataset, "dataset-results-runs"))["results"]
     groups = {row["run_id"]: row["comparison_group"] for row in rows}
-    assert set(groups) == {str(run.id) for run in (original, compatible, retry, other_subset)}
+    assert set(groups) == {
+        str(run.id) for run in (original, compatible, retry, other_subset)
+    }
     assert groups[str(original.id)] == groups[str(compatible.id)]
     assert len({groups[str(run.id)] for run in (original, retry, other_subset)}) == 3
     assert all(groups.values())
@@ -35,10 +41,16 @@ def test_catalog_separates_subset_retry_without_losing_original_runs(
     assert {row["run_id"]: row["comparison_group"] for row in serialized} == groups
 
     # Group selection, not relaxing the reader, makes both histories readable.
-    mixed = read(auth_client, dataset, runs=f"{original.id},{retry.id}", baseline="none")
+    mixed = read(
+        auth_client, dataset, runs=f"{original.id},{retry.id}", baseline="none"
+    )
     assert mixed.status_code == 409
     result(read(auth_client, dataset, runs=str(retry.id), baseline="none"))
-    result(read(auth_client, dataset, runs=f"{original.id},{compatible.id}", baseline="none"))
+    result(
+        read(
+            auth_client, dataset, runs=f"{original.id},{compatible.id}", baseline="none"
+        )
+    )
 
 
 def test_comparison_groups_include_version_trials_and_complete_evaluator_bindings(
@@ -58,7 +70,9 @@ def test_comparison_groups_include_version_trials_and_complete_evaluator_binding
     version_run = run_for(other_version, examples, ordinal=3)
 
     def group(run):
-        return results_catalog.project_run(run, counts={}, progress={})["comparison_group"]
+        return results_catalog.project_run(run, counts={}, progress={})[
+            "comparison_group"
+        ]
 
     original_group = group(original)
     assert len({original_group, group(more_trials), group(version_run)}) == 3
@@ -88,7 +102,8 @@ def test_comparison_groups_include_version_trials_and_complete_evaluator_binding
 
 
 def test_unavailable_plan_does_not_claim_a_compatible_group(
-        organization, workspace, user, monkeypatch):
+    organization, workspace, user, monkeypatch
+):
     _, version, examples = seed(organization, workspace, user, count=2)
     run = run_for(version, examples)
 

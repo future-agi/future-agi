@@ -36,4 +36,3 @@ def test_runs_scope_declares_a_count_and_a_flag():
     assert scope["properties"]["population"]["type"] == "integer"
     assert scope["properties"]["complete"]["type"] == "boolean"
     assert set(scope["required"]) == {"population", "complete"}
-

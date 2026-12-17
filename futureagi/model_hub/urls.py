@@ -18,9 +18,9 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.dataset_results import DatasetResultsView
 from model_hub.views.dataset_runs import DatasetBaselineView
-from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -97,13 +97,13 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
-from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackCreateV2View,
     ExperimentFeedbackDetailsV2View,
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -217,11 +217,6 @@ from model_hub.views.separate_evals import (
     EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
-)
-from model_hub.views.separate_evals import (
-    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
-)
-from model_hub.views.separate_evals import (
     EvalTemplateVersionCreateView,
     EvalTemplateVersionListView,
     EvalUsageStatsView,
@@ -240,6 +235,9 @@ from model_hub.views.separate_evals import (
     SetDefaultVersionView,
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
+)
+from model_hub.views.separate_evals import (
+    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
 )
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
