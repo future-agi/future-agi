@@ -126,8 +126,10 @@ export function formatInvoiceLineDescription(item) {
 // The plan's own price, as the billing overview sends it from the pricing_v2
 // catalog (plan_fee_interval_usd is the catalog monthly or annual price for
 // the billing interval). No catalog price, no line: Billing keeps no price
-// list of its own to drift from the Plans page.
+// list of its own to drift from the Plans page. A contract sets its own
+// price (shown in the contract card), so a contract org gets no list price.
 export function billingPlanPriceLabel(data) {
+  if (data?.is_custom_contract || data?.custom_contract?.active) return null;
   const fee = Number(data?.plan_fee_interval_usd);
   if (!(fee > 0)) return null;
   const interval = data?.billing_interval === "annual" ? "yr" : "mo";
@@ -260,6 +262,8 @@ CurrentPeriodSummary.propTypes = {
     plan_display_name: PropTypes.string,
     plan_fee_interval_usd: PropTypes.number,
     billing_interval: PropTypes.string,
+    is_custom_contract: PropTypes.bool,
+    custom_contract: PropTypes.object,
     period: PropTypes.string,
     total: PropTypes.number,
     line_items: PropTypes.arrayOf(

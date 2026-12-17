@@ -274,8 +274,23 @@ describe("BillingPageV2", () => {
     );
     annual.unmount();
 
-    // No catalog price (legacy or contract plan): no plan price line at all.
+    // No catalog price (legacy plan): no plan price line at all.
     mockGet.mockImplementation(overview({ plan: "payg" }));
+    const legacy = renderWithQuery(<BillingPageV2 />);
+    await screen.findByText("Current Period");
+    expect(screen.queryByTestId("billing-plan-price")).not.toBeInTheDocument();
+    legacy.unmount();
+
+    // A contract on Team sets its own price: no Team list price shown.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Acme contract",
+        billing_interval: "monthly",
+        plan_fee_interval_usd: 29,
+        is_custom_contract: true,
+      }),
+    );
     renderWithQuery(<BillingPageV2 />);
     await screen.findByText("Current Period");
     expect(screen.queryByTestId("billing-plan-price")).not.toBeInTheDocument();
