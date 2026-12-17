@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Section from "src/components/section";
@@ -8,7 +8,13 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 
-const DEFAULT_SEMANTIC_THRESHOLD = 0.95;
+import {
+  DEFAULT_SEMANTIC_THRESHOLD,
+  MAX_SEMANTIC_THRESHOLD,
+  MIN_SEMANTIC_THRESHOLD,
+  SEMANTIC_THRESHOLD_ERROR,
+  isValidSemanticThreshold,
+} from "./semanticThreshold";
 
 // Cache in the org config editor: the org cache settings the gateway applies —
 // whether this org's responses are cached, for how long, and whether the
@@ -25,13 +31,31 @@ const CacheConfigTab = ({
   onChange,
   disabled = false,
   gatewayCacheEnabled,
+  thresholdEntry,
+  onThresholdEntryChange,
 }) => {
+  const [localEntry, setLocalEntry] = useState(null);
+  const entry = onThresholdEntryChange ? thresholdEntry : localEntry;
+  const setEntry = onThresholdEntryChange || setLocalEntry;
+
   const config = cache || {};
   const semantic =
     config.semantic && typeof config.semantic === "object"
       ? config.semantic
       : {};
   const semanticEnabled = semantic.enabled === true;
+  const storedThreshold = semantic.threshold ?? DEFAULT_SEMANTIC_THRESHOLD;
+
+  const entryInvalid =
+    entry != null &&
+    (Boolean(entry.badInput) || !isValidSemanticThreshold(entry.value));
+  const keepTypedEntry =
+    entry != null &&
+    (entryInvalid || Number(entry.value) === Number(storedThreshold));
+  const thresholdValue = keepTypedEntry ? entry.value : storedThreshold;
+  const thresholdInvalid =
+    semanticEnabled &&
+    (keepTypedEntry ? entryInvalid : !isValidSemanticThreshold(thresholdValue));
 
   const set = (field, value) => onChange({ ...config, [field]: value });
 
@@ -45,10 +69,11 @@ const CacheConfigTab = ({
     });
 
   const handleSemanticToggle = (checked) => {
+    setEntry(null);
     if (checked) {
       setSemantic({
         enabled: true,
-        ...(semantic.threshold == null
+        ...(!isValidSemanticThreshold(semantic.threshold)
           ? { threshold: DEFAULT_SEMANTIC_THRESHOLD }
           : {}),
       });
@@ -57,15 +82,15 @@ const CacheConfigTab = ({
     setSemantic({ enabled: false });
   };
 
-  const handleThresholdChange = (raw) => {
-    if (raw === "") {
-      setSemantic({ threshold: "" });
+  const handleThresholdChange = (event) => {
+    const raw = event.target.value;
+    const badInput = Boolean(event.target.validity?.badInput);
+    if (badInput || !isValidSemanticThreshold(raw)) {
+      setEntry({ value: raw, badInput });
       return;
     }
-    const parsed = Number(raw);
-    if (Number.isFinite(parsed)) {
-      setSemantic({ threshold: parsed });
-    }
+    setEntry({ value: raw, badInput: false });
+    setSemantic({ threshold: Number(raw) });
   };
 
   return (
@@ -87,7 +112,10 @@ const CacheConfigTab = ({
               size="small"
               checked={config.enabled || false}
               disabled={disabled}
-              onChange={(e) => set("enabled", e.target.checked)}
+              onChange={(e) => {
+                if (!e.target.checked) setEntry(null);
+                set("enabled", e.target.checked);
+              }}
             />
           }
           label={<Typography typography="s1">Enable response cache</Typography>}
@@ -127,12 +155,21 @@ const CacheConfigTab = ({
                 size="small"
                 type="number"
                 label="Similarity threshold"
-                value={semantic.threshold ?? DEFAULT_SEMANTIC_THRESHOLD}
-                onChange={(e) => handleThresholdChange(e.target.value)}
+                value={thresholdValue}
+                onChange={handleThresholdChange}
                 disabled={disabled}
-                inputProps={{ min: 0.5, max: 1, step: 0.01 }}
+                error={thresholdInvalid}
+                inputProps={{
+                  min: MIN_SEMANTIC_THRESHOLD,
+                  max: MAX_SEMANTIC_THRESHOLD,
+                  step: 0.01,
+                }}
                 sx={{ width: 220 }}
-                helperText="Minimum cosine similarity (0.50 to 1.00) required for a semantic hit"
+                helperText={
+                  thresholdInvalid
+                    ? SEMANTIC_THRESHOLD_ERROR
+                    : "Minimum cosine similarity (0.50 to 1.00) required for a semantic hit"
+                }
               />
             )}
           </Stack>
@@ -147,6 +184,11 @@ CacheConfigTab.propTypes = {
   onChange: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
   gatewayCacheEnabled: PropTypes.bool,
+  thresholdEntry: PropTypes.shape({
+    value: PropTypes.string,
+    badInput: PropTypes.bool,
+  }),
+  onThresholdEntryChange: PropTypes.func,
 };
 
 export default CacheConfigTab;

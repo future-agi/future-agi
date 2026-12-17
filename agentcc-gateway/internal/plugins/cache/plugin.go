@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -231,33 +232,32 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// L2: Check semantic cache, which agent traffic, caller-chosen keys,
 	// and orgs without semantic opt-in never use.
 	if p.semanticStore != nil && fp == "" && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		text := extractLastUserMessage(rc.Request)
-		if text != "" {
-			vec := cache.Vectorize(text, p.semanticStore.Dims())
-			var result *cache.SearchResult
-			if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
-				result = textAware.SearchWithText(scope, text, vec, rc.Metadata["cache_semantic_partition"])
-			} else {
-				result = p.semanticStore.Search(scope, vec, rc.Metadata["cache_semantic_partition"])
-			}
-			if result != nil && meetsOrgSemanticThreshold(rc, result.Similarity) {
-				servedModel, servedProvider := extractServedOrigin(result.Response)
-				if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
-					resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, result.Response)))
-					rc.Response = resp
-					rc.Flags.CacheHit = true
-					setStatus(rc, "hit_semantic")
-					rc.Metadata["cost"] = "0.000000"
-					rc.Metadata["cost_source"] = "cache_hit"
-					rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
+		// Fail closed: never fall back to unguarded Search on a backend that
+		// cannot verify prompt text / distinctive identifier agreement.
+		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
+			text := extractLastUserMessage(rc.Request)
+			if text != "" {
+				vec := cache.Vectorize(text, p.semanticStore.Dims())
+				result := textAware.SearchWithText(scope, text, vec, rc.Metadata["cache_semantic_partition"])
+				if result != nil && meetsOrgSemanticThreshold(rc, result.Similarity) {
+					servedModel, servedProvider := extractServedOrigin(result.Response)
+					if p.servedOriginAllowed(ctx, rc, servedModel, servedProvider) {
+						resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, result.Response)))
+						rc.Response = resp
+						rc.Flags.CacheHit = true
+						setStatus(rc, "hit_semantic")
+						rc.Metadata["cost"] = "0.000000"
+						rc.Metadata["cost_source"] = "cache_hit"
+						rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
-					// No ETag: this entry was stored under another request's key,
-					// so it must not be revalidated against this request's key.
-					if p.edgeHandler != nil {
-						p.edgeHandler.SetHeaders(rc, "HIT", nil)
+						// No ETag: this entry was stored under another request's key,
+						// so it must not be revalidated against this request's key.
+						if p.edgeHandler != nil {
+							p.edgeHandler.SetHeaders(rc, "HIT", nil)
+						}
+
+						return pipeline.ResultShortCircuit(resp)
 					}
-
-					return pipeline.ResultShortCircuit(resp)
 				}
 			}
 		}
@@ -331,19 +331,17 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Also store in semantic cache (L2), except for agent traffic,
 	// caller-chosen keys, and orgs without semantic opt-in.
 	if p.semanticStore != nil && currentFP == "" && rc.Request != nil && fuzzyAllowed(rc, controls) && orgSemanticEnabled(rc) {
-		text := extractLastUserMessage(rc.Request)
-		if text != "" {
-			vec := cache.Vectorize(text, p.semanticStore.Dims())
-			// Store under the partition the lookup used: later plugins (PII
-			// remediation, fallback model rewrites) may have changed rc.Request.
-			partition := rc.Metadata["cache_semantic_partition"]
-			if partition == "" {
-				partition = semanticPartition(orgScope(rc), namespaceWithKeyPolicies(cacheNamespace(rc), currentFP), rc.Request)
-			}
-			if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
+		if textAware, ok := p.semanticStore.(cache.TextAwareSemanticBackend); ok {
+			text := extractLastUserMessage(rc.Request)
+			if text != "" {
+				vec := cache.Vectorize(text, p.semanticStore.Dims())
+				// Store under the partition the lookup used: later plugins (PII
+				// remediation, fallback model rewrites) may have changed rc.Request.
+				partition := rc.Metadata["cache_semantic_partition"]
+				if partition == "" {
+					partition = semanticPartition(orgScope(rc), namespaceWithKeyPolicies(cacheNamespace(rc), currentFP), rc.Request)
+				}
 				textAware.SetWithText(orgScope(rc), key, text, vec, partition, resp, ttl)
-			} else {
-				p.semanticStore.Set(orgScope(rc), key, vec, partition, resp, ttl)
 			}
 		}
 	}
@@ -703,6 +701,11 @@ func orgSemanticEnabled(rc *models.RequestContext) bool {
 	return true
 }
 
+const (
+	minOrgSemanticThreshold = 0.50
+	maxOrgSemanticThreshold = 1.00
+)
+
 func meetsOrgSemanticThreshold(rc *models.RequestContext, similarity float64) bool {
 	if rc == nil {
 		return true
@@ -712,8 +715,8 @@ func meetsOrgSemanticThreshold(rc *models.RequestContext, similarity float64) bo
 		return true
 	}
 	thresh, err := strconv.ParseFloat(raw, 64)
-	if err != nil || thresh <= 0 {
-		return true
+	if err != nil || math.IsNaN(thresh) || math.IsInf(thresh, 0) || thresh < minOrgSemanticThreshold || thresh > maxOrgSemanticThreshold {
+		return false
 	}
 	return similarity >= thresh
 }

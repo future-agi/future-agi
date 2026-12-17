@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from accounts.models import Organization
@@ -24,32 +26,86 @@ def test_normalize_cache_config_defaults_semantic_off_and_preserves_valid_thresh
     assert normalized["semantic"] == {"enabled": False}
     assert normalized["default_ttl"] == 300
 
-    # Valid opt-in with threshold and extra stored keys is preserved.
-    opted_in = normalize_cache_config(
-        {
-            "enabled": True,
-            "default_ttl": 120,
-            "semantic": {
+    # Valid opt-in thresholds across [0.50, 1.00] and extra stored keys are preserved.
+    for raw, expected in [(0.50, 0.5), ("0.85", 0.85), ("0.92", 0.92), (1.00, 1.0)]:
+        opted_in = normalize_cache_config(
+            {
                 "enabled": True,
-                "threshold": "0.92",
-                "backend": "qdrant",
-            },
-        }
-    )
-    assert opted_in["semantic"] == {
-        "enabled": True,
-        "threshold": 0.92,
-        "backend": "qdrant",
-    }
-
-    # Out-of-range or non-numeric threshold is dropped cleanly.
-    bad_threshold = normalize_cache_config(
-        {
+                "default_ttl": 120,
+                "semantic": {
+                    "enabled": True,
+                    "threshold": raw,
+                    "backend": "qdrant",
+                },
+            }
+        )
+        assert opted_in["semantic"] == {
             "enabled": True,
-            "semantic": {"enabled": True, "threshold": 1.5},
+            "threshold": expected,
+            "backend": "qdrant",
+        }
+
+    # Out-of-range (< 0.50 or > 1.00), non-finite, or non-numeric threshold is dropped cleanly.
+    for bad in [
+        0.25,
+        0.49,
+        1.01,
+        1.5,
+        -0.5,
+        float("nan"),
+        float("inf"),
+        True,
+        "",
+        "abc",
+    ]:
+        bad_threshold = normalize_cache_config(
+            {
+                "enabled": True,
+                "semantic": {"enabled": True, "threshold": bad},
+            }
+        )
+        assert bad_threshold["semantic"] == {"enabled": True}
+
+
+@pytest.mark.parametrize(
+    "bad_threshold",
+    [0.25, 0.49, 1.01, 1.5, 0, -0.1, math.nan, math.inf, "NaN", "inf", True, "", "abc"],
+)
+def test_write_serializer_rejects_out_of_range_semantic_threshold(bad_threshold):
+    serializer = AgentccOrgConfigWriteSerializer(
+        data={
+            "cache": {
+                "enabled": True,
+                "default_ttl": "5m",
+                "semantic": {"enabled": True, "threshold": bad_threshold},
+            }
         }
     )
-    assert bad_threshold["semantic"] == {"enabled": True}
+    assert not serializer.is_valid()
+    assert "cache" in serializer.errors
+
+
+@pytest.mark.parametrize(
+    ("raw_threshold", "expected_threshold"),
+    [(0.50, 0.5), (0.85, 0.85), (1.00, 1.0), ("0.85", 0.85)],
+)
+def test_write_serializer_accepts_boundary_and_midrange_semantic_thresholds(
+    raw_threshold, expected_threshold
+):
+    serializer = AgentccOrgConfigWriteSerializer(
+        data={
+            "cache": {
+                "enabled": True,
+                "default_ttl": "5m",
+                "semantic": {"enabled": True, "threshold": raw_threshold},
+            }
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["cache"]["semantic"] == {
+        "enabled": True,
+        "threshold": expected_threshold,
+    }
 
 
 @pytest.mark.django_db
@@ -82,3 +138,18 @@ def test_org_config_serializers_default_semantic_off_and_persist_opt_in():
     )
     represented = AgentccOrgConfigSerializer(stored).data
     assert represented["cache"]["semantic"] == {"enabled": False}
+
+    # Legacy stored row with out-of-range threshold (< 0.50) stays loadable
+    # while dropping the invalid threshold instead of exposing/applying 0.25.
+    legacy = AgentccOrgConfig.objects.create(
+        organization=org,
+        version=2,
+        is_active=False,
+        cache={
+            "enabled": True,
+            "default_ttl": 300,
+            "semantic": {"enabled": True, "threshold": 0.25},
+        },
+    )
+    legacy_repr = AgentccOrgConfigSerializer(legacy).data
+    assert legacy_repr["cache"]["semantic"] == {"enabled": True}

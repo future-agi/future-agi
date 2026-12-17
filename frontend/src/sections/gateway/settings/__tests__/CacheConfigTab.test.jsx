@@ -131,4 +131,65 @@ describe("Org config > Cache", () => {
       screen.queryByRole("spinbutton", { name: "Similarity threshold" }),
     ).toBeNull();
   });
+
+  it("rejects out-of-range thresholds (0.25, 1.01, empty) and accepts 0.50, 0.85, and 1.00", () => {
+    const onChange = renderTab();
+    const threshold = screen.getByRole("spinbutton", {
+      name: "Similarity threshold",
+    });
+
+    for (const invalid of ["0.25", "1.01", ""]) {
+      onChange.mockClear();
+      fireEvent.change(threshold, { target: { value: invalid } });
+      expect(onChange).not.toHaveBeenCalled();
+      expect(threshold).toHaveAttribute("aria-invalid", "true");
+      expect(
+        screen.getByText("Enter a threshold between 0.50 and 1.00"),
+      ).toBeInTheDocument();
+    }
+
+    for (const [raw, numeric] of [
+      ["0.50", 0.5],
+      ["0.85", 0.85],
+      ["1.00", 1],
+    ]) {
+      onChange.mockClear();
+      fireEvent.change(threshold, { target: { value: raw } });
+      expect(onChange).toHaveBeenCalledWith({
+        ...STORED,
+        semantic: { ...STORED.semantic, threshold: numeric },
+      });
+      expect(threshold).toHaveAttribute("aria-invalid", "false");
+    }
+  });
+
+  it("flags an out-of-range stored threshold as invalid and resets it when re-enabled", async () => {
+    const user = userEvent.setup();
+    renderTab({
+      ...STORED,
+      semantic: { ...STORED.semantic, enabled: true, threshold: 0.25 },
+    });
+    const threshold = screen.getByRole("spinbutton", {
+      name: "Similarity threshold",
+    });
+    expect(threshold).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Enter a threshold between 0.50 and 1.00"),
+    ).toBeInTheDocument();
+
+    const onChangeDisabled = renderTab({
+      enabled: true,
+      default_ttl: "5m",
+      semantic: { enabled: false, threshold: 0.25 },
+    });
+    const toggles = screen.getAllByRole("checkbox", {
+      name: "Enable semantic cache",
+    });
+    await user.click(toggles[1]);
+    expect(onChangeDisabled).toHaveBeenLastCalledWith({
+      enabled: true,
+      default_ttl: "5m",
+      semantic: { enabled: true, threshold: 0.95 },
+    });
+  });
 });

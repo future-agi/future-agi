@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -8,7 +9,7 @@ import (
 )
 
 // Per-org semantic caching defaults OFF when cache.semantic is omitted or
-// disabled, and only activates (with an optional valid threshold in (0, 1])
+// disabled, and only activates (with an optional valid threshold in [0.50, 1.00])
 // when an org explicitly sets cache.semantic.enabled=true.
 func TestApplyOrgCacheOverridesSemanticDefaultOffAndOptIn(t *testing.T) {
 	h := &Handlers{}
@@ -29,10 +30,28 @@ func TestApplyOrgCacheOverridesSemanticDefaultOffAndOptIn(t *testing.T) {
 			wantEnabled: "false",
 		},
 		{
-			name:          "explicit on with valid threshold",
+			name:          "explicit on with lower boundary 0.50",
+			semantic:      &tenant.SemanticCacheConfig{Enabled: true, Threshold: 0.50},
+			wantEnabled:   "true",
+			wantThreshold: "0.5000",
+		},
+		{
+			name:          "explicit on with mid-range 0.85",
+			semantic:      &tenant.SemanticCacheConfig{Enabled: true, Threshold: 0.85},
+			wantEnabled:   "true",
+			wantThreshold: "0.8500",
+		},
+		{
+			name:          "explicit on with valid threshold 0.93",
 			semantic:      &tenant.SemanticCacheConfig{Enabled: true, Threshold: 0.93},
 			wantEnabled:   "true",
 			wantThreshold: "0.9300",
+		},
+		{
+			name:          "explicit on with upper boundary 1.00",
+			semantic:      &tenant.SemanticCacheConfig{Enabled: true, Threshold: 1.00},
+			wantEnabled:   "true",
+			wantThreshold: "1.0000",
 		},
 		{
 			name:        "explicit on without threshold",
@@ -40,8 +59,28 @@ func TestApplyOrgCacheOverridesSemanticDefaultOffAndOptIn(t *testing.T) {
 			wantEnabled: "true",
 		},
 		{
-			name:        "explicit on ignores out-of-range threshold",
+			name:        "explicit on ignores below-min threshold 0.25",
+			semantic:    &tenant.SemanticCacheConfig{Enabled: true, Threshold: 0.25},
+			wantEnabled: "true",
+		},
+		{
+			name:        "explicit on ignores below-min threshold 0.4999",
+			semantic:    &tenant.SemanticCacheConfig{Enabled: true, Threshold: 0.4999},
+			wantEnabled: "true",
+		},
+		{
+			name:        "explicit on ignores above-max threshold 1.01",
+			semantic:    &tenant.SemanticCacheConfig{Enabled: true, Threshold: 1.01},
+			wantEnabled: "true",
+		},
+		{
+			name:        "explicit on ignores out-of-range threshold 1.5",
 			semantic:    &tenant.SemanticCacheConfig{Enabled: true, Threshold: 1.5},
+			wantEnabled: "true",
+		},
+		{
+			name:        "explicit on ignores NaN threshold",
+			semantic:    &tenant.SemanticCacheConfig{Enabled: true, Threshold: math.NaN()},
 			wantEnabled: "true",
 		},
 	} {

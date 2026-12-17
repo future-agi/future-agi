@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 DEFAULT_COST_TRACKING: dict[str, Any] = {"enabled": True}
@@ -7,6 +8,10 @@ DEFAULT_CACHE: dict[str, Any] = {
     "default_ttl": 300,
     "max_entries": 10000,
 }
+
+MIN_SEMANTIC_THRESHOLD = 0.50
+MAX_SEMANTIC_THRESHOLD = 1.00
+SEMANTIC_THRESHOLD_ERROR = "cache.semantic.threshold must be between 0.50 and 1.00"
 
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -27,6 +32,36 @@ def _coerce_ttl_seconds(value: object) -> int:
     return int(DEFAULT_CACHE["default_ttl"])
 
 
+def _parse_semantic_threshold(raw_threshold: object) -> float | None:
+    if isinstance(raw_threshold, bool):
+        return None
+    if isinstance(raw_threshold, (int, float, str)):
+        try:
+            parsed = float(raw_threshold)
+        except ValueError:
+            return None
+    else:
+        return None
+    if not math.isfinite(parsed):
+        return None
+    if not (MIN_SEMANTIC_THRESHOLD <= parsed <= MAX_SEMANTIC_THRESHOLD):
+        return None
+    return parsed
+
+
+def cache_semantic_threshold_error(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    semantic = value.get("semantic")
+    if not isinstance(semantic, dict):
+        return None
+    if "threshold" not in semantic or semantic["threshold"] is None:
+        return None
+    if _parse_semantic_threshold(semantic["threshold"]) is None:
+        return SEMANTIC_THRESHOLD_ERROR
+    return None
+
+
 def _normalize_semantic_config(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {"enabled": False}
@@ -34,18 +69,11 @@ def _normalize_semantic_config(value: object) -> dict[str, Any]:
     normalized["enabled"] = bool(normalized.get("enabled", False))
     raw_threshold = normalized.get("threshold")
     if raw_threshold is not None:
-        if isinstance(raw_threshold, bool):
-            normalized.pop("threshold", None)
+        parsed = _parse_semantic_threshold(raw_threshold)
+        if parsed is not None:
+            normalized["threshold"] = parsed
         else:
-            try:
-                parsed = float(raw_threshold)
-            except (TypeError, ValueError):
-                normalized.pop("threshold", None)
-            else:
-                if 0.0 < parsed <= 1.0:
-                    normalized["threshold"] = parsed
-                else:
-                    normalized.pop("threshold", None)
+            normalized.pop("threshold", None)
     return normalized
 
 
