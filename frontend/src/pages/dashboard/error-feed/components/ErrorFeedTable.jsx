@@ -186,7 +186,7 @@ function SortIcon({ active, dir }) {
 SortIcon.propTypes = { active: PropTypes.bool, dir: PropTypes.string };
 
 // ── skeleton rows ──────────────────────────────────────────────────────────
-function SkeletonRow() {
+function SkeletonRow({ showCheckbox = true }) {
   const pulse = {
     bgcolor: "action.selected",
     borderRadius: "4px",
@@ -198,9 +198,11 @@ function SkeletonRow() {
   };
   return (
     <TableRow sx={{ height: ROW_HEIGHT.twoLine }}>
-      <TableCell padding="checkbox">
-        <Checkbox disabled size="small" />
-      </TableCell>
+      {showCheckbox && (
+        <TableCell padding="checkbox">
+          <Checkbox disabled size="small" />
+        </TableCell>
+      )}
       <TableCell>
         <Box sx={{ ...pulse, height: 14, width: "85%" }} />
       </TableCell>
@@ -228,9 +230,25 @@ function SkeletonRow() {
     </TableRow>
   );
 }
+SkeletonRow.propTypes = { showCheckbox: PropTypes.bool };
+
+const TIME_RANGE_WINDOW_LABELS = {
+  1: "last 24 hours",
+  7: "last 7 days",
+  14: "last 14 days",
+  30: "last 30 days",
+  90: "last 90 days",
+};
 
 // ── empty state ────────────────────────────────────────────────────────────
-function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
+function EmptyState({
+  filtered,
+  timeRange,
+  scanEmptyState,
+  onConfigureProject,
+  onRetry,
+  colSpan = COLUMN_COUNT,
+}) {
   if (!filtered && scanEmptyState?.kind === SCAN_EMPTY_KIND.OFF) {
     const project = scanEmptyState.singleProject;
     const body = project
@@ -240,7 +258,7 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
         : "Error Feed isn't scanning traces for your Observe projects because their sampling rate is 0%. Turn on sampling on a project to start detecting issues.";
     return (
       <TableRow>
-        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+        <TableCell colSpan={colSpan} align="center" sx={{ py: 8 }}>
           <Stack
             alignItems="center"
             gap={1.5}
@@ -337,7 +355,7 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
       : "Scanning is on for your Observe projects. No issues have been surfaced from recent traces yet.";
     return (
       <TableRow>
-        <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+        <TableCell colSpan={colSpan} align="center" sx={{ py: 8 }}>
           <Stack
             alignItems="center"
             gap={1.5}
@@ -400,9 +418,21 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
     );
   }
 
+  const windowLabel = timeRange ? TIME_RANGE_WINDOW_LABELS[timeRange] : null;
+  const emptyTitle = filtered
+    ? "No errors match your filters"
+    : windowLabel
+      ? `No errors found in the ${windowLabel}`
+      : "No errors found";
+  const emptyDescription = filtered
+    ? "Try adjusting your search or filter criteria."
+    : windowLabel
+      ? "Try expanding the time range to All time to check earlier activity."
+      : "Errors captured by Future AGI will appear here.";
+
   return (
     <TableRow>
-      <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+      <TableCell colSpan={colSpan} align="center" sx={{ py: 8 }}>
         <Stack alignItems="center" gap={1.5}>
           <Box
             sx={{
@@ -426,22 +456,20 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
             color="text.primary"
             fontWeight="fontWeightMedium"
           >
-            {filtered
-              ? "No errors match your filters"
-              : "No errors — everything looks good!"}
+            {emptyTitle}
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            {filtered
-              ? "Try adjusting your search or filter criteria."
-              : "Errors captured by Future AGI will appear here."}
+            {emptyDescription}
           </Typography>
         </Stack>
       </TableCell>
     </TableRow>
   );
 }
+NoProjectsState.propTypes = { colSpan: PropTypes.number };
 EmptyState.propTypes = {
   filtered: PropTypes.bool,
+  timeRange: PropTypes.string,
   scanEmptyState: PropTypes.shape({
     kind: PropTypes.string,
     allProjectsOff: PropTypes.bool,
@@ -454,6 +482,7 @@ EmptyState.propTypes = {
   }),
   onConfigureProject: PropTypes.func,
   onRetry: PropTypes.func,
+  colSpan: PropTypes.number,
 };
 
 // ── no Observe projects (TH-8209) ──────────────────────────────────────────
@@ -464,10 +493,10 @@ const NO_PROJECTS_TITLE = "No Observe projects in this workspace.";
 const NO_PROJECTS_BODY =
   "Create an Observe project and connect your application to start collecting traces.";
 
-function NoProjectsState() {
+function NoProjectsState({ colSpan = COLUMN_COUNT }) {
   return (
     <TableRow>
-      <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
+      <TableCell colSpan={colSpan} align="center" sx={{ py: 8 }}>
         <Stack alignItems="center" gap={1.5} role="status">
           <Box
             sx={{
@@ -521,16 +550,17 @@ function NoProjectsState() {
     </TableRow>
   );
 }
+NoProjectsState.propTypes = { colSpan: PropTypes.number };
 
 // ── failed read (TH-8209) ──────────────────────────────────────────────────
 // A failed list or catalog read must never render success copy. Same Alert +
 // Retry pattern as the Observe page's tab error state.
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 
-function FeedErrorState({ onRetry }) {
+function FeedErrorState({ onRetry, colSpan = COLUMN_COUNT }) {
   return (
     <TableRow>
-      <TableCell colSpan={COLUMN_COUNT} sx={{ py: 4, px: 3 }}>
+      <TableCell colSpan={colSpan} sx={{ py: 4, px: 3 }}>
         <Alert
           severity="error"
           role="alert"
@@ -546,7 +576,10 @@ function FeedErrorState({ onRetry }) {
     </TableRow>
   );
 }
-FeedErrorState.propTypes = { onRetry: PropTypes.func };
+FeedErrorState.propTypes = {
+  onRetry: PropTypes.func,
+  colSpan: PropTypes.number,
+};
 
 // ── main component ─────────────────────────────────────────────────────────
 export default function ErrorFeedTable({
@@ -560,6 +593,7 @@ export default function ErrorFeedTable({
   selected,
   onSelect,
   onSelectAll,
+  canTriage = true,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -571,6 +605,7 @@ export default function ErrorFeedTable({
     pageSize,
     setPage,
     selectedProject,
+    timeRange,
   } = useErrorFeedStore();
 
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
@@ -580,6 +615,10 @@ export default function ErrorFeedTable({
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
+  const allVoiceRows = useMemo(
+    () => rows.length > 0 && rows.every((r) => r.modality === "voice"),
+    [rows],
+  );
   // Each visible issue's latest epoch, in one read for the page.
   const { jobs: epochs } = useIssueEpochs(rows.map((r) => r.cluster_id));
   const showError = pageState === FEED_PAGE_STATE.ERROR;
@@ -588,15 +627,20 @@ export default function ErrorFeedTable({
     !showError && (isLoading || pageState === FEED_PAGE_STATE.LOADING);
 
   const handleRowClick = useCallback(
-    (clusterId) => {
+    (clusterId, projectId) => {
       startActionTimer(ERROR_FEED_DETAIL_TIMER);
       startActionTimer(ERROR_FEED_TAB_TIMER, {
         tab: useErrorFeedStore.getState().activeTab,
       });
-      navigate(`/dashboard/error-feed/${clusterId}`);
+      const qs = projectId
+        ? `?project_id=${encodeURIComponent(projectId)}`
+        : "";
+      navigate(`/dashboard/error-feed/${clusterId}${qs}`);
     },
     [navigate],
   );
+
+  const columnCount = canTriage ? COLUMN_COUNT : COLUMNS.length + 1;
 
   const hoverBg = theme.palette.action.hover;
 
@@ -631,21 +675,23 @@ export default function ErrorFeedTable({
                 },
               }}
             >
-              <TableCell padding="checkbox" sx={{ width: 40 }}>
-                <Checkbox
-                  size="small"
-                  indeterminate={
-                    selected.length > 0 && selected.length < rows.length
-                  }
-                  checked={rows.length > 0 && selected.length === rows.length}
-                  onChange={(e) =>
-                    onSelectAll(
-                      e.target.checked,
-                      rows.map((r) => r.cluster_id),
-                    )
-                  }
-                />
-              </TableCell>
+              {canTriage && (
+                <TableCell padding="checkbox" sx={{ width: 40 }}>
+                  <Checkbox
+                    size="small"
+                    indeterminate={
+                      selected.length > 0 && selected.length < rows.length
+                    }
+                    checked={rows.length > 0 && selected.length === rows.length}
+                    onChange={(e) =>
+                      onSelectAll(
+                        e.target.checked,
+                        rows.map((r) => r.cluster_id),
+                      )
+                    }
+                  />
+                </TableCell>
+              )}
               {COLUMNS.map((col) => (
                 <TableCell
                   key={col.id}
@@ -673,7 +719,9 @@ export default function ErrorFeedTable({
                         fontWeight="fontWeightMedium"
                         color="text.secondary"
                       >
-                        {col.label}
+                        {col.id === "traceCount" && allVoiceRows
+                          ? "Calls"
+                          : col.label}
                       </Typography>
                       <SortIcon active={sortBy === col.id} dir={sortDir} />
                     </Stack>
@@ -695,29 +743,34 @@ export default function ErrorFeedTable({
           {/* ── body ── */}
           <TableBody>
             {showError ? (
-              <FeedErrorState onRetry={onRetry} />
+              <FeedErrorState onRetry={onRetry} colSpan={columnCount} />
             ) : showSkeleton ? (
               Array.from({ length: pageSize }).map((_, i) => (
-                <SkeletonRow key={i} />
+                <SkeletonRow key={i} showCheckbox={canTriage} />
               ))
             ) : showNoProjects ? (
-              <NoProjectsState />
+              <NoProjectsState colSpan={columnCount} />
             ) : rows.length === 0 ? (
               <EmptyState
                 filtered={isFiltered}
+                timeRange={timeRange}
                 scanEmptyState={scanEmptyState}
                 onConfigureProject={onConfigureProject}
                 onRetry={onRetry}
+                colSpan={columnCount}
               />
             ) : (
               rows.map((row) => {
-                const isSelected = selected.includes(row.cluster_id);
+                const isSelected =
+                  canTriage && selected.includes(row.cluster_id);
                 return (
                   <TableRow
                     key={row.cluster_id}
                     hover
                     selected={isSelected}
-                    onClick={() => handleRowClick(row.cluster_id)}
+                    onClick={() =>
+                      handleRowClick(row.cluster_id, row.project_id)
+                    }
                     sx={{
                       cursor: "pointer",
                       height: ROW_HEIGHT.twoLine,
@@ -733,18 +786,20 @@ export default function ErrorFeedTable({
                     }}
                   >
                     {/* Checkbox */}
-                    <TableCell
-                      padding="checkbox"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Checkbox
-                        size="small"
-                        checked={isSelected}
-                        onChange={(e) =>
-                          onSelect(row.cluster_id, e.target.checked)
-                        }
-                      />
-                    </TableCell>
+                    {canTriage && (
+                      <TableCell
+                        padding="checkbox"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Checkbox
+                          size="small"
+                          checked={isSelected}
+                          onChange={(e) =>
+                            onSelect(row.cluster_id, e.target.checked)
+                          }
+                        />
+                      </TableCell>
+                    )}
 
                     {/* Issue: crisp title on line 1, plain-English cause sentence on line 2 */}
                     <TableCell>
@@ -870,13 +925,26 @@ export default function ErrorFeedTable({
 
                     {/* Users */}
                     <TableCell align="right">
-                      <Typography
-                        typography="s2_1"
-                        color="text.secondary"
-                        sx={{ fontFeatureSettings: "'tnum'" }}
-                      >
-                        {fmt(row.users_affected)}
-                      </Typography>
+                      {row.users_affected == null ||
+                      (row.modality === "voice" && row.users_affected === 0) ? (
+                        <Tooltip title="Not reported by this provider" arrow>
+                          <Typography
+                            component="span"
+                            typography="s2_1"
+                            color="text.disabled"
+                          >
+                            —
+                          </Typography>
+                        </Tooltip>
+                      ) : (
+                        <Typography
+                          typography="s2_1"
+                          color="text.secondary"
+                          sx={{ fontFeatureSettings: "'tnum'" }}
+                        >
+                          {fmt(row.users_affected)}
+                        </Typography>
+                      )}
                     </TableCell>
 
                     {/* Discrete 7d daily activity sparkline */}
@@ -908,7 +976,9 @@ export default function ErrorFeedTable({
                             color: "text.tertiary",
                             "&:hover": { color: "text.primary" },
                           }}
-                          onClick={() => handleRowClick(row.cluster_id)}
+                          onClick={() =>
+                      handleRowClick(row.cluster_id, row.project_id)
+                    }
                         >
                           <Iconify icon="solar:arrow-right-linear" width={15} />
                         </IconButton>
@@ -958,4 +1028,5 @@ ErrorFeedTable.propTypes = {
   selected: PropTypes.arrayOf(PropTypes.string),
   onSelect: PropTypes.func,
   onSelectAll: PropTypes.func,
+  canTriage: PropTypes.bool,
 };

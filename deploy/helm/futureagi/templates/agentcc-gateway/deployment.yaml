@@ -1,5 +1,27 @@
 {{- $g := .Values.agentccGateway -}}
 {{- $ctx := dict "root" . "component" "agentcc-gateway" -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $g -}}
+{{- $poolClaim := $poolPv.existingClaim | default (printf "%s-pool-store" (include "futureagi.component" $ctx)) -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- $poolMountPath := trimSuffix "/" ($poolPv.mountPath | default "/var/lib/agentcc-gateway") -}}
+{{- if and $poolPv.enabled (not $poolPv.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $poolClaim }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $poolPv.accessMode | default "ReadWriteOnce" | quote }}]
+  {{- include "futureagi.storageClass" (dict "root" . "storageClass" $poolPv.storageClass) | nindent 2 }}
+  resources:
+    requests:
+      storage: {{ $poolPv.size | default "1Gi" }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -99,6 +121,10 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $poolMounted }}
+            - name: pool-store
+              mountPath: {{ $poolMountPath }}
+            {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
             {{- if $g.tls.enabled }}
             - name: tls
@@ -120,6 +146,11 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+        {{- if $poolMounted }}
+        - name: pool-store
+          persistentVolumeClaim:
+            claimName: {{ $poolClaim }}
+        {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
         {{- if $g.tls.enabled }}
         - name: tls

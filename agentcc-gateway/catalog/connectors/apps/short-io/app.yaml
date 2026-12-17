@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "short-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Short.io"
 description: "Branded short link and campaign URL management API with UTM templates and geo-routing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.short.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.short.io/"

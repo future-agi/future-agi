@@ -49,12 +49,12 @@ def test_planted_fixable_high_cve_fails_gate(tmp_path):
     assert unfixed == []
 
 
-def test_unfixed_chromadb_advisory_warns_without_blocking():
+def test_unfixed_advisory_warns_without_blocking():
     report = {
         "dependencies": [
             {
-                "name": "chromadb",
-                "version": "1.5.5",
+                "name": "example-unfixed",
+                "version": "1.0.0",
                 "vulns": [
                     {
                         "id": "PYSEC-2026-311",

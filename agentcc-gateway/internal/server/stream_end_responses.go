@@ -316,13 +316,30 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 // not a response (an upstream's {"object":"error"} or {"detail"} answered with
 // 200) is redacted whole.
 func redactResponsesBody(body []byte) []byte {
+	return redactResponsesBodyWithSecrets(body)
+}
+
+func redactResponsesBodyWithSecrets(body []byte, secrets ...string) []byte {
 	var head struct {
 		Object string `json:"object"`
 	}
 	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
-		return redactAnswerErrors(body)
+		out := redactAnswerErrors(body)
+		if len(secrets) > 0 && containsAnySecret(out, secrets) {
+			out = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: out}, secrets...).Raw
+		}
+		return out
 	}
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+	return streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: body}, secrets...).Raw
+}
+
+func containsAnySecret(body []byte, secrets []string) bool {
+	for _, s := range secrets {
+		if models.ContainsSecretValue(body, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // responsesStreamMetadata is what x-agentcc-include-metadata adds to a
@@ -394,14 +411,16 @@ func holdResponsesTail(held *heldStream, n int) {
 // guardrail's error; any other gets apiErr's error event after what it sent,
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
-	if settleHeldStream(held, rc, responsesStreamErrorEvent) {
+	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
+		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(err))
+	}) {
 		return
 	}
 	if held != nil {
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(withErrorClass(apiErr))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(withErrorClass(apiErr)))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

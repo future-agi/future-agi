@@ -159,3 +159,28 @@ def test_export_sim_spans_empty_is_noop():
         )
         == 0
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("sim", "otel", "host", "port", "expected"),
+    [
+        (None, None, None, None, "fi-collector:4317"),
+        (None, None, "127.0.0.1", "4317", "127.0.0.1:4317"),
+        (None, None, "::1", "4319", "[::1]:4319"),
+        (" ", None, "127.0.0.1", None, "127.0.0.1:4317"),
+        (None, "o:4317", "127.0.0.1", None, "o:4317"),
+        ("s:4317", "o:4317", None, None, "s:4317"),
+    ],
+)
+def test_collector_endpoint_resolves_standalone_and_overrides(
+    monkeypatch, sim, otel, host, port, expected
+):
+    for k, v in {
+        "SIM_COLLECTOR_OTLP_ENDPOINT": sim,
+        "OTEL_EXPORTER_OTLP_ENDPOINT": otel,
+        "FI_COLLECTOR_HOST": host,
+        "FI_COLLECTOR_OTLP_PORT": port,
+    }.items():
+        monkeypatch.delenv(k, raising=False) if v is None else monkeypatch.setenv(k, v)
+    assert sce._collector_endpoint() == expected

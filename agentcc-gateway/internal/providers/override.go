@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,9 +30,10 @@ import (
 //
 // Thread-safe: protects the cache with a RWMutex.
 type OrgProviderCache struct {
-	mu        sync.RWMutex
-	providers map[string]Provider              // key: "orgID:providerID"
-	baseCfgs  map[string]config.ProviderConfig // providerID → base config
+	mu           sync.RWMutex
+	providers    map[string]Provider              // key: "orgID:providerID"
+	fingerprints map[string][32]byte              // key: "orgID:providerID" -> credential digest
+	baseCfgs     map[string]config.ProviderConfig // providerID → base config
 
 	// allowPrivateBaseURLs lets an org base_url point at private and LAN
 	// addresses; see validateBaseURL.
@@ -47,9 +49,38 @@ type OrgProviderCache struct {
 func NewOrgProviderCache(baseCfgs map[string]config.ProviderConfig, allowPrivateBaseURLs bool) *OrgProviderCache {
 	return &OrgProviderCache{
 		providers:            make(map[string]Provider),
+		fingerprints:         make(map[string][32]byte),
 		baseCfgs:             baseCfgs,
 		allowPrivateBaseURLs: allowPrivateBaseURLs && !config.IsCloudDeployment(),
 	}
+}
+
+// credentialDigest hashes the credential fields that identify a cached org
+// provider instance so any key rotation automatically evicts a stale instance.
+func credentialDigest(apiKey string, tenantCfg *tenant.ProviderConfig) [32]byte {
+	h := sha256.New()
+	write := func(s string) {
+		var lenBuf [8]byte
+		n := uint64(len(s))
+		for i := range lenBuf {
+			lenBuf[i] = byte(n >> (8 * i))
+		}
+		h.Write(lenBuf[:])
+		h.Write([]byte(s))
+	}
+	write(apiKey)
+	if tenantCfg != nil {
+		write(tenantCfg.APIKey)
+		write(tenantCfg.BaseURL)
+		write(tenantCfg.AWSAccessKeyID)
+		write(tenantCfg.AWSSecretAccessKey)
+		write(tenantCfg.AWSRegion)
+		write(tenantCfg.AWSSessionToken)
+		write(tenantCfg.ServiceAccountJSON)
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
 }
 
 // SetDefaultQueueTimeout sets the queue wait (provider_defaults.queue_timeout)
@@ -79,22 +110,30 @@ func (c *OrgProviderCache) GetOrCreate(orgID, providerID, apiKey string) (Provid
 // providerID (managed mode); otherwise it is layered onto that entry.
 func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey string, tenantCfg *tenant.ProviderConfig, dryRun ...bool) (Provider, error) {
 	key := orgID + ":" + providerID
+	digest := credentialDigest(apiKey, tenantCfg)
 
-	// Fast path: already cached.
+	// Fast path: already cached with matching credentials.
 	c.mu.RLock()
 	if p, ok := c.providers[key]; ok {
-		c.mu.RUnlock()
-		return p, nil
+		if fp, hasFP := c.fingerprints[key]; hasFP && fp == digest {
+			c.mu.RUnlock()
+			return p, nil
+		}
 	}
 	c.mu.RUnlock()
 
-	// Slow path: create new provider instance.
+	// Slow path: create new provider instance (evicting any stale credentials).
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	// Double-check under write lock.
 	if p, ok := c.providers[key]; ok {
-		return p, nil
+		if fp, hasFP := c.fingerprints[key]; hasFP && fp == digest {
+			return p, nil
+		}
+		p.Close()
+		delete(c.providers, key)
+		delete(c.fingerprints, key)
 	}
 
 	baseCfg, ok := c.baseConfig(providerID, tenantCfg)
@@ -146,7 +185,11 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 		return nil, fmt.Errorf("creating org provider %s/%s: %w", orgID, providerID, err)
 	}
 
+	if c.fingerprints == nil {
+		c.fingerprints = make(map[string][32]byte)
+	}
 	c.providers[key] = p
+	c.fingerprints[key] = digest
 	slog.Info("created per-org provider",
 		"org_id", orgID,
 		"provider", providerID,
@@ -504,6 +547,7 @@ func (c *OrgProviderCache) Evict(orgID string) {
 		if len(key) > len(orgID) && key[:len(orgID)+1] == orgID+":" {
 			p.Close()
 			delete(c.providers, key)
+			delete(c.fingerprints, key)
 		}
 	}
 }
@@ -516,6 +560,7 @@ func (c *OrgProviderCache) EvictAll() {
 	for key, p := range c.providers {
 		p.Close()
 		delete(c.providers, key)
+		delete(c.fingerprints, key)
 	}
 }
 
