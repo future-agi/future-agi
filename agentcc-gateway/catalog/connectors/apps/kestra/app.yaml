@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kestra"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kestra"
 description: "Declarative YAML event-driven orchestration for flows, triggers, and namespaces."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://kestra.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://kestra.io/docs"

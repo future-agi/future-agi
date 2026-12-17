@@ -3,13 +3,15 @@ from __future__ import annotations
 import ipaddress
 import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 
 from .base import (
     SandboxCapacityError,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxConflictError,
     SandboxIsolationUnavailable,
@@ -126,26 +128,45 @@ class DaytonaToolboxProxy:
 
 
 class DaytonaProcessProxy(DaytonaToolboxProxy):
+    def recover_command_id(
+        self,
+        session_id: str,
+        _token: UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
+    ) -> str | None:
+        # Launch creates a dedicated session for its one entrypoint command, so a
+        # command submitted before recovery tokens existed is found the same way.
+        session = self.get_session(session_id, request_timeout=request_timeout)
+        return session.commands[0].id if session.commands else None
+
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
         if request.require_isolation:
             raise SandboxIsolationUnavailable("provider cannot isolate")
 
-        from daytona import SessionExecuteRequest
+        try:
+            from daytona import SessionExecuteRequest
 
-        command = request.command
-        if request.env:
-            exports = " ".join(
-                f"{name}={shlex.quote(value)}"
-                for name, value in sorted(request.env.items())
+            command = request.command
+            if request.env:
+                exports = " ".join(
+                    f"{name}={shlex.quote(value)}"
+                    for name, value in sorted(request.env.items())
+                )
+                command = f"export {exports} && {command}"
+            daytona_request = SessionExecuteRequest(
+                command=command,
+                run_async=request.run_async,
+                suppress_input_echo=request.suppress_input_echo,
             )
-            command = f"export {exports} && {command}"
-        daytona_request = SessionExecuteRequest(
-            command=command,
-            run_async=request.run_async,
-            suppress_input_echo=request.suppress_input_echo,
-        )
+        except Exception as exc:
+            # Nothing was sent. The message is fixed: the command carries secrets.
+            raise SandboxCommandNotSentError(
+                "session command could not be built"
+            ) from exc
         return _call(
             self._toolbox.execute_session_command,
             session_id,
@@ -179,6 +200,7 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
     supports_public_ingress = True
     # The lifetime is fixed at create; renew_ttl is the base no-op.
     supports_lease_renewal = False
+    supports_memory_pause = False
 
     def __init__(self) -> None:
         try:
@@ -228,33 +250,38 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         domain_allow_list = (
             None if spec.unrestricted_egress else ",".join(allowed_domains) or None
         )
-        common = {
-            "language": "python",
-            "os_user": spec.os_user,
-            "labels": spec.labels,
-            "network_block_all": (
-                False if spec.unrestricted_egress else not domain_allow_list
-            ),
-            "domain_allow_list": domain_allow_list,
-            "ephemeral": True,
-            "ttl_minutes": ttl_minutes,
-            "auto_delete_interval": ttl_minutes,
-        }
+        network_block_all = False if spec.unrestricted_egress else not domain_allow_list
+        create_params: CreateSandboxFromImageParams | CreateSandboxFromSnapshotParams
         if self.dockerfile:
-            params = CreateSandboxFromImageParams(
+            create_params = CreateSandboxFromImageParams(
                 image=Image.from_dockerfile(self.dockerfile),
                 resources=Resources(
                     cpu=spec.cpu_units,
                     memory=max(4, (spec.memory_mb + 1023) // 1024),
                     disk=spec.disk_gb,
                 ),
-                **common,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
         else:
-            params = CreateSandboxFromSnapshotParams(
-                snapshot=spec.runtime_name or self.snapshot, **common
+            create_params = CreateSandboxFromSnapshotParams(
+                snapshot=spec.runtime_name or self.snapshot,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
-        sandbox = _call(self._client.create, params, timeout=timeout)
+        sandbox = _call(self._client.create, create_params, timeout=timeout)
         return DaytonaSandbox(sandbox)
 
     def get(
@@ -288,3 +315,32 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
             port, expires_in_seconds=expires_in_seconds
         )
         return SandboxPreview(url=str(getattr(preview, "url", "") or ""))
+
+    def pause(
+        self,
+        sandbox: DaytonaSandbox,
+        *,
+        keep_memory: bool = False,
+        retention_seconds: int | None = None,
+    ) -> bool:
+        if keep_memory:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support memory-preserving pause"
+            )
+        if retention_seconds is not None:
+            raise SandboxProviderConfigurationError(
+                "Daytona does not support paused retention configuration"
+            )
+        _call(sandbox._sandbox.pause)
+        return True
+
+    def resume(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 60,
+        request_timeout: int | None = None,
+    ) -> DaytonaSandbox:
+        sandbox = self.get(sandbox_id, request_timeout=request_timeout)
+        _call(sandbox._sandbox.start, timeout=timeout)
+        return sandbox

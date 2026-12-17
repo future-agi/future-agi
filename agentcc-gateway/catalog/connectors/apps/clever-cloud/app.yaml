@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clever-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Clever Cloud"
 description: "Automate Clever Cloud European PaaS applications, auto-scalers, add-ons, and custom domains."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.clever-cloud.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.clever-cloud.com/api/"

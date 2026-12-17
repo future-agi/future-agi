@@ -6,10 +6,13 @@ import time
 import structlog
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import is_support_session
+from accounts.permissions import RefusesSupportSession
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.exceptions import RateLimitExceededError
 from mcp_server.generated_registry import registry
@@ -22,6 +25,7 @@ from mcp_server.serializers.contracts import (
 )
 from mcp_server.usage_helpers import (
     get_enabled_tools,
+    get_existing_session,
     get_or_create_connection,
     get_or_create_session,
     record_usage,
@@ -78,6 +82,12 @@ class MCPToolCallView(APIView):
                 status=404,
             )
 
+        support_session = is_support_session(request)
+        if support_session and not tool.annotations.get("readOnlyHint"):
+            raise PermissionDenied(
+                RefusesSupportSession.message, code="support_session"
+            )
+
         connection = get_or_create_connection(user, organization, workspace)
         if tool_name not in get_enabled_tools(connection):
             return Response(
@@ -107,16 +117,17 @@ class MCPToolCallView(APIView):
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
             try:
-                throttled_session = get_or_create_session(connection, session_id)
-                record_usage(
-                    session=throttled_session,
-                    tool_name=tool_name,
-                    tool_group=tool.group,
-                    params=params,
-                    status="rate_limited",
-                    error_msg=str(e),
-                    latency_ms=0,
-                )
+                throttled_session = get_existing_session(connection, session_id)
+                if throttled_session is not None:
+                    record_usage(
+                        session=throttled_session,
+                        tool_name=tool_name,
+                        tool_group=tool.group,
+                        params=params,
+                        status="rate_limited",
+                        error_msg=str(e),
+                        latency_ms=0,
+                    )
             except Exception:
                 logger.warning("mcp_rate_limit_usage_record_failed", exc_info=True)
             return Response(
@@ -156,6 +167,7 @@ class MCPToolCallView(APIView):
             organization=organization,
             workspace=workspace,
             api_key=getattr(request, "org_api_key", None),
+            support_session=support_session,
         )
 
         start_time = time.monotonic()

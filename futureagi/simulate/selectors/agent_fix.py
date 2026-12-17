@@ -152,9 +152,9 @@ from simulate.services.hosted_harness_ingestion import (
     UNVERIFIED_KEY,
     UNVERIFIED_REASON,
     graded_call_receipt,
+    has_stored_tool_calls_data,
     sub_goal_result,
-    unverified_checks_for_run,
-    unverified_checks_for_versions,
+    unverified_checks_as_captured,
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
@@ -233,6 +233,35 @@ def _excused_for_key(
     return ()
 
 
+def _keys_with_any_stored_tool_calls(
+    rows: Iterable[tuple[Any, Any]],
+) -> set[str]:
+    """Return scenario keys where any row has stored tool calls."""
+    return {
+        key
+        for key, provider_data in rows
+        if key and has_stored_tool_calls_data(provider_data)
+    }
+
+
+def _stored_call_rows(source_run: HostedHarnessJob) -> Iterable[tuple[Any, Any, Any]]:
+    """Each call of ``source_run`` as (scenario key, stored unverified checks, captured tool calls): only those
+    two fields of its stored JSON are read, not the whole payload."""
+    return (
+        HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
+        .annotate(
+            _unverified=KeyTransform(
+                UNVERIFIED_KEY, F("call_execution__call_metadata")
+            ),
+            _tool_calls=KeyTransform(
+                "tool_calls",
+                KeyTransform("livekit", F("call_execution__provider_call_data")),
+            ),
+        )
+        .values_list("source_scenario__scenario_key", "_unverified", "_tool_calls")
+    )
+
+
 def suite_excused_sub_goals(
     source_run: HostedHarnessJob,
     *,
@@ -244,23 +273,18 @@ def suite_excused_sub_goals(
     ``source_run``'s pinned suite and environment versions for the base agent version."""
     merged: dict[str, set[str]] = {}
     scanned_keys: set[str] = set()
+    any_with_calls: set[str] = set()
     if scan is not None:
         scanned_keys.update(one.key for one in scan.scenarios)
         for key, scanned_names in scan.excused_by_key.items():
             if scanned_names:
                 merged.setdefault(key, set()).update(scanned_names)
     else:
-        for key, unverified in (
-            HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
-            .annotate(
-                _unverified=KeyTransform(
-                    UNVERIFIED_KEY, F("call_execution__call_metadata")
-                )
-            )
-            .values_list("source_scenario__scenario_key", "_unverified")
-        ):
+        for key, unverified, tool_calls in _stored_call_rows(source_run):
             if key:
                 scanned_keys.add(key)
+                if isinstance(tool_calls, list) and tool_calls:
+                    any_with_calls.add(key)
             if key and isinstance(unverified, list):
                 stored_names = [str(one) for one in unverified if one]
                 if stored_names:
@@ -281,13 +305,18 @@ def suite_excused_sub_goals(
         and source_run.environment_version_id
     ):
         agent_version_id = base_agent_version_id or source_run.agent_version_id
-        for key, live_names in unverified_checks_for_versions(
+        current, calls_only = unverified_checks_as_captured(
             source_run.suite_version_id,
             source_run.environment_version_id,
             keys_to_query,
+            any_with_calls,
             agent_version_id=agent_version_id,
-        ).items():
-            merged.setdefault(key, set()).update(live_names)
+        )
+        for key in keys_to_query:
+            if key in merged:
+                merged[key].difference_update(calls_only.get(key, ()))
+            if current.get(key):
+                merged.setdefault(key, set()).update(current[key])
     return {key: sorted(names) for key, names in sorted(merged.items()) if names}
 
 
@@ -319,10 +348,15 @@ def _fix_run_excused_sub_goals(
     ):
         return {}
     lookup_keys = list(dict.fromkeys([*keys, *req.variation_parents.values()]))
-    live = unverified_checks_for_versions(
+    live, _ = unverified_checks_as_captured(
         source_run.suite_version_id,
         source_run.environment_version_id,
         lookup_keys,
+        {
+            key
+            for key, _unverified, tool_calls in _stored_call_rows(source_run)
+            if isinstance(tool_calls, list) and tool_calls
+        },
         agent_version_id=fix_run.base_agent_version_id,
     )
     out = {}
@@ -618,20 +652,25 @@ def source_failures(
         .order_by("trial_index", "execution_key")
     )
     frozen_excused = request.excused_sub_goals
-    live_source_excused: dict[str, list[str]] = (
-        {}
-        if frozen_excused is not None
-        else unverified_checks_for_run(
-            source_run,
+    live_source_excused: dict[str, list[str]] = {}
+    if frozen_excused is None:
+        cases = [
             (
                 request.variation_parents.get(
                     execution.source_scenario.scenario_key,
                     execution.source_scenario.scenario_key,
-                )
-                for execution in executions
-            ),
+                ),
+                execution.call_execution.provider_call_data,
+            )
+            for execution in executions
+        ]
+        live_source_excused, _ = unverified_checks_as_captured(
+            source_run.suite_version_id,
+            source_run.environment_version_id,
+            [key for key, _ in cases],
+            _keys_with_any_stored_tool_calls(cases),
+            agent_version_id=getattr(source_run, "agent_version_id", None),
         )
-    )
     found: dict[str, tuple[Any, CheckRecord]] = {}
     for execution in executions:
         key = execution.source_scenario.scenario_key
@@ -1375,10 +1414,19 @@ def source_run_scan(
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
     )
-    current_unverified = unverified_checks_for_versions(
+    current_unverified, calls_only = unverified_checks_as_captured(
         source_run.suite_version_id,
         source_run.environment_version_id,
-        (execution.source_scenario.scenario_key for execution in executions),
+        [execution.source_scenario.scenario_key for execution in executions],
+        _keys_with_any_stored_tool_calls(
+            (
+                execution.source_scenario.scenario_key,
+                execution.call_execution.provider_call_data
+                if execution.call_execution is not None
+                else None,
+            )
+            for execution in executions
+        ),
         agent_version_id=agent_version_id
         or getattr(source_run, "agent_version_id", None),
     )
@@ -1417,7 +1465,11 @@ def source_run_scan(
         if isinstance(metadata, Mapping):
             stored_unverified = metadata.get(UNVERIFIED_KEY)
             if isinstance(stored_unverified, (list, tuple)):
-                stored_names = [str(one) for one in stored_unverified if one]
+                stored_names = [
+                    str(one)
+                    for one in stored_unverified
+                    if one and str(one) not in calls_only.get(key, ())
+                ]
                 if stored_names:
                     excused_sets.setdefault(key, set()).update(stored_names)
         receipt = _effective_receipt(metadata, current_for_key)
@@ -2455,9 +2507,7 @@ def is_continuable(fix_run: AgentFixRun) -> bool:
             if own_spent is not None
             else Decimal(fix_run.spent_usd or 0)
         )
-        if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
-            BUDGET_CREDITS_MAX
-        ):
+        if max(lineage_budget_usd(fix_run), spent_floor) >= Decimal(BUDGET_CREDITS_MAX):
             return False
     taken = getattr(fix_run, "continuation_taken", None)
     if taken is None:
@@ -2716,7 +2766,7 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
     steps = 1 if baseline is not None else 2
     per_exec = effective_usd_per_execution(fix_run)
-    estimated_credits = round(float(len(keys) * steps * per_exec) * 100, 2)
+    estimated_credits = round(float(len(keys) * steps * per_exec), 2)
     return {
         "reuses_baseline": baseline is not None,
         "baseline_run_id": baseline.test_execution_id if baseline is not None else None,
@@ -3695,21 +3745,21 @@ def org_epoch_admission_blocker(
                 )
         else:
             requested_dec = Decimal(str(requested_budget_usd))
-            projected_credits = math.ceil(
-                (resolved_usage.monthly_spend_usd + requested_dec) * Decimal(100)
+            projected_credits = credits_decimal(
+                resolved_usage.monthly_spend_usd + requested_dec
             )
-            if projected_credits > limit_credits:
-                requested_credits = math.ceil(requested_dec * Decimal(100))
+            if projected_credits > Decimal(limit_credits):
+                requested_credits = credits_decimal(requested_dec)
                 return HostedHarnessError(
                     "fix_org_spend_cap_exceeded",
-                    f"This epoch ({requested_credits:,} credits) exceeds your"
+                    f"This epoch ({_format_credits(requested_credits)} credits) exceeds your"
                     f" organization's {limit_credits:,}-credit monthly epoch limit"
                     f" ({_format_credits(remaining_dec)} credits left). Lower the"
                     " budget or raise your limit.",
                     status_code=402,
                     details={
                         "used_credits": float(used_credits_dec),
-                        "requested_credits": requested_credits,
+                        "requested_credits": float(requested_credits),
                         "limit_credits": limit_credits,
                         "remaining_credits": float(remaining_dec),
                     },

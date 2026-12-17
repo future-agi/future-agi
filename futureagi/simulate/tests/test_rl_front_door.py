@@ -962,6 +962,8 @@ class TestSweep:
             "cancelled_environment_deleted": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
+            "metering_keys_revoked": 0,
+            "metering_key_revoke_failures": 0,
         }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None
@@ -2313,6 +2315,9 @@ class TestRlAccessContract:
             "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
             "locked": True,
             "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
             "sessions": [
                 {
                     "kind": "train_my_model",
