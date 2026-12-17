@@ -2,10 +2,10 @@ import React from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import ButtonGroup from "@mui/material/ButtonGroup";
 import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
@@ -125,34 +125,31 @@ export default function ScalingControlsSection({
           Minimum replicas mode
         </Typography>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-          <ButtonGroup
+          <ToggleButtonGroup
+            exclusive
             size="small"
-            variant="outlined"
+            value={isScaleToZero ? "zero" : "warm"}
             disabled={disabled}
             aria-label="Minimum replica mode"
-          >
-            <Button
-              data-testid="scaling-mode-zero"
-              variant={isScaleToZero ? "contained" : "outlined"}
-              color={isScaleToZero ? "primary" : "inherit"}
-              onClick={() => update({ minReplicas: 0 })}
-            >
-              Scale to zero ($0 idle)
-            </Button>
-            <Button
-              data-testid="scaling-mode-warm"
-              variant={!isScaleToZero ? "contained" : "outlined"}
-              color={!isScaleToZero ? "primary" : "inherit"}
-              onClick={() =>
-                update({
-                  minReplicas: Math.max(1, scaling.minReplicas || 1),
-                  maxReplicas: Math.max(scaling.maxReplicas, 1),
-                })
+            onChange={(_e, next) => {
+              if (!next) return;
+              if (next === "zero") {
+                update({ minReplicas: 0 });
+                return;
               }
-            >
+              update({
+                minReplicas: Math.max(1, scaling.minReplicas || 1),
+                maxReplicas: Math.max(scaling.maxReplicas, 1),
+              });
+            }}
+          >
+            <ToggleButton value="zero" data-testid="scaling-mode-zero">
+              Scale to zero ($0 idle)
+            </ToggleButton>
+            <ToggleButton value="warm" data-testid="scaling-mode-warm">
               Always warm (1+)
-            </Button>
-          </ButtonGroup>
+            </ToggleButton>
+          </ToggleButtonGroup>
         </Box>
         <Typography
           typography="s3"
@@ -221,7 +218,7 @@ export default function ScalingControlsSection({
         />
 
         {/* Concurrency per replica */}
-        {editableReplicaPolicy ? (
+        {editableReplicaPolicy && (
           <TextField
             size="small"
             type="number"
@@ -243,32 +240,6 @@ export default function ScalingControlsSection({
             }}
             sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
           />
-        ) : (
-          <Box
-            data-testid="scaling-concurrency-default"
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.default",
-            }}
-          >
-            <Typography typography="s3" color="text.secondary">
-              Concurrency per replica (server default)
-            </Typography>
-            <Typography
-              typography="s1"
-              fontWeight={600}
-              sx={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              {DEFAULT_SCALING.concurrencyPerReplica} concurrent calls / replica
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              Managed by the deployment runtime; replica min/max is submitted on create.
-            </Typography>
-          </Box>
         )}
 
         {/* Idle scale-to-zero timeout (shown when minReplicas === 0) */}
@@ -319,49 +290,20 @@ export default function ScalingControlsSection({
                 })}
               </Box>
             </Box>
-          ) : (
-            <Box
-              data-testid="scaling-idle-default"
-              sx={{
-                px: 1.5,
-                py: 1,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-              }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Idle scale-to-zero (server default)
-              </Typography>
-              <Typography
-                typography="s1"
-                fontWeight={600}
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {DEFAULT_SCALING.idleScaleToZeroSeconds}s idle shutdown
-              </Typography>
-              <Typography typography="s3" color="text.secondary">
-                Applies automatically when min replicas is 0.
-              </Typography>
-            </Box>
-          ))}
+          ) : null)}
       </Box>
 
       {/* Live Capacity & Rate Preview Strip */}
       <Box
         data-testid="scaling-capacity-strip"
-        sx={(theme) => ({
+        sx={{
           px: 1.5,
           py: 1.125,
           borderRadius: 1,
           border: "1px solid",
           borderColor: "divider",
-          bgcolor:
-            theme.palette.mode === "dark"
-              ? alpha(theme.palette.common.white, 0.03)
-              : alpha(theme.palette.common.black, 0.025),
-        })}
+          bgcolor: "background.neutral",
+        }}
       >
         <Typography
           typography="s3"

@@ -32,7 +32,7 @@ const expectSetupNotice = () => {
 describe("gateway response cache setup notice", () => {
   it("links to the INSTALLATION.md cache section", () => {
     expect(CACHE_SETUP_DOCS_URL).toMatch(
-      /\/blob\/main\/INSTALLATION\.md#gateway-response-cache$/,
+      /\/blob\/dev\/INSTALLATION\.md#gateway-response-cache$/,
     );
   });
 

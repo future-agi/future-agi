@@ -18,6 +18,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     vertex_ai_sdk_available,
     vertex_model_requires_sdk,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
@@ -42,6 +43,7 @@ from model_hub.serializers.custom_models import (
 from model_hub.services.custom_endpoint import CustomEndpointError
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -117,11 +119,6 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
         and vertex_model_requires_sdk(model_name, "vertex_ai")
         and not vertex_ai_sdk_available()
     )
-
-
-def _restore_plain_key_config_for_save(ai_model):
-    if ai_model.key_config:
-        ai_model.key_config = ai_model.actual_json
 
 
 def _rename_credential_error(ai_model, new_model_name):
@@ -515,6 +512,10 @@ class CustomAIModelCreateView(APIView):
                     "data": {"id": model.id},
                 }
             )
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_create")
+            )
         except Exception as e:
             logger.exception(f"Erro in CustomAIModelCreateView: {e}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_CREATE_MODEL"))
@@ -581,7 +582,6 @@ class CustomAIModelDetailsView(APIView):
                 if rename_error:
                     return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
-            _restore_plain_key_config_for_save(ai_model)
             try:
                 with transaction.atomic():
                     ai_model.save()
@@ -637,7 +637,6 @@ class UpdateMetricCustomAIModelView(APIView):
                 .get()
             )
             ai_model.default_metric = new_metrics
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -676,7 +675,6 @@ class UpdateBaselineDatasetCustomAIModelView(APIView):
                 return _org_model_read_only_response()
             ai_model.baseline_model_environment = environment
             ai_model.baseline_model_version = version
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -920,8 +918,6 @@ class EditCustomModel(APIView):
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
-            else:
-                _restore_plain_key_config_for_save(model)
             try:
                 with transaction.atomic():
                     model.save()
@@ -934,6 +930,10 @@ class EditCustomModel(APIView):
 
             return self._gm.success_response("Model updated Successfully")
 
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_edit")
+            )
         except CustomAIModel.DoesNotExist:
             return self._gm.bad_request("AI model not found")
         except Exception as e:

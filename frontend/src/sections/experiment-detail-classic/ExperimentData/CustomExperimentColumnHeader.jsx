@@ -4,6 +4,7 @@ import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
@@ -57,9 +58,10 @@ export const CustomExperimentColumnHeader = (props) => {
       );
     } else if (originType === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="info.success"
         />
       );
     } else if (
