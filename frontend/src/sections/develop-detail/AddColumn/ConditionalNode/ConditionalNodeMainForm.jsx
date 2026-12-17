@@ -33,6 +33,7 @@ import { EXECUTE_CODE_COLUMN_OFFERED } from "../common";
 import RerunScopeField from "../RerunScopeField";
 import { withRerunScope } from "../rerunScope";
 import { rerunResultToast } from "../rerunResult";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 export const buildColumnTypeOptions = (executeCodeOffered) => [
   { label: "Static value", value: "static_value" },
@@ -221,6 +222,7 @@ const ConditionalNodeMainForm = ({
     name: "config",
   });
   const { dataset } = useParams();
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
 
   const { mutate: addColumn, isPending: isSubmitting } = useMutation({
     mutationFn: (data) =>
@@ -243,6 +245,7 @@ const ConditionalNodeMainForm = ({
     onSuccess: (res) => {
       const toast = rerunResultToast("Conditional Node", res);
       enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },

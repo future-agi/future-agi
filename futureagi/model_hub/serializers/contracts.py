@@ -809,6 +809,14 @@ class LegacyKnowledgeBaseMutationRequestSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+    # Alternative source to `file` uploads: build the KB from an existing
+    # dataset's rows instead, indexing only the chosen columns.
+    dataset_id = serializers.UUIDField(required=False)
+    column_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
 
 
 class LegacyKnowledgeBaseFilesRequestSerializer(serializers.Serializer):
@@ -1190,6 +1198,7 @@ class EvalStructureQuerySerializer(StrictInputSerializer):
     eval_type = serializers.ChoiceField(
         choices=["preset", "user", "previously_configured"]
     )
+    experiment_id = serializers.UUIDField(required=False)
 
 
 PERFORMANCE_FILTER_TYPES = ("property", "performanceMetric", "performanceTag")
@@ -3432,6 +3441,11 @@ class DatasetCellDataRequestSerializer(serializers.Serializer):
     column_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+# The role a user column plays in a dataset (stored per column in
+# Dataset.column_config[<column id>]["role"]); "none" or null clears it.
+DATASET_COLUMN_ROLES = ("input", "expected", "metadata", "id")
+
+
 class DatasetStaticColumnRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField()
     column_type = serializers.CharField()
@@ -3491,6 +3505,7 @@ class DatasetAddRowsRequestSerializer(StrictInputSerializer):
 class DatasetAddRowsFromExistingRequestSerializer(serializers.Serializer):
     source_dataset_id = serializers.UUIDField()
     column_mapping = serializers.DictField(child=serializers.UUIDField())
+    num_rows = serializers.IntegerField(required=False, min_value=1)
 
 
 class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):

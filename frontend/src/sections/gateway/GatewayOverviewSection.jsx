@@ -302,7 +302,7 @@ const GatewayOverviewSection = () => {
                 <Iconify
                   icon={
                     healthCheckMutation.isPending
-                      ? "mdi:loading"
+                      ? "solar:refresh-linear"
                       : "solar:heart-pulse-linear"
                   }
                   width={16}

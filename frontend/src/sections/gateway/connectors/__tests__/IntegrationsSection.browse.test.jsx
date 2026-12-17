@@ -691,9 +691,10 @@ describe("only what works today", () => {
   it("links Custom MCP to the MCP servers page", async () => {
     renderPage();
     await rowsLoaded();
+    await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
       screen
-        .getByRole("link", { name: "Custom MCP server" })
+        .getByRole("menuitem", { name: "Custom MCP server" })
         .getAttribute("href"),
     ).toBe("/dashboard/gateway/mcp?tab=servers");
   });
@@ -706,14 +707,12 @@ describe("only what works today", () => {
     });
     renderPage();
     expect(await screen.findByText("Apps could not be loaded")).toBeTruthy();
-    expect(
-      screen.getByText("The connector catalog didn't load."),
-    ).toBeVisible();
+    expect(screen.getByText("Try loading the catalog again.")).toBeVisible();
     // Nothing to filter: no search box or category that would do nothing.
     expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
     api.get.mockResolvedValueOnce({ data: clone(noneAdded) });
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await rowsLoaded();
     expect(rowIds()).toHaveLength(noneAdded.results.length);
   });
@@ -1017,7 +1016,7 @@ describe("catalog gate and switch precedence", () => {
       runtime.status = { ...runtime.status, data: undefined, isPending: true };
       const page = renderPage();
       expect(
-        await screen.findByRole("status", { name: "Loading apps…" }),
+        await screen.findByRole("status", { name: "Loading apps" }),
       ).toBeVisible();
       expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
       expect(screen.queryByTestId("integrations-count")).toBeNull();
@@ -1036,7 +1035,7 @@ describe("catalog gate and switch precedence", () => {
       expect(
         screen.queryByRole("link", { name: "Custom MCP server" }),
       ).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
       expect(pending.refetch).toHaveBeenCalledTimes(1);
       expect(axios.post).not.toHaveBeenCalled();
       runtime.status = {
@@ -1110,8 +1109,9 @@ describe("catalog gate and switch precedence", () => {
       runtime.config = { isError: true };
       page.refresh();
       assertReadOnlyList();
+      await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
       expect(
-        Boolean(screen.queryByRole("link", { name: "Custom MCP server" })),
+        Boolean(screen.queryByRole("menuitem", { name: "Custom MCP server" })),
       ).toBe(role === 8);
     },
   );
@@ -1703,9 +1703,7 @@ describe("connector addresses", () => {
       await waitFor(() =>
         expect(window.location.search).toContain("app=verified"),
       );
-      expect(
-        await screen.findByRole("status", { name: "Loading app details…" }),
-      ).toBeVisible();
+      expect(await screen.findByText("Loading app details…")).toBeVisible();
       expect(addressedRead).toHaveBeenCalledTimes(1);
       const loading = within(screen.getByRole("dialog"));
       for (const word of ["Connected", "Ready", "Try a tool", "Sign in"]) {
@@ -2272,7 +2270,7 @@ describe("viewer-scoped catalog views", () => {
       }
       const page = renderPage();
       expect(
-        await screen.findByRole("status", { name: "Loading apps…" }),
+        await screen.findByRole("status", { name: "Loading apps" }),
       ).toBeVisible();
       const assertNotEmpty = () => {
         expect(
@@ -2297,7 +2295,7 @@ describe("viewer-scoped catalog views", () => {
         }),
       ).toBeVisible();
       assertNotEmpty();
-      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
       if (read === "status") {
         expect(goodStatus.refetch).toHaveBeenCalledTimes(1);
         runtime.status = goodStatus;

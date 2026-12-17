@@ -1,21 +1,16 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  Chip,
-  Link,
-  Tab,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import { CustomTabs } from "src/components/tabs/tabs";
-import MetricStrip from "src/components/metric-strip";
+import { Box, Button, Chip, Link, Tooltip, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
-import { CAPABILITIES, formatPerMillion, formatTokenCount } from "../catalog";
+import {
+  CAPABILITIES,
+  formatPerMillion,
+  formatTokenCount,
+} from "../catalog";
 import { ACCESS, plainDescription } from "../catalogRows";
 import { MANAGED_MODE_LABEL, OWN_KEY_LABEL } from "../../utils/providerLabel";
 import ModelHealth from "./ModelHealth";
@@ -27,18 +22,11 @@ import { hasInclusivePrice } from "../inclusivePricing";
 import { InclusivePricingTable } from "../InclusivePriceViews";
 import useCardLayout from "../../components/useCardLayout";
 import StackedRowCards from "../../components/StackedRowCards";
-import {
-  buildModelQuickstartSnippets,
-  ProviderLogoBadge,
-} from "./providerBrand";
-import GatewayEndpointAlert from "./GatewayEndpointAlert";
-import {
-  isPlaceholderEndpoint,
-  resolveModelEndpoint,
-} from "./endpointResolver";
+import { ProviderLogoBadge } from "./providerBrand";
 
 const DASH = "—";
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function capabilityBadges(row) {
   const m = row.model || {};
   const caps = new Set(Array.isArray(row.capabilities) ? row.capabilities : []);
@@ -95,8 +83,7 @@ function resolveModelPricingPerMillion(row) {
   const outputPrice =
     finitePositiveOrZero(m.output_per_mtok) ??
     finitePositiveOrZero(m.pricing?.output_per_m_tokens) ??
-    (m.prices?.completion != null &&
-    Number.isFinite(Number(m.prices.completion))
+    (m.prices?.completion != null && Number.isFinite(Number(m.prices.completion))
       ? Number(m.prices.completion) * 1e6
       : null) ??
     finitePositiveOrZero(row?.output);
@@ -109,15 +96,10 @@ function HeroCard({ row, onTryInPlayground }) {
   const { inputPrice, outputPrice } = resolveModelPricingPerMillion(row);
   const priceDisplay =
     inputPrice != null || outputPrice != null
-      ? `$${Number(inputPrice ?? 0)
-          .toFixed(2)
-          .replace(/\.00$/, "")} / $${Number(outputPrice ?? 0)
-          .toFixed(2)
-          .replace(/\.00$/, "")}`
+      ? `$${Number(inputPrice ?? 0).toFixed(2).replace(/\.00$/, "")} / $${Number(outputPrice ?? 0).toFixed(2).replace(/\.00$/, "")}`
       : DASH;
 
-  const contextTokens =
-    row.context ?? m.context_length ?? m.context_window ?? null;
+  const contextTokens = row.context ?? m.context_length ?? m.context_window ?? null;
   const maxOutputTokens = row.maxOutput ?? m.max_output_tokens ?? null;
   const measuredTtft =
     m.median_ttft_ms != null &&
@@ -128,28 +110,23 @@ function HeroCard({ row, onTryInPlayground }) {
 
   const kpis = [
     {
-      key: "context",
-      label: "Context window",
+      label: "Context Window",
       value: contextTokens ? `${formatTokenCount(contextTokens)} tokens` : DASH,
-      hint: !contextTokens
+      sub: !contextTokens
         ? "Not reported"
         : Array.isArray(m.input_modalities) && m.input_modalities.length
           ? `Input: ${m.input_modalities.join(", ")}`
           : "Reported by provider catalog",
     },
     {
-      key: "max-output",
-      label: "Max output",
-      value: maxOutputTokens
-        ? `${formatTokenCount(maxOutputTokens)} tokens`
-        : DASH,
-      hint: maxOutputTokens ? "Maximum completion tokens" : "Not reported",
+      label: "Max Output",
+      value: maxOutputTokens ? `${formatTokenCount(maxOutputTokens)} tokens` : DASH,
+      sub: maxOutputTokens ? "Maximum completion tokens" : "Not reported",
     },
     {
-      key: "price",
-      label: "Input / output (per 1M)",
+      label: "Input / Output (per 1M)",
       value: priceDisplay,
-      hint:
+      sub:
         inputPrice != null || outputPrice != null
           ? row.uncatalogued
             ? "Gateway pricing"
@@ -157,92 +134,126 @@ function HeroCard({ row, onTryInPlayground }) {
           : "Not reported",
     },
     {
-      key: "ttft",
       label: "Median TTFT",
       value: measuredTtft != null ? `${Math.round(measuredTtft)} ms` : DASH,
-      hint:
+      sub:
         measuredTtft != null
           ? "Measured from gateway traffic"
           : "No live traffic yet",
     },
   ];
 
-  // The page title and Summary already carry the name, id and vendor, so the
-  // hero keeps only the logo, description, capabilities and headline numbers.
   return (
     <Box
       data-testid="model-overview-hero"
-      sx={{
-        p: 2,
-        borderRadius: 1,
+      sx={(theme) => ({
+        p: 2.5,
+        borderRadius: 2,
         border: "1px solid",
         borderColor: "divider",
-        bgcolor: "background.paper",
+        background:
+          theme.palette.mode === "dark"
+            ? `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, ${theme.palette.background.paper} 55%)`
+            : `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.06)} 0%, ${theme.palette.background.paper} 55%)`,
         display: "flex",
         flexDirection: "column",
         gap: 2,
-      }}
+      })}
     >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: { xs: "flex-start", sm: "center" },
-          justifyContent: "space-between",
-          flexDirection: { xs: "column", sm: "row" },
-          gap: 2,
-        }}
-      >
+      {(m.description || badges.length > 0 || onTryInPlayground) && (
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}
+          sx={{
+            display: "flex",
+            alignItems: { xs: "flex-start", sm: "center" },
+            justifyContent: "space-between",
+            flexDirection: { xs: "column", sm: "row" },
+            gap: 2,
+          }}
         >
-          <ProviderLogoBadge
-            vendor={row.vendorName || row.model?.provider}
-            modelId={row.id}
-            size={40}
-          />
-          {m.description && (
-            <Typography
-              typography="s1"
-              color="text.secondary"
-              sx={{ maxWidth: 740 }}
-            >
-              {plainDescription(m.description)}
-            </Typography>
-          )}
-        </Box>
-
-        {onTryInPlayground && (
-          <Button
-            variant="contained"
-            color="primary"
-            size="medium"
-            onClick={onTryInPlayground}
-            data-testid="overview-try-playground-cta"
-            sx={{ flexShrink: 0 }}
-          >
-            Try it
-          </Button>
-        )}
-      </Box>
-
-      {/* Capability pills (strictly from reported catalog capabilities) */}
-      {badges.length > 0 && (
-        <Box
-          data-testid="model-hero-capabilities"
-          sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
-        >
-          {badges.map((b) => (
-            <Chip
-              key={b.key || b.label}
-              size="small"
-              variant="outlined"
-              label={b.label}
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, minWidth: 0 }}>
+            <ProviderLogoBadge
+              vendor={row.vendorName || row.model?.provider}
+              modelId={row.id}
+              size={40}
             />
-          ))}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+              {m.description && (
+                <Typography typography="s2" color="text.secondary" sx={{ maxWidth: 740 }}>
+                  {plainDescription(m.description)}
+                </Typography>
+              )}
+              {/* Capability pills (strictly from reported catalog capabilities) */}
+              {badges.length > 0 && (
+                <Box
+                  data-testid="model-hero-capabilities"
+                  sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
+                >
+                  {badges.map((b) => (
+                    <Chip
+                      key={b.key || b.label}
+                      size="small"
+                      variant="outlined"
+                      label={b.label}
+                    />
+                  ))}
+                </Box>
+              )}
+            </Box>
+          </Box>
+
+          {onTryInPlayground && (
+            <Button
+              variant="contained"
+              color="primary"
+              size="medium"
+              onClick={onTryInPlayground}
+              data-testid="overview-try-playground-cta"
+              sx={{ flexShrink: 0, px: 2.5 }}
+            >
+              Try in Playground →
+            </Button>
+          )}
         </Box>
       )}
 
-      <MetricStrip items={kpis} wrap />
+      {/* 4 KPI Cards */}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 1.5,
+          gridTemplateColumns: {
+            xs: "repeat(2, minmax(0, 1fr))",
+            md: "repeat(4, minmax(0, 1fr))",
+          },
+        }}
+      >
+        {kpis.map((k) => (
+          <Box
+            key={k.label}
+            sx={{
+              p: 1.5,
+              borderRadius: 1.5,
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            <Typography typography="s3" color="text.secondary" fontWeight={500}>
+              {k.label}
+            </Typography>
+            <Typography
+              typography="m2"
+              fontWeight={600}
+              sx={{ mt: 0.25, fontVariantNumeric: "tabular-nums" }}
+            >
+              {k.value}
+            </Typography>
+            <Typography typography="s3" color="text.secondary" noWrap>
+              {k.sub}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
     </Box>
   );
 }
@@ -250,153 +261,6 @@ function HeroCard({ row, onTryInPlayground }) {
 HeroCard.propTypes = {
   row: PropTypes.object.isRequired,
   onTryInPlayground: PropTypes.func,
-};
-
-function QuickstartCodeCard({
-  row,
-  baseUrl,
-  endpoint: endpointProp,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-}) {
-  const [lang, setLang] = useState("python");
-  const [copied, setCopied] = useState(false);
-  const resolvedEndpoint = resolveModelEndpoint({
-    endpoint: endpointProp,
-    baseUrl,
-    hosted,
-    deploymentModeConfirmed,
-  });
-  const showEndpointHint = isPlaceholderEndpoint(resolvedEndpoint);
-  const snippets = buildModelQuickstartSnippets({
-    modelId: row.id,
-    baseUrl: resolvedEndpoint.url,
-  });
-  const current = snippets[lang];
-
-  const handleCopy = () => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(current.code).catch(() => {});
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
-
-  return (
-    <Box
-      data-testid="model-quickstart-code"
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1.5,
-        overflow: "hidden",
-        bgcolor: "background.paper",
-      }}
-    >
-      <Box
-        sx={{
-          px: 2,
-          pt: 1.25,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 1,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 2,
-            flexWrap: "wrap",
-          }}
-        >
-          <Typography typography="s1" fontWeight={600} sx={{ pb: 1 }}>
-            Quickstart
-          </Typography>
-          <CustomTabs value={lang} onChange={(_, v) => setLang(v)}>
-            {Object.entries(snippets).map(([key, item]) => (
-              <Tab
-                key={key}
-                value={key}
-                label={item.label}
-                data-testid={`quickstart-tab-${key}`}
-              />
-            ))}
-          </CustomTabs>
-        </Box>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={handleCopy}
-          sx={{ mb: 1 }}
-          data-testid="quickstart-copy-btn"
-        >
-          {copied ? "Copied!" : "Copy code"}
-        </Button>
-      </Box>
-      <Box
-        component="pre"
-        sx={{
-          m: 0,
-          p: 2,
-          bgcolor: "background.neutral",
-          color: "text.primary",
-          fontFamily: GATEWAY_MONO,
-          typography: "s1",
-          overflowX: "auto",
-        }}
-      >
-        {current.code}
-      </Box>
-      {showEndpointHint && (
-        <Box sx={{ px: 2, pt: 1.25 }}>
-          <GatewayEndpointAlert
-            endpoint={resolvedEndpoint}
-            reportedBaseUrl={reportedBaseUrl ?? baseUrl}
-            deploymentModeConfirmed={deploymentModeConfirmed}
-            testId="quickstart-endpoint-note"
-          />
-        </Box>
-      )}
-      <Box
-        data-testid="quickstart-key-hint"
-        sx={{
-          px: 2,
-          py: 1,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          bgcolor: "background.paper",
-        }}
-      >
-        <Typography typography="s3" color="text.secondary">
-          Set{" "}
-          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
-            AGENTCC_API_KEY
-          </Box>{" "}
-          to a gateway key (starts with{" "}
-          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
-            sk-agentcc-
-          </Box>
-          ) from Gateway keys.
-        </Typography>
-      </Box>
-    </Box>
-  );
-}
-
-QuickstartCodeCard.propTypes = {
-  row: PropTypes.object.isRequired,
-  baseUrl: PropTypes.string,
-  endpoint: PropTypes.object,
-  reportedBaseUrl: PropTypes.string,
-  hosted: PropTypes.bool,
-  deploymentModeConfirmed: PropTypes.bool,
 };
 
 function Pricing({ row }) {
@@ -500,9 +364,7 @@ function routeColumns(row) {
           <FactText>{value}</FactText>
           {!data.on && (
             <FactText sx={{ color: "warning.main" }}>
-              {data.managed
-                ? "Off for your organization"
-                : data.statusReason || "Not synced to the gateway"}
+              {data.managed ? "Off for your organization" : data.statusReason || "Not synced to the gateway"}
             </FactText>
           )}
         </Box>
@@ -521,7 +383,7 @@ function RouteCards({ row, routes }) {
       renderTitle={(route) => route.label}
       renderMeta={(route) => [
         <>
-          Send model <Mono typography="s1">{route.sendAs}</Mono>
+          Send model <Mono sx={{ fontSize: 12 }}>{route.sendAs}</Mono>
         </>,
         routeBilling(route),
         route.managed
@@ -530,10 +392,10 @@ function RouteCards({ row, routes }) {
       ]}
       renderStatus={(route) =>
         route.on ? null : (
-          <Typography
+          <Box
             component="span"
-            typography="s1"
             sx={{
+              fontSize: 12,
               fontWeight: 500,
               color: "warning.main",
               maxWidth: 140,
@@ -543,7 +405,7 @@ function RouteCards({ row, routes }) {
             {route.managed
               ? "Off for your organization"
               : route.statusReason || "Not synced to the gateway"}
-          </Typography>
+          </Box>
         )
       }
     />
@@ -629,27 +491,11 @@ function Capabilities({ row }) {
 
 Capabilities.propTypes = { row: PropTypes.object.isRequired };
 
-export function OrgServedOverview({
-  row,
-  baseUrl,
-  endpoint,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-  onTryInPlayground,
-}) {
+export function OrgServedOverview({ row, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard
-        row={row}
-        baseUrl={baseUrl}
-        endpoint={endpoint}
-        reportedBaseUrl={reportedBaseUrl}
-        hosted={hosted}
-        deploymentModeConfirmed={deploymentModeConfirmed}
-      />
       <Box
         sx={{
           display: "grid",
@@ -678,27 +524,11 @@ OrgServedOverview.propTypes = {
   onTryInPlayground: PropTypes.func,
 };
 
-export default function ModelOverview({
-  row,
-  baseUrl,
-  endpoint,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-  onTryInPlayground,
-}) {
+export default function ModelOverview({ row, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard
-        row={row}
-        baseUrl={baseUrl}
-        endpoint={endpoint}
-        reportedBaseUrl={reportedBaseUrl}
-        hosted={hosted}
-        deploymentModeConfirmed={deploymentModeConfirmed}
-      />
       <Box
         sx={{
           display: "grid",
@@ -710,25 +540,11 @@ export default function ModelOverview({
           alignItems: "start",
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-            minWidth: 0,
-          }}
-        >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, minWidth: 0 }}>
           <Pricing row={row} />
           <Capabilities row={row} />
         </Box>
-        <Box
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-            minWidth: 0,
-          }}
-        >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, minWidth: 0 }}>
           <Routes row={row} routes={routes} />
           <ModelHealth routes={routes} modelId={row.id} />
         </Box>

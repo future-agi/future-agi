@@ -135,7 +135,7 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
-from model_hub.services import composite_versions
+from model_hub.services import composite_versions, eval_template_audit
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
@@ -152,9 +152,15 @@ from model_hub.services.eval_template_as_of import (
     COMPOSITE,
     counts_as_differing,
     differing_graded_fields,
+    resolve_version_model,
+    resolved_snapshot_values,
 )
 from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
+)
+from model_hub.services.eval_template_audit import (
+    audit_eval_template_change,
+    content_sha256,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.utils.eval_input_validation import EvalConfigError
@@ -3261,6 +3267,21 @@ class EvalTemplateBulkDeleteView(APIView):
                     else 0
                 )
 
+                # One audit row per template this request actually deleted.
+                if deleted_count:
+                    for deleted_template in EvalTemplate.all_objects.filter(
+                        id__in=deleted_template_ids,
+                        organization=organization,
+                        deleted_at=delete_ts,
+                    ):
+                        audit_eval_template_change(
+                            request,
+                            deleted_template,
+                            eval_template_audit.DELETED,
+                            organization=organization,
+                            route="bulk-delete",
+                        )
+
                 # Fetch all UserEvalMetrics bound to the templates actually deleted
                 # Scoped to the requesting org to prevent cross-tenant cascade
                 metrics = (
@@ -3751,27 +3772,36 @@ class EvalTemplateCreateV2View(APIView):
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
-            # 7. Create EvalTemplate
-            eval_template = EvalTemplate.objects.create(
-                name=cleaned_name,
-                organization=organization,
-                owner=OwnerChoices.USER.value,
-                eval_type=req.eval_type,
-                eval_tags=eval_tags,
-                config=config,
-                choices=choices_list,
-                description=req.description or "",
-                criteria=criteria,
-                multi_choice=req.multi_choice,
-                proxy_agi=True,
-                visible_ui=not is_draft,
-                model=req.model,
-                # New scoring fields
-                output_type_normalized=req.output_type,
-                pass_threshold=req.pass_threshold,
-                choice_scores=req.choice_scores,
-                error_localizer_enabled=req.error_localizer_enabled,
-            )
+            # 7. Create EvalTemplate, with its audit row in the same
+            # transaction so a template never exists without one.
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=cleaned_name,
+                    organization=organization,
+                    owner=OwnerChoices.USER.value,
+                    eval_type=req.eval_type,
+                    eval_tags=eval_tags,
+                    config=config,
+                    choices=choices_list,
+                    description=req.description or "",
+                    criteria=criteria,
+                    multi_choice=req.multi_choice,
+                    proxy_agi=True,
+                    visible_ui=not is_draft,
+                    model=req.model,
+                    # New scoring fields
+                    output_type_normalized=req.output_type,
+                    pass_threshold=req.pass_threshold,
+                    choice_scores=req.choice_scores,
+                    error_localizer_enabled=req.error_localizer_enabled,
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="create-v2",
+                )
 
             # Drafts defer V1 until first publish.
             if not is_draft:
@@ -4169,6 +4199,7 @@ class EvalTemplateUpdateView(APIView):
                     f.attname: copy.deepcopy(getattr(template, f.attname))
                     for f in template._meta.concrete_fields
                 }
+                _content_before = content_sha256(template)
 
                 # Update fields if provided
                 # Skip the validation + uniqueness scan when the name is unchanged;
@@ -4339,10 +4370,22 @@ class EvalTemplateUpdateView(APIView):
                         if errors:
                             return self._gm.bad_request("; ".join(errors))
                         template.choice_scores = req.choice_scores
-                        template.choices = list(req.choice_scores.keys())
+                        # Keep the configured order of choices that stay:
+                        # choice_scores read back from a JSONB column comes
+                        # with its keys re-sorted, so re-saving the same scores
+                        # must not reorder the template's choices.
+                        kept = [
+                            choice
+                            for choice in (template.choices or [])
+                            if isinstance(choice, str) and choice in req.choice_scores
+                        ]
+                        ordered_choices = kept + [
+                            choice for choice in req.choice_scores if choice not in kept
+                        ]
+                        template.choices = ordered_choices
                         if template.config is None:
                             template.config = {}
-                        template.config["choices"] = list(req.choice_scores.keys())
+                        template.config["choices"] = list(ordered_choices)
                         template.config["choices_map"] = {
                             k: (
                                 "pass"
@@ -4576,6 +4619,17 @@ class EvalTemplateUpdateView(APIView):
                     is_draft=req.is_draft,
                 )
 
+                if _dirty_fields:
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="update-v2",
+                        content_before=_content_before,
+                        changed_fields=_dirty_fields,
+                    )
+
             response = EvalUpdateResponse(
                 id=str(template.id),
                 name=template.name,
@@ -4633,27 +4687,26 @@ class EvalTemplateVersionListView(APIView):
                         getattr(v.created_by, "name", "") or v.created_by.email
                     )
                 cs = v.config_snapshot or {}
+                resolved = resolved_snapshot_values(v)
                 items.append(
                     EvalVersionItem(
                         id=str(v.id),
                         version_number=v.version_number,
                         is_default=v.is_default,
                         criteria=v.criteria or "",
-                        model=v.model or "",
+                        model=resolve_version_model(v, normalize_legacy=True),
                         config_snapshot=cs,
                         jev_mapping=cs.get("jev_mapping"),
                         created_by_name=created_by_name,
                         created_at=v.created_at.isoformat() if v.created_at else "",
-                        # Column-level fields the FE reads directly.
                         prompt_messages=v.prompt_messages or [],
-                        output_type_normalized=v.output_type_normalized,
-                        pass_threshold=v.pass_threshold,
-                        choice_scores=v.choice_scores,
-                        error_localizer_enabled=v.error_localizer_enabled,
-                        multi_choice=v.multi_choice,
-                        eval_tags=list(v.eval_tags or []),
-                        # Derived; tolerate camelCase from older FE round-trips.
-                        choices=cs.get("choices") or [],
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        multi_choice=resolved["multi_choice"],
+                        eval_tags=list(resolved["eval_tags"] or []),
+                        choices=resolved["choices"],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
                     )
                 )
@@ -4772,6 +4825,7 @@ class EvalTemplateVersionCreateView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                _content_before = content_sha256(template)
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,
                     prompt_messages=effective_config.get("messages") or [],
@@ -4786,6 +4840,16 @@ class EvalTemplateVersionCreateView(APIView):
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
                 template.save(update_fields=update_fields)
+                audit_eval_template_change(
+                    request,
+                    template,
+                    eval_template_audit.UPDATED,
+                    organization=organization,
+                    route="version-create",
+                    content_before=_content_before,
+                    changed_fields=update_fields,
+                    related_ids={"version_id": version.id},
+                )
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -4860,6 +4924,7 @@ class SetDefaultVersionView(APIView):
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
+                    _content_before = content_sha256(template)
                     EvalTemplateVersion.objects.filter(
                         eval_template=template, is_default=True
                     ).update(is_default=False)
@@ -4871,6 +4936,16 @@ class SetDefaultVersionView(APIView):
                         template, version
                     )
                     template.save(update_fields=update_fields)
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="version-set-default",
+                        content_before=_content_before,
+                        changed_fields=update_fields,
+                        related_ids={"version_id": version.id},
+                    )
 
             return self._gm.success_response(
                 {
@@ -4948,26 +5023,24 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    _content_before = content_sha256(template)
+                    resolved = resolved_snapshot_values(source_version)
                     new_version = EvalTemplateVersion.objects.create_version(
                         eval_template=template,
                         prompt_messages=source_version.prompt_messages or [],
                         config_snapshot=source_version.config_snapshot or {},
                         criteria=source_version.criteria or "",
-                        model=source_version.model or "",
+                        model=resolve_version_model(source_version),
                         user=request.user,
                         organization=organization,
                         workspace=getattr(template, "workspace", None),
-                        output_type_normalized=source_version.output_type_normalized,
-                        pass_threshold=source_version.pass_threshold,
-                        choice_scores=source_version.choice_scores,
-                        error_localizer_enabled=source_version.error_localizer_enabled,
-                        eval_tags=(
-                            list(source_version.eval_tags)
-                            if source_version.eval_tags is not None
-                            else None
-                        ),
-                        choices=copy.deepcopy(source_version.choices),
-                        multi_choice=source_version.multi_choice,
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        eval_tags=resolved["eval_tags"],
+                        choices=resolved["choices"],
+                        multi_choice=resolved["multi_choice"],
                         make_default=True,
                     )
 
@@ -4982,6 +5055,19 @@ class RestoreVersionView(APIView):
                         template, source_version
                     )
                     template.save(update_fields=update_fields)
+                    audit_eval_template_change(
+                        request,
+                        template,
+                        eval_template_audit.UPDATED,
+                        organization=organization,
+                        route="version-restore",
+                        content_before=_content_before,
+                        changed_fields=update_fields,
+                        related_ids={
+                            "version_id": new_version.id,
+                            "restored_from_version_id": source_version.id,
+                        },
+                    )
 
             return self._gm.success_response(
                 {
@@ -5307,6 +5393,16 @@ class CompositeEvalCreateView(APIView):
             return self._gm.bad_request("Composite evaluation could not be created")
 
 
+def _validate_retained_pin(child_id: str, existing_pin: Any) -> None:
+    if existing_pin is not None and (
+        existing_pin.deleted or str(existing_pin.eval_template_id) != child_id
+    ):
+        raise ValueError(
+            f"Pinned version {existing_pin.id} is invalid "
+            f"for child template {child_id}."
+        )
+
+
 class CompositeEvalDetailView(APIView):
     """
     GET /model-hub/eval-templates/<id>/composite/
@@ -5407,6 +5503,10 @@ class CompositeEvalDetailView(APIView):
           aggregation_enabled, aggregation_function,
           child_template_ids (replaces the child list),
           child_weights (map of child_id -> weight).
+
+        Child pins merge per child: omitting child_pinned_versions, passing null or {},
+        or omitting a retained child keeps its live pin; mapping a child to null or ""
+        clears its pin; deleted or mismatched retained pins return 400.
         """
         import re
 
@@ -5567,7 +5667,7 @@ class CompositeEvalDetailView(APIView):
                     parent_update_fields.append("composite_child_axis")
 
                 # Replace child list if provided
-                links: list[CompositeEvalChild] | None = None
+                links: list[CompositeEvalChild]
                 if req.child_template_ids is not None:
                     # Verify all child templates are accessible
                     child_map = composite_versions.find_composite_children(
@@ -5600,14 +5700,44 @@ class CompositeEvalDetailView(APIView):
                     )
                     parent_update_fields.append("eval_type")
                     try:
-                        pinned_versions = (
-                            _resolve_child_pinned_versions(
-                                req.child_template_ids, req.child_pinned_versions
-                            )
-                            or {}
+                        resolved_pins = _resolve_child_pinned_versions(
+                            req.child_template_ids, req.child_pinned_versions
                         )
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
+
+                    explicit_pins = resolved_pins or {}
+                    uncovered_child_ids = [
+                        child_id
+                        for child_id in req.child_template_ids
+                        if child_id not in explicit_pins
+                    ]
+                    existing_pins: dict[str, EvalTemplateVersion | None] = {}
+                    if uncovered_child_ids:
+                        existing_pins = {
+                            str(link.child_id): link.pinned_version
+                            for link in CompositeEvalChild.objects.filter(
+                                parent=parent,
+                                deleted=False,
+                                child_id__in=uncovered_child_ids,
+                            ).select_related("pinned_version")
+                        }
+                        try:
+                            for child_id in uncovered_child_ids:
+                                _validate_retained_pin(
+                                    child_id, existing_pins.get(child_id)
+                                )
+                        except ValueError as ve:
+                            return self._gm.bad_request(str(ve))
+
+                    effective_pins = {
+                        child_id: (
+                            explicit_pins[child_id]
+                            if child_id in explicit_pins
+                            else existing_pins.get(child_id)
+                        )
+                        for child_id in req.child_template_ids
+                    }
 
                     # Soft-delete existing children links, then recreate
                     CompositeEvalChild.objects.filter(
@@ -5623,7 +5753,7 @@ class CompositeEvalDetailView(APIView):
                                 child=child_map[child_id],
                                 order=i,
                                 weight=weights.get(child_id, 1.0),
-                                pinned_version=pinned_versions.get(child_id),
+                                pinned_version=effective_pins.get(child_id),
                                 config=child_configs.get(child_id) or {},
                             )
                             for i, child_id in enumerate(req.child_template_ids)
@@ -5644,6 +5774,15 @@ class CompositeEvalDetailView(APIView):
                             [str(link.child_id) for link in existing_links],
                             req.child_pinned_versions,
                         )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                    explicit_pins = pinned_versions or {}
+                    try:
+                        for link in existing_links:
+                            cid = str(link.child_id)
+                            if cid not in explicit_pins:
+                                _validate_retained_pin(cid, link.pinned_version)
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
 
@@ -5671,15 +5810,21 @@ class CompositeEvalDetailView(APIView):
                             changed_links, sorted(update_fields)
                         )
                     links = existing_links
-
-                parent.save(update_fields=parent_update_fields)
-
-                if links is None:
+                else:
                     links = list(
                         CompositeEvalChild.objects.filter(parent=parent, deleted=False)
                         .select_related("child", "pinned_version")
                         .order_by("order")
                     )
+                    try:
+                        for link in links:
+                            _validate_retained_pin(
+                                str(link.child_id), link.pinned_version
+                            )
+                    except ValueError as ve:
+                        return self._gm.bad_request(str(ve))
+
+                parent.save(update_fields=parent_update_fields)
 
                 config_snapshot = composite_versions.composite_version_snapshot(
                     parent, links
@@ -9386,6 +9531,23 @@ class UpdateEvalTemplateView(APIView):
                         get_error_message("MISSING_EVAL_TEMPLATE")
                     )
 
+                _legacy_audited_fields = (
+                    "description",
+                    "criteria",
+                    "eval_tags",
+                    "multi_choice",
+                    "model",
+                    "choices",
+                    "config",
+                    "error_localizer_enabled",
+                    "name",
+                )
+                _legacy_before = {
+                    f: copy.deepcopy(getattr(eval_template, f))
+                    for f in _legacy_audited_fields
+                }
+                _content_before = content_sha256(eval_template)
+
                 config = copy.deepcopy(eval_template.config or {})
                 if "description" in raw_data:
                     eval_template.description = description
@@ -9487,6 +9649,22 @@ class UpdateEvalTemplateView(APIView):
                     request_touches_graded_input=request_touches_graded_input,
                 )
 
+                _legacy_changed = [
+                    f
+                    for f in _legacy_audited_fields
+                    if getattr(eval_template, f) != _legacy_before[f]
+                ]
+                if _legacy_changed:
+                    audit_eval_template_change(
+                        request,
+                        eval_template,
+                        eval_template_audit.UPDATED,
+                        organization=org,
+                        route="legacy-update",
+                        content_before=_content_before,
+                        changed_fields=_legacy_changed,
+                    )
+
             return self._gm.success_response("Evaluation template updated successfully")
 
         except Exception as exc:
@@ -9542,6 +9720,13 @@ class DeleteEvalTemplateView(APIView):
                 eval_template.deleted = True
                 eval_template.deleted_at = timezone.now()
                 eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=org,
+                    route="delete",
+                )
 
                 # Delete all related objects that reference this EvalTemplate
 
@@ -9655,8 +9840,18 @@ class DuplicateEvalTemplateView(APIView):
                 fields_to_copy["created_at"] = timezone.now()
                 fields_to_copy["updated_at"] = timezone.now()
 
-                # Create the new EvalTemplate instance
-                new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                # Create the new EvalTemplate instance, with its audit row in
+                # the same transaction.
+                with transaction.atomic():
+                    new_eval_template = EvalTemplate.objects.create(**fields_to_copy)
+                    audit_eval_template_change(
+                        request,
+                        new_eval_template,
+                        eval_template_audit.CREATED,
+                        organization=org,
+                        route="duplicate",
+                        related_ids={"source_template_id": eval_template.id},
+                    )
 
             return self._gm.success_response(
                 {

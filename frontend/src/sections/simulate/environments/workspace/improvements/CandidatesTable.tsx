@@ -169,14 +169,14 @@ export default function CandidatesTable({
               describeChild
               title="Pass rate on the scenarios the epoch tuned on, against the agent before the change. Sorted high to low in each group."
             >
-              <TableCell align="right">Target scenarios</TableCell>
+              <TableCell align="right">Tests it practised on</TableCell>
             </Tooltip>
             <Tooltip
               arrow
               describeChild
-              title="Scenarios kept out of the search. Only finalists run on them."
+              title="Tests kept out of the search. Only finalists run on them."
             >
-              <TableCell align="right">Held back</TableCell>
+              <TableCell align="right">Tests it never saw</TableCell>
             </Tooltip>
             <TableCell align="right">Cost</TableCell>
             <TableCell>Result</TableCell>

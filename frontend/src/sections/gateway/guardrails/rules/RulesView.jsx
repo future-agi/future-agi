@@ -196,6 +196,16 @@ export default function RulesView({ gatewayId }) {
     [],
   );
 
+  // The open drawer keeps the row it was opened with (its form, save and
+  // remove stay bound to that session), but its 7-day stats are the open
+  // rule's current row, found by id in every rule (not only the filtered
+  // ones), so a read that fails or a retry that lands while it is open
+  // shows there. A rule no longer listed keeps the row it opened with.
+  const openId = open?.row?.id;
+  const openActivity = openId
+    ? rows.find((row) => row.id === openId) || open.row
+    : null;
+
   const columns = useMemo(
     () =>
       ruleColumns({
@@ -477,6 +487,7 @@ export default function RulesView({ gatewayId }) {
         open={Boolean(open) && !open?.row?.storedOnly}
         meta={open?.meta || null}
         row={open?.row || null}
+        activity={openActivity}
         asMap={asMap}
         canEdit={canEdit}
         canRemove={open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule}

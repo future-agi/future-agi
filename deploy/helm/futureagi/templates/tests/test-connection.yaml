@@ -38,26 +38,41 @@ spec:
       command: ["python", "-c"]
       args:
         - |
-          import sys, urllib.request
+          import sys, time, urllib.request
           {{- if or (not .Values.frontend.tls.httpEnabled) (not .Values.agentccGateway.tls.httpEnabled) }}
           import ssl
           {{- end }}
-          failed = 0
-          for url in sys.argv[1:]:
-              try:
-                  {{- if or (not .Values.frontend.tls.httpEnabled) (not .Values.agentccGateway.tls.httpEnabled) }}
-                  # The Helm smoke test probes a self-signed service; production clients
-                  # verify the configured global.caBundle instead.
-                  context = ssl._create_unverified_context() if url.startswith("https://") else None
-                  with urllib.request.urlopen(url, timeout=10, context=context) as response:
-                  {{- else }}
-                  with urllib.request.urlopen(url, timeout=10) as response:
-                  {{- end }}
-                      print(f"ok    {response.status} {url}")
-              except Exception as exc:
-                  failed += 1
-                  print(f"FAIL  {url}: {exc}")
-          sys.exit(1 if failed else 0)
+          # Retry briefly so endpoints finishing post-bootstrap sync (e.g.
+          # agentcc-gateway re-entering readiness right after the bootstrap hook)
+          # do not trip a Flux/Helm test pod that starts one second later.
+          pending = list(sys.argv[1:])
+          deadline = time.monotonic() + 120
+          errors = {}
+          while pending:
+              still_pending = []
+              for url in pending:
+                  try:
+                      {{- if or (not .Values.frontend.tls.httpEnabled) (not .Values.agentccGateway.tls.httpEnabled) }}
+                      # The Helm smoke test probes a self-signed service; production clients
+                      # verify the configured global.caBundle instead.
+                      context = ssl._create_unverified_context() if url.startswith("https://") else None
+                      with urllib.request.urlopen(url, timeout=10, context=context) as response:
+                      {{- else }}
+                      with urllib.request.urlopen(url, timeout=10) as response:
+                      {{- end }}
+                          print(f"ok    {response.status} {url}", flush=True)
+                          errors.pop(url, None)
+                  except Exception as exc:
+                      errors[url] = exc
+                      still_pending.append(url)
+              if not still_pending or time.monotonic() >= deadline:
+                  pending = still_pending
+                  break
+              time.sleep(2)
+              pending = still_pending
+          for url in pending:
+              print(f"FAIL  {url}: {errors[url]}", flush=True)
+          sys.exit(1 if pending else 0)
         {{- range $urls }}
         - {{ . | quote }}
         {{- end }}

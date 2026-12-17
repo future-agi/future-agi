@@ -40,14 +40,10 @@ export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
   return (
     apiKeys.find((k) => {
       if (!k) return false;
-      const candidates = [
-        k.id,
-        k.gateway_key_id,
-        k.gatewayKeyId,
-        k.name,
-        k.key_prefix,
-        k.keyPrefix,
-      ]
+      // Only the identities the gateway budget plugin matches: the gateway
+      // key id and the key name. A Django key UUID or key prefix is refused
+      // at save time, so it must not show as a match here either.
+      const candidates = [k.gateway_key_id, k.gatewayKeyId, k.name]
         .filter(Boolean)
         .map((c) => String(c).trim());
       return candidates.includes(token);
@@ -517,7 +513,16 @@ const BudgetsConfigTab = ({
 
   const updateBudget = (key, value) => {
     if (key === "enabled" && value === false && admissionActive) return;
-    onBudgetsChange({ ...budgetConfig, [key]: value });
+    // The Hard limit switch shows ON when no flag is stored, but the gateway
+    // reads a missing hard_limit as warn-only. Save the value it shows.
+    const shownHardLimit =
+      key !== "enabled" &&
+      !dialogOrgBudget &&
+      budgetConfig.hard_limit === undefined &&
+      budgetConfig.hardLimit === undefined
+        ? { hard_limit: true }
+        : {};
+    onBudgetsChange({ ...budgetConfig, ...shownHardLimit, [key]: value });
   };
 
   const handleAlertInput = (e) => {

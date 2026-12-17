@@ -427,6 +427,7 @@ class RehearsalDriverTests(unittest.TestCase):
                   | shipping.MODEL_HUB_ROW_REFERENCE_MODELS.keys()
                   | shipping.MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.keys()
                   | shipping.MODEL_HUB_SCORE_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_CELL_REFERENCE_MODELS.keys()
                   | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution'),('simulate','CallExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
                      or (r.get('app_label'),r.get('model')) not in reviewed]
@@ -465,6 +466,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_model_hub_reference as model_hub_reference
         self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_model_hub_cell_reference as model_hub_cell_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_model_hub_cell_reference.py'],hashlib.sha256(Path(model_hub_cell_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:

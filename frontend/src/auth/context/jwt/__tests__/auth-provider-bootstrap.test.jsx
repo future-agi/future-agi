@@ -216,7 +216,10 @@ describe("AuthProvider names the tab's account in socket offers", () => {
   ])(
     "offers the signed-in account %s, never the earlier one",
     async (_, user) => {
-      axios.get.mockResolvedValueOnce({ data: user });
+      axios.get.mockResolvedValueOnce({
+        data: user,
+        headers: { "x-fi-ws-auth-uid": "1" },
+      });
 
       const getAuth = renderProvider();
       await waitFor(() => expect(getAuth().loading).toBe(false));
@@ -293,11 +296,18 @@ describe("A support login in a tab that already shows an account", () => {
     );
     let answerSupportRead;
     axios.get
-      .mockResolvedValueOnce({ data: CURRENT_ORG_USER })
+      .mockResolvedValueOnce({
+        data: CURRENT_ORG_USER,
+        headers: { "x-fi-ws-auth-uid": "1" },
+      })
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            answerSupportRead = () => resolve({ data: SUPPORT_USER });
+            answerSupportRead = () =>
+              resolve({
+                data: SUPPORT_USER,
+                headers: { "x-fi-ws-auth-uid": "1" },
+              });
           }),
       );
     const queryClient = new QueryClient();

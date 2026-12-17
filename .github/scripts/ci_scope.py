@@ -45,6 +45,8 @@ BACKEND_READS = (
     "frontend/src/api/contracts/**",
     "frontend/src/api/skills/**",
     "frontend/src/generated/**",
+    # model_hub/tests/test_derived_metrics.py loads it.
+    "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
     "frontend/src/sections/dashboards/__tests__/fixtures/**",
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
@@ -181,6 +183,7 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/**/migrations/*.py",
     # Product files the update tests read from the checkout.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/develop_dataset.py",
     "futureagi/tfc/host_updates/status.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",

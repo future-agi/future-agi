@@ -41,6 +41,7 @@ import { paths } from "src/routes/paths";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
 import ConfirmDialog from "../components/ConfirmDialog";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import SegmentedFilter from "../components/SegmentedFilter";
 import { GatewayFilterBar, GatewayPageFrame } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
@@ -875,6 +876,11 @@ const RequestExplorerSection = () => {
         </>
       }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       {phone && (
         <Typography
           role="status"

@@ -44,6 +44,7 @@ import {
   sortCatalogRows,
 } from "./columns";
 import CatalogFacets from "./CatalogFacets";
+import PriceCardExpiryBanner from "./PriceCardExpiryBanner";
 import ConnectedAccountModelsStrip from "./ConnectedAccountModelsStrip";
 import { SORT_PRESETS, sortColumnState, useCatalogBrowse } from "./queryState";
 import { STICKY_TOP_PX, useStickyFit } from "./stickyFit";
@@ -557,6 +558,7 @@ export default function ModelCatalogPage() {
           />
         )}
         <ConnectedAccountModelsStrip />
+        <PriceCardExpiryBanner expiry={catalog.data?.price_card_expiry} />
         {rows &&
           (status.error ||
             catalog.error ||

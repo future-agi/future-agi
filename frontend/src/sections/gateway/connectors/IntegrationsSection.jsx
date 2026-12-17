@@ -10,13 +10,20 @@ import React, {
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
-import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
-import { CustomTabs } from "src/components/tabs/tabs";
+import Tooltip from "@mui/material/Tooltip";
 import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
+import { CustomTabs } from "src/components/tabs/tabs";
 import {
   useLocation,
   useNavigate,
@@ -39,7 +46,10 @@ import { snippetBaseUrl } from "../utils/snippetBaseUrl";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { usePendingApprovalCount } from "../mcp/hooks/usePendingApprovalCount";
-import { InnerPillSwitch, mapLegacyMcpSlugToHub } from "./UnifiedMcpHubPanels";
+import {
+  InnerPillSwitch,
+  mapLegacyMcpSlugToHub,
+} from "./UnifiedMcpHubPanels";
 import {
   MCP_CONNECT_OFF_NOTICE,
   releaseFeatures,
@@ -140,10 +150,10 @@ const UnifiedMcpHubPanels = lazy(() => import("./UnifiedMcpHubPanels"));
 
 const HUB_TABS = [
   { id: "connectors", icon: "integrations" },
-  { id: "mcp", label: "MCP servers & bundles", icon: "mcp" },
-  { id: "try", label: "Try a tool", icon: "cache" },
-  { id: "security", label: "Security & approvals", icon: "guardrails" },
-  { id: "calls", label: "Analytics & tool calls", icon: "logs" },
+  { id: "mcp", label: "MCP Servers & Bundles", icon: "mcp" },
+  { id: "try", label: "Try a Tool", icon: "cache" },
+  { id: "security", label: "Security & Approvals", icon: "guardrails" },
+  { id: "calls", label: "Analytics & Tool Calls", icon: "logs" },
 ];
 
 function HubTabLabel({ icon, labelText, badgeCount }) {
@@ -155,26 +165,24 @@ function HubTabLabel({ icon, labelText, badgeCount }) {
       <GatewayIcon name={icon} size={15} />
       <span>{labelText}</span>
       {badgeCount > 0 && (
-        <Typography
+        <Box
           component="span"
-          typography="s3"
           data-testid="hub-approvals-badge"
           sx={{
             minWidth: 18,
             height: 18,
-            px: 0.75,
+            px: 0.6,
             borderRadius: 99,
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
             bgcolor: "warning.main",
             color: "warning.contrastText",
+            fontSize: 11,
             fontWeight: 600,
-            fontVariantNumeric: "tabular-nums",
+            lineHeight: "18px",
+            textAlign: "center",
           }}
         >
           {badgeCount}
-        </Typography>
+        </Box>
       )}
     </Box>
   );
@@ -186,56 +194,18 @@ HubTabLabel.propTypes = {
   badgeCount: PropTypes.number,
 };
 
-// The catalog's error state: an inline Alert with an outlined Try again.
-function CatalogLoadError({ onRetry, titled = true }) {
-  return (
-    <Alert
-      severity="error"
-      action={
-        <Button variant="outlined" size="small" onClick={onRetry}>
-          Try again
-        </Button>
-      }
-    >
-      {titled && (
-        <AlertTitle component="h2">Apps could not be loaded</AlertTitle>
-      )}
-      The connector catalog didn&apos;t load.
-    </Alert>
-  );
-}
-
-CatalogLoadError.propTypes = {
-  onRetry: PropTypes.func.isRequired,
-  titled: PropTypes.bool,
-};
-
-const HUB_SUBTITLE =
-  "Connect apps and custom MCP servers for your agents, test their tools, and control access with approvals and audit logs.";
-
-// The counts live in one place: the metric strip when it shows, otherwise
-// this subtitle.
-const formatHubSubtitle = (catalogCounts, metricsShown = false) => {
-  if (metricsShown || !catalogCounts || catalogCounts.total <= 0) {
-    return HUB_SUBTITLE;
+const formatHubSubtitle = (catalogCounts) => {
+  if (!catalogCounts || catalogCounts.total <= 0) {
+    return "Connect SaaS apps and custom MCP servers to your gateway.";
   }
   const unique = catalogCounts.uniqueApps || catalogCounts.total;
   const appNoun = unique === 1 ? "unique app" : "unique apps";
   const methods = catalogCounts.connectionMethods || 0;
-  const readyMethods = catalogCounts.readyConnectionMethods || 0;
-  const methodNoun = methods === 1 ? "connection method" : "connection methods";
+  const methodNoun =
+    methods === 1 ? "connection method" : "connection methods";
   const methodSegment =
-    methods > 0
-      ? ` across ${methods.toLocaleString()} ${methodNoun}${readyMethods > 0 && readyMethods < methods ? ` (${readyMethods.toLocaleString()} ready)` : ""}`
-      : "";
-  const verifiedSegment =
-    catalogCounts.verified > 0
-      ? `, ${catalogCounts.verified.toLocaleString()} verified`
-      : "";
-  if (catalogCounts.connectable > 0 && catalogCounts.connectable < unique) {
-    return `Connect ${catalogCounts.connectable.toLocaleString()} ready of ${unique.toLocaleString()} ${appNoun}${methodSegment}${verifiedSegment}, plus custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
-  }
-  return `Connect ${unique.toLocaleString()} ${appNoun}${methodSegment}${verifiedSegment} and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+    methods > 0 ? ` across ${methods.toLocaleString()} ${methodNoun}` : "";
+  return `Connect ${unique.toLocaleString()} ${appNoun}${methodSegment} and custom MCP servers.`;
 };
 
 const INITIAL_FACETS = {
@@ -324,8 +294,8 @@ const MEMBER_SUMMARY = "Browse apps for your organization's gateway.";
 const DEPLOYMENT_UNAVAILABLE =
   "Connectors are not available in this deployment.";
 const ACTION_SX = {
-  // A 44 px target on touch screens only; desktop keeps the theme's height.
-  "@media (pointer: coarse)": { minHeight: "44px", minWidth: "44px" },
+  minHeight: "44px",
+  minWidth: "44px",
   maxWidth: "100%",
   overflowWrap: "anywhere",
   "&:focus-visible, &.Mui-focusVisible": {
@@ -333,13 +303,6 @@ const ACTION_SX = {
     outlineColor: "border.focus",
     outlineOffset: 2,
   },
-};
-// The page header's actions: outlined, on one line each, at the theme's own
-// button height (no 44 px floor), so they never outweigh the title.
-const HEADER_ACTION_SX = {
-  whiteSpace: "nowrap",
-  "&:focus-visible, &.Mui-focusVisible":
-    ACTION_SX["&:focus-visible, &.Mui-focusVisible"],
 };
 const INLINE_ACTION_SX = {
   ...ACTION_SX,
@@ -491,6 +454,7 @@ export default function IntegrationsSection() {
   const [draftVersion, setDraftVersion] = useState(0);
   const [routerOpen, setRouterOpen] = useState(false);
   const [universalMcpOpen, setUniversalMcpOpen] = useState(false);
+  const [moreAnchorEl, setMoreAnchorEl] = useState(null);
   const [scopeFilter, setScopeFilter] = useState("all");
   const [layout, setLayout] = useState(() => {
     try {
@@ -562,9 +526,7 @@ export default function IntegrationsSection() {
   } = statusRead;
   const pendingApprovals = usePendingApprovalCount(
     gatewayId,
-    Boolean(gatewayId) &&
-      !statusError &&
-      mcpStatus?.features?.approvals === true,
+    Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
   );
   const hostedDeployment = isHostedDeployment({
     status: mcpStatus,
@@ -578,8 +540,7 @@ export default function IntegrationsSection() {
     gatewayHosted: hosted,
     deploymentModeConfirmed,
   });
-  const mcpOff =
-    isMCPRuntimeOff(mcpStatus) || isGatewayRuntimeSurfaceOff(mcpStatus);
+  const mcpOff = isMCPRuntimeOff(mcpStatus) || isGatewayRuntimeSurfaceOff(mcpStatus);
   const runtimeBlocked =
     mcpStatus?.reason === "gateway_unreachable" ||
     statusRead.error?.code === "gateway_unreachable";
@@ -710,11 +671,7 @@ export default function IntegrationsSection() {
         else params.delete("sub");
       }
       navigate(
-        {
-          pathname: location.pathname,
-          search: params.toString(),
-          hash: location.hash,
-        },
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: true, state: location.state },
       );
     },
@@ -735,11 +692,7 @@ export default function IntegrationsSection() {
       params.delete("user_id");
       params.delete("api_key_id");
       navigate(
-        {
-          pathname: location.pathname,
-          search: params.toString(),
-          hash: location.hash,
-        },
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: false, state: location.state },
       );
     },
@@ -763,11 +716,7 @@ export default function IntegrationsSection() {
       if (callId) params.set("call", String(callId));
       else params.delete("call");
       navigate(
-        {
-          pathname: location.pathname,
-          search: params.toString(),
-          hash: location.hash,
-        },
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: false, state: location.state },
       );
     },
@@ -1612,10 +1561,7 @@ export default function IntegrationsSection() {
       )}
     </>
   );
-  if (
-    hostedDeployment &&
-    (statusError || mcpStatus?.reason === "gateway_unreachable")
-  ) {
+  if (hostedDeployment && (statusError || mcpStatus?.reason === "gateway_unreachable")) {
     return (
       <GatewayPageFrame
         adminNotice
@@ -1641,14 +1587,7 @@ export default function IntegrationsSection() {
               <Typography typography="s2" color="text.secondary">
                 {HOSTED_UNKNOWN_MESSAGE}
               </Typography>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "center",
-                  gap: 1,
-                }}
-              >
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
                 <Button
                   variant="outlined"
                   onClick={() => statusRead.refetch?.()}
@@ -1682,9 +1621,7 @@ export default function IntegrationsSection() {
       >
         {pageRemovalNotice}
         <GatewayEmptyState
-          title={
-            hostedDeployment ? HOSTED_UNAVAILABLE_TITLE : DEPLOYMENT_UNAVAILABLE
-          }
+          title={hostedDeployment ? HOSTED_UNAVAILABLE_TITLE : DEPLOYMENT_UNAVAILABLE}
           titleComponent="h2"
           description={
             <Box
@@ -1702,14 +1639,7 @@ export default function IntegrationsSection() {
                   {HOSTED_UNAVAILABLE_MESSAGE}
                 </Typography>
               )}
-              <Box
-                sx={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "center",
-                  gap: 1,
-                }}
-              >
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
                 <Button
                   component={RouterLink}
                   href={paths.dashboard.gateway.root}
@@ -1735,14 +1665,25 @@ export default function IntegrationsSection() {
   let body;
   if (failed) {
     body = (
-      <CatalogLoadError
-        onRetry={() => (statusError ? statusRead.refetch?.() : refetch())}
+      <GatewayEmptyState
+        icon="integrations"
+        title="Apps could not be loaded"
+        titleComponent="h2"
+        description="Try loading the catalog again."
+        actionLabel="Retry"
+        onAction={() => (statusError ? statusRead.refetch?.() : refetch())}
+        sx={EMPTY_SX}
       />
     );
   } else if (isLoading) {
     body = (
-      <Box sx={{ minHeight: 240 }}>
-        <ContentSkeleton label="Loading apps…" role="status" />
+      <Box sx={{ minHeight: 240 }} data-testid="integrations-loading-skeleton">
+        <ContentSkeleton
+          variant="rows"
+          rows={6}
+          label="Loading apps"
+          role="status"
+        />
         <Link
           component={RouterLink}
           href={paths.dashboard.gateway.root}
@@ -1808,7 +1749,7 @@ export default function IntegrationsSection() {
   } else if (serverSearching && visible.length === 0) {
     body = (
       <Box sx={{ minHeight: 160 }}>
-        <ContentSkeleton label="Searching apps…" role="status" />
+        <Typography role="status">Searching apps…</Typography>
       </Box>
     );
   } else if (noMatch) {
@@ -1917,26 +1858,19 @@ export default function IntegrationsSection() {
     );
   }
 
-  const connectorsInnerTab =
-    activeSub === "workspace" ? "workspace" : "marketplace";
-  const metricsShown = showFilters && hasNativeCatalog;
-  // An empty catalog body carries the view's one contained button, so the
-  // header's Connect via MCP steps down to outlined while it shows.
-  const emptyBodyPrimary =
-    activeHub === "connectors" &&
-    connectorsInnerTab === "marketplace" &&
-    !failed &&
-    !isLoading &&
-    (connectedEmpty || needsSignInEmpty || (apps.length === 0 && canEdit));
+  const connectorCountSuffix =
+    catalogCounts && catalogCounts.total > 0
+      ? ` (${catalogCounts.total.toLocaleString()})`
+      : "";
+  const connectorsInnerTab = activeSub === "workspace" ? "workspace" : "marketplace";
 
   return (
     <GatewayPageFrame
       adminNotice
-      title="Connectors"
-      description={formatHubSubtitle(catalogCounts, metricsShown)}
+      title="Connectors & MCP"
+      description={formatHubSubtitle(catalogCounts)}
       testId="integrations-page"
       actions={
-        // Secondary actions, centred on the title block.
         <Box
           sx={{
             display: "flex",
@@ -1949,38 +1883,64 @@ export default function IntegrationsSection() {
               while connectors or the MCP runtime are off. */}
           {!connectorsOff && !mcpOff && !hostedSurfaceClosed && (
             <Button
-              variant={emptyBodyPrimary ? "outlined" : "contained"}
+              variant="contained"
               color="primary"
               onClick={() => setUniversalMcpOpen(true)}
               data-testid="open-universal-mcp-btn"
               startIcon={<GatewayIcon name="mcp" size={14} />}
-              sx={HEADER_ACTION_SX}
+              sx={{ whiteSpace: "nowrap" }}
             >
               Connect via MCP
             </Button>
           )}
           {!hostedSurfaceClosed && (
-            <Button
-              variant="outlined"
-              onClick={() => setRouterOpen(true)}
-              data-testid="open-tool-router-btn"
-              startIcon={<GatewayIcon name="routing" size={14} />}
-              sx={HEADER_ACTION_SX}
-            >
-              Tool router & Virtual MCP
-            </Button>
-          )}
-          {showCustom && !hostedSurfaceClosed && (
-            // At the native button size (IntegrationsSection.v2.test.jsx).
-            <Button
-              component={RouterLink}
-              href={MCP_SERVERS_HREF}
-              variant="outlined"
-              startIcon={<GatewayIcon name="plus" size={14} />}
-              sx={HEADER_ACTION_SX}
-            >
-              Custom MCP server
-            </Button>
+            <>
+              <Tooltip title="More actions">
+                <IconButton
+                  aria-label="More connector actions"
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(moreAnchorEl)}
+                  onClick={(e) => setMoreAnchorEl(e.currentTarget)}
+                  data-testid="connectors-more-actions-btn"
+                  size="small"
+                >
+                  <Iconify icon="solar:menu-dots-bold" width={18} />
+                </IconButton>
+              </Tooltip>
+              <Menu
+                anchorEl={moreAnchorEl}
+                open={Boolean(moreAnchorEl)}
+                onClose={() => setMoreAnchorEl(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                transformOrigin={{ vertical: "top", horizontal: "right" }}
+              >
+                <MenuItem
+                  onClick={() => {
+                    setMoreAnchorEl(null);
+                    setRouterOpen(true);
+                  }}
+                  data-testid="open-tool-router-btn"
+                >
+                  <ListItemIcon>
+                    <GatewayIcon name="routing" size={16} />
+                  </ListItemIcon>
+                  <ListItemText>Tool router &amp; Virtual MCP</ListItemText>
+                </MenuItem>
+                {showCustom && (
+                  <MenuItem
+                    component={RouterLink}
+                    href={MCP_SERVERS_HREF}
+                    onClick={() => setMoreAnchorEl(null)}
+                    data-testid="custom-mcp-server-menu-item"
+                  >
+                    <ListItemIcon>
+                      <GatewayIcon name="plus" size={16} />
+                    </ListItemIcon>
+                    <ListItemText>Custom MCP server</ListItemText>
+                  </MenuItem>
+                )}
+              </Menu>
+            </>
           )}
         </Box>
       }
@@ -2003,7 +1963,10 @@ export default function IntegrationsSection() {
           data-testid="connectors-surface-tabs"
         >
           {HUB_TABS.map((t) => {
-            const labelText = t.id === "connectors" ? "Connectors" : t.label;
+            const labelText =
+              t.id === "connectors"
+                ? `Connectors${connectorCountSuffix}`
+                : t.label;
             const badgeCount = t.id === "security" ? pendingApprovals : 0;
             return (
               <Tab
@@ -2024,7 +1987,7 @@ export default function IntegrationsSection() {
       </Box>
 
       {activeHub !== "connectors" ? (
-        <Suspense fallback={<ContentSkeleton variant="panel" />}>
+        <Suspense fallback={<Skeleton variant="rounded" height={320} />}>
           <UnifiedMcpHubPanels
             hub={activeHub}
             sub={activeSub}
@@ -2044,11 +2007,11 @@ export default function IntegrationsSection() {
             items={[
               {
                 id: "marketplace",
-                label: "Marketplace",
+                label: `Marketplace${connectorCountSuffix}`,
               },
               {
                 id: "workspace",
-                label: "Workspace sync & webhooks",
+                label: "Workspace Sync & Webhooks",
               },
             ]}
             value={connectorsInnerTab}
@@ -2056,136 +2019,139 @@ export default function IntegrationsSection() {
           />
 
           {connectorsInnerTab === "workspace" ? (
-            <Box data-testid="workspace-integrations-panel">
-              <Suspense fallback={<ContentSkeleton variant="panel" />}>
+            <Box
+              data-testid="workspace-integrations-panel"
+              sx={{
+                p: { xs: 1.5, sm: 2.5 },
+                borderRadius: 1.5,
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+              }}
+            >
+              <Suspense fallback={<Skeleton variant="rounded" height={280} />}>
                 <WorkspaceIntegrationsList />
               </Suspense>
             </Box>
           ) : (
             <>
-              {pageRemovalNotice}
-              {metricsShown && (
-                <MarketplaceMetricsStrip
-                  totalApps={apps.length}
-                  uniqueApps={catalogCounts?.uniqueApps ?? apps.length}
-                  connectableApps={catalogCounts?.connectable ?? apps.length}
-                  connectionMethods={catalogCounts?.connectionMethods ?? 0}
-                  readyConnectionMethods={
-                    catalogCounts?.readyConnectionMethods ?? 0
-                  }
-                  verifiedCount={catalogCounts?.verified ?? 0}
-                  totalTools={totalTools}
-                  connectedCount={connectedCount}
-                />
-              )}
-              {showFilters &&
-                hasNativeCatalog &&
-                filters.view === "all" &&
-                !hasQuery &&
-                !hasFacets && (
-                  <PopularConnectorsStrip
-                    apps={apps}
-                    readinessByApp={readinessByApp}
-                    onOpen={open}
-                  />
-                )}
-              {openingReturn && (
-                <ContentSkeleton
-                  variant="panel"
-                  role="status"
-                  minHeight={48}
-                  label={
-                    openApp
-                      ? `Opening ${openApp.name} in Connectors…`
-                      : "Opening your app in Connectors…"
-                  }
-                />
-              )}
-              {currentReturn && !openApp && !isLoading && (
-                <Alert severity="info">
-                  {"We couldn't open this app in Connectors."}
-                </Alert>
-              )}
-              {!failed && !isLoading && !mcpOff && upstreamOAuth && (
-                <MyConnections
-                  key={`${orgId}:${viewerId}`}
-                  appVendors={appVendors.current}
-                  accountScope={{ orgId, viewerId }}
-                  onOwnRemoval={recordOwnRemoval}
-                  connections={Array.isArray(ownRows) ? ownRows : []}
-                  loading={myConnections.isLoading}
-                  failed={myConnections.isError}
-                  retrying={myConnections.isFetching}
-                  stale={myConnections.isStale}
-                  onRetry={() => myConnections.refetch()}
-                  landing={visibleLanding}
-                  onBindingSpent={spendBinding}
-                  appNames={appNames.current}
-                  readinessByServer={accountStatuses}
-                  oauthSignInReleased={catalogConnect && oauthSignInReleased}
-                  removalHeld={heldServers}
-                />
-              )}
+      {pageRemovalNotice}
+      {openingReturn && (
+        <Typography role="status">
+          {openApp
+            ? `Opening ${openApp.name} in Connectors…`
+            : "Opening your app in Connectors…"}
+        </Typography>
+      )}
+      {currentReturn && !openApp && !isLoading && (
+        <Alert severity="info">
+          {"We couldn't open this app in Connectors."}
+        </Alert>
+      )}
 
-              {(showFilters || (connectedEmpty && !failed && !isLoading)) &&
-                connectorsOff && (
-                  <Box
-                    sx={{ visibility: openApp ? "hidden" : "visible" }}
-                    aria-hidden={openApp ? true : undefined}
-                  >
-                    <ConnectorsOffLine
-                      canManage={canEdit}
-                      canConnect={catalogConnect && usableCatalog}
-                      oauthReleased={oauthSignInReleased}
-                      offerHandoff={offerHandoff}
-                      saved={mcpSwitch.saved}
-                      hasSavedConnections={hasSavedConnections}
-                    />
-                  </Box>
-                )}
+      {(showFilters || (connectedEmpty && !failed && !isLoading)) &&
+        connectorsOff && (
+          <Box
+            sx={{ visibility: openApp ? "hidden" : "visible" }}
+            aria-hidden={openApp ? true : undefined}
+          >
+            <ConnectorsOffLine
+              canManage={canEdit}
+              canConnect={catalogConnect && usableCatalog}
+              oauthReleased={oauthSignInReleased}
+              offerHandoff={offerHandoff}
+              saved={mcpSwitch.saved}
+              hasSavedConnections={hasSavedConnections}
+            />
+          </Box>
+        )}
 
-              {showFilters && catalogWriteLimited && (
-                <Alert severity="info" role="status">
-                  {MCP_CONNECT_OFF_NOTICE}
-                </Alert>
-              )}
+      {showFilters && catalogWriteLimited && (
+        <Alert severity="info" role="status">
+          {MCP_CONNECT_OFF_NOTICE}
+        </Alert>
+      )}
 
-              {showFilters && (
-                <IntegrationsFilterBar
-                  containerRef={filterBarRef}
-                  filters={filters}
-                  onChange={changeFilters}
-                  connectedCount={connectedCount}
-                  needsSignInCount={
-                    catalogConnect && oauthSignInReleased
-                      ? needsSignInCount
-                      : undefined
-                  }
-                  authOptions={authOptions}
-                  categories={categories}
-                  canConnect={catalogConnect}
-                  searchPrimary={!offerHandoff}
-                  countText={countText}
-                  tierShared={tierShared}
-                  layout={layout}
-                  onLayoutChange={changeLayout}
-                  onClearFilters={clearFilters}
-                  scopeFilter={scopeFilter}
-                  onScopeFilterChange={setScopeFilter}
-                  scopeCounts={{
-                    all: connectedSummary.all,
-                    personal: connectedSummary.personalCount,
-                    workspace: connectedSummary.workspaceCount,
-                  }}
-                  countAnnouncement={
-                    noMatch ? "Search results: No apps match." : undefined
-                  }
-                />
-              )}
+      {showFilters && (
+        <IntegrationsFilterBar
+          containerRef={filterBarRef}
+          filters={filters}
+          onChange={changeFilters}
+          connectedCount={connectedCount}
+          needsSignInCount={
+            catalogConnect && oauthSignInReleased ? needsSignInCount : undefined
+          }
+          authOptions={authOptions}
+          categories={categories}
+          canConnect={catalogConnect}
+          searchPrimary={!offerHandoff}
+          countText={countText}
+          tierShared={tierShared}
+          layout={layout}
+          onLayoutChange={changeLayout}
+          onClearFilters={clearFilters}
+          scopeFilter={scopeFilter}
+          onScopeFilterChange={setScopeFilter}
+          scopeCounts={{
+            all: connectedSummary.all,
+            personal: connectedSummary.personalCount,
+            workspace: connectedSummary.workspaceCount,
+          }}
+          countAnnouncement={
+            noMatch ? "Search results: No apps match." : undefined
+          }
+        />
+      )}
 
-              <Box ref={catalogBody} sx={{ display: "contents" }}>
-                {body}
-              </Box>
+      <Box ref={catalogBody} sx={{ display: "contents" }}>
+        {body}
+      </Box>
+
+      {!failed && !isLoading && !mcpOff && upstreamOAuth && (
+        <MyConnections
+          key={`${orgId}:${viewerId}`}
+          appVendors={appVendors.current}
+          accountScope={{ orgId, viewerId }}
+          onOwnRemoval={recordOwnRemoval}
+          connections={Array.isArray(ownRows) ? ownRows : []}
+          loading={myConnections.isLoading}
+          failed={myConnections.isError}
+          retrying={myConnections.isFetching}
+          stale={myConnections.isStale}
+          onRetry={() => myConnections.refetch()}
+          landing={visibleLanding}
+          onBindingSpent={spendBinding}
+          appNames={appNames.current}
+          readinessByServer={accountStatuses}
+          oauthSignInReleased={catalogConnect && oauthSignInReleased}
+          removalHeld={heldServers}
+        />
+      )}
+
+      {showFilters && hasNativeCatalog && (
+        <MarketplaceMetricsStrip
+          totalApps={apps.length}
+          uniqueApps={catalogCounts?.uniqueApps ?? apps.length}
+          connectableApps={catalogCounts?.connectable ?? apps.length}
+          connectionMethods={catalogCounts?.connectionMethods ?? 0}
+          readyConnectionMethods={catalogCounts?.readyConnectionMethods ?? 0}
+          verifiedCount={catalogCounts?.verified ?? 0}
+          totalTools={totalTools}
+          connectedCount={connectedCount}
+          upstreamOAuth={upstreamOAuth}
+        />
+      )}
+      {showFilters &&
+        hasNativeCatalog &&
+        filters.view === "all" &&
+        !hasQuery &&
+        !hasFacets && (
+          <PopularConnectorsStrip
+            apps={apps}
+            readinessByApp={readinessByApp}
+            onOpen={open}
+          />
+        )}
             </>
           )}
         </>
@@ -2210,22 +2176,23 @@ export default function IntegrationsSection() {
               This app is not in the connector catalog you can see.
             </Typography>
           ) : addressProblem === "error" ? (
-            <CatalogLoadError
-              titled={false}
-              onRetry={() => {
-                if (addressFailed) {
-                  setAddressRead(null);
-                  setRetryAddress((count) => count + 1);
-                } else if (statusError) statusRead.refetch?.();
-                else refetch();
-              }}
-            />
+            <>
+              <Typography>Try loading the catalog again.</Typography>
+              <Button
+                sx={ACTION_SX}
+                onClick={() => {
+                  if (addressFailed) {
+                    setAddressRead(null);
+                    setRetryAddress((count) => count + 1);
+                  } else if (statusError) statusRead.refetch?.();
+                  else refetch();
+                }}
+              >
+                Retry
+              </Button>
+            </>
           ) : (
-            <ContentSkeleton
-              variant="panel"
-              role="status"
-              label="Loading app details…"
-            />
+            <Typography role="status">Loading app details…</Typography>
           )}
         </GatewayDetailDrawer>
       )}
@@ -2263,9 +2230,7 @@ export default function IntegrationsSection() {
           onCategory={showCategory}
           apps={apps}
           onOpenApp={(app) => requestNavigation(() => switchApp(app))}
-          onOpenUsage={(app) =>
-            requestNavigation(() => openConnectorUsage(app))
-          }
+          onOpenUsage={(app) => requestNavigation(() => openConnectorUsage(app))}
         />
       )}
       <DiscardConnectorDraft
