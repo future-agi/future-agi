@@ -51,6 +51,108 @@ class TestDetectProvider:
             is True
         )
 
+    @pytest.mark.parametrize("bucket", [{}, None])
+    def test_livekit_key_with_an_empty_bucket_is_still_livekit(self, bucket):
+        from unittest.mock import patch
+
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            assert (
+                SpeakerRoleResolver.detect_provider({"livekit": bucket})
+                == ProviderChoices.LIVEKIT
+            )
+        resolver_log.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "call_metadata",
+        [
+            {"call_channel": "livekit"},
+            {"external_runner": "alk"},
+            {"hosted_harness_receipt": {"status": "passed"}},
+        ],
+    )
+    @pytest.mark.parametrize("provider_call_data", [None, {}])
+    def test_hosted_or_livekit_metadata_resolves_livekit_without_bucket(
+        self, provider_call_data, call_metadata
+    ):
+        from unittest.mock import patch
+
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            assert (
+                SpeakerRoleResolver.detect_provider(
+                    provider_call_data, call_metadata=call_metadata
+                )
+                == ProviderChoices.LIVEKIT
+            )
+        resolver_log.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("provider_call_data", "expected"),
+        [
+            ({"vapi": {"id": "v1"}}, ProviderChoices.VAPI),
+            ({"bland": {"id": "b1"}}, ProviderChoices.BLAND),
+            ({"retell": {"id": "r1"}}, ProviderChoices.RETELL),
+            ({"twilio": {"sid": "t1"}}, ProviderChoices.TWILIO),
+            ({"vapi": {}}, ProviderChoices.VAPI),
+        ],
+    )
+    def test_explicit_non_livekit_bucket_overrides_hosted_metadata(
+        self, provider_call_data, expected
+    ):
+        assert (
+            SpeakerRoleResolver.detect_provider(
+                provider_call_data,
+                call_metadata={
+                    "call_channel": "livekit",
+                    "external_runner": "alk",
+                    "hosted_harness_receipt": {"status": "passed"},
+                },
+            )
+            == expected
+        )
+
+    @pytest.mark.parametrize(
+        "call_metadata",
+        [
+            {"call_direction": "inbound", "call_channel": "livekit"},
+            {"call_direction": "inbound", "external_runner": "alk"},
+            {
+                "call_direction": "inbound",
+                "hosted_harness_receipt": {"status": "passed"},
+            },
+        ],
+    )
+    def test_inbound_hosted_voice_without_tool_calls_does_not_invert_roles(
+        self, call_metadata
+    ):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        from simulate.services.test_executor import TestExecutor
+
+        transcripts = MagicMock()
+        transcripts.values_list.return_value = [
+            ("user", "Hello? Is anyone there?"),
+            ("user", "Hello?"),
+        ]
+        call_execution = SimpleNamespace(
+            simulation_call_type="voice",
+            call_type="inboundPhoneCall",
+            provider_call_data={},
+            call_metadata=call_metadata,
+            transcripts=transcripts,
+        )
+
+        executor = TestExecutor(initialize_voice_service=False)
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            message_count, has_agent_message, has_customer_message = (
+                executor._get_conversation_presence_signals(call_execution)
+            )
+
+        resolver_log.error.assert_not_called()
+        assert message_count == 2
+        assert has_agent_message is False
+        assert has_customer_message is True
+
 
 # -------------------------------------------------------------------
 # is_tested_agent

@@ -5783,7 +5783,8 @@ class TestExecutor:
                         has_customer_message = True
         else:
             provider = SpeakerRoleResolver.detect_provider(
-                call_execution.provider_call_data
+                call_execution.provider_call_data,
+                call_metadata=call_execution.call_metadata,
             )
             agent_roles, customer_roles = (
                 SpeakerRoleResolver.get_skip_decision_role_sets(
@@ -5912,7 +5913,8 @@ class TestExecutor:
                         )
 
                         eval_provider = SpeakerRoleResolver.detect_provider(
-                            call_execution.provider_call_data
+                            call_execution.provider_call_data,
+                            call_metadata=call_execution.call_metadata,
                         )
                         eval_is_outbound = SpeakerRoleResolver.detect_is_outbound(
                             call_execution
