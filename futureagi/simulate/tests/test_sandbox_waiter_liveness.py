@@ -393,9 +393,9 @@ def test_the_sql_form_of_the_staleness_rule_agrees_with_the_python_form(settings
             "wait_heartbeat_at": cutoff - timedelta(minutes=30),
             "retry_after_at": now + timedelta(minutes=5),
         },
-        "old heartbeat and a retry time already past": {
+        "old heartbeat and a retry time long past": {
             "wait_heartbeat_at": cutoff - timedelta(minutes=30),
-            "retry_after_at": now - timedelta(minutes=1),
+            "retry_after_at": now - timedelta(minutes=10),
         },
     }
     rows = {}

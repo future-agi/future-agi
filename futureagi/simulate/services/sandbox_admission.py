@@ -165,7 +165,16 @@ def provider_cooldown_remaining(now: datetime | None = None) -> float:
 
 
 def _waiter_heartbeat(row: SandboxSlot) -> datetime:
-    return row.wait_heartbeat_at or row.enqueued_at
+    """When the waiter was last known to be alive, or is next due to poll.
+
+    A waiter the provider told to back off does not poll until its retry time, so
+    a long Retry-After is a poll gap, not a dead worker: the retry time counts as
+    the latest sign of life when it is later than the heartbeat.
+    """
+    heartbeat = row.wait_heartbeat_at or row.enqueued_at
+    if row.retry_after_at is not None and row.retry_after_at > heartbeat:
+        return row.retry_after_at
+    return heartbeat
 
 
 def _waiter_is_live(row: SandboxSlot, now: datetime) -> bool:
@@ -177,8 +186,10 @@ def _waiter_is_live(row: SandboxSlot, now: datetime) -> bool:
 def _fresh_waiting_q(now: datetime) -> Q:
     """SQL form of _waiter_is_live."""
     cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
-    return Q(wait_heartbeat_at__gte=cutoff) | Q(
-        wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff
+    return (
+        Q(wait_heartbeat_at__gte=cutoff)
+        | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
+        | Q(retry_after_at__gte=cutoff)
     )
 
 
