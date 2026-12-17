@@ -413,6 +413,22 @@ docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clic
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
+#### The app container's user
+
+Every program in the `app` container (API, Temporal, Redis, object storage,
+nginx, collector, gateway) runs as uid 10001 (`futureagi`), with no Linux
+capabilities. `docker-compose.yml` starts the container as root with a few
+capabilities only so its entrypoint can hand `/data` to that uid (an install
+upgraded from a release that ran as root); it then drops to 10001 for good,
+under `no-new-privileges`. Files you bind-mount into it must be readable by
+uid 10001: the `GOOGLE_APPLICATION_CREDENTIALS` key file and a custom
+`AGENTCC_CONFIG_PATH`. If one is not, the app stops at start with
+`[start] /etc/futureagi/secrets/... is not readable by uid 10001`; make the
+host file readable to it (`chmod 0644`, or `sudo chown 10001` with mode
+`0600`). Run maintenance commands as that user too:
+`docker compose exec --user 10001 app ...` (`docker compose run --rm app ...`
+drops to it on its own).
+
 #### Code evals and the sandbox
 
 Custom code evals and built-in code-backed evals run user-written Python or

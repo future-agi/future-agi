@@ -961,6 +961,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A required eval with a score fails when that score is below its pass threshold (from 0 to 1, set per eval, else the eval template's own, else 0.5); a pass/fail eval is decided by its verdict. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_EXECUTOR"]
+    default = "`sandbox`"
+    setups = ["S", "D", "H"]
+    text = "Where container-image world inspection and build pre-check run: `sandbox` (default, runs pure-Python OCI pulls and schema validation inside an isolated helper sandbox) or `in_process` (runs `fi.alk` and Docker inside the backend process for local development and locally built images). Any other value is refused with HTTP 503."
+
+    [[part.section.row]]
+    keys = ["HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Extra egress domains, comma-separated, that the isolated container-image inspection sandbox may reach on top of the per-registry allowlist (for example, a custom registry CDN or mirror; wildcards like `*.example.com` are supported). The build pre-check sandbox never receives network access."
+
+    [[part.section.row]]
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -2529,9 +2541,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`80`; Helm: `8080` when native HTTPS is enabled"
+    default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
+    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2541,7 +2553,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 

@@ -77,7 +77,8 @@ COLLECTOR_LOCAL_TAG = "local"
 # Manifest component -> (repository, default command of its image, env key).
 COMPONENTS: Dict[str, Tuple[str, List[str], str]] = {
     "backend": ("futureagi/future-agi", ["serve", "80"], "FUTURE_AGI_VERSION"),
-    "frontend": ("futureagi/frontend", ["serve", "80"], "FRONTEND_VERSION"),
+    # Like the real image (nginx as uid 101), on 8080: the compose files map it.
+    "frontend": ("futureagi/frontend", ["serve", "8080"], "FRONTEND_VERSION"),
     "fi_collector": ("futureagi/fi-collector", ["serve", "4318"], "FI_COLLECTOR_VERSION"),
     "agentcc_gateway": ("futureagi/agentcc-gateway", ["serve", "8080"], "AGENTCC_GATEWAY_VERSION"),
     "serving": ("futureagi/serving", ["serve", "8080"], "SERVING_VERSION"),
@@ -236,7 +237,7 @@ services:
   frontend:
     image: @REGISTRY@/futureagi/frontend:${FRONTEND_VERSION:-latest}
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FRONTEND_PORT:-3000}:8080"
     environment:
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
     depends_on:
