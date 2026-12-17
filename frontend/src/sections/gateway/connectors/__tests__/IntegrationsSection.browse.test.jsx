@@ -707,12 +707,14 @@ describe("only what works today", () => {
     });
     renderPage();
     expect(await screen.findByText("Apps could not be loaded")).toBeTruthy();
-    expect(screen.getByText("Try loading the catalog again.")).toBeVisible();
+    expect(
+      screen.getByText("The connector catalog didn't load."),
+    ).toBeVisible();
     // Nothing to filter: no search box or category that would do nothing.
     expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Category" })).toBeNull();
     api.get.mockResolvedValueOnce({ data: clone(noneAdded) });
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await rowsLoaded();
     expect(rowIds()).toHaveLength(noneAdded.results.length);
   });
@@ -1035,7 +1037,7 @@ describe("catalog gate and switch precedence", () => {
       expect(
         screen.queryByRole("link", { name: "Custom MCP server" }),
       ).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(pending.refetch).toHaveBeenCalledTimes(1);
       expect(axios.post).not.toHaveBeenCalled();
       runtime.status = {
@@ -1703,7 +1705,9 @@ describe("connector addresses", () => {
       await waitFor(() =>
         expect(window.location.search).toContain("app=verified"),
       );
-      expect(await screen.findByText("Loading app details…")).toBeVisible();
+      expect(
+        await screen.findByRole("status", { name: "Loading app details…" }),
+      ).toBeVisible();
       expect(addressedRead).toHaveBeenCalledTimes(1);
       const loading = within(screen.getByRole("dialog"));
       for (const word of ["Connected", "Ready", "Try a tool", "Sign in"]) {
@@ -2295,7 +2299,7 @@ describe("viewer-scoped catalog views", () => {
         }),
       ).toBeVisible();
       assertNotEmpty();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
       if (read === "status") {
         expect(goodStatus.refetch).toHaveBeenCalledTimes(1);
         runtime.status = goodStatus;
