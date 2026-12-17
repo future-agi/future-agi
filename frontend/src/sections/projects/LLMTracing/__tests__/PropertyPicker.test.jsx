@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as PropertyPickerModule from "../PropertyPicker";
 import * as TraceFilterPanelModule from "../TraceFilterPanel";
@@ -387,16 +393,20 @@ describe("PropertyPicker keys", () => {
     expect(handled).toBe(true);
   });
 
-  it("steps through the category rail with Tab and Shift+Tab", () => {
+  it("reaches the category rail with Tab and picks a category with Enter", async () => {
+    const user = userEvent.setup();
     renderPicker();
-    fireEvent.keyDown(search(), { key: "Tab" });
+    expect(search()).toHaveFocus();
+    await user.tab();
+    const all = screen.getByRole("tab", { name: /^All/ });
+    expect(all).toHaveFocus();
+    expect(all).toHaveAttribute("aria-selected", "true");
+    await user.tab();
+    const system = screen.getByRole("tab", { name: /^System/ });
+    expect(system).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(system).toHaveAttribute("aria-selected", "true");
     expect(visibleOptionIds()).toEqual(["latency"]);
-    fireEvent.keyDown(search(), { key: "Tab" });
-    expect(visibleOptionIds()).toEqual(["toxicity"]);
-    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    expect(visibleOptionIds()).toEqual(["customer.plan"]);
   });
 });
 

@@ -1,4 +1,3 @@
-// @vitest-environment node
 /* eslint-env node */
 // Temporary: runs this branch's own tests in a nested run and reports their
 // failures as test names, which the VM check prints. Removed before handoff.

@@ -3018,19 +3018,6 @@ export function PropertyPicker({
       event.preventDefault();
       event.stopPropagation();
       onClose();
-      return;
-    }
-    if (event.key === "Tab" && hasCategorySidebar && categories.length > 1) {
-      // Tab and Shift+Tab step through the category rail.
-      event.preventDefault();
-      const at = Math.max(
-        0,
-        categories.findIndex((cat) => cat.key === category),
-      );
-      const next =
-        (at + (event.shiftKey ? categories.length - 1 : 1)) %
-        categories.length;
-      setCategory(categories[next].key);
     }
   };
   // A row's look while the keys point at it or it is the current split.
@@ -3196,6 +3183,9 @@ export function PropertyPicker({
           <Box sx={{ display: "flex", flex: 1, overflow: "hidden" }}>
             {hasCategorySidebar && (
               <Box
+                role="tablist"
+                aria-label="Property categories"
+                aria-orientation="vertical"
                 sx={{
                   width: 130,
                   borderRight: "1px solid",
@@ -3207,7 +3197,13 @@ export function PropertyPicker({
                 {categories.map((cat) => (
                   <Box
                     key={cat.key}
+                    // Tab steps through the rail from the search field;
+                    // Enter or Space picks a category.
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={category === cat.key}
                     onClick={() => setCategory(cat.key)}
+                    onKeyDown={clickOnActivationKey}
                     sx={{
                       display: "flex",
                       alignItems: "center",

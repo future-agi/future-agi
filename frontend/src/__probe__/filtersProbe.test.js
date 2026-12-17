@@ -1,4 +1,3 @@
-// @vitest-environment node
 /* eslint-env node */
 // Temporary: reports Prettier and ESLint findings as test names, which the
 // VM check prints. Removed before handoff.
