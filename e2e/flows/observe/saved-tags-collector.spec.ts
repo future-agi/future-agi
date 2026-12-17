@@ -133,6 +133,9 @@ async function showNameAndTags(page: Page) {
   await expect(page.getByText('View columns', { exact: true })).toBeHidden({ timeout: UI_READY });
 }
 
+// Saved tags are switched on (FI_SAVED_TAGS_ENABLED) only in the distributed E2E stack;
+// the Standalone stack keeps the default off, where a collector-only span has no tag edit.
+test.skip(process.env.E2E_STACK === 'standalone', 'Saved tags (FI_SAVED_TAGS_ENABLED) are on only in the distributed E2E stack');
 test('OBS-E2E-075: tags saved on a collector-only span and trace survive a re-send and show in the list, the detail and the suggestions', {
   tag: ['@flow'],
   annotation: flowAnnotation({
