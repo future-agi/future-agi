@@ -385,7 +385,10 @@ describe("Worth your attention on live Topics", () => {
     );
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledTimes(1));
     expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
-      "Feature request: Change delivery address",
+      "asked for “Change delivery address”",
+    );
+    expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
+      "The agent has no tool for it.",
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith("Feature request copied", {
@@ -557,7 +560,7 @@ describe("Worth your attention on live Topics", () => {
     );
     await waitFor(() => expect(copyToClipboard).toHaveBeenCalledTimes(1));
     expect(vi.mocked(copyToClipboard).mock.calls[0][0]).toContain(
-      "900 runs in this period.",
+      "900 runs asked for “Change delivery address”",
     );
   });
 

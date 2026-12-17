@@ -2852,11 +2852,13 @@ AskTopicButton.propTypes = {
 };
 
 // Ask these sessions opens the hub's Ask on the topic the gap is widest in,
-// with a yes/no question an eval would answer; Create eval opens Evals.
+// with a yes/no question an eval would answer. Create eval opens step 1 of
+// that topic's fix plan (its Create eval drawer, the step outlined), as
+// the design's "Create eval (for this)" does; with no topic, Evals.
 // Ask's hand-off is kept in session storage, where a cohort's filter values
 // never go, and dropping them would widen the question to every session in
 // the window, so it is offered only with no filters applied.
-function EvalsActions({ scope, lead }) {
+function EvalsActions({ scope, lead, open }) {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
@@ -2913,7 +2915,16 @@ function EvalsActions({ scope, lead }) {
         size="small"
         color="inherit"
         startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
-        onClick={() => navigate(paths.dashboard.evals)}
+        onClick={() =>
+          lead?.topic_id && open
+            ? open(lead, "eval")
+            : navigate(paths.dashboard.evals)
+        }
+        title={
+          lead?.topic_id && open
+            ? `Create an eval for ${lead.name}: step 1 of its fix plan`
+            : undefined
+        }
       >
         Create eval
       </Button>
@@ -2924,6 +2935,8 @@ EvalsActions.propTypes = {
   scope: PropTypes.object.isRequired,
   // The topic the eval misses most, which Ask asks about.
   lead: PropTypes.object,
+  // Opens a topic page with an action ("eval": its Create eval step).
+  open: PropTypes.func,
 };
 
 const VIEWS = {
@@ -3061,6 +3074,7 @@ export default function LiveInsights({
           <EvalsActions
             scope={scope}
             lead={rows.find((item) => item.topic_id)}
+            open={open}
           />
         )}
         {view === "evals" && evals.length > 1 && (

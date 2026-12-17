@@ -1113,6 +1113,28 @@ describe("Evals vs users", () => {
     });
   });
 
+  it("opens Create eval on the topic the eval misses most, as step 1 of its plan", () => {
+    reads.views.evals = envelope("evals", {
+      title: "Evals vs users",
+      items: [
+        {
+          topic_id: "refund",
+          name: "Refund status",
+          gap: 0.3,
+          eval_rate: 0.9,
+          outcome_rate: 0.6,
+        },
+      ],
+      extra: { evals: [] },
+    });
+    const { onOpen } = setup("evals", { filters: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Create eval" }));
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "refund" }),
+      "eval",
+    );
+  });
+
   it("keeps a cohort's filter values out of storage by not offering Ask", () => {
     // Ask's hand-off lives in session storage, where cohort filter values
     // never go; dropping them instead would widen the question.

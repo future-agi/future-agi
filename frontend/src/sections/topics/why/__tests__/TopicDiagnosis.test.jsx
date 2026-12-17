@@ -21,6 +21,7 @@ vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
   ...(await importOriginal()),
   useCanStartRuns: () => h.canRun,
 }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 const range = { start: "2026-01-01T00:00:00Z", end: "2026-01-15T00:00:00Z" };
 const props = {
   projectId: "p1",
@@ -210,4 +211,44 @@ it("preserves the topic, metric and time window in the simulation handoff", () =
     action: "simulate",
     ...range,
   });
+});
+
+it("asks for a topic in Scope before a number over every topic opens a fix plan", async () => {
+  const { enqueueSnackbar } = await import("notistack");
+  const explanation = {
+    id: "e2",
+    project_id: "p1",
+    request: { metric: { type: "measure", id: "resolution_rate" } },
+    result: {},
+  };
+  mount(
+    <>
+      <button type="button" data-testid="why-scope-scope">
+        Scope
+      </button>
+      <TopicEvidence explanation={explanation} />
+    </>,
+  );
+  expect(screen.queryByRole("region", { name: "Topic evidence" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open fix plan" }));
+  expect(enqueueSnackbar).toHaveBeenCalledWith(
+    "This number covers every topic. Pick a topic in Scope to open its fix plan.",
+    { variant: "info" },
+  );
+  expect(screen.getByTestId("why-scope-scope")).toHaveFocus();
+});
+
+it("offers no fix plan on a number over every topic to a viewer", () => {
+  h.canRun = false;
+  mount(
+    <TopicEvidence
+      explanation={{
+        id: "e3",
+        project_id: "p1",
+        request: { metric: { type: "measure", id: "resolution_rate" } },
+        result: {},
+      }}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Open fix plan" })).toBeNull();
 });

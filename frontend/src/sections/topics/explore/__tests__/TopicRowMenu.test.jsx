@@ -1,11 +1,15 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
+const copied = vi.hoisted(() => vi.fn());
+vi.mock("src/utils/copyToClipboard", () => ({ copyToClipboard: copied }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
@@ -156,6 +160,38 @@ describe("A topic row's ⋯ menu", () => {
     openMenu({ live: true });
     expect(
       screen.queryByRole("menuitem", { name: /Explain in Reports/ }),
+    ).toBeNull();
+  });
+
+  it("copies a feature request from a live topic the agent has no tool for", async () => {
+    copied.mockResolvedValue(true);
+    openMenu({
+      live: true,
+      topic: {
+        ...topic,
+        chips: ["no_tool"],
+        outcomes: { unresolved: 11000 },
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Copy feature request" }),
+    );
+    await waitFor(() => expect(copied).toHaveBeenCalledTimes(1));
+    expect(copied.mock.calls[0][0]).toBe(
+      "12,500 sessions asked for “Refund status” in this period and the AI could not do it (88% unresolved). The agent has no tool for it.",
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Copied a feature request for Refund status",
+        { variant: "success" },
+      ),
+    );
+  });
+
+  it("offers no feature request on a topic the agent can serve", () => {
+    openMenu({ live: true });
+    expect(
+      screen.queryByRole("menuitem", { name: "Copy feature request" }),
     ).toBeNull();
   });
 });

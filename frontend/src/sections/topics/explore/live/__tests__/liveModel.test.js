@@ -598,22 +598,23 @@ describe("attention side cards", () => {
       expect(CHIP_TIPS[id]).toEqual(expect.any(String));
     expect(CHIP_TIPS.new).toBe("First seen this period");
   });
-  it("copies a feature request with the topic, the gap and its sessions", () => {
+  it("copies a feature request as the design words it: who asked, how many went unresolved, no tool", () => {
     expect(
-      featureRequest({
-        name: "Change delivery address",
-        tooltip: "Users ask for it, but the agent has no tool that can do it.",
-        sessions: 1234,
-      }),
+      featureRequest(
+        {
+          name: "Change delivery address",
+          tooltip: "Users ask for it, but the agent has no tool that can do it.",
+          sessions: 3410,
+          outcomes: { resolved: 120, unresolved: 3001 },
+        },
+        { days: 7 },
+      ),
     ).toBe(
-      [
-        "Feature request: Change delivery address",
-        "Users ask for it, but the agent has no tool that can do it.",
-        "1,234 sessions in this period.",
-      ].join("\n"),
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
     );
-    expect(featureRequest({ name: "Refunds", tooltip: null })).toBe(
-      "Feature request: Refunds",
+    // No outcomes (a basic read): no share, and no session text either way.
+    expect(featureRequest({ name: "Refunds", sessions: 40 })).toBe(
+      "40 sessions asked for “Refunds” in this period. The agent has no tool for it.",
     );
   });
   it("counts a feature request in the project's own unit", () => {
@@ -622,12 +623,15 @@ describe("attention side cards", () => {
         name: "Fix CI",
         tooltip: null,
         sessions: 60,
+        outcomes: { unresolved: 30 },
         units: { one: "run", many: "runs" },
       }),
-    ).toBe(["Feature request: Fix CI", "60 runs in this period."].join("\n"));
+    ).toBe(
+      "60 runs asked for “Fix CI” in this period and the AI could not do it (50% unresolved). The agent has no tool for it.",
+    );
     // No unit from the server: sessions.
     expect(featureRequest({ name: "CI", sessions: 60 })).toContain(
-      "60 sessions in this period.",
+      "60 sessions asked for “CI”",
     );
   });
 });
