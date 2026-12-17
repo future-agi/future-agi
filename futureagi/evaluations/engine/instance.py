@@ -911,6 +911,7 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -1143,6 +1144,8 @@ def create_eval_instance(
         # A user id in a stored or request-supplied configuration never names
         # the member an evaluator acts as.
         config.pop("user_id", None)
+        if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
+            config["user_id"] = str(actor_user_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

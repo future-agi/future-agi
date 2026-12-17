@@ -28,7 +28,13 @@ LAUNCHERS = {
 def _load_executor():
     falcon = types.ModuleType("falcon")
     falcon.App = lambda: mock.Mock()
-    with mock.patch.dict(sys.modules, {"falcon": falcon}):
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", SERVER.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    with mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": guard}):
         spec = importlib.util.spec_from_file_location("output_budget_executor", SERVER)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -41,7 +47,11 @@ def executor(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "NSJAIL_PATH", "/usr/local/bin/nsjail")
     monkeypatch.setattr(module, "NSJAIL_AVAILABLE", True)
     monkeypatch.setattr(module, "NODE_PATH", "/usr/bin/node")
-    monkeypatch.setattr(module, "RUN_BASE_DIR", str(tmp_path / "runs"))
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    monkeypatch.setattr(module, "JAIL_SCRIPTS_DIR", str(scripts_dir))
+    monkeypatch.setattr(module, "_prepare_network", lambda: None)
+    monkeypatch.setattr(module, "EVAL_UID", os.getuid())
     monkeypatch.setattr(module, "MAX_OUTPUT_BYTES", 8192)
     return module
 
@@ -82,7 +92,7 @@ def test_stdout_overflow_terminates_streaming_child_immediately(executor, langua
     assert result["status"] == "error"
     assert "output too large" in result["data"].lower()
     assert elapsed < 5.0
-    assert os.listdir(executor.RUN_BASE_DIR) == []
+    assert os.listdir(executor.JAIL_SCRIPTS_DIR) == []
 
 
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
@@ -98,7 +108,7 @@ def test_stderr_overflow_terminates_child_and_returns_error(executor, language):
 
     assert result["status"] == "error"
     assert "output too large" in result["data"].lower()
-    assert os.listdir(executor.RUN_BASE_DIR) == []
+    assert os.listdir(executor.JAIL_SCRIPTS_DIR) == []
 
 
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
@@ -116,7 +126,7 @@ def test_combined_stdout_and_stderr_budget_enforced(executor, language):
 
     assert result["status"] == "error"
     assert "output too large" in result["data"].lower()
-    assert os.listdir(executor.RUN_BASE_DIR) == []
+    assert os.listdir(executor.JAIL_SCRIPTS_DIR) == []
 
 
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
@@ -136,4 +146,4 @@ def test_timeout_terminates_hanging_child_and_cleans_run_dir(executor, language)
     assert result["status"] == "error"
     assert "timed out" in result["data"].lower()
     assert elapsed < 5.0
-    assert os.listdir(executor.RUN_BASE_DIR) == []
+    assert os.listdir(executor.JAIL_SCRIPTS_DIR) == []

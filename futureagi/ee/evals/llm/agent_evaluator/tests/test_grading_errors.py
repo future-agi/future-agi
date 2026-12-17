@@ -11,10 +11,12 @@ import httpx
 import pytest
 from structlog.testing import capture_logs
 
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from ai_tools.base import ToolContext, ToolResult
 from ee.evals.llm.agent_evaluator.evaluator import (
     USER_FACING_EVAL_FAILED,
     AgentEvaluator,
+    GradingError,
 )
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -149,16 +151,23 @@ def drive(monkeypatch):
     return run
 
 
-def http_error(status, retry_after="0"):
+def http_error(status, retry_after="0", body=None):
     request = httpx.Request("POST", "https://judge.example.invalid/v1/chat/completions")
     response = httpx.Response(
         status,
         request=request,
         headers={"Retry-After": retry_after, "x-agentcc-request-id": "test-request"},
+        **({"json": body} if body is not None else {}),
     )
     return httpx.HTTPStatusError(
         "upstream rejected request", request=request, response=response
     )
+
+
+STRICT_SCHEMA_REFUSAL = (
+    "Invalid schema for response_format 'eval_result': In context=(), "
+    "'additionalProperties' is required to be supplied and to be false."
+)
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
@@ -168,7 +177,12 @@ def test_deterministic_http_failure_is_one_request_and_one_terminal_event(
     _, result, error, calls, logs = drive([http_error(status)])
     assert result is None
     assert len(calls) == 1
-    assert str(error) == USER_FACING_EVAL_FAILED
+    # A provider refusal names its status, not "please try again".
+    assert isinstance(error, ProviderRequestRefusalError)
+    assert isinstance(error, GradingError)
+    assert error.status_code == status
+    assert str(error).startswith(f"Provider rejected request (HTTP {status}): ")
+    assert "judge.example.invalid" not in str(error)
     assert error.code == "upstream_rejected"
     assert isinstance(error.__cause__, httpx.HTTPStatusError)
     terminal = [e for e in logs if e.get("log_level") == "error"]
@@ -177,6 +191,129 @@ def test_deterministic_http_failure_is_one_request_and_one_terminal_event(
     assert terminal[0]["upstream_status_code"] == status
     assert terminal[0]["gateway_request_id"] == "test-request"
     assert not any("empty_after_all_retries" in e["event"] for e in logs)
+
+
+def test_provider_refusal_reason_reaches_the_failed_cell(drive):
+    """A strict backend's 400 shows its reason in the cell, not "Please retry"."""
+    from model_hub.views.utils.evals import (
+        EVALUATION_FAILED_REASON,
+        failed_evaluation_reason,
+    )
+
+    body = {
+        "error": {
+            "message": STRICT_SCHEMA_REFUSAL + " api_key=sk-synthetic0123456789abcdef",
+            "type": "invalid_request_error",
+        }
+    }
+    _, result, error, calls, logs = drive([http_error(400, body=body)])
+    assert result is None
+    assert len(calls) == 1
+    reason = failed_evaluation_reason(error)
+    assert reason != EVALUATION_FAILED_REASON
+    assert reason.startswith("Provider rejected request (HTTP 400): ")
+    assert "Invalid schema for response_format 'eval_result'" in reason
+    assert "sk-synthetic0123456789abcdef" not in reason
+    assert isinstance(error.__cause__, httpx.HTTPStatusError)
+    terminal = [e for e in logs if e.get("log_level") == "error"]
+    assert len(terminal) == 1
+    assert terminal[0]["error_code"] == "upstream_rejected"
+    # The provider's text is shown to the user, never logged.
+    assert not any(STRICT_SCHEMA_REFUSAL in json.dumps(e, default=str) for e in logs)
+
+
+def test_refusal_raised_inside_the_agent_loop_keeps_its_reason(drive):
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    refusal = ProviderRequestRefusalError(
+        "Provider rejected request (HTTP 400): bad model name", status_code=400
+    )
+    _, result, error, _, _ = drive([refusal])
+    assert result is None
+    assert error.code == "upstream_rejected"
+    assert error.status_code == 400
+    assert failed_evaluation_reason(error) == (
+        "Provider rejected request (HTTP 400): bad model name"
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", [http_error(429, retry_after="3600"), http_error(503)]
+)
+def test_retryable_status_keeps_the_neutral_message(drive, failure):
+    _, _, error, _, _ = drive([failure])
+    assert not isinstance(error, ProviderRequestRefusalError)
+    assert str(error) == USER_FACING_EVAL_FAILED
+
+
+class _UnreadJSONStream(httpx.AsyncByteStream):
+    """A streamed body that is only readable if the client reads it."""
+
+    def __init__(self, payload):
+        self._payload = json.dumps(payload).encode()
+
+    async def __aiter__(self):
+        yield self._payload
+
+
+def _stream_refusal(monkeypatch, response):
+    """Raise the HTTPStatusError the real OpenAI-compatible stream raises."""
+
+    def upstream(request):
+        return response
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **kw: original_client(
+            *a, **{**kw, "transport": httpx.MockTransport(upstream)}
+        ),
+    )
+    client = FalconLLMClient(
+        provider="openai",
+        model="test-model",
+        api_key="synthetic-fixture-key",
+        api_url="https://judge.example.invalid",
+        require_explicit_credentials=True,
+    )
+
+    async def consume():
+        return [chunk async for chunk in client.stream_completion([])]
+
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        asyncio.run(consume())
+    return exc.value
+
+
+def test_streamed_provider_refusal_body_is_read_before_raising(monkeypatch):
+    """The OpenAI-compatible stream keeps the provider's error body readable."""
+    from agentic_eval.core.llm.completion_result import extract_provider_refusal
+
+    error = _stream_refusal(
+        monkeypatch,
+        httpx.Response(
+            400,
+            stream=_UnreadJSONStream({"error": {"message": STRICT_SCHEMA_REFUSAL}}),
+        ),
+    )
+    status_code, message = extract_provider_refusal(error)
+    assert status_code == 400
+    assert message == f"Provider rejected request (HTTP 400): {STRICT_SCHEMA_REFUSAL}"
+
+
+@pytest.mark.parametrize("content", [b"", b"<html>Bad Request</html>"])
+def test_refusal_without_a_provider_message_names_no_url(monkeypatch, content):
+    """httpx's own status text is used, without the request URL or docs link."""
+    from agentic_eval.core.llm.completion_result import extract_provider_refusal
+
+    error = _stream_refusal(monkeypatch, httpx.Response(400, content=content))
+    assert "judge.example.invalid" in str(error)
+    status_code, message = extract_provider_refusal(error)
+    assert status_code == 400
+    assert message.startswith("Provider rejected request (HTTP 400): ")
+    assert "judge.example.invalid" not in message
+    assert "developer.mozilla.org" not in message
 
 
 @pytest.mark.parametrize(

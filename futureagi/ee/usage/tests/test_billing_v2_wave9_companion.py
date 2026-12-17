@@ -311,6 +311,11 @@ class TestOME1591TemporalAndCeleryBillingSchedules:
 
         monkeypatch.setattr(cmd_mod, "get_client", AsyncMock(return_value=object()))
         monkeypatch.setattr(cmd_mod, "a_register_schedules", _capture_register)
+        monkeypatch.setattr(
+            cmd_mod,
+            "a_reconcile_stale_task_runner_schedules",
+            AsyncMock(return_value={"paused": [], "unpaused": []}),
+        )
 
         cmd = cmd_mod.Command()
         import asyncio

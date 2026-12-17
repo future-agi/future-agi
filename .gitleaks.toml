@@ -42,6 +42,7 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    '''^__encrypted__[0-9a-z]{8}$''',     # masked saved-secret sentinel in gateway settings test fixtures
 ]
 
 [[rules]]
