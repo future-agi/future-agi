@@ -216,6 +216,48 @@ def test_foreign_target_preview_and_job_are_not_found(actors):
     assert preview(other, b)["total"] == 2
 
 
+def test_only_the_person_who_previewed_can_commit_it(actors):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from model_hub.models.dataset_imports import DatasetImportJob
+    from model_hub.tests.dataset_import_actors import PASSWORD
+    from tfc.constants.levels import Level
+
+    a, _, client, _, _ = actors
+    clear_workspace_context()
+    person = User.objects.create_user(
+        email=f"import-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password=PASSWORD,
+        name="Import member",
+        organization=a["org"],
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=person,
+        organization=a["org"],
+        defaults={"level": Level.MEMBER, "role": "Member", "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=person,
+        workspace=a["workspace"],
+        defaults={
+            "level": Level.WORKSPACE_ADMIN,
+            "role": "workspace_admin",
+            "organization_membership": membership,
+            "is_active": True,
+        },
+    )
+    colleague = _login_client({**a, "user": person})
+    result = preview(client, a)
+    # The colleague can import into this dataset with a preview of their own...
+    assert preview(colleague, a)["total"] == 2
+    # ...but cannot commit someone else's preview, which the worker would write
+    # under that person's identity and access.
+    assert commit(colleague, a, result).status_code == 404
+    assert DatasetImportJob.objects.get(pk=result["preview_id"]).state == "preview"
+    assert commit(client, a, result).status_code == 202
+
+
 def test_sibling_workspace_target_and_selected_rows_are_not_found(actors):
     a, b, client, _, _ = actors
     clear_workspace_context()
