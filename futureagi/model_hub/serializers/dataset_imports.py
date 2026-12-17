@@ -53,7 +53,9 @@ class TraceConditionSerializer(StrictSerializer):
 
 class TraceFiltersSerializer(StrictSerializer):
     window = serializers.ChoiceField(choices=["24h", "7d", "30d"], required=False)
-    conditions = TraceConditionSerializer(many=True, required=False, max_length=20)
+    conditions = TraceConditionSerializer(  # type: ignore[call-arg]
+        many=True, required=False, max_length=20
+    )
 
 
 class MatchSerializer(StrictSerializer):
@@ -219,7 +221,7 @@ class MappingSerializer(StrictSerializer):
 
 class ImportRequestSerializer(StrictSerializer):
     op = serializers.ChoiceField(choices=["preview", "commit"], default="preview")
-    source = SourceSerializer()
+    source = SourceSerializer()  # type: ignore[assignment]
     target = TargetSerializer()
     estimate_only = serializers.BooleanField(default=False)
     preview_id = serializers.UUIDField(required=False)
@@ -230,7 +232,9 @@ class ImportRequestSerializer(StrictSerializer):
     edits = serializers.DictField(
         child=serializers.DictField(child=serializers.JSONField()), required=False
     )
-    mapping = MappingSerializer(many=True, required=False, max_length=100)
+    mapping = MappingSerializer(  # type: ignore[call-arg]
+        many=True, required=False, max_length=100
+    )
     expected = serializers.ChoiceField(
         choices=["empty", "production_output"], default="empty"
     )

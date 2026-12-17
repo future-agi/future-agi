@@ -6,6 +6,7 @@ import math
 import re
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import Any
 
 from django.db import transaction
 from django.db.models import Max
@@ -351,7 +352,7 @@ def _session_export(project, ids):
 
     project_id = str(project.id)
     with get_reader() as reader:
-        grouped = {sid: [] for sid in ids}
+        grouped: dict[str, list[Any]] = {sid: [] for sid in ids}
         for root in reader.roots_by_session_ids(ids, project_id=project_id):
             sid = str(root.trace_session_id)
             if str(root.project_id) == project_id and sid in grouped:
@@ -527,7 +528,10 @@ def trace_match_items(request, project, source):
         "parent_span_id = ''",
         "is_deleted = 0",
     ]
-    params = {"project": str(project.id), "org": str(project.organization_id)}
+    params: dict[str, Any] = {
+        "project": str(project.id),
+        "org": str(project.organization_id),
+    }
     if source.get("trace_ids"):
         where.append("trace_id IN %(trace_ids)s")
         params["trace_ids"] = tuple(str(value) for value in source["trace_ids"])
@@ -590,7 +594,7 @@ def _live_rows(dataset):
 
 def _row_keys(dataset, rows, match, columns):
     """row key -> rows holding it, by the match rule."""
-    keys = {}
+    keys: dict[str, list[Any]] = {}
     if match["by"] == "metadata":
         for row in rows:
             keys.setdefault(str(row.id), []).append(row)
@@ -638,7 +642,8 @@ def match_rows(dataset, columns, items, data, project):
     mapping = {m["target"]: m["from"] for m in data.get("mapping", [])}
     if len(mapping) != len(data.get("mapping", [])) or set(mapping) - set(names):
         raise ValidationError("Mapping must name distinct existing target columns.")
-    per_row, unmatched = {}, []
+    per_row: dict[str, list[Any]] = {}
+    unmatched: list[Any] = []
     for item in sorted(items, key=lambda i: (i["start_time"], i["span_id"])):
         found = keys.get(_item_key(item, match) or "", [])
         if len(found) != 1:
@@ -694,8 +699,8 @@ def match_rows(dataset, columns, items, data, project):
             "count": len(unmatched),
             "listed": unmatched[:MATCH_LISTED],
         },
-        "rows_with_more_than_trials": sum(
-            1 for traces in per_row.values() if len(traces) > max_trials
+        "rows_with_more_than_trials": len(
+            [traces for traces in per_row.values() if len(traces) > max_trials]
         ),
         "superseded_traces": superseded,
         "add": 0,
@@ -925,7 +930,7 @@ def _admit_new_dataset(request, rows):
 
     guard = views.log_and_deduct_cost_for_resource_request
     if guard is None:
-        return
+        return  # type: ignore[unreachable]
     organization, workspace = request_organization(request), request_workspace(request)
     entry = guard(
         organization,
@@ -1310,20 +1315,25 @@ def execute_import_job(job_id):
             ).get(id=job_id)
             from model_hub.models.develop_dataset import Dataset
 
+            if job.dataset_id is None:
+                raise ValidationError("Import has no dataset.")
             Dataset.no_workspace_objects.select_for_update().get(id=job.dataset_id)
             job = DatasetImportJob.objects.select_for_update().get(id=job_id)
             if job.state == "done":
                 return job.result
             if job.state not in ("queued", "failed"):
                 raise ValidationError("Import is not committed.")
+            job_dataset = job.dataset
+            if job_dataset is None:
+                raise ValidationError("Import has no dataset.")
             request = SimpleNamespace(
                 user=job.user,
-                organization=job.dataset.organization,
+                organization=job_dataset.organization,
                 workspace=job.workspace,
             )
             set_workspace_context(
                 workspace=job.workspace,
-                organization=job.dataset.organization,
+                organization=job_dataset.organization,
                 user=job.user,
             )
             if not job.user.is_active or not job.user.can_write_to_workspace(

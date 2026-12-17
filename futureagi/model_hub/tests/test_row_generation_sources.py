@@ -14,7 +14,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import StatusType
+from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_dataset import (
     Cell,
     Column,
@@ -39,8 +39,18 @@ def _dataset(organization, workspace, user, name="Support"):
     dataset = Dataset.objects.create(
         name=name, organization=organization, workspace=workspace, user=user
     )
-    question = Column.objects.create(dataset=dataset, name="question", data_type="text")
-    score = Column.objects.create(dataset=dataset, name="score", data_type="integer")
+    question = Column.objects.create(
+        dataset=dataset,
+        name="question",
+        data_type="text",
+        source=SourceChoices.OTHERS.value,
+    )
+    score = Column.objects.create(
+        dataset=dataset,
+        name="score",
+        data_type="integer",
+        source=SourceChoices.OTHERS.value,
+    )
     dataset.column_order = [str(question.id), str(score.id)]
     dataset.save(update_fields=["column_order"])
     return dataset, question, score

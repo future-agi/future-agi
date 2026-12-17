@@ -1,6 +1,7 @@
 """Bounded, authorized examples and indexed passages for append generation."""
 
 import json
+from typing import Any
 
 from django.db.models import Sum
 from django.db.models.functions import Length
@@ -15,7 +16,7 @@ MAX_PASSAGES = 20
 
 
 def source_config(data):
-    result = {}
+    result: dict[str, Any] = {}
     if "reference_row_ids" in data:
         ids = [str(value) for value in data["reference_row_ids"]]
         if not ids or len(ids) > 50 or len(set(ids)) != len(ids):
@@ -120,7 +121,7 @@ def indexed_passages(kb, file_ids):
 
 
 def generation_sources(request, dataset, columns, config):
-    result = {}
+    result: dict[str, Any] = {}
     if "reference_row_ids" in config:
         result["reference_rows"] = selected_rows(
             dataset, columns, config["reference_row_ids"]
