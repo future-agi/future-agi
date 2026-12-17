@@ -8,13 +8,16 @@ import { compareActionRuns, runJourney } from '../../benchmarks/context-hub/runn
 import { summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { digest } from '../../lib/skills-r3/canonical.mjs';
 import { main } from '../../benchmarks/context-hub/cli.mjs';
+// Synthetic project id: the runner approves only the GCP project set in CTXHUB_GCP_PROJECT.
+const gcpProject = 'synthetic-gcp-project';
+process.env.CTXHUB_GCP_PROJECT = gcpProject;
 
 // Synthetic observations exercise comparator mechanics, not customer/competitor measurements.
 const hash = 'a'.repeat(64);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: 'b'.repeat(40), product_head: 'b'.repeat(40), product_tree: 'b'.repeat(40),
   sdk_commit: 'b'.repeat(40), fixture_hash: hash, runtime_digest: hash, package_hashes: [hash],
-  lockfile_hashes: [hash], dirty: false, environment: 'gcp', project: 'fagi-omega-staging' };
+  lockfile_hashes: [hash], dirty: false, environment: 'gcp', project: gcpProject };
 const sample = (check) => check.kind === 'manifest' || check.kind === 'matrix' || check.kind === 'exact_set' ? [] : { exact: true };
 function registration(job, overrides = {}) {
   return { schema: 1, job: job.id, cohort: 'configured', evidence_scope: 'customer', customer_input_hash: hash,

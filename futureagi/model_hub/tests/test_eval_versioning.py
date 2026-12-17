@@ -1101,6 +1101,127 @@ class TestVersionListAcrossLifecycle:
         ]
         assert version_numbers == [2, 1]
 
+    def test_version_list_reads_choices_column_and_falls_back_to_config_snapshot(
+        self, auth_client, user_template, user, organization, workspace
+    ):
+        # V1: column values populated, empty config_snapshot -> column wins.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V1",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=["Alpha", "Beta"],
+            multi_choice=False,
+            pass_threshold=0.4,
+        )
+        # V2: NULL/empty columns + populated config_snapshot (including raw "small" model).
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "output": "choices",
+                "choices": ["Yes", "No"],
+                "multi_choice": False,
+                "pass_threshold": 0.7,
+                "choice_scores": {"Yes": 1.0, "No": 0.0},
+                "error_localizer_enabled": True,
+                "model": "small",
+            },
+            criteria="V2",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V3: NULL columns + empty config_snapshot -> nullable fields return None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V3",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V4: legacy dict choices column + empty config_snapshot.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V4",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices={"Yes": "confirmed", "No": "denied"},
+            multi_choice=False,
+        )
+        # V5: pre-snapshot Pass/Fail (NULL columns, config_snapshot output="Pass/Fail").
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="V5",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            choice_scores=None,
+        )
+        # V6: DeterministicEvaluator with Pass/Fail and no explicit multi_choice key -> None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "eval_type_id": "DeterministicEvaluator",
+                "output": "Pass/Fail",
+            },
+            criteria="V6",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+        )
+
+        response = auth_client.get(_versions_url(user_template.id))
+        assert response.status_code == 200, response.data
+        by_num = {v["version_number"]: v for v in response.data["result"]["versions"]}
+
+        assert by_num[1]["choices"] == ["Alpha", "Beta"]
+        assert by_num[1]["multi_choice"] is False
+        assert by_num[1]["pass_threshold"] == 0.4
+
+        assert by_num[2]["choices"] == ["Yes", "No"]
+        assert by_num[2]["multi_choice"] is False
+        assert by_num[2]["pass_threshold"] == 0.7
+        assert by_num[2]["choice_scores"] == {"Yes": 1.0, "No": 0.0}
+        assert by_num[2]["error_localizer_enabled"] is True
+        assert by_num[2]["model"] == "turing_small"
+
+        assert by_num[3]["choices"] is None
+        assert by_num[3]["multi_choice"] is None
+        assert by_num[3]["error_localizer_enabled"] is None
+
+        assert by_num[4]["choices"] == {"Yes": "confirmed", "No": "denied"}
+
+        assert by_num[5]["multi_choice"] is False
+        assert by_num[5]["choice_scores"] is None
+
+        assert by_num[6]["multi_choice"] is None
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
