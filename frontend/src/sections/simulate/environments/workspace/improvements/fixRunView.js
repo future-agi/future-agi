@@ -555,29 +555,43 @@ export function headline(fix) {
   return endingText(fix);
 }
 
-// The strip's two bar panels: the proposed version's pass rate against the live
-// version's, on the tests it never saw and on the tests it practised on.
-const rateRow = (id, label, rate) => ({
+const rateCard = (id, label, rate, note) => ({
   id,
   label,
-  live: pct(rate[0]),
-  proposed: pct(rate[1]),
+  from: pct(rate[0]),
+  to: pct(rate[1]),
   delta: pts(rate),
+  note,
 });
 
-export function resultRows(fix) {
+// The strip's cards: the pass rate on the tests it never saw and on the tests
+// it practised on, live version to proposed, then whether it works on new cases.
+export function verdictCards(fix) {
   const winner = winnerOf(fix);
   if (!winner) return [];
   const { target_pass_rate: target, held_back_pass_rate: held } =
     winner.verdict;
-  const rows = [];
-  if (held)
-    rows.push({
-      ...rateRow("held", "Tests it never saw", held),
-      count: heldBackCountOf(fix) || null,
-    });
-  if (target) rows.push(rateRow("target", "Tests it practised on", target));
-  return rows;
+  const verify = isVerifyChange(fix);
+  const targetCard = rateCard(
+    "target",
+    "Tests it practised on",
+    target,
+    verify ? "the baseline's failing tests" : "the tests it was tuned on",
+  );
+  if (!held) return [targetCard];
+  const heldCard = rateCard(
+    "held",
+    "Tests it never saw",
+    held,
+    verify ? "unseen tests on this version" : "re-run after the pick",
+  );
+  const newCases = worksOnNewCases(fix);
+  if (!newCases) return [heldCard, targetCard];
+  return [
+    heldCard,
+    targetCard,
+    { id: "new-cases", label: "Works on new cases?", ...newCases },
+  ];
 }
 
 // Practised minus never saw, on the proposed version: "Works on new cases?"
