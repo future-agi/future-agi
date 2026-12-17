@@ -85,7 +85,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0187_harness_release_workspace"),
+        ("simulate", "0190_harness_release_workspace"),
     ]
 
     operations = [
