@@ -28,6 +28,7 @@ from simulate.serializers.requests.agent_definition import (
     AgentDefinitionFilterSerializer,
     AgentRunsQuerySerializer,
     FetchAssistantRequestSerializer,
+    chat_endpoint_connector,
     configured_connector,
     connect_prompt,
     validate_agent_edit_changes,
@@ -73,6 +74,7 @@ from simulate.services.agent_overview import (
 )
 from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
+    CHAT_ENDPOINT_KEY,
     connected_payload,
     document_prompt,
     manual_version,
@@ -259,7 +261,7 @@ def _connected_kind(validated) -> str | None:
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
         return "retell_chat" if provider == "retell" and not voice else provider
-    return configured_connector(validated)
+    return configured_connector(validated) or chat_endpoint_connector(validated)
 
 
 def _provider_key(validated):
@@ -355,6 +357,8 @@ def _connect_secrets(connector: str, validated) -> dict[str, str]:
         }
     elif connector in CONNECTOR_PROVIDERS:
         values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    elif connector == "http":
+        values = {CHAT_ENDPOINT_KEY: validated.get("api_key")}
     else:
         values = {}
     return {name: _text(value) for name, value in values.items() if _text(value)}
@@ -365,6 +369,8 @@ def _connect_target(connector: str, validated) -> str:
         return _text(validated.get("livekit_agent_name"))
     if connector == "phone":
         return _text(validated.get("contact_number"))
+    if connector == "http":
+        return _text(validated.get("websocket_url"))
     return _text(validated.get("assistant_id"))
 
 
@@ -389,6 +395,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             speaks_first=validated.get("target_speaks_first"),
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
+            model=_text(validated.get("model")),
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -399,7 +406,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
         # call preparation reads it from the version's snapshot.
         label = (
             creds_input.provider
-            if connector == "livekit"
+            if connector in ("livekit", "http")
             else CONNECTOR_PROVIDERS.get(connector, connector)
         )
         sync_provider_credentials(

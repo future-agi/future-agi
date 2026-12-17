@@ -163,6 +163,16 @@ def configured_connector(attrs: Any) -> str | None:
     return None
 
 
+def chat_endpoint_connector(attrs: Any) -> str | None:
+    if (
+        attrs.get("agent_type") == AgentTypeChoices.TEXT
+        and _text(attrs.get("provider")) == ProviderChoices.OTHERS
+        and _text(attrs.get("websocket_url")).startswith(("http://", "https://"))
+    ):
+        return "http"
+    return None
+
+
 def connect_prompt(attrs: Any) -> str:
     if configured_connector(attrs) is None:
         return attrs.get("description") or ""

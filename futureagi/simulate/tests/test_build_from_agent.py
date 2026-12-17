@@ -945,6 +945,98 @@ def test_a_build_naming_a_version_the_old_form_saved_is_refused(
     )
 
 
+CHAT_URL = "https://agent.acme.test/v1/chat/completions"
+CHAT_FIELDS = {
+    "agent_type": "text",
+    "provider": "others",
+    "websocket_url": CHAT_URL,
+    "model": "gpt-4o-mini",
+    "description": "Answer billing questions briefly.",
+}
+
+
+def test_a_connected_chat_endpoint_gets_a_version_that_can_be_built(
+    auth_client, client, workspace, gates
+):
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+    assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
+    assert runtime.agent_payload["connector"] == "http"
+    assert runtime.agent_payload["mode"] == "connect_only"
+    assert runtime.agent_payload["config"] == {
+        "url": CHAT_URL,
+        "model": "gpt-4o-mini",
+        "target_system_prompt": "Answer billing questions briefly.",
+    }
+    assert runtime.credential_names == ["ALK_RUNNER_TARGET_API_KEY"]
+    assert "sk-chat-test" not in str(runtime.agent_payload)
+
+    with patch(NUDGE):
+        _preflight(version)
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+    ).json()
+
+    assert body["version_id"] == str(version.id)
+    assert body["checks"][0] == {
+        "name": "version",
+        "status": "ok",
+        "message": "v1 is ready",
+    }
+
+    _link_project(definition, prefix="chat-prod")
+    job = _job(_post(client, workspace, _dialog_request(definition, version)))
+
+    assert job.agent_version_id == version.id
+    assert job.payload["agent"]["connector"] == "http"
+    assert job.payload["agent"]["config"]["url"] == CHAT_URL
+
+
+def test_a_chat_endpoint_saved_before_its_first_version_is_told_to_add_one(
+    auth_client, user, workspace
+):
+    definition = AgentDefinition.objects.create(
+        agent_name="chat-before",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        provider="others",
+        websocket_url=CHAT_URL,
+        model="gpt-4o-mini",
+        api_key="sk-chat-old",
+        description="Answer billing questions briefly.",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    old = definition.create_version(
+        description="Answer billing questions briefly.",
+        commit_message="before versions",
+        status="active",
+    )
+    url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+
+    before = auth_client.get(url).json()["checks"][0]["message"]
+
+    assert before == (
+        f"v1 {UNCHECKED}. Add a version of the agent to make a version that can be built"
+    )
+
+    version = manual_version(definition, prompt="Answer billing questions briefly.")
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+    assert version.id != old.id
+    assert runtime.agent_payload["connector"] == "http"
+    assert runtime.agent_payload["config"]["url"] == CHAT_URL
+    assert runtime.agent_payload["config"]["model"] == "gpt-4o-mini"
+    assert runtime.credential_names == ["ALK_RUNNER_TARGET_API_KEY"]
+
+
 @pytest.mark.parametrize(
     ("names", "message"),
     [

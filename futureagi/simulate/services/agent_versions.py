@@ -69,6 +69,9 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
 _CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_CHAT_ENDPOINT = "http"
+_FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, _CHAT_ENDPOINT: SourceKind.PROVIDER}
+CHAT_ENDPOINT_KEY = "ALK_RUNNER_TARGET_API_KEY"
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
@@ -101,6 +104,7 @@ def connected_payload(
     speaks_first: bool | None,
     prompt: str = "",
     livekit_url: str = "",
+    model: str = "",
 ) -> dict[str, Any]:
     chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
@@ -112,6 +116,7 @@ def connected_payload(
         config["phone_number"] = target
     elif connector in ("http", "chat_endpoint"):
         config["url"] = target
+        config["model"] = model
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
@@ -182,6 +187,22 @@ def _configured_connector(definition: AgentDefinition) -> str:
     ):
         return "phone"
     return connector
+
+
+def _chat_endpoint(definition: AgentDefinition) -> bool:
+    return (
+        str(definition.provider or "") == "others"
+        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        and str(definition.websocket_url or "")
+        .strip()
+        .startswith(("http://", "https://"))
+    )
+
+
+def _first_version_connector(definition: AgentDefinition) -> str:
+    if _chat_endpoint(definition):
+        return _CHAT_ENDPOINT
+    return _configured_connector(definition)
 
 
 def configured_connector_expression() -> Case:
@@ -948,6 +969,8 @@ def _configured_payload(
     snapshot = parent.configuration_snapshot or {}
     target = str(definition.contact_number or "")
     livekit_url = ""
+    if connector == _CHAT_ENDPOINT:
+        target = str(definition.websocket_url or "").strip()
     if connector == "livekit":
         rows = (
             getattr(parent, "credentials", None),
@@ -967,6 +990,9 @@ def _configured_payload(
         speaks_first=definition.target_speaks_first,
         prompt=parent.description or "",
         livekit_url=livekit_url,
+        model=str(definition.model or "").strip()
+        if connector == _CHAT_ENDPOINT
+        else "",
     )
 
 
@@ -992,8 +1018,8 @@ def manual_version(
             "A code agent's prompt lives in its source; sync or upload it instead",
             status_code=422,
         )
-    connector = _configured_connector(definition)
-    if runtime is None and connector not in _CONFIGURED_KINDS:
+    connector = _first_version_connector(definition)
+    if runtime is None and connector not in _FIRST_VERSION_KINDS:
         if settings:
             raise HostedHarnessError(
                 "agent_change_unsupported",
@@ -1011,9 +1037,12 @@ def manual_version(
             trigger=Trigger.PROMPT,
             user=user,
         )
+    secret_values: dict[str, str] | None = None
     if runtime is None:
-        kind: str = _CONFIGURED_KINDS[connector]
+        kind: str = _FIRST_VERSION_KINDS[connector]
         current = _configured_payload(definition, parent, connector)
+        if connector == _CHAT_ENDPOINT and str(definition.api_key or "").strip():
+            secret_values = {CHAT_ENDPOINT_KEY: str(definition.api_key).strip()}
     else:
         kind = runtime.source_kind
         current = dict(runtime.agent_payload or {})
@@ -1025,7 +1054,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed:
+    if not edit.changed and not (runtime is None and connector == _CHAT_ENDPOINT):
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:
@@ -1044,6 +1073,7 @@ def manual_version(
         prompt=edit.prompt,
         trigger=edit.trigger,
         user=user,
+        secret_values=secret_values,
         **changes,
     )
 
@@ -1634,7 +1664,7 @@ def unchecked_version_message(definition: AgentDefinition | None, label: str) ->
     )
     if definition is None:
         return unchecked
-    if _configured_connector(definition) in _CONFIGURED_KINDS:
+    if _first_version_connector(definition) in _FIRST_VERSION_KINDS:
         return f"{unchecked}. Add a version of the agent to make a version that can be built"
     if _syncs_from_provider(definition):
         return f"{unchecked}. Sync the agent to make a version that can be built"
