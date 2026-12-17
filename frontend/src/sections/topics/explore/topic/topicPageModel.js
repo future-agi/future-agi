@@ -127,6 +127,36 @@ export function brokeReason(turn, turns = [], shortName = null) {
   return "the request was not met here";
 }
 
+// An alert's condition in words, by its kind.
+const WORDS = {
+  measure_below: (label, t) => `${label} below ${metric(t, "pct")}`,
+  measure_above: (label, t) => `${label} back above ${metric(t, "pct")}`,
+  measure_drop_points: (label, t) =>
+    `${label} drops ${Math.round((t ?? 0) * 100)} points`,
+  volume_jump: (label, t, units) => `${units} up more than ${t}% in a day`,
+};
+
+/** "Resolution rate below 85%", as the design's alert view words it. */
+export function alertWhen(alert, label, units = "sessions") {
+  const word = WORDS[alert?.kind];
+  return word ? word(label, alert.threshold, units) : "";
+}
+
+/** "On · hourly": the status and how often it is checked. */
+export function alertStatus(alert) {
+  const state =
+    alert?.status === "muted"
+      ? "Muted"
+      : alert?.status === "disabled"
+        ? "Off"
+        : "On";
+  const minutes = Number(alert?.frequency_min);
+  let every = "hourly";
+  if (minutes === 1440) every = "daily";
+  else if (minutes > 60) every = `every ${Math.round(minutes / 60)} hours`;
+  return `${state} · ${every}`;
+}
+
 /** "8f3a51c2…" for a long id, so the title stays on one line. */
 export const shortId = (id) => {
   const text = String(id ?? "");

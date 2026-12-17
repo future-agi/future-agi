@@ -159,7 +159,7 @@ export default function TopicFacts({
       ))}
       {chips.map((chip) => {
         const opens = chip.id === "alert" && Boolean(onAlert);
-        const tip = opens ? `${chip.tip}. Click to edit it.` : chip.tip || "";
+        const tip = opens ? `${chip.tip}. Click to see it.` : chip.tip || "";
         return (
           <Tooltip key={chip.id} title={tip} arrow describeChild>
             <Chip

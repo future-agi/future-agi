@@ -902,7 +902,11 @@ function ReadyDashboard({
         measure={reading ?? { id: measure, unit: "pct" }}
         view={view}
         onView={chooseView}
-        onOpen={open}
+        // An Explore view opens the topic with its Explore fold open; from
+        // Evals vs users, at "Did your evals notice?".
+        onOpen={(t, action) =>
+          open(t, action ?? (view === "evals" ? "evals" : "explore"))
+        }
       />
     );
   else if (!source && (overview.isError || !overview.isLoading))

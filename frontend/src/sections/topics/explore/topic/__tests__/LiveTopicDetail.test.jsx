@@ -49,6 +49,7 @@ const h = vi.hoisted(() => ({
   edit: vi.fn(),
   undo: vi.fn(),
   live: vi.fn(),
+  alerts: vi.fn(),
   filterMounts: 0,
 }));
 vi.mock("../../api/configApi", () => ({
@@ -84,6 +85,11 @@ vi.mock("../../api/editsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   postTopicEdit: (...args) => h.edit(...args),
   undoTopicEdit: (...args) => h.undo(...args),
+}));
+// The alert view's read of the topic's alerts.
+vi.mock("../../api/alertsApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTopicAlerts: (...args) => h.alerts(...args),
 }));
 // The merge picker's list of the lens's topics.
 vi.mock("../../live/liveApi", () => ({
@@ -894,15 +900,43 @@ describe("live topic facts", () => {
     expect(screen.queryByText("Alert on")).toBeNull();
   });
 
-  it("opens the alert editor from the Alert on chip", () => {
+  // The design's alert view, then Edit alert opens the editor.
+  it("shows the alert from the Alert on chip, and edits it from there", () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { chips: ["got_worse"] },
         alert: { id: "a1", status: "on" },
       }),
     });
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a1",
+            kind: "measure_below",
+            measure: "resolution_rate",
+            threshold: 0.85,
+            status: "on",
+            frequency_min: 60,
+            send_to: { slack: true, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
     mount();
     fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(
+      within(view).getByText("Resolution rate below 85%"),
+    ).toBeInTheDocument();
+    expect(
+      within(view).getByText("Slack, ops@example.com"),
+    ).toBeInTheDocument();
+    expect(within(view).getByText("On · hourly")).toBeInTheDocument();
+    expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
+      "61% · alert at 85%",
+    );
+    fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
     expect(search().get("action")).toBe("watch");
   });
 

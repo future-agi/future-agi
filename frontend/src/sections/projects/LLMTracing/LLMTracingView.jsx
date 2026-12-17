@@ -213,6 +213,7 @@ import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
 import { serializeTraceFiltersForPersistence } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
+import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
 import {
   OBSERVE_SKILL_COPY,
   filtersSignature,
@@ -4170,6 +4171,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           />
         )}
       </Suspense>
+      {/* Opened from a topic: "Topic is <name> ×", its count and the way
+          back to the topic page. */}
+      {!isUserMode && selectedTab === "trace" && (
+        <TopicFilterBar list="traces" />
+      )}
       {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
       {!filterChipsSaved && !showCompare && (
         <FilterChips

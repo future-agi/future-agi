@@ -1885,9 +1885,12 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
             onSelect={setEvalId}
           />
         )}
-        <Button size="small" color="inherit" onClick={() => onView("bars")}>
-          Back to topics
-        </Button>
+        {/* On a topic page the view sits in its Explore fold: no way back. */}
+        {onView && (
+          <Button size="small" color="inherit" onClick={() => onView("bars")}>
+            Back to topics
+          </Button>
+        )}
       </Stack>
       {query.isError ? (
         <Alert severity="warning" action={retry}>
@@ -1967,6 +1970,7 @@ LiveInsights.propTypes = {
   // the server used from their own answer, which can fall back to another.
   measure: PropTypes.object.isRequired,
   view: PropTypes.string.isRequired,
-  onView: PropTypes.func.isRequired,
+  // Back to topics; none on a topic page's Explore fold.
+  onView: PropTypes.func,
   onOpen: PropTypes.func.isRequired,
 };

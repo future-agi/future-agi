@@ -65,6 +65,8 @@ import TopicMap from "./TopicMap";
 import Breakdown from "./TopicBreakdownCard";
 import TopicTranscript from "./TopicTranscript";
 import WhyItHappens from "./WhyItHappens";
+import TopicExploreFold from "./TopicExploreFold";
+import TopicAlertView from "./TopicAlertView";
 import {
   chartPeriod,
   lineWord,
@@ -84,6 +86,8 @@ const section = { ...panel, p: 2 };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
 const HOUR = 3600000;
+// The addresses an Explore view opens this page with.
+const EXPLORE_ACTIONS = ["explore", "evals"];
 // The most sessions a report reads, so the most a topic hands it.
 const REPORT_HANDOVER = 1000;
 
@@ -526,6 +530,18 @@ function ScopedTopic({ cohort, filters, start, end }) {
     setParams(next, { replace: true });
     startReport.current();
   }, [asksReport, data, params, setParams]);
+  // An Explore view opens this page with ?action=explore (or =evals, from
+  // Evals vs users): the Explore fold opens, at the evals view for the
+  // latter. Kept once, then taken off the address.
+  const action = params.get("action");
+  const asksExplore = EXPLORE_ACTIONS.includes(action);
+  const [exploreFocus] = useState(asksExplore ? action : null);
+  useEffect(() => {
+    if (!asksExplore) return;
+    const next = new URLSearchParams(params);
+    next.delete("action");
+    setParams(next, { replace: true });
+  }, [asksExplore, params, setParams]);
   // The row's ⋯ › Rename, merge or split… opens this page with ?action=edit:
   // the ⋯ menu opens on its changes once the topic has read.
   const [editing, setEditing] = useState(false);
@@ -540,6 +556,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
+  // The read-only alert view the Alert on chip opens.
+  const [alertView, setAlertView] = useState(false);
   const backParams = new URLSearchParams({ lens, measure, compare });
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
@@ -1340,7 +1358,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         configStatus={config.data?.status}
         units={units}
         chips={chips}
-        onAlert={alertable ? openAlert : undefined}
+        onAlert={alertable ? () => setAlertView(true) : undefined}
       />
       {topic.hidden && (
         <Alert
@@ -1396,6 +1414,38 @@ function ScopedTopic({ cohort, filters, start, end }) {
             brokeTip={lens === "short" ? topic.name : null}
           />
           {parts.map || null}
+          <TopicExploreFold
+            scope={{
+              project_id: projectId,
+              lens,
+              measure,
+              start: range.start,
+              end: range.end,
+              compare,
+              filters: cohort ? filters : [],
+            }}
+            topicId={topicId}
+            measure={{
+              id: measure,
+              unit,
+              label: value?.label,
+              higher_is_better: value?.higher_is_better,
+            }}
+            axes={(data.concentration ?? [])
+              .map((card) => card?.property)
+              .filter((property) => property?.key)}
+            units={units}
+            focus={exploreFocus}
+            onOpenTopic={(item, then) =>
+              navigate(
+                liveTopicPath(
+                  scope,
+                  { id: item.topic_id || item.id, lens: item.lens || lens },
+                  then ?? "explore",
+                ),
+              )
+            }
+          />
         </>
       )}
       {example && (
@@ -1413,6 +1463,21 @@ function ScopedTopic({ cohort, filters, start, end }) {
           listName={listName}
           openAll={openAll}
           endedBadly={endedBadly}
+        />
+      )}
+      {alertView && (
+        <TopicAlertView
+          projectId={projectId}
+          topic={topic}
+          lensName={data.lens?.name}
+          measureLabel={value?.label}
+          now={value?.unit === "pct" ? value?.value : undefined}
+          units={units}
+          onEdit={() => {
+            setAlertView(false);
+            openAlert();
+          }}
+          onClose={() => setAlertView(false)}
         />
       )}
     </Stack>
