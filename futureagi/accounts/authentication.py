@@ -1164,7 +1164,10 @@ class APIKeyAuthentication(BaseAuthentication):
                     organization, created_by=user
                 )
             except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
-                logger.error(f"Failed to create default workspace: {e}")
+                logger.error(
+                    "default_workspace_create_failed",
+                    error_type=type(e).__name__,
+                )
                 return None
 
             if not WorkspaceMembership.no_workspace_objects.filter(

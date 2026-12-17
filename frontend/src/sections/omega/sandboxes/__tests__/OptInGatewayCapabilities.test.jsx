@@ -29,14 +29,17 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 /**
- * The `sandboxRoutes` keys the embedded gateway's console route manifest admits.
- * Checked in on purpose: a new route added to sandboxesApi.js must be listed here
- * (admitted) or put behind an opt-in capability in routeCapabilities.js, so the
- * console never offers a control whose request the gateway refuses (OME-1823).
+ * The `sandboxRoutes` keys the console route manifest admits, or will admit once
+ * the omega-ee manifest change is on omega-ee dev. Checked in on
+ * purpose: a new route added to sandboxesApi.js must be listed here (admitted)
+ * or put behind an opt-in capability in routeCapabilities.js, so the console
+ * never offers a control whose request the gateway refuses. This
+ * list is not read from the manifest; keep it in step with the omega-ee copy.
  *
- * The images / warm-pool, metrics, auth-proxy and code-runner routes are listed
- * with the omega-ee console manifest change that admits them (decided for
- * OME-1823, shipped separately in omega-ee). Until it lands, those panels stay
+ * The first block is in today's omega-ee dev manifest (lifecycle there covers
+ * hibernate and resume). The second block (a single snapshot, fork, services,
+ * resize, code runner, metrics, images, warm pool and auth proxy) and the pause
+ * verb arrive with that omega-ee change. Until it lands, those panels stay
  * behind their opt-out caps keys and hide themselves on a 403
  * route_not_in_manifest refusal (SandboxGatewayCapabilities.test.jsx).
  */
@@ -54,18 +57,18 @@ const ADMITTED_MANIFEST_ROUTES = Object.freeze([
   "folder",
   "move",
   "snapshots",
-  "snapshotOne",
   "restore",
   "activity",
+  "networkPolicy",
+  "downloadUrl",
+  // Admitted by the omega-ee manifest change (see above).
+  "snapshotOne",
   "fork",
   "services",
   "serviceStop",
   "serviceLogs",
   "servicePreviewToken",
-  "networkPolicy",
   "resize",
-  "downloadUrl",
-  // Admitted by the omega-ee manifest change (see above).
   "code",
   "metrics",
   "images",

@@ -1,9 +1,9 @@
+import PageHeader from "src/components/page-header";
 import React, { Suspense, lazy, useContext } from "react";
 import { GatewayNavigationPath } from "../../context/GatewayNavigationPath";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
-import Typography from "@mui/material/Typography";
 import { Helmet } from "react-helmet-async";
 
 import { RouterLink } from "src/routes/components";
@@ -139,47 +139,17 @@ export default function GatewayPageFrame({
             {back.label}
           </Link>
         )}
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: { xs: "flex-start", sm: "center" },
-            justifyContent: "space-between",
-            flexDirection: { xs: "column", sm: "row" },
-            gap: 1.5,
+        <PageHeader
+          title={title}
+          description={description}
+          actions={actions}
+          titleProps={{
+            tabIndex: -1,
+            "data-gateway-page-path": navigationPath || undefined,
+            sx: { fontSize: "0.9375rem" },
           }}
-        >
-          <Box sx={{ minWidth: 0 }}>
-            <Typography
-              component="h1"
-              tabIndex={-1}
-              data-gateway-page-path={navigationPath || undefined}
-              typography="m2"
-              fontWeight="fontWeightSemiBold"
-              color="text.primary"
-              sx={{ overflowWrap: "anywhere" }}
-            >
-              {title}
-            </Typography>
-            {description && (
-              <Typography typography="s1" color="text.secondary">
-                {description}
-              </Typography>
-            )}
-          </Box>
-          {actions && (
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 1,
-                flexShrink: 0,
-              }}
-            >
-              {actions}
-            </Box>
-          )}
-        </Box>
+          sx={{ mb: 0 }}
+        />
         {adminNotice && (
           <Suspense fallback={null}>
             <GatewayAdminNotice />

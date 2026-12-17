@@ -59,7 +59,7 @@ const modelHubException = (reason) =>
   });
 
 const MODEL_HUB_EXPERIMENTS = modelHubException(
-  "Experiment run-control, frozen results, and pairwise judge routes not yet in backend Swagger.",
+  "Experiment run-control and frozen results routes not yet in backend Swagger.",
 );
 const MODEL_HUB_DATASETS = modelHubException(
   "Dataset classification, schema, transfer, trace-runs, and result-review routes not yet in backend Swagger.",
@@ -107,7 +107,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/siem/deliveries/{id}/discard/": GATEWAY_SIEM,
   "/agentcc/connectors/oauth-clients/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/oauth-clients/{credential_id}/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/apps/{app_id}/add/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/discovery/": GATEWAY_CONNECTORS,
@@ -127,16 +126,7 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/":
-    MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/":
-    MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/":
-    MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
-    MODEL_HUB_EXPERIMENTS,
   "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,

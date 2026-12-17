@@ -64,6 +64,15 @@ class HelmPostUpgradeHookTests(unittest.TestCase):
                     "before-hook-creation",
                 )
                 self.assertEqual(annotations.get("argocd.argoproj.io/hook"), "PostSync")
+                self.assertEqual(annotations.get("argocd.argoproj.io/sync-wave"), "1")
+                all_post_hooks = [
+                    d
+                    for d in docs
+                    if d.get("kind") == "Job"
+                    and "post-upgrade"
+                    in d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
+                ]
+                self.assertEqual(len(all_post_hooks), 1)
 
                 bootstrap_job = next(
                     d
