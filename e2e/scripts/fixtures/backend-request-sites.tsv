@@ -32,6 +32,8 @@ flows/auth/login.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/logout-clears-previous-account.spec.ts	factory req=pwRequest	1	ApiClient
 flows/auth/omega-session-exchange.spec.ts	binding actor,probe,request	1	backendRequestContext
 flows/auth/omega-session-exchange.spec.ts	send request.post `${E2E.apiUrl}${EXCHANGE}`	1	reviewed first-hop expression
+flows/auth/sos-link-once.spec.ts	factory req=pwRequest	1	ApiClient
+flows/auth/sos-link-once.spec.ts	factory elsewhere=browser	1	browser; not an API context
 flows/auth/saml-tenant-isolation.spec.ts	binding browser,request	1	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	binding page,request	5	backendRequestContext
 flows/auth/saml-tenant-isolation.spec.ts	factory x=browser	1	browser; not an API context

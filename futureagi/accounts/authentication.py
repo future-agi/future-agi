@@ -39,6 +39,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
+    SOS_SESSION_LIFETIME_MINUTES,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -1556,11 +1557,18 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
         raise AuthenticationFailed("Invalid token format") from ex
 
 
+def _sos_session_cutoff(now):
+    """Support session rows created before this no longer authenticate."""
+    return now - timedelta(minutes=SOS_SESSION_LIFETIME_MINUTES)
+
+
 def _touch_non_saml_access_token(token_id, user_id, now):
     """One-query liveness check; even a poisoned cache cannot authorize SAML.
 
     A row backing a password reset link is never a session, so it neither
-    passes here nor has its ``last_used_at`` moved forward."""
+    passes here nor has its ``last_used_at`` moved forward. A support session
+    passes only within ``SOS_SESSION_LIFETIME_MINUTES`` of its creation, on
+    the cached path as on the database one, however recently it was used."""
     return (
         AuthToken.objects.filter(
             id=token_id,
@@ -1573,6 +1581,7 @@ def _touch_non_saml_access_token(token_id, user_id, now):
         )
         .exclude(auth_origin=AuthTokenOrigin.SAML)
         .exclude(auth_origin=PASSWORD_RESET_ORIGIN)
+        .exclude(auth_origin=SOS_ORIGIN, created_at__lt=_sos_session_cutoff(now))
         .update(last_used_at=now)
         == 1
     )
@@ -1766,6 +1775,16 @@ def decode_token(token: str, *, transport: str = "http", touch: bool = True):
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
+        if (
+            token_row["auth_origin"] == SOS_ORIGIN
+            and not AuthToken.objects.filter(
+                id=token_row["id"], created_at__gte=_sos_session_cutoff(now)
+            ).exists()
+        ):
+            # A read-only no-touch check refuses it but cleans nothing up.
+            if touch:
+                AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
+            raise AuthenticationFailed("Support session expired")
 
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True

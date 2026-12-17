@@ -828,6 +828,7 @@ describe("one-time values and personal text in error-report URLs", () => {
   it.each([
     // support-sign-in
     [`/sos?access=${code}&refresh=${code}&keep=1`, "/sos?keep=1"],
+    [`/sos?code=${code}&keep=1`, "/sos?keep=1"],
     [`https://app.invalid/SOS/?refresh=${code}`, "https://app.invalid/SOS/"],
     // mcp-authorization, also under a path prefix
     [

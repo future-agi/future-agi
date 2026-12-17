@@ -44,6 +44,9 @@ services:
       VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
       VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       # Literal values: a value exported in the caller's shell would otherwise
       # replace the env file's loopback telemetry address.
       FUTURE_AGI_TELEMETRY_DISABLED: "true"

@@ -32,6 +32,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Optional feature extras](#optional-feature-extras)
 - [Configuration](#configuration)
   - [Secrets that must be changed](#secrets-that-must-be-changed)
+  - [The Django admin](#the-django-admin)
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
@@ -918,6 +919,30 @@ and moving on. Use the command for your deployment each time:
    on each backend. Check only the status, not the response body. Retirement
    is complete when the current bearer returns 200 on both routes and the
    retired bearer returns 401 on the gateway and 403 on the backend.
+
+### The Django admin
+
+The Django admin (`/admin/` on the API) is where staff accounts open the
+support tools, such as an SOS session that signs a staff member in as a user
+to diagnose a problem. Both compose setups ship it off: `/admin/` answers 404.
+
+To turn it on:
+
+1. Make the account staff, and set up an authenticator app for it in the
+   product (Settings > Security). The compose setups also set
+   `ADMIN_REQUIRE_2FA=true`, so the admin asks for a code from that app after
+   the password and refuses staff without one.
+   `docker compose exec app python manage.py admin_staff_without_authenticator`
+   (Distributed: `backend` instead of `app`) lists the staff accounts that
+   have none.
+2. Set `ADMIN_ENABLED=true` in `.env` and run `docker compose up -d`.
+
+An SOS link from the admin works once, within 60 seconds, and only for the
+staff member who created it: open it in a browser signed in to the admin as
+you, or signed in to the product as your own staff account. The session it
+starts has no refresh token and ends after an hour. Keep the admin off when
+nobody needs it. See `ADMIN_ENABLED` and `ADMIN_REQUIRE_2FA` in the
+[configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference).
 
 ### Ports reference
 

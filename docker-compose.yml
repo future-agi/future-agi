@@ -51,6 +51,11 @@ services:
       EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
+      # The Django admin (/admin/, where staff start support sessions) stays
+      # off unless set to true, and asks staff for an authenticator app code
+      # when on. INSTALLATION.md, "The Django admin", says how to turn it on.
+      ADMIN_ENABLED: ${ADMIN_ENABLED:-false}
+      ADMIN_REQUIRE_2FA: ${ADMIN_REQUIRE_2FA:-true}
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.
       NO_STARTUP_DB_MUTATIONS: "true"

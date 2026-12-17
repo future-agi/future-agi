@@ -43,6 +43,11 @@ x-backend-env: &backend-env
   # settings.py default.
   RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}
   DJANGO_SETTINGS_MODULE: tfc.settings.settings
+  # The Django admin (/admin/, where staff start support sessions) stays off
+  # unless set to true, and asks staff for an authenticator app code when on.
+  # INSTALLATION.md, "The Django admin", says how to turn it on.
+  ADMIN_ENABLED: ${ADMIN_ENABLED:-false}
+  ADMIN_REQUIRE_2FA: ${ADMIN_REQUIRE_2FA:-true}
   FAST_STARTUP: ${FAST_STARTUP:-false}
   # Only the dedicated bootstrap jobs install schema. In particular Django's
   # historical 0078 migration must never replay the broad ClickHouse SQL glob.
@@ -1173,6 +1178,8 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      # The UI has no sign-in: by default it shows workflows but cannot
+      # cancel, terminate, signal or reset them.
       TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
