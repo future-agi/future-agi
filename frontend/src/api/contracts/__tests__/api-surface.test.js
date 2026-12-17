@@ -118,7 +118,6 @@ describe("api surface contract", () => {
       "/accounts/step-up/passkey/",
       "/accounts/step-up/passkey/options/",
       "/accounts/step-up/password/",
-      "/model-hub/datasets/{dataset_id}/classification/",
       "/model-hub/datasets/{dataset_id}/result-reviews/",
       "/model-hub/datasets/{dataset_id}/rows/{row_id}/",
       "/model-hub/datasets/{dataset_id}/schema/",
@@ -130,10 +129,6 @@ describe("api surface contract", () => {
       "/model-hub/eval-templates/{template_id}/composite/jury/config/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
       "/model-hub/experiments/v2/{experiment_id}/run-control/",
       "/model-hub/r4/endpoints/test/",
     ]);

@@ -30,6 +30,7 @@ from tracer.serializers.filters import (
 )
 from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -293,6 +294,11 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         request = self.context.get("request")
         if not request:
             return

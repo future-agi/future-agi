@@ -35,6 +35,11 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    CSV_UNAVAILABLE_PREFIX,
+)
+
 logger = structlog.get_logger(__name__)
 
 ERROR = "__error__"
@@ -1285,7 +1290,9 @@ def _user_conditions(view: RunView, f: RowFilter, p: _Params) -> list[str]:
             f"OR r.end_user_id::text = {p(f.q)} OR EXISTS ("
             "SELECT 1 FROM tracer_instant_eval_row s WHERE s.task_id = %(task)s "
             "AND s.end_user_id = r.end_user_id "
-            f"AND (s.excerpt ILIKE {like} ESCAPE '\\' OR s.row_id = {p(f.q)})))"
+            # An excerpt whose source could not be read is never searched.
+            f"AND ((NOT s.excerpt_unavailable AND s.excerpt ILIKE {like} "
+            f"ESCAPE '\\') OR s.row_id = {p(f.q)})))"
         )
     return conds
 
@@ -1353,9 +1360,10 @@ def _conditions(view: RunView, f: RowFilter, params: dict) -> list[str]:
         conds.append("r.error" if f.error else "NOT r.error")
     if f.q:
         like = p(_contains(f.q))
+        # An excerpt whose source could not be read is never searched.
         conds.append(
-            f"(r.excerpt ILIKE {like} ESCAPE '\\' OR r.user_label ILIKE {like} "
-            f"ESCAPE '\\' OR r.row_id = {p(f.q)})"
+            f"((NOT r.excerpt_unavailable AND r.excerpt ILIKE {like} ESCAPE '\\') "
+            f"OR r.user_label ILIKE {like} ESCAPE '\\' OR r.row_id = {p(f.q)})"
         )
     if f.groups:
         conds.append(
@@ -1465,8 +1473,18 @@ def _cursor_decode(token: str | None) -> dict:
 
 _ROW_COLUMNS = (
     "r.id, r.row_id, r.time, r.end_user_id, r.user_label, r.model, r.turns, "
-    "r.duration_ms, r.error, r.excerpt, r.trace_id"
+    "r.duration_ms, r.error, r.excerpt, r.trace_id, r.excerpt_unavailable"
 )
+# How many values ``_ROW_COLUMNS`` reads: a sort key comes after them.
+_ROW_WIDTH = 12
+
+
+def _unavailable_marker(row: dict, unavailable) -> dict:
+    """``row`` with the content-unavailable marker the trace lists use when
+    its excerpt's source input could not be read in full."""
+    if unavailable:
+        row[CONTENT_UNAVAILABLE_KEY] = ["input"]
+    return row
 
 
 def _row_dict(rec) -> dict:
@@ -1482,23 +1500,27 @@ def _row_dict(rec) -> dict:
         error,
         excerpt,
         trace_id,
-    ) = rec[:11]
-    return {
-        "id": row_id,
-        "time": time.isoformat() if time else None,
-        "user_id": user_label or "",
-        "end_user_id": str(end_user_id) if end_user_id else None,
-        "excerpt": excerpt or "",
-        "label": excerpt or row_id,
-        "trace_id": trace_id,
-        "facets": {
-            "model": model or None,
-            "turns": turns,
-            "duration_ms": duration_ms,
-            "error": bool(error),
+        excerpt_unavailable,
+    ) = rec[:_ROW_WIDTH]
+    return _unavailable_marker(
+        {
+            "id": row_id,
+            "time": time.isoformat() if time else None,
+            "user_id": user_label or "",
+            "end_user_id": str(end_user_id) if end_user_id else None,
+            "excerpt": excerpt or "",
+            "label": excerpt or row_id,
+            "trace_id": trace_id,
+            "facets": {
+                "model": model or None,
+                "turns": turns,
+                "duration_ms": duration_ms,
+                "error": bool(error),
+            },
+            "answers": {},
         },
-        "answers": {},
-    }
+        excerpt_unavailable,
+    )
 
 
 def recorded_answers(view: RunView, row_pks: list[int]) -> dict[int, dict]:
@@ -1612,7 +1634,7 @@ def _row_state(sort: str, rec) -> dict:
     """Where a page in ``sort`` order ended: its last row (read with
     ``_ROW_COLUMNS`` and, for confidence, the sort key after them)."""
     if sort == "confidence":
-        return {"c": rec[11], "i": rec[0]}
+        return {"c": rec[_ROW_WIDTH], "i": rec[0]}
     if rec[2] is None:
         return {"n": 1, "i": rec[0]}
     return {"t": rec[2].isoformat(), "i": rec[0]}
@@ -1835,38 +1857,46 @@ def _user_rows_page(
     }
     recs = [by_user[user] for user in users if user in by_user]
     tally = _user_sessions_tally(view, users)
-    latest = dict(
-        _rows(
-            "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt "
-            "FROM tracer_instant_eval_row "
-            "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
-            "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
-            {"task": view.task_id, "users": users},
+    # Each user's latest excerpt, and whether its source could be read.
+    latest = {
+        uid: (excerpt, unavailable)
+        for uid, excerpt, unavailable in (
+            _rows(
+                "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt, "
+                "excerpt_unavailable FROM tracer_instant_eval_row "
+                "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
+                "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
+                {"task": view.task_id, "users": users},
+            )
+            if users
+            else []
         )
-        if users
-        else []
-    )
+    }
     rows = []
     for rec in recs:
         uid, label, time, sessions, model, turns, duration, error = rec[:8]
+        excerpt, unavailable = latest.get(uid, ("", False))
         rows.append(
-            {
-                "id": uid,
-                "time": time.isoformat() if time else None,
-                "user_id": label or "",
-                "end_user_id": uid,
-                "excerpt": latest.get(uid) or "",
-                "label": label or uid,
-                "trace_id": None,
-                "sessions": int(sessions),
-                "facets": {
-                    "model": model or None,
-                    "turns": int(turns) if turns is not None else None,
-                    "duration_ms": int(duration) if duration is not None else None,
-                    "error": bool(error),
+            _unavailable_marker(
+                {
+                    "id": uid,
+                    "time": time.isoformat() if time else None,
+                    "user_id": label or "",
+                    "end_user_id": uid,
+                    "excerpt": excerpt or "",
+                    "label": label or uid,
+                    "trace_id": None,
+                    "sessions": int(sessions),
+                    "facets": {
+                        "model": model or None,
+                        "turns": int(turns) if turns is not None else None,
+                        "duration_ms": int(duration) if duration is not None else None,
+                        "error": bool(error),
+                    },
+                    "answers": _user_answers(view, rec, tally.get(uid, {})),
                 },
-                "answers": _user_answers(view, rec, tally.get(uid, {})),
-            }
+                unavailable,
+            )
         )
     return {
         "rows": rows,
@@ -2002,7 +2032,12 @@ def iter_export(
                 row["time"] or "",
                 row["user_id"],
                 row["end_user_id"] or "",
-                row["excerpt"],
+                # Marked as the trace exports mark a side they could not read.
+                (
+                    CSV_UNAVAILABLE_PREFIX + row["excerpt"]
+                    if row.get(CONTENT_UNAVAILABLE_KEY)
+                    else row["excerpt"]
+                ),
                 facets["model"] or "",
                 "" if facets["turns"] is None else facets["turns"],
                 "" if facets["duration_ms"] is None else facets["duration_ms"],

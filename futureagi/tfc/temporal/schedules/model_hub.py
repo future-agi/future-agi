@@ -119,4 +119,11 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         queue="default",
         description="Daily annotation digest at user-local morning",
     ),
+    ScheduleConfig(
+        schedule_id="dataset-import-preview-sweep",
+        activity_name="sweep_stale_import_previews",
+        interval_seconds=3600,  # 1 hour; previews expire after 24 hours
+        queue="default",
+        description="Delete dataset import previews never committed",
+    ),
 ]

@@ -156,6 +156,8 @@ services:
       # The admin flows sign staff in with a password only.
       ADMIN_ENABLED: "true"
       ADMIN_REQUIRE_2FA: "false"
+      # Saved tags (041) are off by default; the saved-tags-collector flow needs them.
+      FI_SAVED_TAGS_ENABLED: "true"
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
       # Per-deploy switch for the scheduled label-consequence job (off in
@@ -565,6 +567,9 @@ services:
 
   mock-google:
     image: futureagi/future-agi:${E2E_GOOGLE_IMAGE_TAG:-latest}
+    # Writes its CA and key into the google-fixture-tls volume, whose mount
+    # point Docker creates root-owned; the backend image runs as appuser.
+    user: "0:0"
     entrypoint: ["python"]
     command: ["/srv/server.py"]
     environment:

@@ -9,6 +9,7 @@ from conftest import (
 )
 from tfc.settings.xdist_isolation import (
     BASE_CH_DATABASE_VARIABLE,
+    MAX_XDIST_WORKERS,
     isolate_xdist_worker,
     worker_neutral_param_id,
     worker_scoped_name,
@@ -52,8 +53,19 @@ def test_isolation_is_applied_once():
     assert environ == first
 
 
+@pytest.mark.parametrize(
+    "worker,db", [("gw0", 1), ("gw1", 3), ("gw13", 15), ("gw14", 16), ("gw31", 33)]
+)
+def test_each_worker_has_its_own_redis_db(worker, db):
+    environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": worker}
+
+    isolate_xdist_worker(environ)
+
+    assert environ["REDIS_URL"] == f"redis://localhost:16379/{db}"
+
+
 def test_a_worker_past_the_redis_dbs_is_refused():
-    environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": "gw14"}
+    environ = {**SERIAL_ENV, "PYTEST_XDIST_WORKER": f"gw{MAX_XDIST_WORKERS}"}
 
     with pytest.raises(RuntimeError, match="max-worker-restart"):
         isolate_xdist_worker(environ)

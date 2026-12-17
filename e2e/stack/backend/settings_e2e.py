@@ -109,6 +109,12 @@ GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
 
+# Agent evaluations on this unlicensed stack take the direct-provider path
+# (ee/evals/llm/agent_evaluator/evaluator.py), which sends the organization's
+# saved OpenAI key to OpenAI's API. Here that path reaches mock-llm instead,
+# still with the key the organization saved, so SIM-E2E-081 saves one first.
+AGENT_EVAL_DIRECT_PROVIDER_URLS = {"openai": "http://mock-llm:8080"}
+
 # Standalone E2E runs the slim backend image (no optional `sandbox` extra and no
 # mock-daytona container). Satisfy hosted-runner preflight settings and SDK
 # discovery ONLY when E2E_SIMULATE_MOCK_SANDBOX=1 is set in the standalone E2E

@@ -314,15 +314,16 @@ describe("Keyed deployment mutations and conflict handling", () => {
       expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(6),
     );
 
+    // Stay inside the Team plan's 10-replica cap, which the form enforces.
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
-      target: { value: "12" },
+      target: { value: "9" },
     });
     await userEvent.click(screen.getByTestId("scaling-save-btn"));
 
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[1].body).toEqual({
       min: 1,
-      max: 12,
+      max: 9,
       expectedGeneration: 8,
     });
     expect(requests[1].key).toMatch(/^fa-dep-scaling-/);

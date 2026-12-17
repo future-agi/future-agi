@@ -177,13 +177,12 @@ class RuntimeFacts:
             # authorized catalogue. ProjectScope.select still refuses the read
             # when any requested id is missing from that catalogue.
             projects = projects.filter(pk__in=sorted(uuid_values(requested)))
+        project_rows = projects.values_list("pk", "name")
         if evidence:
-            # One row past the cap lets ProjectScope.select mark the read
-            # truncated, which library evidence refuses.
-            projects = projects[: MAX_PROJECTS + 1]
-        all_projects = {
-            str(pk): name for pk, name in projects.values_list("pk", "name")
-        }
+            # Library evidence reads one past the cap so ProjectScope can flag
+            # truncation without loading every project in the workspace.
+            project_rows = project_rows[: MAX_PROJECTS + 1]
+        all_projects = {str(pk): name for pk, name in project_rows}
         scope = ProjectScope.select(
             workspace_ids=all_projects,
             readable_ids=all_projects,
@@ -1833,9 +1832,7 @@ def move_cohorts(before, after, *, event, resource, complete):
     """Split read facts into the moved-from and moved-to cohorts and judge them.
 
     Shared by the comparison projection and the scheduled consequence job, so
-    both apply the one verdict rule to the same cohorts. Each side keeps the
-    loads inside the half-open window its facts read, through the same
-    comparison_projection the usage and library reads apply.
+    both apply the one verdict rule to the same cohorts.
     """
     versions = {row.number: str(row.pk) for row in resource.versions.all()}
     old_id = (
@@ -1851,8 +1848,13 @@ def move_cohorts(before, after, *, event, resource, complete):
     version_field = (
         "context_version_id" if resource.kind == "agent_context" else "skill_version_id"
     )
-    # The verdict compares the moved-to version only.
-    before_side, after_side, verdict = comparison_projection(
+    # The verdict compares the moved-to version only, inside each side's
+    # half-open read window: the same projection the library usage verdict uses.
+    (
+        (old_loads, before_agents, old_metrics),
+        (new_loads, moved_agents, new_metrics),
+        verdict,
+    ) = comparison_projection(
         before,
         after,
         before.loads,
@@ -1867,14 +1869,12 @@ def move_cohorts(before, after, *, event, resource, complete):
         old_id=old_id,
         new_id=new_id,
     )
-    old_loads, before_agents, old_metrics = before_side
-    new_loads, moved_agents, new_metrics = after_side
-    common = before_agents.keys() & moved_agents.keys()
     # All-version after loads stay in after_agents for adoption and old-load
     # navigation.
     after_agents = defaultdict(list)
     for row in after.loads:
         after_agents[agent_key(row)].append(row)
+    common = before_agents.keys() & moved_agents.keys()
     pooled_before = before.metrics(
         [row for row in old_loads if agent_key(row) in common]
     )

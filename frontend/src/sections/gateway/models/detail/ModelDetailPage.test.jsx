@@ -739,8 +739,8 @@ describe.skip("model page: Try it tab", () => {
     fireEvent.change(prompt, { target: { value: "  Hi there\nKeep whitespace.  " } });
     fireEvent.change(screen.getByRole("textbox", { name: "System prompt (optional)" }), { target: { value: "  Be brief.\n  " } });
     const link = await screen.findByRole("link", { name: "Open in Prompts" });
-    expect(screen.getByText("Prompts runs with keys from Settings > AI Providers, not through this gateway.")).toBeInTheDocument();
-    expect(link).toHaveAccessibleDescription("Prompts runs with keys from Settings > AI Providers, not through this gateway.");
+    expect(screen.getByText("Prompts uses keys from Settings > AI Providers first, and falls back to configured AI Gateway BYOK keys when no platform key is set.")).toBeInTheDocument();
+    expect(link).toHaveAccessibleDescription("Prompts uses keys from Settings > AI Providers first, and falls back to configured AI Gateway BYOK keys when no platform key is set.");
     const url = new URL(link.getAttribute("href"), "http://x");
     expect(url.pathname).toBe("/dashboard/gateway/playground");
     expect(url.searchParams.get("model")).toBe("openai/gpt-4o-mini");
