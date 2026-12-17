@@ -1,20 +1,14 @@
 import React, { lazy, Suspense, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import TopicsActionSlot from "../../TopicsActionSlot";
-import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
-import {
-  Link as RouterLink,
-  useOutletContext,
-  useSearchParams,
-} from "react-router-dom";
-import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
-import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import { Alert, Button, Skeleton } from "@mui/material";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useInsightsConfigs } from "src/sections/projects/Insights/insightsApi";
-import { useTopicsConfig, errorStatus, unitWords } from "../api/configApi";
+import { useTopicsConfig, errorStatus } from "../api/configApi";
 import { isTopicSource } from "../topicsFromInsights";
 import LiveSettings from "./LiveSettings";
+import SetupTopics from "./customize/SetupTopics";
 import TopicsSettingsDrawer from "./customize/TopicsSettingsDrawer";
 
 const LiveDashboard = lazy(() => import("./LiveDashboard"));
@@ -27,118 +21,11 @@ const pending = (
   />
 );
 
-function Onboarding({ projectId, config, canWrite, onSettings }) {
-  const units = unitWords(config);
-  return (
-    <Stack
-      component="section"
-      aria-label="Get started with Topics"
-      gap={3}
-      alignItems="center"
-      sx={{
-        mx: "auto",
-        px: { xs: 2, sm: 4 },
-        py: { xs: 4, sm: 8 },
-        maxWidth: 860,
-      }}
-    >
-      <Stack gap={1} alignItems="center" sx={{ textAlign: "center" }}>
-        <Iconify
-          icon="solar:widget-4-linear"
-          width={28}
-          sx={{ color: "text.secondary" }}
-        />
-        <Typography component="h2" sx={{ fontSize: 20, fontWeight: 600 }}>
-          Discover what users need
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Group incoming {units.many} as they finish.
-        </Typography>
-      </Stack>
-      <Box
-        sx={{
-          display: "grid",
-          width: "100%",
-          gridTemplateColumns: { xs: "1fr", sm: "repeat(3,minmax(0,1fr))" },
-          border: 1,
-          borderColor: "divider",
-          borderRadius: "8px",
-        }}
-      >
-        {[
-          [
-            "solar:chat-round-line-linear",
-            "What users want",
-            "Group similar requests",
-          ],
-          [
-            "solar:danger-circle-linear",
-            "Where it falls short",
-            "Find frequent failures",
-          ],
-          ["solar:map-linear", "What’s emerging", "Review new topics"],
-        ].map(([icon, title, note], i) => (
-          <Stack
-            key={title}
-            gap={0.5}
-            sx={{
-              p: 2,
-              borderLeft: { sm: i ? 1 : 0 },
-              borderTop: { xs: i ? 1 : 0, sm: 0 },
-              borderColor: { xs: "divider", sm: "divider" },
-            }}
-          >
-            <Iconify
-              icon={icon}
-              width={20}
-              sx={{ mb: 0.5, color: "text.secondary" }}
-            />
-            <Typography variant="m3" sx={{ fontWeight: 600 }}>
-              {title}
-            </Typography>
-            <Typography variant="s1" color="text.secondary">
-              {note}
-            </Typography>
-          </Stack>
-        ))}
-      </Box>
-      {canWrite ? (
-        <Stack
-          direction="row"
-          flexWrap="wrap"
-          gap={1.5}
-          alignItems="center"
-          justifyContent="center"
-        >
-          <Button variant="contained" color="inherit" onClick={onSettings}>
-            Set up live Topics
-          </Button>
-          <Button
-            component={RouterLink}
-            to={`${paths.dashboard.insightsHub.tab(projectId, HUB_TABS.REPORTS)}?${new URLSearchParams({ new: 1, lens: "usage" })}`}
-            color="inherit"
-          >
-            Run report
-          </Button>
-        </Stack>
-      ) : (
-        <Typography variant="s1" color="text.secondary">
-          Ask an admin to enable live Topics.
-        </Typography>
-      )}
-    </Stack>
-  );
-}
-Onboarding.propTypes = {
-  projectId: PropTypes.string.isRequired,
-  config: PropTypes.object.isRequired,
-  canWrite: PropTypes.bool,
-  onSettings: PropTypes.func.isRequired,
-};
-
 // A project whose live config is active always shows the live dashboard;
-// saved reports live under the Reports tab. A project that is not live keeps
-// the report-based view (`children`), with a way to set up live Topics.
+// saved reports live under the Reports tab. A project with no report shows
+// what Topics would find and how to set it up. A project that is not live
+// but has a report keeps the report-based view (`children`), with a way to
+// set up live Topics.
 export default function LiveBoundary({ projectId, children }) {
   const [settings, setSettings] = useState(false);
   // Settings' "+ Add grouping" opens the New grouping drawer on the page.
@@ -228,12 +115,7 @@ export default function LiveBoundary({ projectId, children }) {
           />
         </Suspense>
       ) : firstUse ? (
-        <Onboarding
-          projectId={projectId}
-          config={item}
-          canWrite={canWrite}
-          onSettings={() => setSettings(true)}
-        />
+        <SetupTopics projectId={projectId} config={item} canWrite={canWrite} />
       ) : (
         <>
           {canWrite && (

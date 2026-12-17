@@ -75,7 +75,8 @@ export function previewGroups(preview) {
 
 /** What a new grouping is called when nobody names it. */
 export function groupingName(question) {
-  const words = String(question ?? "").replace(/[?.!]+$/, "").trim();
+  const text = String(question ?? "");
+  const words = text.replace(/[?.!]+$/, "").trim();
   return words.length > 40 ? `${words.slice(0, 39).trim()}…` : words;
 }
 

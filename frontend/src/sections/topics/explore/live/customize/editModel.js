@@ -15,8 +15,10 @@ const OTHER = "other";
 const quoted = (names) => names.map((name) => `“${name}”`).join(", ");
 
 /** Whether a row is the catch-all Other, which is never edited. */
-export const isOther = (topic) =>
-  String(topic?.name ?? "").trim().toLowerCase() === OTHER;
+export const isOther = (topic) => {
+  const name = String(topic?.name ?? "");
+  return name.trim().toLowerCase() === OTHER;
+};
 
 /** Whether a topic is still being sorted into (it was just added or split). */
 export const stillSorting = (topic) => Boolean(topic?.sorting);

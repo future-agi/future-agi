@@ -735,8 +735,7 @@ function ReadyDashboard({
     JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
     () => cachedRead(client, "overview", overviewParams),
   );
-  const showHero =
-    view === "bars" && !split && !topicQuery(query) && !editing;
+  const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there.
   const changesOff = basic && measure === "error_share";

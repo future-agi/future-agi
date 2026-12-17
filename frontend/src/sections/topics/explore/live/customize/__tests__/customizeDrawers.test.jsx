@@ -112,9 +112,7 @@ describe("Split with AI", () => {
     expect(screen.getByRole("button", { name: "Accept split" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
-      await screen.findByText(
-        "Topics found no clear way to split this topic.",
-      ),
+      await screen.findByText("Topics found no clear way to split this topic."),
     ).toBeVisible();
   });
 });

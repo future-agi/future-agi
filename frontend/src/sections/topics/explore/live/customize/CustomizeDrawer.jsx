@@ -1,12 +1,14 @@
 import React, { useId } from "react";
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 // The side drawer every Customize step opens in (a new grouping, merge,
 // split, your own topic, review, settings, history): a title with a line
 // under it and a close ×, a body that scrolls, and a footer for its buttons.
+
+const SIZES = { 480: "sm", 640: "md", 960: "lg" };
 
 export default function CustomizeDrawer({
   open = true,
@@ -18,19 +20,13 @@ export default function CustomizeDrawer({
   children,
   bodyRef,
 }) {
-  const covered = useDrawerCovered(open);
   const titleId = useId();
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-      PaperProps={{
-        role: "dialog",
-        "aria-labelledby": titleId,
-        sx: { width: { xs: "100%", sm: width }, maxWidth: "100%" },
-      }}
+      size={SIZES[width] ?? "md"}
+      PaperProps={{ "aria-labelledby": titleId }}
     >
       <Stack sx={{ height: "100%" }}>
         <Stack
@@ -53,10 +49,7 @@ export default function CustomizeDrawer({
             <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
-        <Box
-          ref={bodyRef}
-          sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2 }}
-        >
+        <Box ref={bodyRef} sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2 }}>
           {children}
         </Box>
         {footer && (
@@ -70,7 +63,7 @@ export default function CustomizeDrawer({
           </Stack>
         )}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

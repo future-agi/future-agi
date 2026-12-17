@@ -244,10 +244,7 @@ export default function EditTopics({
     () => new Map(topics.map((topic) => [topic.id, topic])),
     [topics],
   );
-  const listed = [
-    ...order.map((id) => byId.get(id)).filter(Boolean),
-    ...other,
-  ];
+  const listed = [...order.map((id) => byId.get(id)).filter(Boolean), ...other];
   const max = Math.max(1, ...topics.map((t) => t.sessions ?? 0));
   const listLens = lens.mode === "list";
   const picked = selected.map((id) => byId.get(id)).filter(Boolean);

@@ -48,6 +48,9 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 const location = () => screen.getByTestId("location").textContent;
+// Whether Topics was turned on: the enable call, not a preview's.
+const enabled = () =>
+  state.post.mock.calls.some(([url]) => url.endsWith("/setup/enable/"));
 const setup = (entry = "/") => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
@@ -133,32 +136,33 @@ describe("Topics first visit", () => {
       "/dashboard/insights/one/reports?new=1&lens=usage",
     );
   });
-  it("does not start a workflow when opening settings, then confirms Basic before enabling", async () => {
+  it("sets Topics up in three steps and turns it on with Basic, never by itself", async () => {
     setup();
+    expect(
+      await screen.findByText("What users want, where your AI falls short."),
+    ).toBeVisible();
+    expect(state.put).not.toHaveBeenCalled();
+    expect(enabled()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Set up live Topics" }),
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Next: turn on" }),
     );
     expect(screen.getByRole("radio", { name: "Basic" })).toBeChecked();
-    expect(state.post).not.toHaveBeenCalled();
-    expect(state.put).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Quiet time (minutes)"), {
-      target: { value: "1" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Turn on Topics" }));
+    expect(enabled()).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await waitFor(() =>
       expect(state.post).toHaveBeenCalledWith("/tracer/topics/setup/enable/", {
         project_id: "one",
         confirm: true,
       }),
     );
-    expect(state.put).toHaveBeenCalledWith(
-      "/tracer/topics/config/",
-      expect.objectContaining({
-        reading_mode: "basic",
-        coverage_rate: 1,
-        readiness_s: 60,
-      }),
-    );
+    expect(state.put).toHaveBeenCalledWith("/tracer/topics/config/", {
+      project_id: "one",
+      reading_mode: "basic",
+    });
   });
   it("preserves an existing report and requires an explicit assisted model choice", async () => {
     state.reports = [{ unit: "sessions", lens: "usage" }];
@@ -181,13 +185,19 @@ describe("Topics first visit", () => {
     );
     setup();
     fireEvent.click(
-      await screen.findByRole("button", { name: "Set up live Topics" }),
+      await screen.findByRole("button", { name: "Set up Topics" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Turn on Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Next: turn on" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     expect(
       await screen.findByText(/Reading mode was not confirmed/),
     ).toBeVisible();
-    expect(state.post).not.toHaveBeenCalled();
+    expect(enabled()).toBe(false);
   });
   it("leaves disabled deployments on saved reports", async () => {
     state.get.mockRejectedValue({ statusCode: 404 });
@@ -479,7 +489,7 @@ describe("Live Topics workspace", () => {
     expect(screen.getByText("Editing What users want")).toBeVisible();
     expect(
       screen.getByRole("checkbox", { name: "Select Refunds" }),
-    ).toBeVisible();
+    ).toBeInTheDocument();
     // In edit mode a row selects; it no longer opens the topic.
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

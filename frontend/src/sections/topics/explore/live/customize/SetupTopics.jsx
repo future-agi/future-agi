@@ -1,0 +1,622 @@
+import React, { useEffect, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  FormControlLabel,
+  LinearProgress,
+  Radio,
+  RadioGroup,
+  Skeleton,
+  Stack,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
+import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
+import {
+  capitalised,
+  errorMessage,
+  unitWords,
+  useEnableTopics,
+  useSaveTopicsConfig,
+  useSetupPreview,
+  useStartSetupPreview,
+} from "../../api/configApi";
+import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
+import { compactCount } from "../liveModel";
+import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
+import { setupFound, setupWeek } from "./setupModel";
+
+// Topics before it is on for a project: what it would show, from a sample
+// of the project's own units (the server starts the preview when this page
+// opens and reuses one from the last six hours), and Set up Topics: what
+// is read, a preview, then Turn on. Topics never turns on by itself.
+
+const SAMPLE = 500;
+const panelSx = { border: 1, borderColor: "divider", borderRadius: "8px" };
+
+// The preview of the first screen: the sample's topics as outcome bars,
+// with the first thing Topics would flag called out.
+function FirstScreen({ preview, units }) {
+  const found = setupFound(preview);
+  const max = Math.max(1, ...found.map((t) => t.sessions));
+  const finding = preview?.first_finding;
+  return (
+    <Box sx={{ ...panelSx, p: 2 }}>
+      <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1.5 }}>
+        <Typography variant="m3" component="h3" sx={{ fontWeight: 600 }}>
+          Preview: What users want
+        </Typography>
+        <InfoTip
+          title={`From a sample of ${formatCount(preview?.sampled ?? SAMPLE)} ${units.many}. Length is ${units.many}, colour is how they ended. Turned on, Topics counts every ${units.one}, not a sample.`}
+        />
+        <Box sx={{ flex: 1 }} />
+        <OutcomeLegend topics={found} soft live />
+      </Stack>
+      {finding?.text && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={1}
+          sx={{ mb: 1.5, color: "status.danger.solid" }}
+        >
+          <Iconify icon="solar:danger-circle-linear" width={16} />
+          <Typography variant="s1" sx={{ fontWeight: 500 }}>
+            {finding.text}
+          </Typography>
+        </Stack>
+      )}
+      <Stack gap={1}>
+        {found.map((topic) => (
+          <Box
+            key={topic.name}
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "minmax(120px,1fr) minmax(0,2.5fr) 56px",
+              alignItems: "center",
+              gap: 1.5,
+            }}
+          >
+            <Typography variant="s1" noWrap title={topic.name}>
+              {topic.name}
+            </Typography>
+            <OutcomeBar topic={topic} max={max} soft units={units} />
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              sx={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
+            >
+              {topic.outcomes
+                ? formatPercent(topic.outcomes.resolved / (topic.sessions || 1))
+                : formatCount(topic.sessions)}
+            </Typography>
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+FirstScreen.propTypes = {
+  preview: PropTypes.object,
+  units: PropTypes.object.isRequired,
+};
+
+// The three cards under the preview: small crops of what Topics shows.
+function HowCards({ preview, units }) {
+  const found = setupFound(preview).filter((t) => !/^other$/i.test(t.name));
+  const top = found[0]?.name;
+  const max = Math.max(1, ...found.slice(0, 3).map((t) => t.sessions));
+  const cards = [
+    {
+      title: `Reads every ${units.one}`,
+      help: `One short line per ${units.one}: what the user wanted, where the AI fell short, how they felt.`,
+      body: (
+        <Stack gap={0.75}>
+          <Typography variant="s3" color="text.secondary">
+            User
+          </Typography>
+          <Typography variant="s1">
+            {top ? `Wanted: ${top.toLowerCase()}` : "Wanted: …"}
+          </Typography>
+        </Stack>
+      ),
+    },
+    {
+      title: "Groups them into topics",
+      help: `Lines that mean the same thing become one topic. New ${units.many} are sorted in within about 10 minutes.`,
+      body: (
+        <Stack direction="row" flexWrap="wrap" gap={0.75}>
+          {found.slice(0, 5).map((t) => (
+            <Chip
+              key={t.name}
+              size="small"
+              variant="outlined"
+              label={`${t.name} ${compactCount(t.sessions)}`}
+            />
+          ))}
+        </Stack>
+      ),
+    },
+    {
+      title: "Shows how each ends",
+      help: "One bar per topic: length is how many, colour is how it ended.",
+      body: (
+        <Stack gap={0.75}>
+          {found.slice(0, 3).map((t) => (
+            <OutcomeBar key={t.name} topic={t} max={max} soft units={units} />
+          ))}
+        </Stack>
+      ),
+    },
+  ];
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: { xs: "1fr", sm: "repeat(3,minmax(0,1fr))" },
+        gap: 1.5,
+      }}
+    >
+      {cards.map((c) => (
+        <Stack
+          key={c.title}
+          gap={1.5}
+          sx={{ ...panelSx, p: 2 }}
+          title={c.help}
+        >
+          <Box sx={{ minHeight: 56 }}>{c.body}</Box>
+          <Typography variant="m3" sx={{ fontWeight: 600 }}>
+            {c.title}
+          </Typography>
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+HowCards.propTypes = {
+  preview: PropTypes.object,
+  units: PropTypes.object.isRequired,
+};
+
+// One step of the setup flow: open, done with a summary and Edit, or
+// waiting its turn.
+function Step({ n, title, summary, state, onEdit, children }) {
+  const current = state === "open" ? "step" : undefined;
+  return (
+    <Box sx={{ ...panelSx, p: 2 }} aria-current={current}>
+      <StepHeading n={n} title={title} done={state === "done"}>
+        {state === "done" && (
+          <Button size="small" color="inherit" onClick={onEdit}>
+            Edit
+          </Button>
+        )}
+      </StepHeading>
+      {state === "done" && summary && (
+        <Typography variant="s1" color="text.secondary">
+          {summary}
+        </Typography>
+      )}
+      {state === "open" && children}
+    </Box>
+  );
+}
+Step.propTypes = {
+  n: PropTypes.number.isRequired,
+  title: PropTypes.string.isRequired,
+  summary: PropTypes.string,
+  state: PropTypes.oneOf(["open", "done", "later"]).isRequired,
+  onEdit: PropTypes.func,
+  children: PropTypes.node,
+};
+
+export default function SetupTopics({ projectId, config, canWrite }) {
+  const units = unitWords(config);
+  const [step, setStep] = useState(0);
+  const [unit, setUnit] = useState(config.unit ?? "sessions");
+  const [environment, setEnvironment] = useState(config.environment ?? "");
+  const [changing, setChanging] = useState(false);
+  const [previewId, setPreviewId] = useState(null);
+  const [startError, setStartError] = useState("");
+  const [mode, setMode] = useState("basic");
+  const [consent, setConsent] = useState(false);
+  const [error, setError] = useState("");
+  const start = useStartSetupPreview();
+  const preview = useSetupPreview(previewId);
+  const save = useSaveTopicsConfig();
+  const enable = useEnableTopics();
+  const started = useRef(false);
+  const run = async () => {
+    setStartError("");
+    try {
+      const result = await start.mutateAsync({ project_id: projectId });
+      if (!result?.preview_id) throw new Error("No preview was returned.");
+      setPreviewId(result.preview_id);
+    } catch (err) {
+      setStartError(errorMessage(err, "The preview could not start."));
+    }
+  };
+  // The page reads a sample once when it opens, for someone who may turn
+  // Topics on; the server hands back a preview from the last six hours.
+  useEffect(() => {
+    if (!canWrite || started.current) return;
+    started.current = true;
+    run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canWrite]);
+  const data = preview.data;
+  const reading =
+    start.isPending ||
+    (Boolean(previewId) && !["done", "failed"].includes(data?.status));
+  const failed = Boolean(startError) || data?.status === "failed";
+  const week = setupWeek(data);
+  const perWeek = data?.estimate?.credits_per_week;
+  const month = data?.estimate?.credits_30_days;
+  const busy = save.isPending || enable.isPending;
+  const unitWord = capitalised(unit);
+  const unitChoices =
+    config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
+
+  const next = async () => {
+    setChanging(false);
+    const readChanged =
+      unit !== (config.unit ?? "sessions") ||
+      environment !== (config.environment ?? "");
+    if (readChanged) {
+      try {
+        await save.mutateAsync({
+          project_id: projectId,
+          unit,
+          environment: environment.trim(),
+        });
+        await run();
+      } catch (err) {
+        setError(errorMessage(err, "Could not save what to read."));
+        return;
+      }
+    }
+    setStep(2);
+  };
+  const turnOn = async () => {
+    if (busy || (mode === "model" && !consent)) return;
+    setError("");
+    try {
+      const saved = await save.mutateAsync({
+        project_id: projectId,
+        reading_mode: mode,
+      });
+      if (saved?.reading_mode && saved.reading_mode !== mode)
+        throw new Error("Reading mode was not confirmed. Refresh and retry.");
+      await enable.mutateAsync({
+        project_id: projectId,
+        confirm: true,
+        ...(data?.status === "done" && previewId
+          ? { preview_id: previewId }
+          : {}),
+      });
+      enqueueSnackbar(
+        "Topics is on. Sorting the last 30 days; this page fills in as it goes.",
+        { variant: "success" },
+      );
+    } catch (err) {
+      setError(errorMessage(err, "Could not turn on Topics. Try again."));
+    }
+  };
+
+  if (step === 0)
+    return (
+      <Stack
+        component="section"
+        aria-label="Get started with Topics"
+        gap={2}
+        sx={{ px: { xs: 2, sm: 3 }, py: 3, maxWidth: 1100 }}
+      >
+        <Box>
+          <Stack direction="row" alignItems="center" gap={0.75}>
+            <Typography variant="m1" component="h2">
+              Topics
+            </Typography>
+            <InfoTip
+              title={`Topics reads every ${units.one} by itself and groups them. Nobody has to write a question.`}
+            />
+          </Stack>
+          <Typography variant="s1" color="text.secondary">
+            What users want, where your AI falls short.
+          </Typography>
+        </Box>
+        {canWrite ? (
+          <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5}>
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={() => setStep(1)}
+            >
+              Set up Topics
+            </Button>
+            {Number.isFinite(perWeek) && (
+              <Typography variant="s1" color="text.secondary">
+                {`~${formatCount(Math.ceil(perWeek))} credits a week`}
+              </Typography>
+            )}
+            <Button
+              component={RouterLink}
+              to={`${paths.dashboard.insightsHub.tab(projectId, HUB_TABS.REPORTS)}?${new URLSearchParams({ new: 1, lens: "usage" })}`}
+              color="inherit"
+            >
+              Run report
+            </Button>
+          </Stack>
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            Ask an admin to turn on Topics for this project.
+          </Typography>
+        )}
+        {canWrite && reading && (
+          <Skeleton
+            variant="rounded"
+            height={240}
+            aria-label="Reading a sample"
+          />
+        )}
+        {canWrite && !reading && !failed && data?.status === "done" && (
+          <FirstScreen preview={data} units={units} />
+        )}
+        <HowCards preview={data} units={units} />
+      </Stack>
+    );
+
+  const found = setupFound(data);
+  const max = Math.max(1, ...found.map((t) => t.sessions));
+  const sampled = formatCount(data?.sampled ?? SAMPLE);
+  const foundText = found.length
+    ? `Found ${found.length} topics in a sample of ${sampled}`
+    : undefined;
+  return (
+    <Stack
+      component="section"
+      aria-label="Set up Topics"
+      gap={1.5}
+      sx={{ px: { xs: 2, sm: 3 }, py: 3, maxWidth: 760 }}
+    >
+      <Stack direction="row" alignItems="center">
+        <Typography variant="m1" component="h2" sx={{ flex: 1 }}>
+          Set up Topics
+        </Typography>
+        <Button size="small" color="inherit" onClick={() => setStep(0)}>
+          Cancel
+        </Button>
+      </Stack>
+      <Step
+        n={1}
+        title="What we read"
+        summary={readLabel}
+        state={step === 1 ? "open" : "done"}
+        onEdit={() => setStep(1)}
+      >
+        <Stack gap={1.5}>
+          <Stack direction="row" alignItems="center" gap={1.5}>
+            <Box sx={{ width: 120 }}>
+              <DailyBars
+                values={week.daily}
+                height={32}
+                label={`${unitWord} a day over the last 7 days`}
+              />
+            </Box>
+            <Typography variant="s1" sx={{ flex: 1, fontWeight: 500 }}>
+              {readLabel}
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              aria-expanded={changing}
+              onClick={() => setChanging((open) => !open)}
+            >
+              Change
+            </Button>
+          </Stack>
+          {changing && (
+            <Stack direction={{ xs: "column", sm: "row" }} gap={1.5}>
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={unit}
+                aria-label="Read"
+                onChange={(_, value) => value && setUnit(value)}
+              >
+                {unitChoices.map((u) => (
+                  <ToggleButton key={u} value={u}>
+                    {capitalised(u)}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+              <TextField
+                size="small"
+                label="Environment"
+                placeholder="All environments"
+                value={environment}
+                onChange={(event) => setEnvironment(event.target.value)}
+                inputProps={{ maxLength: 32 }}
+              />
+            </Stack>
+          )}
+          <Box>
+            <Button variant="contained" color="primary" onClick={next}>
+              Next: preview topics
+            </Button>
+          </Box>
+        </Stack>
+      </Step>
+      <Step
+        n={2}
+        title="Preview"
+        summary={foundText}
+        state={step === 2 ? "open" : step > 2 ? "done" : "later"}
+        onEdit={() => setStep(2)}
+      >
+        <Stack gap={1.5}>
+          {reading && (
+            <Stack gap={1} role="status">
+              <Typography variant="s1">
+                {`Reading a sample of ${SAMPLE} ${unit}…`}
+              </Typography>
+              <LinearProgress aria-label="Reading a sample" />
+            </Stack>
+          )}
+          {!reading && failed && (
+            <Alert
+              severity="warning"
+              action={
+                <Button color="inherit" size="small" onClick={run}>
+                  Retry
+                </Button>
+              }
+            >
+              {`${startError || "The preview could not finish."} You can turn Topics on without it.`}
+            </Alert>
+          )}
+          {!reading && !failed && data?.status === "done" && (
+            <Box sx={{ ...panelSx, p: 1.5 }}>
+              <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
+                <Typography variant="s1" sx={{ fontWeight: 600 }}>
+                  {`${found.length} topics · ${formatCount(data.sampled ?? SAMPLE)} ${unit}`}
+                </Typography>
+                <Box sx={{ flex: 1 }} />
+                <OutcomeLegend topics={found} soft live />
+              </Stack>
+              <Stack gap={0.75}>
+                {found.map((topic) => (
+                  <Box
+                    key={topic.name}
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: "150px minmax(0,1fr) 48px",
+                      alignItems: "center",
+                      gap: 1,
+                    }}
+                  >
+                    <Typography variant="s1" noWrap title={topic.name}>
+                      {topic.name}
+                    </Typography>
+                    <OutcomeBar topic={topic} max={max} soft units={units} />
+                    <Typography
+                      variant="s1"
+                      color="text.secondary"
+                      sx={{ textAlign: "right" }}
+                    >
+                      {formatCount(topic.sessions)}
+                    </Typography>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          )}
+          <Box>
+            <Button
+              variant="contained"
+              color="primary"
+              disabled={reading}
+              onClick={() => setStep(3)}
+            >
+              Next: turn on
+            </Button>
+          </Box>
+        </Stack>
+      </Step>
+      <Step n={3} title="Turn on" state={step === 3 ? "open" : "later"}>
+        <Stack gap={1.5}>
+          {Number.isFinite(month) && Number.isFinite(perWeek) && (
+            <Stack direction="row" gap={3} alignItems="flex-end">
+              <Box>
+                <Typography variant="m1" component="p">
+                  {formatCount(Math.ceil(month))}
+                </Typography>
+                <Typography variant="s3" color="text.secondary">
+                  credits to sort the last 30 days
+                </Typography>
+              </Box>
+              <Box>
+                <Typography variant="m1" component="p">
+                  {formatCount(Math.ceil(perWeek))}
+                </Typography>
+                <Typography variant="s3" color="text.secondary">
+                  credits a week after that
+                </Typography>
+              </Box>
+            </Stack>
+          )}
+          <RadioGroup
+            row
+            aria-label="Reading mode"
+            value={mode}
+            onChange={(_, value) => setMode(value)}
+          >
+            <FormControlLabel
+              value="basic"
+              control={<Radio size="small" />}
+              label="Basic"
+            />
+            <FormControlLabel
+              value="model"
+              control={<Radio size="small" />}
+              label="AI-assisted"
+            />
+          </RadioGroup>
+          {mode === "model" && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={consent}
+                  onChange={(_, value) => setConsent(value)}
+                />
+              }
+              label="I understand that model calls use AI credits."
+            />
+          )}
+          <Typography variant="s1" color="text.secondary">
+            {`Sorts the last 30 days of ${unit}, then each new one about 10 minutes after it ends.`}
+          </Typography>
+          {found.length > 0 && (
+            <CountBars
+              items={found.slice(0, 3).map((t) => ({
+                label: t.name,
+                value: t.sessions,
+              }))}
+            />
+          )}
+          <Box>
+            <Button
+              variant="contained"
+              color="primary"
+              disabled={busy || (mode === "model" && !consent)}
+              onClick={turnOn}
+            >
+              Turn on
+            </Button>
+          </Box>
+        </Stack>
+      </Step>
+      {error && <Alert severity="error">{error}</Alert>}
+    </Stack>
+  );
+}
+
+SetupTopics.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  config: PropTypes.object.isRequired,
+  canWrite: PropTypes.bool,
+};
