@@ -6713,6 +6713,12 @@ export const AgentccGatewaysListResponse = zod.object({
         ),
       provider_count: zod.number().optional(),
       model_count: zod.number().optional(),
+      delegated_batch_available: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether this console can submit a batch job through the gateway.",
+        ),
     }),
   ),
 });
@@ -6898,6 +6904,12 @@ export const AgentccGatewaysReadResponse = zod.object({
       ),
     provider_count: zod.number().optional(),
     model_count: zod.number().optional(),
+    delegated_batch_available: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Whether this console can submit a batch job through the gateway.",
+      ),
   }),
 });
 
