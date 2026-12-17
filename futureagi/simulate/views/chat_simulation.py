@@ -46,6 +46,7 @@ from simulate.services.chat_sim import (
     initiate_chat,
     send_message_to_chat,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -53,7 +54,6 @@ from simulate.services.regrade_snapshot import (
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
-from simulate.views.run_test import _call_usage_response
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
@@ -306,7 +306,7 @@ class RunTestChatExecutionView(APIView):
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
             # Each chat here is metered as text, whatever the agent.
-            refusal = _call_usage_response(run_test, action="text_call")
+            refusal = call_usage_response(run_test, action="text_call")
             if refusal is not None:
                 return refusal
 

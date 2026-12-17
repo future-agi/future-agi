@@ -40,11 +40,11 @@ from simulate.services.eval_config_edit import (
     resolve_eval_groups,
     visible_eval_template_query,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
     _bounded_run_test_list_read,
-    _call_usage_response,
     _run_test_read_queryset,
     _run_test_response_data,
 )
@@ -672,7 +672,7 @@ class ExecutePromptSimulationView(APIView):
             gate_response = check_scenarios_incomplete(final_scenario_ids, run_test)
             if gate_response is not None:
                 return gate_response
-            refusal = _call_usage_response(run_test)
+            refusal = call_usage_response(run_test)
             if refusal is not None:
                 return refusal
 

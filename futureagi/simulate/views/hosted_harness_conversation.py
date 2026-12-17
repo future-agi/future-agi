@@ -163,21 +163,16 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
     def rerun(self, request, pk=None):
         from simulate.services.evidence_drafts import refuse_for_drafting_job
         from simulate.services.harness_provider import (
-            _usage_limit_response,
+            call_usage_response,
             get_harness_provider,
         )
-        from simulate.services.harness_usage import require_harness_call_usage
         from simulate.services.harness_versioning.drafts import drafts_apply
 
         job = self._conversation.job
         refuse_for_drafting_job(job)
-        try:
-            require_harness_call_usage(job)
-        except Exception as exc:
-            response = _usage_limit_response(exc)
-            if response is None:
-                raise
-            return response
+        refusal = call_usage_response(job=job)
+        if refusal is not None:
+            return refusal
         try:
             promote_latest_checkpoint(self._conversation)
         except HostedHarnessError as exc:

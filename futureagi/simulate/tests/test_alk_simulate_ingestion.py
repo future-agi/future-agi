@@ -968,6 +968,53 @@ class TestStartTestExecution:
         assert checked == ["voice_call"]
         assert not SimTestExecution.objects.filter(run_test=run_test).exists()
 
+    @pytest.mark.requires_ee
+    def test_a_replayed_start_is_not_refused_at_the_plan_limit(
+        self, auth_client, run_test, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        checked = []
+        at_cap = False
+
+        def check(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            if not at_cap:
+                return CheckResult(allowed=True)
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="voice_sim_minutes",
+                reason="Free plan limit reached",
+            )
+
+        monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", check)
+        url = f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/"
+
+        first = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-retry"
+        )
+        assert first.status_code == 200, first.content
+        assert checked == ["voice_call"]
+
+        at_cap = True
+        replay = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-retry"
+        )
+
+        assert replay.status_code == 200, replay.content
+        assert replay.json()["result"] == first.json()["result"]
+        assert checked == ["voice_call"]
+        assert SimTestExecution.objects.filter(run_test=run_test).count() == 1
+
+        fresh = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-new"
+        )
+        assert fresh.status_code == 402, fresh.content
+        assert SimTestExecution.objects.filter(run_test=run_test).count() == 1
+
     def test_scenario_not_on_run_test_returns_400(self, auth_client, run_test):
         other = "11111111-1111-4111-8111-111111111111"
         resp = auth_client.post(

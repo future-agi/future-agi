@@ -213,6 +213,7 @@ from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_workers import attempt_end
 from simulate.services.regrade_snapshot import (
@@ -650,33 +651,6 @@ def _voice_sim_gate_response(user_organization, _gm):
     from tfc.ee_gates import voice_sim_gate_response
 
     return voice_sim_gate_response(user_organization)
-
-
-def _call_usage_response(
-    run_test: RunTest,
-    test_execution: TestExecution | None = None,
-    *,
-    action: str | None = None,
-) -> Response | None:
-    """The standard 402 when the org's call allowance is used up, else None."""
-    from simulate.models import HostedHarnessJob
-    from simulate.services.harness_provider import _usage_limit_response
-    from simulate.services.harness_usage import require_native_call_usage
-
-    job = None
-    job_id = _repository_harness_job_id(test_execution) if test_execution else None
-    if job_id:
-        job = HostedHarnessJob.no_workspace_objects.filter(
-            id=job_id, organization_id=run_test.organization_id
-        ).first()
-    try:
-        require_native_call_usage(run_test, test_execution, job=job, action=action)
-    except Exception as exc:
-        response = _usage_limit_response(exc)
-        if response is None:
-            raise
-        return response
-    return None
 
 
 def _soft_delete_run_test_eval_configs(run_test):
@@ -1338,7 +1312,13 @@ class RunTestExecutionView(APIView):
             # the generic hosted runner can execute calls, but cannot recreate/reset that job's
             # Compose/process environment or seeded world.
             repository_execution = _latest_repository_harness_execution(run_test)
-            refusal = _call_usage_response(run_test, repository_execution)
+            refusal = call_usage_response(
+                run_test,
+                repository_execution,
+                job_id=_repository_harness_job_id(repository_execution)
+                if repository_execution
+                else None,
+            )
             if refusal is not None:
                 return refusal
             if repository_execution is not None:
@@ -8378,7 +8358,11 @@ class CallExecutionRerunView(APIView):
             requested_max_credits = request.validated_data.get("max_credits")
             if rerun_type != "eval_only":
                 # Resume and call reruns place calls; refuse before any is queued.
-                refusal = _call_usage_response(test_execution.run_test, test_execution)
+                refusal = call_usage_response(
+                    test_execution.run_test,
+                    test_execution,
+                    job_id=_repository_harness_job_id(test_execution),
+                )
                 if refusal is not None:
                     return refusal
             if request.validated_data.get("unfinished_only"):
@@ -9056,7 +9040,13 @@ class TestExecutionRerunView(APIView):
                     if forbidden is not None:
                         return forbidden
             if rerun_type != "eval_only":
-                refusal = _call_usage_response(run_test, repository_execution)
+                refusal = call_usage_response(
+                    run_test,
+                    repository_execution,
+                    job_id=_repository_harness_job_id(repository_execution)
+                    if repository_execution
+                    else None,
+                )
                 if refusal is not None:
                     return refusal
 

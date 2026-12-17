@@ -1067,6 +1067,26 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
     _require_harness_action(str(job.organization_id), action)
 
 
+def native_call_action(modality: str | None) -> str:
+    """The metered call type for a native call: ``voice_call`` for voice, else
+    ``text_call``, the type the call's usage is recorded as."""
+    return (
+        "voice_call"
+        if modality == AgentDefinition.AgentTypeChoices.VOICE
+        else "text_call"
+    )
+
+
+def native_call_action_for_call(call_id: Any) -> str:
+    """``native_call_action`` for a stored call; ``voice_call`` when it is not found."""
+    call_type = (
+        CallExecution.no_workspace_objects.filter(id=call_id)
+        .values_list("simulation_call_type", flat=True)
+        .first()
+    )
+    return native_call_action(call_type or CallExecution.SimulationCallType.VOICE)
+
+
 def require_native_call_usage(
     run_test: RunTest,
     test_execution: TestExecution | None = None,
@@ -1089,11 +1109,7 @@ def require_native_call_usage(
                 run_test.agent_definition.agent_type,
                 test_execution=test_execution,
             )
-        action = (
-            "voice_call"
-            if agent_type == AgentDefinition.AgentTypeChoices.VOICE
-            else "text_call"
-        )
+        action = native_call_action(agent_type)
     _require_harness_action(str(run_test.organization_id), action)
 
 
