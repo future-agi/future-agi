@@ -30,6 +30,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Installing a branch from source](#installing-a-branch-from-source)
   - [Switching between Standalone and Distributed](#switching-between-standalone-and-distributed)
 - [Optional feature extras](#optional-feature-extras)
+  - [Omega gateway and Console (optional)](#omega-gateway-and-console-optional)
 - [Configuration](#configuration)
   - [Secrets that must be changed](#secrets-that-must-be-changed)
   - [The Django admin](#the-django-admin)
@@ -413,6 +414,22 @@ docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clic
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
+#### The app container's user
+
+Every program in the `app` container (API, Temporal, Redis, object storage,
+nginx, collector, gateway) runs as uid 10001 (`futureagi`), with no Linux
+capabilities. `docker-compose.yml` starts the container as root with a few
+capabilities only so its entrypoint can hand `/data` to that uid (an install
+upgraded from a release that ran as root); it then drops to 10001 for good,
+under `no-new-privileges`. Files you bind-mount into it must be readable by
+uid 10001: the `GOOGLE_APPLICATION_CREDENTIALS` key file and a custom
+`AGENTCC_CONFIG_PATH`. If one is not, the app stops at start with
+`[start] /etc/futureagi/secrets/... is not readable by uid 10001`; make the
+host file readable to it (`chmod 0644`, or `sudo chown 10001` with mode
+`0600`). Run maintenance commands as that user too:
+`docker compose exec --user 10001 app ...` (`docker compose run --rm app ...`
+drops to it on its own).
+
 #### Code evals and the sandbox
 
 Custom code evals and built-in code-backed evals run user-written Python or
@@ -776,6 +793,16 @@ The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
 `TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
 publish as `futureagi/serving:<version>-gpu`.
 
+### Omega gateway and Console (optional)
+
+The Omega Console is served to Future AGI at `/omega/console/?embed=1` on the
+UI's origin. Nothing serves that path by default: it answers 404 JSON. To
+serve the Console with a self-hosted install, follow
+[deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
+and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
+overlay, the Console build from Omega EE, and the check that
+`/omega/console/?embed=1` answers 200).
+
 ---
 
 ## Configuration
@@ -871,16 +898,21 @@ and moving on. Use the command for your deployment each time:
 
 - **Root `.env` installs:** Set both tokens in the repository-root `.env` and
   run `docker compose up -d` with the install's existing Compose file selection.
-- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
-  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
-  the container environment file for both `backend` and `agentcc-gateway`.
-  The overlay passes the current token from `--env-file`, not the previous one.
-  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
-  do not delete the entry. Run the production command from the repository root
+- **Production overlay:** Set both `AGENTCC_ADMIN_TOKEN` and
+  `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the `--env-file`
+  that the production Compose helper reads. The helper passes both tokens to
+  `backend` and `agentcc-gateway`. It reads only a file its owner alone can
+  open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
+  open, run `chmod 600 deploy/.env.production`.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
+  do not delete the entry. An overlap started with the previous token in the
+  repository-root `.env` must move it into `deploy/.env.production` before
+  upgrading: the helper's backend env file overrides the root `.env` and sets
+  the previous token empty. Run the production command from the repository root
   at every step:
 
   ```bash
-  docker compose --env-file deploy/.env.production \
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
     up -d --no-build --wait --wait-timeout 1200
   ```
@@ -1117,9 +1149,18 @@ organization can create a sandbox only when both of these are on:
    ```bash
    docker compose exec app python manage.py omega_rollout grant-operator \
      --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
+   docker compose exec app python manage.py omega_rollout resolve-org \
+     --email <owner@example.com>
    docker compose exec app python manage.py omega_rollout allow sandboxes \
      --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
    ```
+
+   `resolve-org` prints the organization UUIDs the owner is an active member
+   of, so `<org-uuid>` never comes from a display name (names are not unique)
+   and no `manage.py shell` is needed, also under `ENV_TYPE=production` with
+   `NO_STARTUP_DB_MUTATIONS=true`. The operator needs no `--staff` account:
+   `grant-operator` gives only `operate_rollout`, while `--staff` would also
+   open Django admin and support login.
 
    `allow` defaults to `--cohort partner`, which admits nothing until the
    product reaches stage `S1`; `--cohort staff` admits from `S0`.

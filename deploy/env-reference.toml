@@ -2456,10 +2456,16 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
+    keys = ["FI_ADMIN_ENV_DIR"]
+    default = "unset"
+    setups = ["D"]
+    text = "Private directory of per-command credential files created by the production Compose helper. Use the production command in deploy/README.md; do not set this in the installation file."
+
+    [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = ["S", "D"]
-    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
+    setups = ["S", "D", "H"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. With the production overlay, set both tokens in the `--env-file` (`deploy/.env.production`); the production Compose helper in deploy/README.md passes both from that file to the backend and gateway. Helm: set it only in the app Secret (`secrets.existingSecret`, or `secrets.extra` when the chart manages the Secret), not in `extraEnv` or `extraEnvFrom`. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
@@ -2490,6 +2496,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "unset (hosted MCP and tools stay fail-closed); Helm: `agentccGateway.hostedMcpQualification`, `agentccGateway.hostedToolsQualification`, `agentccGateway.deploymentEnvironment`"
     setups = ["H"]
     text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_DJANGO_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
@@ -2559,9 +2571,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`80`; Helm: `8080` when native HTTPS is enabled"
+    default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
+    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2571,7 +2583,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 

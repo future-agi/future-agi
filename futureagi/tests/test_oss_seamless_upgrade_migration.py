@@ -37,6 +37,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 HELM_BOOTSTRAP_JOB = (
     REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "bootstrap" / "job.yaml"
 )
+HELM_POST_UPGRADE_JOB = (
+    REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "post-upgrade-job.yaml"
+)
+STANDALONE_RUN_BOOTSTRAP = REPO_ROOT / "deploy" / "standalone" / "bin" / "run-bootstrap"
 
 
 @pytest.mark.django_db
@@ -365,7 +369,7 @@ def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
 
 @pytest.mark.django_db
 def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
-    """Verify Helm pre-upgrade hook contract, operator authorization, and /health/ 200."""
+    """Verify Helm pre-upgrade, post-upgrade, Standalone phase, operator auth, and /health/ 200."""
     assert "reconcile_oss_upgrade_data" in OPERATOR_STARTUP_MUTATION_COMMANDS
 
     job_yaml = HELM_BOOTSTRAP_JOB.read_text()
@@ -375,9 +379,95 @@ def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
     assert '"SERVICE_TYPE" "bootstrap"' in job_yaml
     assert "bootstrap_install" in job_yaml
 
+    post_yaml = HELM_POST_UPGRADE_JOB.read_text()
+    assert "post-upgrade" in post_yaml
+    assert "argocd.argoproj.io/hook: PostSync" in post_yaml
+    assert 'argocd.argoproj.io/sync-wave: "1"' in post_yaml
+    assert '"NO_STARTUP_DB_MUTATIONS" "false"' in post_yaml
+    assert '"STARTUP_DB_MUTATION_MODE" "operator"' in post_yaml
+    assert '"SERVICE_TYPE" "bootstrap"' in post_yaml
+    assert "reconcile_oss_upgrade_data" in post_yaml
+    assert "post-rollout" in post_yaml
+
+    run_bootstrap = STANDALONE_RUN_BOOTSTRAP.read_text()
+    assert "FI_UPGRADE_RECONCILE_PHASE" in run_bootstrap
+    assert "all" in run_bootstrap
+
     client = Client()
     resp = client.get("/health/")
     assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_reconcile_monitor_delivery_keys_and_no_key_fail_closed(monkeypatch, settings):
+    """Verify INTEGRATION_ENCRYPTION_KEYS works for post-rollout and missing keys skip cleanly."""
+    from io import StringIO
+
+    from tfc.management.commands.reconcile_oss_upgrade_data import (
+        _is_ephemeral_integration_key,
+    )
+
+    # 1. INTEGRATION_ENCRYPTION_KEYS without INTEGRATION_ENCRYPTION_KEY is persistent, not ephemeral.
+    monkeypatch.setenv("ENV_TYPE", "local")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv(
+        "INTEGRATION_ENCRYPTION_KEYS", Fernet.generate_key().decode("ascii")
+    )
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = None
+    settings.TESTING = False
+    settings.INTEGRATION_ENCRYPTION_KEY = ""
+    settings.INTEGRATION_ENCRYPTION_KEYS = ""
+    assert _is_ephemeral_integration_key() is False
+
+    # Restore TESTING=True and seed a plaintext UserAlertMonitor row.
+    settings.TESTING = True
+    org = Organization.objects.create(name=f"Monitor Key Org {uuid.uuid4().hex[:8]}")
+    monitor = UserAlertMonitor.objects.create(
+        name="Keyed Backfill Monitor",
+        metric_type="latency",
+        organization=org,
+        threshold_operator="greater_than",
+    )
+    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
+    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"UPDATE {table} SET slack_webhook_url = %s WHERE {pk_col} = %s",
+            ["https://hooks.slack.com/services/T222/B333/plain", monitor.pk],
+        )
+
+    # 2. Missing key must fail closed with skipped_no_key rather than reporting encrypted.
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    settings.INTEGRATION_ENCRYPTION_KEY = ""
+    settings.INTEGRATION_ENCRYPTION_KEYS = ""
+    settings.INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = ""
+    no_key_res = reconcile_monitor_delivery_credentials()
+    assert no_key_res["status"] == "skipped_no_key"
+    assert no_key_res["monitor_rows_encrypted"] == 0
+    assert no_key_res["pending_plaintext_rows"] >= 1
+
+    # 3. With INTEGRATION_ENCRYPTION_KEYS set, phase="post-rollout" encrypts plaintext rows idempotently.
+    key = Fernet.generate_key().decode("ascii")
+    settings.INTEGRATION_ENCRYPTION_KEYS = key
+    out = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="post-rollout", stdout=out)
+    parsed = json.loads(out.getvalue())
+    assert parsed["monitors"]["status"] == "encrypted"
+    assert parsed["monitors"]["monitor_rows_encrypted"] >= 1
+
+    with connection.cursor() as cur:
+        cur.execute(
+            f"SELECT slack_webhook_url FROM {table} WHERE {pk_col} = %s",
+            [monitor.pk],
+        )
+        stored_val = cur.fetchone()[0]
+    assert stored_val.startswith("enc:v1:")
+    assert (
+        Fernet(key.encode("ascii")).decrypt(
+            stored_val[len("enc:v1:") :].encode("ascii")
+        )
+        == b"https://hooks.slack.com/services/T222/B333/plain"
+    )
 
 
 @pytest.mark.django_db
@@ -472,3 +562,88 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     }
     _inject_guardrail_credentials(checks, org.id)
     assert checks["external_partner"]["config"]["api_key"] == "partner-secret-xyz"
+
+
+@pytest.mark.django_db
+def test_failed_oss_upgrade_data_reconcile_retries_and_preserves_guardrail_secrets(
+    monkeypatch,
+):
+    """Transient DatabaseError during oss_upgrade_data_reconcile must propagate on real migrate
+    so the next boot/reconcile retries, and guardrail secrets remain intact across all phases."""
+    from io import StringIO
+    from unittest.mock import patch
+
+    from django.apps import apps as django_apps
+    from django.db import DatabaseError
+
+    from integrations.services.credentials import CredentialManager
+    from model_hub.apps import _seed_prompt_labels_after_migrate
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.prompt_base_template import PromptBaseTemplate
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    org = Organization.objects.create(
+        name=f"Guardrail Retry Org {uuid.uuid4().hex[:8]}"
+    )
+    blob = CredentialManager.encrypt(
+        {"external_partner": {"api_key": "partner-retry-secret-xyz"}}
+    )
+    policy = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        checks=[
+            {
+                "name": "external_partner",
+                "config": {"api_key": "__encrypted__"},
+            }
+        ],
+        encrypted_check_configs=blob,
+    )
+    dataset = Dataset.objects.create(
+        name=f"Retry Dataset {uuid.uuid4().hex[:6]}", organization=org
+    )
+    Dataset._base_manager.filter(pk=dataset.pk).update(dataset_config=None)
+
+    model_hub_cfg = django_apps.get_app_config("model_hub")
+
+    # 1. Transient DatabaseError inside reconcile_prompts must not be silently swallowed.
+    with patch.object(
+        PromptBaseTemplate,
+        "create_default_sample_templates",
+        side_effect=DatabaseError("transient connection reset"),
+    ):
+        with pytest.raises(DatabaseError, match="transient connection reset"):
+            _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+
+    # 2. Retry succeeds cleanly (via both post_migrate and explicit reconcile_oss_upgrade_data
+    # across expand/post-rollout/all) and repairs the previously pending dataset row.
+    _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {}
+
+    for phase in ("expand", "post-rollout", "all"):
+        buf = StringIO()
+        call_command("reconcile_oss_upgrade_data", phase=phase, stdout=buf)
+        assert "guardrails" not in json.loads(buf.getvalue())
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+    assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
+        "external_partner": {"api_key": "partner-retry-secret-xyz"}
+    }
+
+    # 3. Direct failure in reconcile_datasets also propagates on real migrate and retries cleanly.
+    Dataset._base_manager.filter(pk=dataset.pk).update(column_config=None)
+    monkeypatch.setattr(
+        reconcile_mod,
+        "reconcile_datasets",
+        lambda **_: (_ for _ in ()).throw(RuntimeError("transient reconcile failure")),
+    )
+    with pytest.raises(RuntimeError, match="transient reconcile failure"):
+        _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob

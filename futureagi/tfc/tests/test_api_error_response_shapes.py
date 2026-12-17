@@ -40,6 +40,10 @@ RAW_ERROR_DEBT_BY_FILE = {
     Path("futureagi/ee/cloud/control_plane/activation.py"): 8,
     Path("futureagi/ee/cloud/control_plane/views.py"): 10,
     Path("futureagi/model_hub/views/develop_dataset.py"): 10,
+    # Datasets V2 sharing and schema refusals keep the dataset screens' existing
+    # {status, error|message} body, as develop_dataset.py does.
+    Path("futureagi/model_hub/services/dataset_schema.py"): 1,
+    Path("futureagi/model_hub/services/dataset_share.py"): 1,
     Path("futureagi/model_hub/views/dataset_optimization.py"): 8,
     Path("futureagi/model_hub/views/experiments.py"): 1,
     # Experiment submit refusals (autocommit, cancelled or unconfirmed

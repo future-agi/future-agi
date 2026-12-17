@@ -617,6 +617,58 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(matrixRow("Voice Simulation")).toBeTruthy();
   });
 
+  it("moves the Team price on the plan card and the Compare plans header together when the catalog price changes", async () => {
+    const reply = v2Reply({ plan: "developer" });
+    // Only the catalog changes; the tiers still carry the old $29 fee.
+    reply.data.result.pricing_v2 = {
+      ...PRICING_V2,
+      plans: CATALOG_PLANS.map((p) =>
+        p.key === "team" ? { ...p, monthly_usd: 49, usage_minimum_usd: 49 } : p,
+      ),
+    };
+    await renderPage(reply);
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(team).toHaveTextContent("$49.00/mo minimum");
+    expect(team).not.toHaveTextContent("$29.00");
+    expect(screen.getByText("Team ($49.00/mo)")).toBeInTheDocument();
+    expect(screen.queryByText("Team ($29.00/mo)")).not.toBeInTheDocument();
+  });
+
+  it("shows which V2 plans get monitors and alerts, RBAC, SSO and audit logs", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const matrixRow = (label) =>
+      screen
+        .getAllByRole("row")
+        .find((row) => row.firstChild?.textContent === label);
+    const planCells = (label) =>
+      within(matrixRow(label)).getAllByRole("cell").slice(1);
+
+    // On every plan (billing.yaml turns them on for all plans): a check in
+    // each of the four plan columns.
+    ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells).toHaveLength(4);
+      cells.forEach((cell) => {
+        expect(cell.querySelector(".component-iconify")).not.toBeNull();
+        expect(cell.textContent).toBe("");
+      });
+    });
+    // Security Pack features: an add-on on Business, included on Enterprise.
+    ["SAML SSO", "Audit Logs"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells.map((c) => c.textContent)).toEqual([
+        "",
+        "",
+        "Security Pack",
+        "",
+      ]);
+    });
+    // The legacy numeric rows keyed on monitors / alerts are not shown.
+    expect(matrixRow("Alert Rules")).toBeUndefined();
+  });
+
   it("shows sub-micro usage rates in the All usage rates drawer instead of $0.00", async () => {
     await renderPage(v2Reply({ plan: "team" }));
 

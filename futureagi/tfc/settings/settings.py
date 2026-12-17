@@ -1314,6 +1314,13 @@ ERROR_FEED_OMEGA_SIMULATION_CONCURRENCY = int(
         str(max(20, ERROR_FEED_OMEGA_PROJECT_CONCURRENCY)),
     )
 )
+# Reader pipeline for Omega investigations: one-call readers beside the loop and a
+# final check of every finding. Needs a worker with OMEGA_CHECK_MODEL_ID; without one
+# the worker runs the loop alone. A reported finding needs at least this check score.
+ERROR_FEED_READER_PIPELINE = os.getenv("ERROR_FEED_READER_PIPELINE", "false") == "true"
+ERROR_FEED_READER_MIN_CHECK_SCORE = min(
+    5, max(1, int(os.getenv("ERROR_FEED_READER_MIN_CHECK_SCORE", "5")))
+)
 # Group completed Omega findings once all enforced budget caps are configured.
 ERROR_FEED_GROUPING_ENABLED = os.getenv("ERROR_FEED_GROUPING_ENABLED", "true") == "true"
 ERROR_FEED_GROUPING_ALL_PROJECTS = (
@@ -2890,6 +2897,13 @@ SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
     "1",
     "yes",
 )
+# Publishing unchanged files as {path, sha256} references and the batch fetch of
+# files by hash. Off by default: enable per installation once clients send them.
+SKILLS_FILE_REFS_ENABLED = os.getenv("SKILLS_FILE_REFS_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 # Enable only after isolated-credential SDK/CLI conformance. Disabling this
 # never disables legacy label protection, quarantine checks or credential revoke.
 SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
@@ -2898,6 +2912,11 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 # Campaign persistence does not qualify the repository executor or enable rollouts.
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# The scheduled label-consequence job reads ClickHouse every 15 minutes for each
+# watched production or protected label move. Keep it off until enabled per deploy.
+SKILLS_LABEL_CONSEQUENCES_ENABLED = os.getenv(
+    "SKILLS_LABEL_CONSEQUENCES_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 

@@ -12,11 +12,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class StandaloneObjectStorageHardeningTests(unittest.TestCase):
     def test_minio_runs_unprivileged_and_loopback_only_in_standalone(self):
+        # Bundled MinIO runs under its own unprivileged `objects` uid (18061),
+        # separate from the container's service user (uid 10001), with no
+        # capabilities, while the baked non-root supervisord sets no user=.
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
+        self.assertIn("groupadd --system --gid 18061 objects", dockerfile)
         self.assertIn("--uid 18061", dockerfile)
         self.assertIn(" objects", dockerfile)
+        self.assertEqual(
+            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
+        )
 
         supervisord = (ROOT / "deploy" / "standalone" / "supervisord.conf").read_text(
             encoding="utf-8"
@@ -26,15 +33,21 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         )
         self.assertIsNotNone(match, "[program:objects] section missing")
         section = match.group(1)
-        self.assertIn("user=objects", section)
+        self.assertNotIn("user=", section)
         self.assertIn("--address 127.0.0.1:9007", section)
         self.assertNotIn("--address :9005", section)
 
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
+        self.assertIn("OBJECTS_UID=18061", start_script)
         self.assertIn(
-            "find /data/objects \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +",
+            '--reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups',
+            start_script,
+        )
+        self.assertIn("env -i", start_script)
+        self.assertIn(
+            'find "$dir/objects" \\( ! -user objects -o ! -group objects \\) -exec chown -h objects:objects {} +',
             start_script,
         )
 

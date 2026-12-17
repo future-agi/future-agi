@@ -237,6 +237,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
+from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -268,6 +269,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_for_column,
     rename_derived_variables_in_run_prompter,
 )
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -9367,9 +9369,18 @@ class DeleteTemplateEvalsView(APIView):
                     "Only organization Admins and Owners may delete organization-level evaluation templates"
                 )
 
-            eval_template.deleted = True
-            eval_template.deleted_at = timezone.now()
-            eval_template.save(update_fields=["deleted", "deleted_at"])
+            with transaction.atomic():
+                eval_template.deleted = True
+                eval_template.deleted_at = timezone.now()
+                eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=_request_organization(request),
+                    route="dataset-template-delete",
+                    related_ids={"dataset_id": dataset.id},
+                )
             return self._gm.success_response("Eval deleted successfully")
 
         except Http404:
@@ -9550,6 +9561,17 @@ class EditAndRunUserEvalView(APIView):
                                 )
                     new_template.config = new_config
                     new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="dataset-edit-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": eval_metric.dataset_id,
+                        },
+                    )
                     # Assign the full object (not just _id) so the FK cache
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
@@ -10022,7 +10044,19 @@ class AddUserEvalView(CreateAPIView):
                                     value
                                 )
                     new_template.config = new_config
-                    new_template.save()
+                    with transaction.atomic():
+                        new_template.save()
+                        audit_eval_template_change(
+                            request,
+                            new_template,
+                            eval_template_audit.CREATED,
+                            organization=new_template.organization,
+                            route="dataset-add-save-as-template",
+                            related_ids={
+                                "source_template_id": template.id,
+                                "dataset_id": dataset.id,
+                            },
+                        )
                     template_id = new_template.id
                 except ValidationError as e:
                     return self._gm.bad_request(", ".join(e.messages))
@@ -16800,7 +16834,19 @@ class AddCompareExperimentEvalView(APIView):
                             new_config["function_params_schema"][key]["default"] = value
 
                 new_template.config = new_config
-                new_template.save()
+                with transaction.atomic():
+                    new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="compare-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": dataset_id,
+                        },
+                    )
                 template_id = new_template.id
                 selected_template = new_template
 
