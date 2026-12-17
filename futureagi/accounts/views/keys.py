@@ -42,6 +42,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
@@ -244,6 +245,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(
                     "page_number must be >= 0 and page_size must be >= 1."
                 )
+            page_size = clamp_page_size(page_size, default=20)
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")

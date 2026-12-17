@@ -3,9 +3,11 @@ import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 
 const CustomExperimentGroupHeader = ({
   group,
+  col,
   displayName,
   api: _api,
   columnGroup: _columnGroup,
@@ -30,9 +32,10 @@ const CustomExperimentGroupHeader = ({
   const renderIcon = () => {
     if (group.origin === "Evaluation" || group.origin === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col ?? group}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="info.success"
         />
       );
     } else if (group.origin === "run_prompt") {
@@ -133,6 +136,7 @@ const CustomExperimentGroupHeader = ({
 CustomExperimentGroupHeader.propTypes = {
   displayName: PropTypes.string,
   group: PropTypes.object,
+  col: PropTypes.object,
   api: PropTypes.object,
   columnGroup: PropTypes.object,
   showColumnMenu: PropTypes.func,

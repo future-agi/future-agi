@@ -36,6 +36,9 @@ const (
 	minBatchTimeout           = 15 * time.Second
 	maxBatchTimeout           = 60 * time.Second
 	timeoutPerRecord          = 15 * time.Millisecond
+	// maxFlushBatchBytes caps each webhook POST's estimated size as well, so
+	// a batch of records carrying large bodies is split below the count cap.
+	maxFlushBatchBytes = 4 << 20
 )
 
 // Enqueue refuses records while the buffer holds twice maxBuffer, and warns
@@ -458,6 +461,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	}
 	if f.closed {
 		f.lost++
+		f.droppedRecords.Add(1)
 		f.mu.Unlock()
 		return
 	}
@@ -838,6 +842,57 @@ func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
 	return chunks
 }
 
+func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
+	if maxBytes <= 0 || len(chunks) == 0 {
+		return chunks
+	}
+	var bounded [][]TraceRecord
+	for _, chunk := range chunks {
+		totalBytes := 0
+		exceeds := false
+		for _, rec := range chunk {
+			totalBytes += estimateRecordBytes(rec)
+			if totalBytes > maxBytes {
+				exceeds = true
+				break
+			}
+		}
+		if !exceeds {
+			bounded = append(bounded, chunk)
+			continue
+		}
+		start, chunkBytes := 0, 0
+		for i, rec := range chunk {
+			recBytes := estimateRecordBytes(rec)
+			if i > start && chunkBytes+recBytes > maxBytes {
+				bounded = append(bounded, chunk[start:i])
+				start, chunkBytes = i, 0
+			}
+			chunkBytes += recBytes
+		}
+		bounded = append(bounded, chunk[start:])
+	}
+	return bounded
+}
+
+// estimateRecordBytes is a cheap upper-bound guess of a record's encoded
+// size, used to keep each webhook POST under maxFlushBatchBytes.
+func estimateRecordBytes(rec TraceRecord) int {
+	size := 512 + len(rec.RequestID) + len(rec.Model) + len(rec.ResolvedModel) +
+		len(rec.Provider) + len(rec.ErrorMessage) + len(rec.RequestBodyJSON) +
+		len(rec.ResponseBodyJSON)
+	for k, vs := range rec.RequestHeaders {
+		size += len(k) + 8
+		for _, v := range vs {
+			size += len(v) + 4
+		}
+	}
+	for k, v := range rec.Metadata {
+		size += len(k) + len(v) + 8
+	}
+	return size
+}
+
 func (f *LogFlusher) flush() {
 	f.sendMu.Lock()
 	defer f.sendMu.Unlock()
@@ -854,6 +909,7 @@ func (f *LogFlusher) flush() {
 		batchSize = defaultMaxWebhookBatch
 	}
 	chunks := splitRecordChunks(records, batchSize)
+	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
 		// Events only.
 		f.flushBatch(nil, events)
@@ -993,6 +1049,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 			slog.Info("log flusher: spooled undelivered request logs at shutdown", "count", undelivered)
 			undelivered = 0
 		}
+		f.droppedRecords.Add(int64(undelivered))
 	}
 	f.spoolSpill()
 	if f.hasEvents() {
@@ -1004,6 +1061,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 	delivered := len(records) - undelivered
 
 	f.mu.Lock()
+	f.droppedRecords.Add(int64(len(f.spill)))
 	undelivered += f.lost + len(f.spill) // spilled after the last spool write
 	f.spill = nil
 	lostEvents := f.lostEvents + len(f.events)
@@ -1049,10 +1107,15 @@ func (f *LogFlusher) deliver(ctx context.Context, records []TraceRecord) (int, e
 func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]TraceRecord, error) {
 	var undelivered []TraceRecord
 	var lastErr error
-	for start := 0; start < len(records); start += f.maxBuffer {
-		batch := records[start:min(start+f.maxBuffer, len(records))]
+	batchSize := f.maxBatchSize
+	if batchSize <= 0 || (f.maxBuffer > 0 && f.maxBuffer < batchSize) {
+		batchSize = f.maxBuffer
+	}
+	start := 0
+	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {
+			start += len(batch)
 			continue
 		}
 		var status statusError
@@ -1062,8 +1125,10 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		if !permanentRefusal(status.status, status.code) {
 			undelivered = append(undelivered, batch...)
 		} else {
+			f.droppedRecords.Add(int64(len(batch)))
 			f.forget(batch)
 		}
+		start += len(batch)
 		lastErr = err
 	}
 	return undelivered, lastErr
@@ -1318,6 +1383,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			f.spill = append(f.spill, records...) // spooled at the next flush
 			return
 		}
+		f.droppedRecords.Add(int64(len(records)))
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
@@ -1328,6 +1394,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		if f.spool != nil {
 			f.spill = append(f.spill, records[capacity:]...)
 		} else {
+			f.droppedRecords.Add(int64(len(records) - capacity))
 			slog.Warn("log flusher: partial re-enqueue, dropping excess",
 				"re_enqueued", capacity,
 				"dropped", len(records)-capacity,

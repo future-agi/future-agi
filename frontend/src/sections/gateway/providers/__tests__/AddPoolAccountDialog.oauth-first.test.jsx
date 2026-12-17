@@ -5,6 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import AddPoolAccountDialog from "../AddPoolAccountDialog";
+import {
+  OAUTH_SUBSCRIPTION_PROVIDERS,
+  OFFICIAL_16_PROVIDERS,
+  isSupportedOmegaCliLoginCommand,
+} from "../providerBrands";
 
 const { mockPost, mockPut } = vi.hoisted(() => ({
   mockPost: vi.fn(),
@@ -89,6 +94,36 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         expect.any(Object),
       );
     });
+  });
+
+  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff (OME-1519)", () => {
+    for (const providerId of ["openai", "google", "github", "devin", "meta", "custom"]) {
+      const view = renderDialog({ initialProvider: providerId });
+      expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
+      expect(screen.queryByTestId("pool-cli-command")).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set (OME-1519)", () => {
+    const allProviders = [
+      ...OFFICIAL_16_PROVIDERS,
+      ...OAUTH_SUBSCRIPTION_PROVIDERS,
+    ];
+    for (const provider of allProviders) {
+      if (provider.cliCommand != null) {
+        expect(
+          isSupportedOmegaCliLoginCommand(provider.cliCommand),
+          `${provider.id}: ${provider.cliCommand}`,
+        ).toBe(true);
+        expect(provider.cliCommand).not.toContain("--gateway");
+      }
+    }
+    expect(isSupportedOmegaCliLoginCommand("omega login google --gateway https://gw.example")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login github")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login devin")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login meta")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login google --oauth")).toBe(true);
   });
 
   it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {
@@ -204,7 +239,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     });
     try {
     const expectedMessage =
-      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below or connect via Terminal / CLI.";
+      "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below.";
 
     // Path 1: authorization_url returned without client_id
     mockPost.mockResolvedValueOnce({

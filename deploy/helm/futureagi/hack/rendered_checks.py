@@ -1025,14 +1025,45 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
 
     # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
-    # a writable GATEWAY_POOL_STORE_PATH.
+    # a durable store (shared Redis or a mounted PVC backing GATEWAY_POOL_STORE_PATH).
     pool_keys = []
     for doc in workloads:
         if component(doc) != "agentcc-gateway":
             continue
+        spec = pod_spec(doc)
+        pvc_volumes = {
+            v["name"]
+            for v in spec.get("volumes", [])
+            if v.get("persistentVolumeClaim")
+        }
         for container in containers(doc):
-            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+            ev = env_values(container)
+            pool_path = ev.get("GATEWAY_POOL_STORE_PATH")
+            if not pool_path:
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            has_redis = bool(ev.get("AGENTCC_REDIS_ADDRESS"))
+            mounted_pvc_paths = [
+                m["mountPath"].rstrip("/")
+                for m in container.get("volumeMounts", [])
+                if m.get("name") in pvc_volumes and m.get("mountPath")
+            ]
+            has_pvc_store = bool(
+                pool_path
+                and any(
+                    pool_path == mp or pool_path.startswith(mp + "/")
+                    for mp in mounted_pvc_paths
+                )
+            )
+            if not has_redis and not has_pvc_store and not any(
+                "rediss://" in str(env_values(c).get("REDIS_URL", ""))
+                for w in workloads
+                if component(w) == "backend"
+                for c in containers(w)
+            ):
+                failed.append(
+                    f"{name}: gateway lacks a durable Connected Accounts store "
+                    "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
+                )
             found_key = None
             for entry in container.get("env", []):
                 if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
@@ -1460,6 +1491,53 @@ def check_external_secrets(docs: list[dict]) -> list[str]:
     ):
         if key in data:
             failed.append(f"external-secrets: the chart still generates {key}")
+    return failed
+
+
+
+EXECUTOR_APPARMOR = "container.apparmor.security.beta.kubernetes.io/code-executor"
+# codeExecutor.confinement: the named profiles by default (the node-installed
+# seccomp JSON and AppArmor profile), Unconfined only with "relaxed".
+EXECUTOR_CONFINEMENT = {
+    "profiles": (
+        {"type": "Localhost", "localhostProfile": "futureagi/fa-code-executor.json"},
+        "localhost/fa-code-executor",
+    ),
+    "relaxed": ({"type": "Unconfined"}, "unconfined"),
+}
+
+
+def check_executor_confinement(name: str, docs: list[dict]) -> list[str]:
+    """The code executor runs non-privileged under the named seccomp and AppArmor
+    profiles, except in the executor-relaxed render (codeExecutor.confinement=relaxed)."""
+    failed = []
+    mode = "relaxed" if name == "executor-relaxed" else "profiles"
+    seccomp, apparmor = EXECUTOR_CONFINEMENT[mode]
+    executors = [
+        d for d in docs if d["kind"] == "Deployment" and component(d) == "code-executor"
+    ]
+    if name in ("all-components", "executor-relaxed") and not executors:
+        failed.append(f"{name}: no code executor Deployment rendered")
+    for doc in executors:
+        annotations = doc["spec"]["template"]["metadata"].get("annotations") or {}
+        if annotations.get(EXECUTOR_APPARMOR) != apparmor:
+            failed.append(
+                f"{name}: code executor AppArmor is {annotations.get(EXECUTOR_APPARMOR)!r}, "
+                f"expected {apparmor!r} ({mode})"
+            )
+        spec = pod_spec(doc)
+        if (spec.get("securityContext") or {}).get("seccompProfile"):
+            failed.append(f"{name}: the code executor pod sets a pod-level seccompProfile")
+        for container in containers(doc):
+            sc = container.get("securityContext") or {}
+            if sc.get("privileged") is not False:
+                failed.append(f"{name}: code executor {container['name']} privileged={sc.get('privileged')!r}")
+            got = sc.get("seccompProfile")
+            if got != seccomp:
+                failed.append(
+                    f"{name}: code executor container {container['name']} seccompProfile is "
+                    f"{got}, expected {seccomp} ({mode})"
+                )
     return failed
 
 

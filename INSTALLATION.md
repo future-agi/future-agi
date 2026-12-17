@@ -32,6 +32,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Optional feature extras](#optional-feature-extras)
 - [Configuration](#configuration)
   - [Secrets that must be changed](#secrets-that-must-be-changed)
+  - [The Django admin](#the-django-admin)
   - [Ports reference](#ports-reference)
 - [Telemetry and outbound connections](#telemetry-and-outbound-connections)
 - [Services and what they do](#services-and-what-they-do)
@@ -257,7 +258,7 @@ literal placeholder `CHANGEME-set-by-bin-install`).
 | CPU                   | 2 vCPU                                   | 4+ vCPU                   |                                                                                                                |
 | Docker memory         | 4 GB (3 GB minimum); idles at about 1 GB | 12–16 GB (6 GB minimum)   | The Docker VM's memory, not the host's. `bin/install` measures it                                              |
 | Disk                  | 10 GB free                               | 20 GB free                | Images plus data; data grows from there                                                                        |
-| Privileged containers | not needed                               | needed by `code-executor` | In Standalone only the optional `sandbox` profile needs them. Not available on Fargate, Cloud Run or some PaaS |
+| Container privileges  | not privileged (`NET_ADMIN` init + userns) | same (`code-executor`) | `code-executor` runs non-privileged (`privileged: false`) using an unprivileged user namespace, init-only `CAP_NET_ADMIN`, and seccomp/AppArmor confinement. Platforms that disallow `NET_ADMIN` or user namespaces (Fargate, Cloud Run) cannot run it |
 | Architecture          | `linux/amd64` or `linux/arm64`           | same                      | See the Apple Silicon note below                                                                               |
 
 The optional `ml` profile (model serving) adds a large image and a few GB of
@@ -297,8 +298,8 @@ how to check a release are in [Container images](https://docs.futureagi.com/docs
 
 |                 | Standalone                                                                                                                             | Distributed                                                                                                                                                                                          |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers      | 3 (+1 per optional profile)                                                                                                            | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
-| First download  | about 800 MB: `futureagi/standalone` + `postgres:16` + `clickhouse-server:25.3-alpine`. `ml` adds about 450 MB, `sandbox` about 185 MB | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, ClickHouse, Redis, MinIO, Temporal, Kafka and PeerDB |
+| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                  | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
+| First download  | about 1 GB: `futureagi/standalone` + `futureagi/code-executor` + `postgres:16` + `clickhouse-server:25.3-alpine`. `ml` adds about 450 MB | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, ClickHouse, Redis, MinIO, Temporal, Kafka and PeerDB |
 | Disk for images | about 2.5–3 GB unpacked                                                                                                                | several GB more; keep 20 GB free                                                                                                                                                                     |
 
 Standalone's `futureagi/standalone` is built on the slim backend image
@@ -333,13 +334,12 @@ application code.
 
 ### Standalone (default)
 
-`docker-compose.yml` runs three containers. Everything that is not a database
-lives in the single `app` container (image `futureagi/standalone`), under a
-process supervisor: the Django API with the Temporal worker in the same
-process, a Temporal dev server, Redis, object storage, the trace collector,
-the LLM gateway, the code-eval sandbox and nginx serving the UI. Each start
-runs one bootstrap step (migrations when needed, system evals, the ClickHouse
-schema, Temporal schedules) before the API opens.
+`docker-compose.yml` runs four containers: the `app` bundle (`futureagi/standalone`,
+carrying the Django API with its Temporal worker, Temporal dev server, Redis,
+object storage, trace collector, LLM gateway and nginx UI), the non-privileged
+`code-executor` (`futureagi/code-executor`), `postgres` and `clickhouse`. Each
+start of `app` runs one bootstrap step (migrations when needed, system evals,
+the ClickHouse schema, Temporal schedules) before the API opens.
 
 ```bash
 ./bin/install                                    # or: docker compose up -d
@@ -347,14 +347,12 @@ docker compose ps
 docker compose logs -f app
 ```
 
-Postgres and ClickHouse publish no host ports. Two optional profiles add a
-container each; set them in `.env` and run `./bin/install` (or
-`docker compose up -d`) again:
+Postgres and ClickHouse publish no host ports. The optional `ml` profile adds
+`serving`; set it in `.env` and run `./bin/install` (or `docker compose up -d`)
+again:
 
 ```bash
 COMPOSE_PROFILES=ml               # model serving: embeddings, model-based evals
-COMPOSE_PROFILES=sandbox          # nsjail code-executor (needs privileged containers)
-COMPOSE_PROFILES=ml,sandbox
 ```
 
 - **`ml`** adds `serving`, the embedding model server behind embedding-based
@@ -366,20 +364,12 @@ COMPOSE_PROFILES=ml,sandbox
   `latest-gpu`) in `.env` for the CUDA build (`linux/amd64` only, about 3.3 GB)
   and give the container the GPU in a `docker-compose.override.yml`
   (`deploy.resources.reservations.devices`).
-- **`sandbox`** adds the privileged nsjail `code-executor`, and the app then
-  sends custom code evals to it instead of its built-in sandbox. It is what
-  runs JavaScript code evals: the built-in sandbox runs Python only. Set it in
-  `.env`, not only with `--profile` on the command line: the app reads
-  `COMPOSE_PROFILES` from `.env` to make that switch.
 
-To turn a profile off, remove it from `COMPOSE_PROFILES` in `.env`, run
-`docker compose up -d`, then remove its container yourself. Compose leaves the
-containers of a profile that is no longer active running, and
-`--remove-orphans` does not count them as orphans, so the privileged
-`code-executor` would keep running although the app no longer uses it:
+To turn `ml` off, remove it from `COMPOSE_PROFILES` in `.env`, run
+`docker compose up -d`, then remove its container yourself (`--remove-orphans`
+does not count profile containers):
 
 ```bash
-docker compose --profile sandbox rm -sf code-executor   # after turning sandbox off
 docker compose --profile ml rm -sf serving              # after turning ml off
 ```
 
@@ -425,44 +415,38 @@ Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
 #### Code evals and the sandbox
 
-Custom code evals run user-written Python or JavaScript. In Standalone without
-the `sandbox` profile, JavaScript evals do not run: the `app` image has no
-Node.js, so each one fails with an error that names the `sandbox` profile, and
-the setup screen's **Code execution sandbox** row says so. Python evals run
-inside the `app` container as an unprivileged user: with an empty environment; CPU-time, memory, process, file-size and
-open-file limits; a private temporary directory that is deleted afterwards;
-and the whole process group killed when the run ends or times out. That user
-cannot read `/data` (object storage, Temporal's database) or the mounted
-secrets (the gateway config and a Google credentials file), and the
-container's Redis requires a password.
+Custom code evals and built-in code-backed evals run user-written Python or
+JavaScript in the dedicated `code-executor` container (`futureagi/code-executor`).
+Code evaluation never falls back inside the API or worker processes
+(`CODE_EXECUTOR_LOCAL_FALLBACK` is ignored and always disabled): if
+`code-executor` cannot be reached or is unhealthy, evals fail closed with
+`Code executor unavailable`.
 
-Eval code shares the app container's network namespace. Where the Docker
-host runs Linux 6.7 or later with Landlock enabled, the sandbox lets it open
-TCP connections only to ports 80 and 443 (`CODE_EXECUTOR_EGRESS_PORTS`) and
-listen on no TCP port, which keeps the Temporal dev server on loopback (no
-authentication), Postgres, ClickHouse, Redis, object storage, the API and the
-gateway out of its reach; whatever your network serves on 80 or 443, and UDP,
-stay reachable. On older kernels, which the app's log names at start
-(`docker compose logs app`), an eval can connect to everything the app
-reaches: the Temporal dev server, Postgres and ClickHouse over the Docker
-network (their passwords are not in the eval's environment; ClickHouse has
-none on installs made before the installer generated `CH_PASSWORD`), and
-anything else your network allows. Concurrent evals also run as the same
-user. The `app` container is unprivileged, so it cannot firewall one user's
-traffic by address (that needs `NET_ADMIN`) or give an eval a network
-namespace of its own (Docker's default seccomp profile refuses one without
-`SYS_ADMIN`), and the platform does not add either capability to it.
+`code-executor` runs **without** `privileged: true`: it starts as UID/GID
+`65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
+`CAP_NET_ADMIN` (dropped with `no_new_privs` before gunicorn starts), a
+custom seccomp profile (`deploy/seccomp/fa-code-executor.json`), and an
+AppArmor profile (`deploy/apparmor/fa-code-executor` on AppArmor 4.x hosts, or
+`deploy/apparmor/fa-code-executor-abi3` on AppArmor 3.x hosts — `./bin/install`
+selects the right file based on `apparmor_parser --version`). Each run executes
+inside its own unprivileged nsjail user, mount, PID, IPC, UTS and cgroup
+namespaces, plus an empty network namespace (`network: "none"`) by default unless
+`CODE_EXECUTOR_ALLOW_NETWORK=true`, in which case container init installs an
+nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
+`80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
+`CODE_EXECUTOR_INTERNAL_CIDRS`.
 
-So the built-in sandbox suits installs where everyone who can write a code
-eval is trusted with the data, such as a laptop or a single team. For installs
-shared by people who must not trust one another, set
-`COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
-then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. nsjail still allows network
-access, and in Standalone the sandbox shares the Compose network with Postgres
-and ClickHouse, so keep code-eval authorship to people you trust with the
-databases on any install that holds sensitive data. (Distributed's
-`code-executor` is on a network of its own; see below.)
+Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
+dedicated `executor` network alongside only the backend and worker services
+that invoke it, keeping Postgres, ClickHouse, Redis, MinIO and Temporal on
+`default`; Standalone (`docker-compose.yml`) runs `code-executor` alongside the
+stack while every evaluation run executes inside its own isolated namespace and
+network policy. Both setups require `CODE_EXECUTOR_API_TOKEN` bearer
+authentication on every request (`./bin/install` generates it into `.env`). See
+[`deploy/seccomp/README.md`](deploy/seccomp/README.md) for AppArmor/seccomp
+host details and opt-outs (note Compose `fa-code-executor-relaxed` keeps
+seccomp enabled, whereas Helm `codeExecutor.confinement=relaxed` sets both
+AppArmor `unconfined` and seccomp `Unconfined` while staying non-privileged).
 
 ### Distributed (at scale)
 
@@ -493,21 +477,17 @@ any non-laptop deployment. For production on Compose, layer the
 `code-executor` runs on its own Compose network, `executor`
 (`<project>_executor`), which only the backend and the Temporal workers join
 besides it. Temporal and the data stores are only on the default network,
-which `code-executor` is not on. Code evals keep outbound access, so they can
-still fetch URLs, and reach whatever is published on the host's interfaces
-(the UI, API and gateway ports) as any other client would. On Linux Docker
-Engine the loopback-only ports (Temporal and the data stores) are not
-reachable from containers. On Docker Desktop and Colima the host can be
-reached from containers. `code-executor` maps `host.docker.internal` and
-`gateway.docker.internal` to itself, which only stops those names resolving
-to the host; it does not block the host's address, so Docker Desktop and
-Colima installs are not isolated this way. Run production on Linux Docker
-Engine, where the loopback ports stay host-only.
-
-Outbound access from code evals is not restricted: they can reach cloud
-metadata endpoints, listeners the host publishes on all interfaces
-(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
-host or network level if your environment needs it.
+which `code-executor` is not on. By default each nsjail run executes in an
+isolated network namespace (`network: "none"`, no outbound network access).
+When `CODE_EXECUTOR_ALLOW_NETWORK=true`, container init applies an nftables
+egress policy allowing only TCP/UDP DNS to the container's literal resolvers
+and TCP `CODE_EXECUTOR_EGRESS_PORTS` (default `80,443`) to public unicast
+addresses while blocking loopback, RFC1918, link-local, cloud metadata
+(`169.254.0.0/16`), `CODE_EXECUTOR_INTERNAL_CIDRS`, and listeners on `0.0.0.0`
+or internal networks. On Linux Docker Engine the loopback-only host ports stay
+unreachable from containers; Docker Desktop and Colima add host-gateway routes
+(`code-executor` maps `host.docker.internal` and `gateway.docker.internal` to
+`127.0.0.1`), so run production on Linux Docker Engine.
 
 Upgrade note: code evals that called `host.docker.internal` (for example a
 model server on the host) now reach the `code-executor` container itself and
@@ -791,7 +771,7 @@ value you pass wins. Every image's build arguments are in
 | `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                      |
 
 The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
-`TORCH_BACKEND`: `cpu` by default, `cu124` for the CUDA build that releases
+`TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
 publish as `futureagi/serving:<version>-gpu`.
 
 ---
@@ -919,6 +899,30 @@ and moving on. Use the command for your deployment each time:
    is complete when the current bearer returns 200 on both routes and the
    retired bearer returns 401 on the gateway and 403 on the backend.
 
+### The Django admin
+
+The Django admin (`/admin/` on the API) is where staff accounts open the
+support tools, such as an SOS session that signs a staff member in as a user
+to diagnose a problem. Both compose setups ship it off: `/admin/` answers 404.
+
+To turn it on:
+
+1. Make the account staff, and set up an authenticator app for it in the
+   product (Settings > Security). The compose setups also set
+   `ADMIN_REQUIRE_2FA=true`, so the admin asks for a code from that app after
+   the password and refuses staff without one.
+   `docker compose exec app python manage.py admin_staff_without_authenticator`
+   (Distributed: `backend` instead of `app`) lists the staff accounts that
+   have none.
+2. Set `ADMIN_ENABLED=true` in `.env` and run `docker compose up -d`.
+
+An SOS link from the admin works once, within 60 seconds, and only for the
+staff member who created it: open it in a browser signed in to the admin as
+you, or signed in to the product as your own staff account. The session it
+starts has no refresh token and ends after an hour. Keep the admin off when
+nobody needs it. See `ADMIN_ENABLED` and `ADMIN_REQUIRE_2FA` in the
+[configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference).
+
 ### Ports reference
 
 All ports are configurable in `.env`. `bin/install` checks the ones the chosen
@@ -1043,11 +1047,11 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 | Service         | Purpose                                                                                                                                                                                                                                                                                                                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `app`           | Everything but the databases, under one process supervisor: the Django API with its Temporal worker, the Temporal dev server (SQLite in the `app-data` volume), Redis (in memory), object storage (in `app-data`), the fi-collector trace collector, the agentcc-gateway LLM proxy, the code-eval sandbox, and nginx serving the UI. |
+| `app`           | Everything except code execution and the databases, under one process supervisor: the Django API with its Temporal worker, the Temporal dev server (SQLite in the `app-data` volume), Redis (in memory), object storage (in `app-data`), the fi-collector trace collector, the agentcc-gateway LLM proxy, and nginx serving the UI. |
+| `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                              |
 | `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                  |
 | `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                     |
 | `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                             |
-| `code-executor` | `sandbox` profile only. nsjail sandbox for code evals; the app sends code evals to it while `COMPOSE_PROFILES` in `.env` includes `sandbox`. **Requires `privileged: true`.**                                                                                                                                                        |
 
 ### Distributed
 
@@ -1059,7 +1063,7 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `worker-exact-aggregation`                               | Single-slot worker for exact analytics, the admission boundary for expensive queries.                                                                                                                                                                                                                                                                                                      |
 | `agentcc-gateway`                                        | Go LLM proxy. Routes calls to OpenAI, Anthropic, Gemini, Bedrock, Vertex and others; retries, rate limits, logging.                                                                                                                                                                                                                                                                        |
 | `serving`                                                | Embeddings and small-model inference.                                                                                                                                                                                                                                                                                                                                                      |
-| `code-executor`                                          | nsjail sandbox for code evals. **Requires `privileged: true`.**                                                                                                                                                                                                                                                                                                                            |
+| `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                                                            |
 | `fi-collector`                                           | OTLP receiver: writes spans to ClickHouse.                                                                                                                                                                                                                                                                                                                                                 |
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
@@ -1082,7 +1086,12 @@ catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
 The Omega **Sandboxes** product runs on Omega EE, Future AGI's separate agent
 platform (a separate deployment, not in this repository), which this install
 reaches through the Omega gateway
-([services/omega-gateway/README.md](services/omega-gateway/README.md)). An
+([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
+start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
+`services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
+and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
+rebuilding the frontend image, see
+[deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
 organization can create a sandbox only when both of these are on:
 
 1. **Future AGI admits the organization to `sandboxes`.** Self-hosted installs
@@ -1321,6 +1330,8 @@ checked-out compose file, so it gets the new release this way; one whose version
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
 
+Before `migrate` runs on Standalone, Distributed, or Helm (`bootstrap_install`), bootstrap checks `django_migrations` and refuses to proceed if Postgres records applied migrations missing from the running image (known renames such as `model_hub/0113 -> 0114` are allowlisted). If an intentional rollback hits this guard after verifying schema compatibility, set `FI_ALLOW_UNKNOWN_MIGRATIONS=true` on the Standalone `app` / Distributed `bootstrap` environment (or `config.extraEnv.FI_ALLOW_UNKNOWN_MIGRATIONS: "true"` on Helm) for that bootstrap run, otherwise redeploy the image that includes those migrations. On Standalone, the guard also runs on the cached-fingerprint skip path, so after a rollback keep `FI_ALLOW_UNKNOWN_MIGRATIONS=true` set across restarts until upgrading forward again.
+
 When you upgrade from an earlier release, note these changes:
 
 - An install with telemetry turned off sends nothing, no registration
@@ -1342,9 +1353,16 @@ When you upgrade from an earlier release, note these changes:
   way (`./bin/update`, or a `deploy/setup.sh` production install) has none
   until you add it: until then every code eval fails with
   [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
-  Standalone without the `sandbox` profile makes one at every start and needs
-  nothing. Helm generates one in `<release>-secrets`; with
+  Helm generates one in `<release>-secrets`; with
   `secrets.existingSecret`, add the key to that Secret.
+- On Linux hosts with AppArmor, `code-executor` runs unprivileged under the
+  `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
+  but existing Standalone installs that update via `./bin/update` do not run
+  the installer's profile step, so Docker cannot start `code-executor` until
+  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
+  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`; see
+  [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1501,7 +1519,10 @@ first-account step:
 `Opt in once to supported automatic updates? [y/N]`. `-y` alone never opts in.
 Answering `y` there is your consent: setup then prints the disclosure below and
 goes ahead without asking again. To read the disclosure before you agree, answer
-`N` and run `./bin/update setup --mode apply`. For an unattended opt-in,
+`N` and run `./bin/update setup --mode apply`. Updates need a signed update
+manifest on the GitHub release: while no recent release has one, setup prints a
+warning and the scheduled runs report it and update nothing, so upgrade
+manually as [Upgrading](#upgrading) describes. For an unattended opt-in,
 `./bin/update setup --mode apply --yes` acknowledges the same text:
 
 > Automatic updates stop Future AGI, take a cold backup, and start the new
@@ -1965,49 +1986,54 @@ check.
 
 ### Pre-flight says **Code execution sandbox** failed
 
-The code sandbox is not answering, so custom code evaluations will not run.
-In Standalone it runs inside the `app` container
-(`docker compose restart app`), or as `code-executor` with the `sandbox`
-profile (`docker compose up -d code-executor`). In Distributed:
+`code-executor` is not answering, so custom code evaluations will not run.
+In Standalone and Distributed, check and start it:
 
 ```bash
 docker compose up -d code-executor
+docker compose logs code-executor
 ```
 
-If it starts and immediately dies, the host does not allow `privileged: true`.
+If it fails to start or cannot launch jails, verify the AppArmor profile is
+loaded (`deploy/seccomp/README.md`) and that the host allows unprivileged user
+namespaces and init-time `CAP_NET_ADMIN`.
 See [`clone: Operation not permitted`](#code-executor-crashes-with-clone-operation-not-permitted).
 
 On Helm the sandbox is off by default (`codeExecutor.enabled=false`), so this
-check fails until you turn it on with `codeExecutor.enabled=true` (the nodes
-must allow privileged pods). Until then, launch with **Test flight**, where it
-is only a warning; custom code evals are refused meanwhile.
+check fails until you turn it on with `codeExecutor.enabled=true` (nodes must
+allow unprivileged user namespaces and carry the node seccomp/AppArmor profiles,
+or set `codeExecutor.confinement=relaxed`). Until then, launch with **Test
+flight**, where it is only a warning; custom code evals are refused meanwhile.
 
 ### `code-executor` crashes with `clone: Operation not permitted`
 
-The host kernel or container platform disallows `privileged: true` (Fargate,
-Cloud Run, some Kubernetes policies). Either run on a platform that allows
-privileged containers (EC2, GKE with privileged enabled, bare metal) or turn
-off code evaluation features. Standalone without the `sandbox` profile does
-not need privileged containers.
+The host kernel or container runtime blocked unprivileged user namespaces or
+AppArmor `userns` creation (`kernel.apparmor_restrict_unprivileged_userns=1` on
+Ubuntu 23.10+ without the loaded `fa-code-executor` AppArmor profile, or
+`userns-remap`, or a platform that forbids user namespaces/init `CAP_NET_ADMIN`
+such as Fargate or Cloud Run). On Linux Docker hosts, load the AppArmor
+profile as shown in [`deploy/seccomp/README.md`](deploy/seccomp/README.md) (`-abi3` on
+AppArmor 3.x; `./bin/install` handles this), or run on a VM/node that allows
+unprivileged user namespaces.
 
 ### JavaScript code evals fail with `JavaScript evals need Node.js`
 
-Standalone's built-in sandbox runs Python code evals only. Add the nsjail
-sandbox, which runs both (it needs privileged containers):
-
-```bash
-echo "COMPOSE_PROFILES=sandbox" >> .env   # or add sandbox to an existing COMPOSE_PROFILES line
-docker compose up -d
-```
-
-The app then sends every code eval to it. See
+The `code-executor` image includes Node.js and runs both Python and JavaScript.
+This error means `CODE_EXECUTOR_URL` points at an older or custom server image
+without Node.js; update `code-executor` (or unset a stale custom
+`CODE_EXECUTOR_URL` in `.env` so Compose uses `http://code-executor:8060`) and
+run `docker compose up -d`. See
 [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 ### Code evals fail with `Code executor unavailable`
 
-Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
-
-If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+Code evals run only on `code-executor` (`CODE_EXECUTOR_LOCAL_FALLBACK` has no
+effect; eval code never runs inside API or worker processes). When `app`, the
+backend, or the workers cannot reach it (container not running, wrong
+`CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is
+not on the `executor` network), each code eval fails closed with this error.
+Start it with `docker compose up -d code-executor` and check
+`docker compose logs code-executor`.
 
 ### Code evals fail with `Code executor refused the request`
 
@@ -2023,8 +2049,7 @@ Give all of them the same value and recreate them. With Docker Compose, run
 `./bin/install` again (it writes one to `.env` when it is empty), or add
 `CODE_EXECUTOR_API_TOKEN=<openssl rand -hex 32>` to `.env`
 (`deploy/.env.production` for a production install) and run
-`docker compose up -d`. The nsjail sandbox (`COMPOSE_PROFILES=sandbox`) reads
-it from `.env` only. On Helm the chart generates it; with
+`docker compose up -d`. On Helm the chart generates it; with
 `secrets.existingSecret`, add the `CODE_EXECUTOR_API_TOKEN` key to that Secret
 and restart the pods. `GET /readyz` on `code-executor` answers 503 while it has
 no token.
@@ -2102,3 +2127,7 @@ for every option.
 ---
 
 Questions, bugs or contributions: <https://github.com/future-agi/future-agi/issues>.
+
+### Passkeys (WebAuthn)
+
+On a stock self-hosted install at `http://localhost:3000`, passkey registration derives `WEBAUTHN_ORIGIN` automatically (`WEBAUTHN_ORIGIN` -> `FRONTEND_BASE_URL` -> `FRONTEND_URL` -> `APP_URL` -> `http://localhost:3000`) and derives `WEBAUTHN_RP_ID` from its hostname. For public domains, set `FRONTEND_URL` (for example `https://app.example.com`). When exposing the UI behind an additional proxy origin (such as `http://localhost:3080`), set `WEBAUTHN_ALLOWED_ORIGINS=http://localhost:3080`.

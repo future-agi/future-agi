@@ -4,6 +4,7 @@ from agentcc.models.account_pool import (
     AgentccAccountPoolRecord,
 )
 from agentcc.models.api_key import AgentccAPIKey
+from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
 from agentcc.models.blocklist import AgentccBlocklist
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
@@ -43,4 +44,3 @@ __all__ = [
     "AgentccProviderCredential",
     "AgentccAutoReloadConsent",
 ]
-from .auto_reload_consent import AgentccAutoReloadConsent

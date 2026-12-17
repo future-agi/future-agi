@@ -350,7 +350,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"accounts.services.token_service.issue_sos_tokens" = { msg = "SOS mints must be audited - use accounts.services.sos_service.start_sos_session." }
+"accounts.services.token_service.issue_sos_access_token" = { msg = "SOS mints must be audited - use accounts.services.sos_service.start_sos_session." }
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # unused imports

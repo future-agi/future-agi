@@ -7,6 +7,11 @@ import {
   CATALOG_PARITY_STATS,
   MCP_REMOTE_CONNECTORS,
 } from "./parity-tools-catalog.generated";
+import {
+  gatewayEndpoint,
+  reachableGatewayUrl,
+} from "../utils/gatewayEndpoint";
+import { PLACEHOLDER_BASE_URL } from "../utils/snippetBaseUrl";
 import { isUnreachableOrPlaceholderUrl } from "./unreachable-hosts";
 
 // Apps whose catalog provider declares a customer host_selector (e.g. Shopify,
@@ -364,6 +369,31 @@ export function slugifyBundleName(name) {
   return cleaned.length >= 2 ? cleaned : "enterprise-agent-bundle";
 }
 
+function resolveVirtualMcpOrigin({
+  baseUrl,
+  gatewayUrl,
+  hosted,
+  deploymentModeConfirmed,
+}) {
+  const rawBase =
+    typeof baseUrl === "string"
+      ? baseUrl
+      : typeof baseUrl?.url === "string"
+        ? baseUrl.url
+        : typeof gatewayUrl === "string"
+          ? gatewayUrl
+          : "";
+  const resolved =
+    deploymentModeConfirmed || typeof hosted === "boolean"
+      ? gatewayEndpoint(rawBase, { hosted, deploymentModeConfirmed }).url
+      : reachableGatewayUrl(rawBase) || PLACEHOLDER_BASE_URL;
+  return (resolved || PLACEHOLDER_BASE_URL)
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/v1$/i, "")
+    .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
+}
+
 export function buildVirtualMcpBundlePlan({
   bundleName = "enterprise-agent-bundle",
   connectors = ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"],
@@ -371,12 +401,15 @@ export function buildVirtualMcpBundlePlan({
   requireApprovalForWrite = true,
   baseUrl,
   gatewayUrl,
+  hosted,
+  deploymentModeConfirmed = false,
   virtualServerId,
   savedSlug,
   savedEndpointPath,
   allowDynamicConnectors = false,
   connectorToolCounts = null,
   virtualServersEnabled = true,
+  fullCatalogTokens: fullCatalogTokensOverride = null,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
@@ -419,7 +452,13 @@ export function buildVirtualMcpBundlePlan({
     }
   }
   const hasDynamicTools = dynamicConnectorCount > 0;
-  const fullCatalogTokens = index.totalCatalogTokens;
+  const liveDiscoveredTokens = !hasDynamicTools
+    ? totalTools * APPROX_TOKENS_PER_TOOL
+    : 0;
+  const fullCatalogTokens =
+    Number.isFinite(fullCatalogTokensOverride) && fullCatalogTokensOverride > 0
+      ? Number(fullCatalogTokensOverride)
+      : Math.max(index.totalCatalogTokens, liveDiscoveredTokens);
   const exposedTools = mode === "router" ? 3 : totalTools;
   const exposedToolsKnown = mode === "router" || !hasDynamicTools;
   const directToolsLabel =
@@ -436,28 +475,30 @@ export function buildVirtualMcpBundlePlan({
         : hasDynamicTools
           ? "Discovered at runtime"
           : `${totalTools} ${totalTools === 1 ? "schema" : "schemas"}`;
+  const tokenSavingsKnown =
+    (mode === "router" || !hasDynamicTools) && fullCatalogTokens > 0;
   const exposedTokens =
     mode === "router"
       ? ROUTER_META_TOOLS_TOKENS
-      : totalTools * APPROX_TOKENS_PER_TOOL;
-  const tokenSavingsKnown = mode === "router" || !hasDynamicTools;
-  const tokenSavingsPct =
-    fullCatalogTokens > 0
-      ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
-      : 0;
+      : !hasDynamicTools
+        ? exposedTools * APPROX_TOKENS_PER_TOOL
+        : null;
+  const tokenSavingsPct = !tokenSavingsKnown
+    ? null
+    : Number(
+        Math.max(0, (1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2),
+      );
+  const tokenSavingsLabel =
+    tokenSavingsPct === null
+      ? "Unknown until discovery"
+      : `${tokenSavingsPct}%`;
 
-  const rawBase =
-    typeof baseUrl === "string"
-      ? baseUrl
-      : typeof baseUrl?.url === "string"
-        ? baseUrl.url
-        : typeof gatewayUrl === "string"
-          ? gatewayUrl
-          : "";
-  const origin = (rawBase.trim() || "https://YOUR_GATEWAY_URL")
-    .replace(/\/+$/, "")
-    .replace(/\/v1$/i, "")
-    .replace(/\/mcp(?:\/virtual|\/v\/[^/]+)?$/i, "");
+  const origin = resolveVirtualMcpOrigin({
+    baseUrl,
+    gatewayUrl,
+    hosted,
+    deploymentModeConfirmed,
+  });
   const slug = slugifyBundleName(savedSlug || virtualServerId || bundleName);
   const saved = Boolean(savedSlug || virtualServerId || savedEndpointPath);
   const enforced = virtualServersEnabled !== false;
@@ -517,6 +558,7 @@ export function buildVirtualMcpBundlePlan({
     tokenSavingsKnown,
     fullCatalogTokens,
     tokenSavingsPct,
+    tokenSavingsLabel,
     endpoint,
     savePayload,
     mcpConfigJson: JSON.stringify(mcpConfig, null, 2),

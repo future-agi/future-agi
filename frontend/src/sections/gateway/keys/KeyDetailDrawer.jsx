@@ -39,6 +39,7 @@ import { copyText } from "../models/copyText";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
+  effectiveKeyStatus,
   keyDisplayName,
   keyPrefixLabel,
   sentenceCase,
@@ -270,13 +271,14 @@ const KeyDetailDrawer = ({
     () => (keyData ? policiesForKey(guardrailPolicies, keyData.id) : []),
     [guardrailPolicies, keyData],
   );
+  const effectiveStatus = keyData ? effectiveKeyStatus(keyData) : null;
   const revokedLocally =
-    keyData?.status === "revoked" || Boolean(revokeWarning);
+    effectiveStatus === "revoked" || Boolean(revokeWarning);
   const status =
-    KEY_STATUS[revokedLocally ? "revoked" : keyData?.status] || null;
-  const live = keyData?.status === "active" && !revokedLocally;
+    KEY_STATUS[revokedLocally ? "revoked" : effectiveStatus] || null;
+  const live = effectiveStatus === "active" && !revokedLocally;
   const revocable =
-    ["active", "pending", "failed"].includes(keyData?.status) &&
+    ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
