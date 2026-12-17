@@ -220,6 +220,8 @@ const BASE_TRACE_FILTER_FIELDS = [
   },
   { value: "service_name", label: "Service Name", type: "string" },
   { value: "provider", label: "Provider", type: "string" },
+  { value: "environment", label: "Environment", type: "string" },
+  { value: "release", label: "Release", type: "string" },
   { value: "tag", label: "Tag", type: "string" },
 ];
 
