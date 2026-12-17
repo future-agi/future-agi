@@ -28,7 +28,17 @@ class StandalonePermissionsTests(unittest.TestCase):
         )
         self.assertIn("cannot set ownership of /data to root:objects", start_script)
         self.assertIn("touch /app/backend/tfc/logs/wsgi.log", start_script)
-        self.assertIn("chown -R appuser:appuser /app/backend/tfc/logs", start_script)
+        self.assertIn(
+            "find /app/backend/tfc/logs -xdev \\( -type d -o \\( -type f -links 1 \\) \\)",
+            start_script,
+        )
+        self.assertIn("-exec chown -h appuser:appuser {} +", start_script)
+        self.assertNotIn("chown -R appuser:appuser /app/backend/tfc/logs", start_script)
+        # The log directory is handed over only by the find above: no recursive
+        # chown, which would also change hard links to files outside it, names it.
+        for line in start_script.splitlines():
+            if "chown -R" in line:
+                self.assertNotIn("tfc/logs", line)
         self.assertIn("AGENTCC_CONFIG_FILE", start_script)
         self.assertIn("STANDALONE_VERTEX_CREDENTIALS", start_script)
 
