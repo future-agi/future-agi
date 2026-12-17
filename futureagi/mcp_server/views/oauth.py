@@ -27,6 +27,7 @@ from mcp_server.oauth_revocation import (
     ensure_connection_generation,
     get_legacy_code_binding,
     grant_connection_is_usable,
+    principal_revoked_since,
     record_legacy_code_binding,
     resolve_accessible_workspace,
 )
@@ -655,6 +656,12 @@ class MCPOAuthTokenView(APIView):
             or auth_code.user.get_membership_level(auth_code.organization) is None
             or not workspace_ok
             or workspace is None
+            or principal_revoked_since(
+                auth_code.user_id,
+                auth_code.organization_id,
+                auth_code.created_at,
+                fail_open_on_cache_error=True,
+            )
             or not grant_connection_is_usable(
                 auth_code.user,
                 auth_code.organization,
