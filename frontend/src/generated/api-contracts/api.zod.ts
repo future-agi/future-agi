@@ -117714,7 +117714,10 @@ export const SimulateTestExecutionsOptimiserAnalysisListResponse = zod.object({
     .boolean()
     .default(simulateTestExecutionsOptimiserAnalysisListResponseStatusDefault),
   result: zod.object({
-    response: zod.record(zod.string(), zod.looseObject({})),
+    response: zod.union([
+      zod.record(zod.string(), zod.looseObject({})),
+      zod.null(),
+    ]),
     status: zod.string().min(1),
     last_updated: zod.iso.datetime({ offset: true }).optional(),
     message: zod.string().optional(),

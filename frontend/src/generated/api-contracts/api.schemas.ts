@@ -49475,7 +49475,7 @@ export interface RunTestKPIsResponseApi {
 
 export type OptimiserAnalysisResultPayloadApiResponse = {
   [key: string]: { [key: string]: unknown };
-};
+} | null;
 
 export interface OptimiserAnalysisResultPayloadApi {
   response: OptimiserAnalysisResultPayloadApiResponse;
