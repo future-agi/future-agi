@@ -94,6 +94,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "omega_hub_retention",
         "omega_hub_rules_notify",
         "omega_hub_storage",
+        # Delivers (or with --status reports) the Omega host-events outbox.
+        "drain_omega_host_events",
         "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
