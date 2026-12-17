@@ -66,6 +66,9 @@ const ExperimentSummary = lazyWithRetry(
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
+);
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
     import(
@@ -1514,6 +1517,8 @@ export const dashboardRoutes = (
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
         },
+        { path: "leaderboards", element: <Leaderboards /> },
+        { path: "leaderboards/:leaderboardId", element: <Leaderboards /> },
         {
           path: ":dataset",
           element: <DevelopDetail />,
