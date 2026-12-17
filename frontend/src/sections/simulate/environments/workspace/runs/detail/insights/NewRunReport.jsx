@@ -179,6 +179,17 @@ export default function NewRunReport({
   // Set when a start's answer never came back (no response at all): the server may have made
   // the report. Holds the reports known before that start.
   const lost = useRef(null);
+  // The list and each report under it: a rerun's report must show its new run (Reading), not
+  // the last one, and the price read before is stale. Also after a dropped start: the server
+  // may have made, and charged, the report before the request went.
+  const refresh = () => {
+    queryClient.invalidateQueries({
+      queryKey: runInsightsKeys.configs(executionId),
+    });
+    queryClient.invalidateQueries({
+      queryKey: runInsightsKeys.cost(executionId),
+    });
+  };
   const run = () =>
     starting.run(async (signal) => {
       const body = runConfigBody(draft);
@@ -212,18 +223,13 @@ export default function NewRunReport({
           if (!error?.response && !isAbort(error))
             lost.current = lost.current || known;
           else lost.current = null;
+          // A dropped request (no response) may still have made the report.
+          if (!error?.response) refresh();
           throw error;
         }
       }
       lost.current = null;
-      // The list and each report under it: a rerun's report must show its
-      // new run (Reading), not the last one. The price read before is stale.
-      queryClient.invalidateQueries({
-        queryKey: runInsightsKeys.configs(executionId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: runInsightsKeys.cost(executionId),
-      });
+      refresh();
       // The report was made, so it is kept; a person who cancelled or switched away while
       // it started has left, and the page stays where they went.
       if (!signal.aborted) onStarted(created.config_id, created.run_id);
@@ -305,7 +311,7 @@ export default function NewRunReport({
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={Boolean(reason) || busy}
+              disabled={Boolean(reason) || busy || Boolean(credits?.limited)}
               onClick={preview}
             >
               {previewState.status === "busy"
@@ -313,7 +319,7 @@ export default function NewRunReport({
                 : "Preview on 3 trials"}
             </Button>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              See how trials will be grouped first
+              See how trials will be grouped first. Preview uses credits.
             </Typography>
           </Stack>
           {previewState.status === "error" && (

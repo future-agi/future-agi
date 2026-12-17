@@ -143,6 +143,7 @@ FindingActions.propTypes = {
 export default function RunReportView({
   configId,
   startedRunId = null,
+  onStartedSeen,
   executionId,
   runLabel,
   calls,
@@ -161,6 +162,12 @@ export default function RunReportView({
     startedRunId || config?.latest_run?.id,
   );
   const run = runQuery.data;
+  // The started run bridges the list's lag only: once the report names it as its latest, the
+  // tab lets it go, so a newer run is not held back.
+  const latestRunId = config?.latest_run?.id;
+  useEffect(() => {
+    if (startedRunId && latestRunId === startedRunId) onStartedSeen?.();
+  }, [startedRunId, latestRunId, onStartedSeen]);
   const completed = run?.status === "completed";
   const model = useReportModel(config, completed ? run : null);
   const units = useRunReportUnits(executionId, run?.id, {
@@ -424,6 +431,8 @@ export default function RunReportView({
 RunReportView.propTypes = {
   configId: PropTypes.string.isRequired,
   startedRunId: PropTypes.string,
+  // Called once the report's latest run is the started one.
+  onStartedSeen: PropTypes.func,
   executionId: PropTypes.string.isRequired,
   runLabel: PropTypes.string.isRequired,
   calls: PropTypes.shape({ byId: PropTypes.instanceOf(Map) }),

@@ -101,6 +101,7 @@ export default function RunInsightsTab({
         key={openId}
         configId={openId}
         startedRunId={started?.configId === openId ? started.runId : null}
+        onStartedSeen={() => setStarted(null)}
         executionId={executionId}
         runLabel={runLabel}
         calls={calls}
