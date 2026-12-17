@@ -20,6 +20,7 @@ from simulate.models import (
 )
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
+from simulate.services import harness_agent_versions
 from simulate.services.agent_connect import found_check
 from simulate.services.agent_versions import (
     connected_payload,
@@ -2793,12 +2794,25 @@ def test_the_bind_never_builds_an_unstored_production_admission_let_through(
         user, workspace, settings, agent_block, values
     )
 
-    # Admission resolves no version; the bind still refuses the unstored one.
-    with patch(
-        "simulate.services.harness_provider._connected_build_runtime",
-        return_value=None,
+    # Admission resolves no version and refuses nothing; the bind still refuses
+    # the unstored one.
+    with (
+        patch(
+            "simulate.services.harness_provider._connected_build_runtime",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider._unstored_agent_refusal",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_agent_versions._bind_connected_version",
+            wraps=harness_agent_versions._bind_connected_version,
+        ) as bind,
     ):
         built = _post(client, workspace, request)
+
+    bind.assert_called_once()
 
     assert built.status_code == status.HTTP_409_CONFLICT, built.content
     assert built.json()["error"] == "version_not_buildable"

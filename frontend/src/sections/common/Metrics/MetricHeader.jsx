@@ -151,7 +151,7 @@ const MetricHeader = ({
             onClick={(e) => setAnchor(e.currentTarget)}
             sx={{ p: 0.25, color: "text.secondary" }}
           >
-            <Iconify icon="mdi:dots-vertical" width={16} />
+            <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
           </IconButton>
         )}
       </Stack>
@@ -216,7 +216,7 @@ const MetricHeader = ({
             data-testid="metric-header-note"
             title={note.tooltip ?? undefined}
             sx={{
-              color: note.tone === "muted" ? "text.secondary" : "purple.600",
+              color: note.tone === "muted" ? "text.secondary" : "primary.dark",
               minWidth: 0,
               flexShrink: 1,
               overflow: "hidden",

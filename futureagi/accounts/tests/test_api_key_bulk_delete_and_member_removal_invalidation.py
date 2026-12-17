@@ -67,12 +67,26 @@ def test_admin_bulk_delete_publishes_revocation_only_for_deleted_keys_on_commit(
     request = RequestFactory().post("/admin/accounts/orgapikey/")
     qs = OrgApiKey.no_workspace_objects.filter(pk=deleted_key.pk)
 
+    expected_api_token = (
+        f"apikey:{hashlib.sha256(deleted_key.api_key.encode()).hexdigest()}"
+    )
     with patch("redis.Redis.from_url") as factory:
-        publisher = factory.return_value.__enter__.return_value.publish
+        conn = factory.return_value.__enter__.return_value
         with django_capture_on_commit_callbacks(execute=True):
             admin_obj.delete_queryset(request, qs)
-            publisher.assert_not_called()
-        publisher.assert_called_once_with("fi:auth:revoke", expected_digest)
+            assert not conn.publish.call_args_list
+            assert not conn.pipeline.return_value.publish.call_args_list
+        published = [
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        ]
+        assert set(published) == {
+            ("fi:auth:revoke", expected_api_token),
+            ("fi:auth:revoke", expected_digest),
+        }
 
     assert not OrgApiKey.no_workspace_objects.filter(pk=deleted_key.pk).exists()
     assert OrgApiKey.no_workspace_objects.filter(pk=control_key.pk).exists()
@@ -183,8 +197,11 @@ def test_member_removal_publishes_revocation_for_removed_org_personal_keys_only(
     client = APIClient()
     client.force_authenticate(user=owner)
 
+    expected_api_token_a = (
+        f"apikey:{hashlib.sha256(key_a.api_key.encode()).hexdigest()}"
+    )
     with patch("redis.Redis.from_url") as factory:
-        publisher = factory.return_value.__enter__.return_value.publish
+        conn = factory.return_value.__enter__.return_value
         with django_capture_on_commit_callbacks(execute=True):
             resp = client.delete(
                 MEMBER_REMOVE_URL,
@@ -194,8 +211,15 @@ def test_member_removal_publishes_revocation_for_removed_org_personal_keys_only(
             assert resp.status_code == 200, resp.data
         # The removal view and the membership socket hook both publish on
         # commit; every message names org A's key and none names org B's.
-        assert publisher.call_args_list
-        assert {c.args for c in publisher.call_args_list} == {
-            ("fi:auth:revoke", digest_a)
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", expected_api_token_a),
+            ("fi:auth:revoke", digest_a),
         }
     assert OrgApiKey.no_workspace_objects.filter(pk=key_b.pk, enabled=True).exists()

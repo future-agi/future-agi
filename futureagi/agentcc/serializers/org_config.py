@@ -1,3 +1,4 @@
+import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -56,6 +57,32 @@ _BUILTINS = BUILTIN_CONFIG_NAMES | {
 }
 _ENABLED = TypeAdapter(bool)
 _Identity = TypeVar("_Identity")
+
+# Keep in step with agentcc-gateway (mcpServerIDPattern / serverIDPattern)
+# and the console dialog validator.
+_MCP_SERVER_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+
+
+def mcp_server_id_error(mcp: object, *, stored_mcp: object = None) -> str | None:
+    """Return an error message if ``mcp.servers`` introduces an invalid server ID."""
+    if not isinstance(mcp, dict):
+        return None
+    servers = mcp.get("servers")
+    if servers is None:
+        return None
+    if not isinstance(servers, dict):
+        return "mcp.servers must be a JSON object"
+    stored_servers = stored_mcp.get("servers") if isinstance(stored_mcp, dict) else None
+    existing = stored_servers if isinstance(stored_servers, dict) else {}
+    for server_id in servers:
+        if server_id in existing and existing[server_id] is not None:
+            continue
+        if not (isinstance(server_id, str) and _MCP_SERVER_ID.fullmatch(server_id)):
+            return (
+                f"mcp.servers.{server_id}: "
+                f"a server id must match {_MCP_SERVER_ID.pattern}"
+            )
+    return None
 
 
 class MissingEvalId(serializers.ValidationError):
@@ -625,6 +652,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])
+        if isinstance(data.get("routing"), dict):
+            data["routing"] = mask_guardrail_secrets(data["routing"])
         data["budget_key_matches"] = match_budget_keys(
             getattr(instance, "organization", None),
             data.get("budgets"),
@@ -815,6 +844,17 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_mcp(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("mcp must be a JSON object")
+        stored_mcp = self.context.get("stored_mcp")
+        if stored_mcp is None and (org := self.context.get("organization")) is not None:
+            stored_mcp = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("mcp", flat=True)
+                .first()
+            )
+        if reason := mcp_server_id_error(value, stored_mcp=stored_mcp):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_a2a(self, value):

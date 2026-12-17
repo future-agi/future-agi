@@ -158,7 +158,7 @@ def _estimated_verify_budget_usd(
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION
     ) + evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     estimated = Decimal(max(1, scenario_count) * max(1, runs)) * per_execution
-    max_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_usd = Decimal(BUDGET_CREDITS_MAX)
     return min(max_usd, max(Decimal("0.01"), estimated.quantize(Decimal("0.0001"))))
 
 
