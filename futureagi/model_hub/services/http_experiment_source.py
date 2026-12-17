@@ -1,6 +1,6 @@
 """HTTP experiment primitives; no prompt/model fallback and no simulated replies.
 
-The create view must call persist_http_source inside its submit transaction.
+The create endpoint must call persist_http_source inside its submit transaction.
 The runner supplies selected snapshot-row values keyed by ORIGINAL column IDs
 (and original row_id), then calls execute_and_persist_http_row with a stable
 attempt ID. The experiment-row lock fences claims/commits against Stop; retries
