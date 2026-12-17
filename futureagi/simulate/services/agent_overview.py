@@ -1,3 +1,4 @@
+import logging
 import operator
 from collections.abc import Sequence
 from functools import reduce
@@ -750,7 +751,9 @@ def observe_project_detail(agent: AgentDefinition) -> dict[str, Any] | None:
         try:
             cache.set(cache_key, has_traces, timeout=ttl)
         except Exception:  # noqa: BLE001 - fail open if cache backend is unavailable
-            pass
+            logging.getLogger(__name__).debug(
+                "observe_project_has_traces_cache_set_failed", exc_info=True
+            )
     return {**ref, "has_traces": has_traces}
 
 
@@ -815,7 +818,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             rt_to_version[rt_id] = target_vid
 
     direct_counts: dict[UUID, int] = {}
-    for av_id, rt_id in (
+    for av_id, job_rt_id in (
         HostedHarnessJob.no_workspace_objects.filter(
             agent_version_id__in=ids,
             environment__isnull=True,
@@ -824,18 +827,20 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         .filter(Q(run_test_id__isnull=True) | Q(run_test__deleted=False))
         .values_list("agent_version_id", "run_test_id")
     ):
-        del rt_id
+        del job_rt_id
         if av_id is not None:
             direct_counts[av_id] = direct_counts.get(av_id, 0) + 1
 
     if rt_to_version:
-        for rt_id in HostedHarnessJob.no_workspace_objects.filter(
+        for linked_rt_id in HostedHarnessJob.no_workspace_objects.filter(
             agent_version__isnull=True,
             run_test_id__in=list(rt_to_version),
             environment__isnull=True,
             deleted=False,
         ).values_list("run_test_id", flat=True):
-            target_vid = rt_to_version.get(rt_id)
+            if linked_rt_id is None:
+                continue
+            target_vid = rt_to_version.get(linked_rt_id)
             if target_vid is not None:
                 direct_counts[target_vid] = direct_counts.get(target_vid, 0) + 1
 
