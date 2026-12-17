@@ -256,6 +256,23 @@ describe("A topic's toolbar", () => {
     ).toHaveClass("Mui-selected");
   });
 
+  it("says why there is no eval to pick when the lens has none", async () => {
+    state.answers = {
+      ...state.answers,
+      measures: loaded({
+        ...CATALOG,
+        groups: CATALOG.groups.filter((group) => group.id !== "evals"),
+      }),
+    };
+    renderMenus();
+    fireEvent.click(measureButton());
+    const menu = await screen.findByRole("menu", { name: MEASURE_MENU_TITLE });
+    expect(within(menu).getByText("Evals")).toBeInTheDocument();
+    expect(within(menu).getByTestId("why-measure-no-evals")).toHaveTextContent(
+      "No evals score this topic yet",
+    );
+  });
+
   it("offers a report sample only the readings its report keeps", async () => {
     renderMenus({ saved: topicExplanation({ metric: { run_id: "r1" } }) });
     fireEvent.click(measureButton());

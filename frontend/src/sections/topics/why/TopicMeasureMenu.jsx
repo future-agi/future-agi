@@ -117,6 +117,20 @@ function TopicMeasureList({
         <MenuItem disabled>No measures match</MenuItem>
       )}
       {items}
+      {/* Evals, even with none: why there is nothing to pick. */}
+      {catalog.isSuccess &&
+        !query &&
+        !isText(metric.run_id) &&
+        !options.some((option) => option.groupId === "evals") && [
+          <ListSubheader key="evals-group">Evals</ListSubheader>,
+          <MenuItem
+            key="evals-none"
+            disabled
+            data-testid="why-measure-no-evals"
+          >
+            <Typography variant="s1">No evals score this topic yet</Typography>
+          </MenuItem>,
+        ]}
       {/* The project's recent Ask questions, explained over these days. */}
       {questions.length > 0 && <ListSubheader>Ask questions</ListSubheader>}
       {questions.map((option) => (
