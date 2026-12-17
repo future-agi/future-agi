@@ -71,7 +71,7 @@ def native_world(organization, workspace, user, prompt_version, *, pick_expected
         experiment_type="llm",
         column=answer if pick_expected else None,
     )
-    snapshot, _, _ = create_dataset_snapshot(dataset, experiment)
+    snapshot, _, _ = create_dataset_snapshot(dataset, experiment, native_identity=True)
     variant = ExperimentDatasetTable.objects.create(name="A", experiment=experiment)
     ExperimentPromptConfig.objects.create(
         experiment_dataset=variant,
