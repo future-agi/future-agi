@@ -1,12 +1,12 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from conftest import WorkspaceAwareAPIClient
-
 from agentcc.models.org_config import AgentccOrgConfig
+from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
