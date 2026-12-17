@@ -29,6 +29,11 @@ vi.mock("../orgHeadlines", async (importOriginal) => ({
     return { data: enabled ? state.headlines : undefined };
   },
 }));
+// The All projects overview has its own tests (OrgOverview.test.jsx):
+// with no project live here, the Topics pick page keeps its cards.
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: () => ({ data: undefined }),
+}));
 // One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useObserveProjectCatalog: () => state.projects,
@@ -171,9 +176,10 @@ describe("PickProject", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Alpha", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Alpha. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   it("shows a card per project with its 30-day count and last activity", () => {

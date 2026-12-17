@@ -1,0 +1,149 @@
+import { createElement, useEffect, useRef } from "react";
+import { Button } from "@mui/material";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+
+// New groupings: the Group by entry that adds one, a grouping's progress
+// while its first sort runs, and the message once it is ready.
+
+export const ADD_GROUPING = "__add";
+// Where a new grouping starts. Picks name a way to group and the question
+// Topics asks of each unit; the groups come from the project's own units,
+// shown in the preview before anything is created.
+export const GROUPING_PICKS = [
+  {
+    id: "area",
+    name: "Product area",
+    question: "Which product area is it about?",
+  },
+  {
+    id: "language",
+    name: "Language",
+    question: "Which language does the user write in?",
+  },
+  {
+    id: "urgency",
+    name: "Urgency",
+    question: "How urgent is what the user needs?",
+  },
+];
+/**
+ * Picks suggested by the project's own attributes: the ones Split by
+ * suggests (they set the project's units apart most). Like any grouping,
+ * Topics answers the question by reading each unit, not by copying the
+ * stored value.
+ */
+export function attributePicks(result) {
+  return (result?.suggested ?? [])
+    .filter((s) => s.type === "attribute" && s.label)
+    .slice(0, 2)
+    .map((s) => ({
+      id: `attr:${s.key}`,
+      name: s.label,
+      question: `Which ${s.label} is it?`,
+      icon: "solar:tag-linear",
+      tip: `Suggested by your attribute “${s.label}”`,
+    }));
+}
+// The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
+export const PREVIEW_SAMPLE = 500;
+
+/** A grouping's first-sort progress, 0 to 100, or null when it is done. */
+export function sortingPct(lens) {
+  const sorting = lens?.sorting;
+  if (!sorting) return null;
+  if (Number.isFinite(sorting.pct)) return Math.round(sorting.pct);
+  if (sorting.total > 0)
+    return Math.min(100, Math.round((100 * sorting.done) / sorting.total));
+  return 0;
+}
+
+/**
+ * Group by's options: each grouping with its topic count, or how far its
+ * first sort got ("41%"), then Add grouping for someone who may add one.
+ */
+export function groupByOptions(lenses, canAdd) {
+  const options = lenses.map((lens) => {
+    const pct = sortingPct(lens);
+    return pct == null ? lens : { ...lens, count: `${pct}%` };
+  });
+  if (!canAdd) return options;
+  return [
+    ...options,
+    {
+      id: ADD_GROUPING,
+      label: "Add grouping",
+      detail:
+        "Group by product area, language or any attribute. You see a preview first.",
+    },
+  ];
+}
+
+/** The groups a preview found, biggest first, with Other last. */
+export function previewGroups(preview) {
+  const topics = (preview?.topics ?? []).filter(
+    (t) => !t.lens || t.lens === "preview",
+  );
+  const other = topics.filter((t) => /^other$/i.test(t.name?.trim() ?? ""));
+  const named = topics
+    .filter((t) => !other.includes(t))
+    .sort((a, b) => (b.sessions ?? 0) - (a.sessions ?? 0));
+  return [...named, ...other];
+}
+
+/** What a new grouping is called when nobody names it. */
+export function groupingName(question) {
+  const text = String(question ?? "");
+  const words = text.replace(/[?.!]+$/, "").trim();
+  return words.length > 40 ? `${words.slice(0, 39).trim()}…` : words;
+}
+
+export const createdText = (name) =>
+  `Grouping “${name}” added to Group by. Sorting this week first, then the rest of the last 30 days.`;
+
+export const readyText = (name, topics) =>
+  Number.isFinite(topics)
+    ? `“${name}” is ready: ${formatCount(topics)} topics. Pick it in Group by.`
+    : `“${name}” is ready. Pick it in Group by.`;
+
+/**
+ * Says once when a grouping's first sort finishes, with Show it, which
+ * calls `onShow(lensId)`. A grouping whose sort failed says nothing here.
+ */
+export function useLensReady(config, onShow) {
+  const sorting = useRef(null);
+  const show = useRef(onShow);
+  show.current = onShow;
+  const lenses = config?.lenses ?? [];
+  const now = lenses.filter((l) => l?.sorting).map((l) => l.id);
+  const key = now.join(",");
+  useEffect(() => {
+    const before = sorting.current;
+    sorting.current = key ? key.split(",") : [];
+    if (!before) return;
+    const done = before.filter((id) => !sorting.current.includes(id));
+    done.forEach((id) => {
+      const lens = lenses.find((l) => l.id === id);
+      if (!lens || lens.failed || lens.enabled === false) return;
+      const name = lens.name || id;
+      enqueueSnackbar(readyText(name, config?.topics_per_lens?.[id]), {
+        variant: "success",
+        action: (snack) =>
+          createElement(
+            Button,
+            {
+              color: "inherit",
+              size: "small",
+              onClick: () => {
+                closeSnackbar(snack);
+                show.current?.(id);
+              },
+            },
+            "Show it",
+          ),
+      });
+    });
+    // Only a change in which groupings sort says anything.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}

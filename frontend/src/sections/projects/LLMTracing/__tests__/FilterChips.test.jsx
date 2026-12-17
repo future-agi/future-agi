@@ -3,6 +3,30 @@ import { render, screen, userEvent } from "src/utils/test-utils";
 import FilterChips, { buildFilterChips } from "../FilterChips";
 
 describe("FilterChips", () => {
+  it("says what Save does, keeping its name", async () => {
+    const onSave = vi.fn();
+    render(
+      <FilterChips
+        extraFilters={[
+          {
+            column_id: "latency",
+            filter_config: { filter_op: "greater_than", filter_value: 7 },
+          },
+        ]}
+        onRemoveFilter={vi.fn()}
+        onClearAll={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    await userEvent.hover(save);
+    expect(
+      await screen.findByText("Keep these filters for this project next time"),
+    ).toBeInTheDocument();
+    await userEvent.click(save);
+    expect(onSave).toHaveBeenCalled();
+  });
+
   it("renders nothing when no filters are active", () => {
     const { container } = render(
       <FilterChips

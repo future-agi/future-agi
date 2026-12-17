@@ -26,6 +26,10 @@ const state = vi.hoisted(() => ({
   auth: { user: { id: "u1" }, authenticated: true },
 }));
 
+// The Topics pick page's All projects read: none live here.
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: () => ({ data: undefined }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: (id) =>
     state.details[id] ?? {

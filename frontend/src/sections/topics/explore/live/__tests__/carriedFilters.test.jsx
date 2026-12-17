@@ -1,0 +1,181 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderHook } from "@testing-library/react";
+import { carriedFrom, createLiveCohorts } from "../liveCohort";
+import {
+  removedNote,
+  supportedRows,
+  useCarriedFilters,
+} from "../useCarriedFilters";
+
+// A project switch in the hub carries the Topics filters (in memory) to the
+// next project, which keeps those it has and says it removed the rest.
+
+const toast = vi.hoisted(() => vi.fn());
+const catalog = vi.hoisted(() => ({ current: { data: [], isLoading: false } }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: toast,
+}));
+vi.mock(
+  "src/sections/projects/LLMTracing/TraceFilterPanel",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useTraceFilterProperties: () => catalog.current,
+  }),
+);
+
+const MODEL = {
+  field: "model",
+  fieldCategory: "system",
+  fieldType: "string",
+  operator: "in",
+  value: ["gpt-5.1-mini"],
+};
+const PLAN = {
+  field: "metadata.plan_tier",
+  fieldCategory: "attribute",
+  fieldType: "string",
+  operator: "in",
+  value: ["business"],
+};
+const TONE = {
+  field: "tone",
+  fieldCategory: "eval",
+  fieldType: "string",
+  operator: "in",
+  value: ["Passed"],
+};
+
+describe("carrying a selection to another project", () => {
+  const store = createLiveCohorts("support", "ws", "u1");
+  const cohort = store.save([MODEL, PLAN]);
+  const before = {
+    projectId: "support",
+    workspaceId: "ws",
+    userId: "u1",
+    store,
+    cohort,
+  };
+
+  it("carries the rows to a project in the same workspace", () => {
+    const carried = carriedFrom(before, {
+      projectId: "voice",
+      workspaceId: "ws",
+      userId: "u1",
+    });
+    expect(carried).toEqual({ rows: [MODEL, PLAN], from: "support" });
+  });
+
+  it("carries nothing across workspaces or viewers, or with no filters", () => {
+    expect(
+      carriedFrom(before, { projectId: "voice", workspaceId: "other" }),
+    ).toBeNull();
+    expect(
+      carriedFrom(before, {
+        projectId: "voice",
+        workspaceId: "ws",
+        userId: "u2",
+      }),
+    ).toBeNull();
+    expect(
+      carriedFrom(
+        { ...before, cohort: null },
+        { projectId: "voice", workspaceId: "ws", userId: "u1" },
+      ),
+    ).toBeNull();
+  });
+
+  it("hands the carried rows over once", () => {
+    const next = createLiveCohorts("voice", "ws", "u1", {
+      rows: [MODEL],
+      from: "support",
+    });
+    expect(next.peekCarried()).toEqual({ rows: [MODEL], from: "support" });
+    expect(next.takeCarried().rows).toEqual([MODEL]);
+    expect(next.takeCarried()).toBeNull();
+  });
+});
+
+describe("supportedRows", () => {
+  const properties = [
+    { id: "model", category: "system" },
+    { id: "metadata.plan_tier", category: "attribute" },
+  ];
+
+  it("keeps what the project lists and drops what it can prove missing", () => {
+    expect(supportedRows([MODEL, PLAN, TONE], properties, true)).toEqual({
+      kept: [MODEL, PLAN],
+      dropped: [TONE],
+    });
+  });
+
+  it("keeps what it can't prove missing while the list is incomplete", () => {
+    const status = { ...MODEL, field: "call_status" };
+    expect(supportedRows([TONE, status], properties, false)).toEqual({
+      kept: [TONE],
+      dropped: [status],
+    });
+  });
+
+  it("names the project in its notice", () => {
+    expect(removedNote("Voice")).toBe(
+      "Filters that Voice does not have were removed.",
+    );
+  });
+});
+
+describe("useCarriedFilters", () => {
+  it("applies the filters the project has and says it removed the rest", () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [
+        {
+          id: "metadata.plan_tier",
+          name: "metadata.plan_tier",
+          category: "attribute",
+          type: "string",
+        },
+      ],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    const store = createLiveCohorts("voice", "ws", "u1", {
+      rows: [MODEL, PLAN, TONE],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "voice",
+        unit: "sessions",
+        projectName: "Voice",
+        onApply,
+      }),
+    );
+    expect(onApply).toHaveBeenCalledTimes(1);
+    const [kept] = onApply.mock.calls[0];
+    expect(kept.map((row) => row.field)).toEqual([
+      "model",
+      "metadata.plan_tier",
+    ]);
+    expect(toast).toHaveBeenCalledWith(
+      "Filters that Voice does not have were removed.",
+      { variant: "info" },
+    );
+    expect(store.peekCarried()).toBeNull();
+  });
+
+  it("does nothing without carried filters", () => {
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store: createLiveCohorts("voice", "ws", "u1"),
+        projectId: "voice",
+        unit: "sessions",
+        onApply,
+      }),
+    );
+    expect(onApply).not.toHaveBeenCalled();
+  });
+});

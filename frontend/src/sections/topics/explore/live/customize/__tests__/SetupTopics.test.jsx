@@ -1,0 +1,162 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({
+  start: vi.fn(),
+  save: vi.fn(),
+  enable: vi.fn(),
+  preview: { data: undefined },
+  snack: vi.fn(),
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({ enqueueSnackbar: (...a) => h.snack(...a) }));
+vi.mock("../../../api/configApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useStartSetupPreview: () => ({ mutateAsync: h.start, isPending: false }),
+  useSetupPreview: () => h.preview,
+  useSaveTopicsConfig: () => ({ mutateAsync: h.save, isPending: false }),
+  useEnableTopics: () => ({ mutateAsync: h.enable, isPending: false }),
+}));
+
+import SetupTopics from "../SetupTopics";
+import { setupFound, setupWeek } from "../setupModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const outcomes = (resolved, unresolved) => ({
+  resolved,
+  partial: 0,
+  escalated: 0,
+  unresolved,
+});
+const want = (name, sessions, resolved) => ({
+  lens: "want",
+  name,
+  sessions,
+  outcomes: outcomes(resolved, sessions - resolved),
+});
+const CONFIG = {
+  unit: "sessions",
+  unit_label: { one: "session", many: "sessions" },
+};
+const PREVIEW = {
+  status: "done",
+  sampled: 500,
+  topics: [
+    want("Other", 40, 20),
+    want("Refunds", 260, 130),
+    want("Billing", 200, 180),
+    { lens: "short", name: "Wrong answer", sessions: 90, outcomes: null },
+  ],
+  first_finding: {
+    lens: "want",
+    name: "Refunds",
+    sessions: 260,
+    share: 0.52,
+    text: "Refunds: half end unresolved in this sample.",
+  },
+  daily: [5, 10, 10, 10, 10, 10, 10, 10].map((sessions, i) => ({
+    date: `2026-12-0${i + 1}`,
+    sessions,
+  })),
+  estimate: { credits_per_week: 12.3, credits_30_days: 49.5 },
+};
+
+function setup(canWrite = true) {
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={theme}>
+        <SetupTopics projectId="p1" config={CONFIG} canWrite={canWrite} />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.preview = { data: PREVIEW };
+  h.start.mockResolvedValue({ preview_id: "pv1" });
+  h.save.mockImplementation(async (body) => body);
+  h.enable.mockResolvedValue({ status: "backfilling" });
+});
+
+describe("Setting Topics up", () => {
+  it("shows what Topics would find on a sample, with the first finding", async () => {
+    setup();
+    expect(screen.getByText("Topics")).toBeVisible();
+    expect(
+      screen.getByText("What users want, where your AI falls short."),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(h.start).toHaveBeenCalledWith({ project_id: "p1" }),
+    );
+    expect(await screen.findByText("Preview: What users want")).toBeVisible();
+    expect(
+      screen.getByText("Refunds: half end unresolved in this sample."),
+    ).toBeVisible();
+    expect(screen.getByText("~13 credits a week")).toBeVisible();
+    expect(screen.getByText("Reads every session")).toBeVisible();
+    expect(screen.getByText("Groups them into topics")).toBeVisible();
+    expect(screen.getByText("Shows how each ends")).toBeVisible();
+  });
+
+  it("walks what is read, the preview and Turn on, sorting the sample first", async () => {
+    setup();
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    const read = "Sessions from all environments · 70 in the last 7 days";
+    expect(screen.getAllByText(read)[0]).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    expect(screen.getByText("3 topics · 500 sessions")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByText("Found 3 topics in a sample of 500")).toBeVisible();
+    // Basic costs no credits; AI-assisted shows what it costs.
+    expect(screen.queryByText("credits to sort the last 30 days")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
+    expect(screen.getByText("credits to sort the last 30 days")).toBeVisible();
+    expect(screen.getByText("50")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Basic" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(h.enable).toHaveBeenCalled());
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "basic",
+    });
+    expect(h.enable).toHaveBeenCalledWith({
+      project_id: "p1",
+      confirm: true,
+      preview_id: "pv1",
+    });
+  });
+
+  it("reads nothing for a viewer", () => {
+    setup(false);
+    expect(
+      screen.getByText("Ask an admin to turn on Topics for this project."),
+    ).toBeVisible();
+    expect(h.start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Set up Topics" })).toBeNull();
+  });
+});
+
+describe("setupModel", () => {
+  it("lists the sample's want topics, biggest first, with Other last", () => {
+    expect(setupFound(PREVIEW).map((t) => t.name)).toEqual([
+      "Refunds",
+      "Billing",
+      "Other",
+    ]);
+    expect(setupWeek(PREVIEW)).toEqual({
+      daily: [10, 10, 10, 10, 10, 10, 10],
+      total: 70,
+    });
+    expect(setupWeek({})).toEqual({ daily: [], total: null });
+  });
+});

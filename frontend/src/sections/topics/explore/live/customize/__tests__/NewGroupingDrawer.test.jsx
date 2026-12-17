@@ -1,0 +1,231 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({
+  start: vi.fn(),
+  rows: vi.fn(),
+  create: vi.fn(),
+  preview: { data: undefined },
+  pricing: { data: undefined },
+  snack: vi.fn(),
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => h.snack(...args),
+  closeSnackbar: vi.fn(),
+}));
+vi.mock("../../../api/configApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useLensGroupsPreview: () => ({ mutateAsync: h.start, isPending: false }),
+  useLensPreview: () => ({ mutateAsync: h.rows, isPending: false }),
+  useCreateLens: () => ({ mutateAsync: h.create, isPending: false }),
+  useSetupPreview: () => h.preview,
+}));
+vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
+
+import NewGroupingDrawer from "../NewGroupingDrawer";
+import {
+  ADD_GROUPING,
+  attributePicks,
+  groupByOptions,
+  groupingName,
+  previewGroups,
+  readyText,
+  sortingPct,
+} from "../lensModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const CONFIG = { unit_label: { one: "session", many: "sessions" } };
+
+function setup() {
+  const onCreated = vi.fn();
+  const onClose = vi.fn();
+  render(
+    <ThemeProvider theme={theme}>
+      <NewGroupingDrawer
+        projectId="p1"
+        config={CONFIG}
+        onCreated={onCreated}
+        onClose={onClose}
+      />
+    </ThemeProvider>,
+  );
+  return { onCreated, onClose };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.preview = { data: undefined };
+  h.pricing = { data: undefined };
+  h.start.mockResolvedValue({ preview_id: "pv1" });
+  h.create.mockResolvedValue({ lens_id: "area", status: "sorting" });
+});
+
+describe("New grouping", () => {
+  it("asks for a pick before it previews or creates anything", () => {
+    setup();
+    expect(screen.getByText("Pick a grouping to preview")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Create grouping" }),
+    ).toBeDisabled();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it("previews a pick on a sample and creates it in Group by", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [
+          { lens: "preview", name: "Other", sessions: 40 },
+          { lens: "preview", name: "Billing", sessions: 260 },
+          { lens: "preview", name: "Shipping", sessions: 200 },
+        ],
+        estimate: { credits_30_days: 41.2 },
+      },
+    };
+    h.pricing = { data: { billed: true, per_1k: { topics: { fast: 2 } } } };
+    const { onCreated, onClose } = setup();
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(h.start).toHaveBeenCalledWith({
+      project_id: "p1",
+      name: "Product area",
+      question: "Which product area is it about?",
+      mode: "auto",
+      labels: [],
+    });
+    expect(await screen.findByText("Product area · 3 groups")).toBeVisible();
+    expect(screen.getByText("500 sessions")).toBeVisible();
+    expect(screen.getByText("~42 credits to start")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Create grouping" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(h.create).toHaveBeenCalledWith({
+      project_id: "p1",
+      name: "Product area",
+      question: "Which product area is it about?",
+      mode: "auto",
+      labels: [],
+    });
+    expect(onCreated).toHaveBeenCalledWith("area");
+    expect(h.snack.mock.calls[0][0]).toBe(
+      "Grouping “Product area” added to Group by. Sorting this week first, then the rest of the last 30 days.",
+    );
+  });
+
+  it("shows real examples and the group each one got, on demand", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [{ lens: "preview", name: "Billing", sessions: 300 }],
+      },
+    };
+    h.rows.mockResolvedValue({
+      rows: [
+        { session_id: "s1", excerpt: "Where is my invoice?", label: "Billing" },
+      ],
+    });
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show examples" }),
+    );
+    expect(await screen.findByText("“Where is my invoice?”")).toBeVisible();
+    expect(h.rows).toHaveBeenCalledWith({
+      project_id: "p1",
+      question: "Which product area is it about?",
+      mode: "auto",
+      labels: [],
+      sample_size: 5,
+    });
+    expect(screen.getByRole("button", { name: "More examples" })).toBeVisible();
+  });
+
+  it("uses your own list of groups, typed as chips", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Write your own" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Your own grouping" }),
+      { target: { value: "Which plan is the user on?" } },
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Use my list" }));
+    expect(screen.getByText("Add a group to preview")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Create grouping" }),
+    ).toBeDisabled();
+    const box = screen.getByRole("textbox", { name: "Add a group" });
+    fireEvent.change(box, { target: { value: "Free" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.change(box, { target: { value: "Pro" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getByText("Free")).toBeVisible();
+    expect(screen.getByText("Pro")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      name: "Which plan is the user on",
+      mode: "list",
+      labels: ["Free", "Pro"],
+    });
+  });
+});
+
+describe("lensModel", () => {
+  it("shows a sorting grouping's progress in Group by, then Add grouping", () => {
+    const lenses = [
+      { id: "want", label: "What users want", count: 12 },
+      { id: "area", label: "Product area", sorting: { done: 41, total: 100 } },
+    ];
+    const options = groupByOptions(lenses, true);
+    expect(options.map((o) => o.count ?? null)).toEqual([12, "41%", null]);
+    expect(options.at(-1)).toMatchObject({
+      id: ADD_GROUPING,
+      label: "Add grouping",
+    });
+    expect(groupByOptions(lenses, false)).toHaveLength(2);
+    expect(sortingPct({ sorting: { done: 3, total: null, pct: 7.4 } })).toBe(7);
+    expect(sortingPct({ sorting: null })).toBeNull();
+  });
+  it("offers the project's own attributes as picks", () => {
+    const picks = attributePicks({
+      suggested: [
+        { key: "plan", label: "plan", type: "attribute" },
+        { key: "model", label: "Model", type: "system" },
+      ],
+    });
+    expect(picks).toEqual([
+      {
+        id: "attr:plan",
+        name: "plan",
+        question: "Which plan is it?",
+        icon: "solar:tag-linear",
+        tip: "Suggested by your attribute “plan”",
+      },
+    ]);
+  });
+  it("orders preview groups biggest first, with Other last", () => {
+    const groups = previewGroups({
+      topics: [
+        { lens: "preview", name: "Other", sessions: 90 },
+        { lens: "preview", name: "A", sessions: 10 },
+        { lens: "preview", name: "B", sessions: 50 },
+      ],
+    });
+    expect(groups.map((g) => g.name)).toEqual(["B", "A", "Other"]);
+  });
+  it("names a grouping from its question, and says when it is ready", () => {
+    expect(groupingName("Which plan is the user on?")).toBe(
+      "Which plan is the user on",
+    );
+    expect(readyText("Plan", 4)).toBe(
+      "“Plan” is ready: 4 topics. Pick it in Group by.",
+    );
+    expect(readyText("Plan")).toBe("“Plan” is ready. Pick it in Group by.");
+  });
+});

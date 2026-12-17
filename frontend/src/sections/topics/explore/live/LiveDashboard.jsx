@@ -9,7 +9,12 @@ import React, {
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import TopicsActionSlot from "../../TopicsActionSlot";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  useNavigate,
+  useOutletContext,
+  useSearchParams,
+} from "react-router-dom";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import {
   Alert,
   Box,
@@ -26,7 +31,7 @@ import ErrorState from "src/components/error-state";
 import { HOST_API } from "src/config-global";
 import { paths } from "src/routes/paths";
 import { copyToClipboard } from "src/utils/copyToClipboard";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "./liveCohort";
 import {
   formatCount,
@@ -40,7 +45,7 @@ import { recentMarkers, timeOf, useWhyMarkers } from "../../why/whyApi";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
-import { Choice, ScopeFilter } from "../TopicsScope";
+import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
@@ -53,7 +58,8 @@ import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
 import { useLiveRead } from "./liveApi";
 import {
-  PERIODS,
+  periodChoices,
+  periodDays,
   BASELINES,
   DIAGNOSTICS,
   LIVE_SORTS,
@@ -76,9 +82,34 @@ import {
   overviewCall,
   crossesLenses,
 } from "./liveModel";
-import LiveReview from "./LiveReview";
+import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
 import LiveInsights from "./LiveInsights";
+import LiveSplitView from "./LiveSplitView";
+import { rowsWithoutSplitKey } from "./splitView";
+import { useCarriedFilters } from "./useCarriedFilters";
+import { propertyFromSuggestion } from "../api/splitApi";
+import EditTopics from "./customize/EditTopics";
+import TopicHistory from "./customize/TopicHistory";
+import { POSITION_SORT, doneText, sortChoices } from "./customize/editModel";
+import NewGroupingDrawer from "./customize/NewGroupingDrawer";
+import { alertsText } from "./customize/settingsModel";
+import { fetchTopicAlerts } from "../api/alertsApi";
+import LensSorting from "./customize/LensSorting";
+import {
+  ADD_GROUPING,
+  groupByOptions,
+  useLensReady,
+} from "./customize/lensModel";
+
+// A suggested split ({key, label}) as the split it starts: attribute keys
+// read raw, as the picker lists them.
+const splitFromKey = (item) => {
+  const property = propertyFromSuggestion(item);
+  return property && property.type === "attribute"
+    ? { ...property, label: property.key }
+    : property;
+};
 
 const LiveMap = lazy(() => import("./LiveMap"));
 const LiveSplit = lazy(() => import("./LiveSplit"));
@@ -182,6 +213,18 @@ function useHeld(query, key, cached) {
 // Whether the page shows the default scope: Past 7D and no filters.
 const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
 
+// What the filter panel's footer counts: the applied filters' matches of
+// every unit in the period, or that the count is on its way.
+function panelCount(filtered, pending, totals, words) {
+  if (!filtered) return null;
+  if (pending) return { pending: true };
+  return {
+    matched: totals?.matched_sessions,
+    total: totals?.sessions,
+    many: words.many,
+  };
+}
+
 // What the status counts. On the default scope, the sessions sorted in the
 // last 7 days ("184k sessions"). Another period counts that period's
 // sessions, and filters count how many of them match ("Filtered · 0 of 184k
@@ -236,12 +279,19 @@ function statusText(config, view) {
   return count ?? "Live";
 }
 
-// The tooltip's line for a period or filters other than the default.
+// How a filter on a call-level field (Model, Status) picks a unit.
+const matchRule = (words) =>
+  `A ${words.one} matches if any call in it matches.`;
+
+// The tooltip's line for a period or filters other than the default. With
+// filters it spells them out and says how a call-level field picks units.
 function scopeDetail(config, view) {
   if (defaultScope(view) || !Number.isFinite(view.all)) return null;
   const words = unitWords(config);
-  if (view.filtered && Number.isFinite(view.matched))
-    return `${asNumber(view.matched)} of ${asNumber(view.all)} ${words.many} in ${view.label} match the filters`;
+  if (view.filtered && Number.isFinite(view.matched)) {
+    const which = view.note ? `: ${view.note}` : "";
+    return `${asNumber(view.matched)} of ${asNumber(view.all)} ${words.many} in ${view.label} match the filters${which}. ${matchRule(words)}`;
+  }
   return `${asNumber(view.all)} ${view.all === 1 ? words.one : words.many} in ${view.label}`;
 }
 
@@ -334,6 +384,8 @@ StatusItem.propTypes = {
     filtered: PropTypes.bool,
     all: PropTypes.number,
     matched: PropTypes.number,
+    // The filters in words, as the server reads them.
+    note: PropTypes.string,
   }),
 };
 
@@ -432,10 +484,11 @@ function liveMenuItems({
   config,
   canWrite,
   onReview,
+  onEdit,
   onSettings,
+  onAlerts,
   onRefresh,
   onExport,
-  onAlerts,
   onCopyApi,
 }) {
   const waiting = config.review_count;
@@ -450,17 +503,25 @@ function liveMenuItems({
       onClick: onReview,
     },
     canWrite && {
+      id: "edit",
+      label: "Edit topics",
+      icon: "solar:pen-2-linear",
+      detail: "Rename, merge, split or hide",
+      disabled: !onEdit || config.status !== "live",
+      onClick: onEdit,
+    },
+    canWrite && {
       id: "settings",
       label: "Settings",
       icon: "solar:settings-linear",
-      detail: "What to read, coverage and privacy",
+      detail: "What to read, coverage, groupings, privacy",
       onClick: onSettings,
     },
     {
       id: "alerts",
       label: "Alerts",
       icon: "solar:bell-linear",
-      detail: "Where topic alerts are listed",
+      detail: "Where topic alerts are sent",
       onClick: onAlerts,
     },
     {
@@ -501,10 +562,11 @@ PageMenu.propTypes = {
   config: PropTypes.object.isRequired,
   canWrite: PropTypes.bool,
   onReview: PropTypes.func,
+  onEdit: PropTypes.func,
+  onAlerts: PropTypes.func,
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
-  onAlerts: PropTypes.func,
   onCopyApi: PropTypes.func,
 };
 
@@ -590,16 +652,31 @@ function ReadyDashboard({
   canWrite,
   onSettings,
   onRefresh,
+  addGrouping = false,
+  onAddGroupingClosed,
 }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const why = useWhyInTopics();
   const [review, setReview] = useState(false);
+  // Edit topics (the list in edit mode) and the topic list's history.
+  const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
+  // The sort chosen before Edit topics, which reads the list in your order.
+  const sortBefore = useRef(null);
+  // The New grouping drawer.
+  const [adding, setAdding] = useState(false);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
   // The attention card under the pointer: the list marks its topic's row.
   const [hovered, setHovered] = useState(null);
+  // Where the filter panel shows: the Filter pill, a chip, the chips' "+"
+  // or the empty state's Edit filters; null while it is closed.
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  const project = useOutletContext()?.project;
+  // A voice project filters its calls by their own fields.
+  const voice = project?.source === SIMULATOR_SOURCE;
   const { rows, filters } = selection;
   const setRows = (nextRows) => {
     try {
@@ -619,6 +696,15 @@ function ReadyDashboard({
       );
     }
   };
+  // Filters a switch from another project carried here.
+  useCarriedFilters({
+    store: selection.store,
+    projectId,
+    unit: config.unit,
+    voice,
+    projectName: project?.name,
+    onApply: setRows,
+  });
   const [applied, setApplied] = useState(rows);
   // Every read ends on the hour, so different viewers reuse one copy while
   // a manual refresh stays immediate. Opening the page again soon keeps the
@@ -694,7 +780,10 @@ function ReadyDashboard({
     [...BASELINES, ...releaseChoices],
     params.get("compare"),
   );
-  const sort = selected(LIVE_SORTS, params.get("sort")) ?? DEFAULT_SORT;
+  // Your order (Edit topics' drag) is a sort too.
+  const sort =
+    selected([...LIVE_SORTS, POSITION_SORT], params.get("sort")) ??
+    DEFAULT_SORT;
   const options = [
     ...VIEWS.filter((v) => v.id !== "map" || fields(config)).map((v) =>
       basic && v.id === "bars" ? { ...v, label: "Session bars" } : v,
@@ -712,14 +801,10 @@ function ReadyDashboard({
   const [mapEnd, setMapEnd] = useState(null);
   const mapSlots = mapLead && mapEnd ? { lead: mapLead, end: mapEnd } : null;
   const volumeView = view === "time" || view === "matrix";
-  const periodsAvailable =
-    volumeView || map
-      ? PERIODS.filter((period) => period.id !== "30")
-      : PERIODS;
-  const days = params.get("days");
-  const periods = selected(
-    periodsAvailable,
-    days === "30" && (volumeView || map) ? "14" : days,
+  // The map and the volume views draw two weeks at most.
+  const { options: periodsAvailable, chosen: periods } = periodChoices(
+    params.get("days"),
+    volumeView || map,
   );
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
@@ -783,7 +868,7 @@ function ReadyDashboard({
     JSON.stringify([sameScope, sortId, why.on ? 1 : 0, dailyMeasure]),
     () => cachedRead(client, "overview", overviewParams),
   );
-  const showHero = view === "bars" && !split && !topicQuery(query);
+  const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there.
   const changesOff = basic && measure === "error_share";
@@ -833,7 +918,7 @@ function ReadyDashboard({
   const cards = !showHero || changesOff ? null : heldChanges;
   const changesFailed = cards === undefined && changes.isError;
   const topics = useMemo(
-    () => liveRows(source, cards, breakdown, basic, Number(periods.id)),
+    () => liveRows(source, cards, breakdown, basic, periodDays(periods.id)),
     [source, cards, breakdown, basic, periods.id],
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
@@ -866,12 +951,17 @@ function ReadyDashboard({
     choices.isError ? null : choices.data,
     basic,
   );
-  const sorts = liveSorts({
-    measure: reading,
-    compare: { id: compare.id, label: comparedWith ?? compare.label },
-    words: counted,
-    unresolved: source?.outcome_labels?.unresolved,
-  });
+  // With Your order (Edit topics' drag) last once any topic has a place.
+  const sorts = sortChoices(
+    liveSorts({
+      measure: reading,
+      compare: { id: compare.id, label: comparedWith ?? compare.label },
+      words: counted,
+      unresolved: source?.outcome_labels?.unresolved,
+    }),
+    topics,
+    sort.id,
+  );
   const sortShown = sorts.find((s) => s.id === sort.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu.
   const untouched = (ids) =>
@@ -907,11 +997,19 @@ function ReadyDashboard({
       }
       return next;
     });
+  // Someone who may change the workspace adds groupings from Group by; a
+  // new one says when its first sort is done, with Show it.
+  const canAddGrouping = Boolean(canWrite) && config.status === "live";
+  useLensReady(config, (id) => change({ lens: id, measure: null, map: null }));
   // Group by, and a map panel's link to the paired grouping: "did" is the
   // map-only What the AI did.
   const chooseGrouping = (id) => {
     if (id === "did") {
       change({ map: "did" });
+      return;
+    }
+    if (id === ADD_GROUPING) {
+      setAdding(true);
       return;
     }
     setSplit(null);
@@ -924,6 +1022,7 @@ function ReadyDashboard({
     if (id !== "hurt") setSplit(null);
     setQuery("");
     setFinding(false);
+    setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
   const crossScope = {
@@ -933,6 +1032,69 @@ function ReadyDashboard({
     filters: scope.filters,
   };
   const crossable = crossesLenses(lenses, scope);
+  // Edit topics draws the list as bars, with no split, in your order (most
+  // sessions first until someone sets one), so moving a topic never
+  // re-reads the list under another sort.
+  const startEditing = () => {
+    sortBefore.current = params.get("sort");
+    change({ view: null, sort: POSITION_SORT.id });
+    setSplit(null);
+    setEditing(true);
+  };
+  // ⋯ › Alerts: where Topics alerts go, with a way to change them.
+  const showAlerts = async () => {
+    let text;
+    try {
+      const read = await fetchTopicAlerts(projectId);
+      text = alertsText(read?.alerts, counted.many);
+    } catch {
+      text = "Could not read the alerts. Try again.";
+    }
+    const toSettings = (key) => (
+      <Button
+        color="inherit"
+        size="small"
+        onClick={() => {
+          closeSnackbar(key);
+          onSettings();
+        }}
+      >
+        Change in Settings
+      </Button>
+    );
+    enqueueSnackbar(text, {
+      variant: "info",
+      action: canWrite ? toSettings : undefined,
+    });
+  };
+  const editFromRow = () => {
+    startEditing();
+    enqueueSnackbar(
+      "Edit mode is on. Use the row controls to rename, merge or split.",
+      { variant: "info" },
+    );
+  };
+  // Done: whether the list changed and its version, with its history.
+  const finishEditing = (summary) => {
+    setEditing(false);
+    // The sort before editing comes back, unless a new order was saved.
+    if (!summary.ordered) change({ sort: sortBefore.current });
+    enqueueSnackbar(doneText(summary), {
+      variant: summary.changed ? "success" : "info",
+      action: (key) => (
+        <Button
+          color="inherit"
+          size="small"
+          onClick={() => {
+            closeSnackbar(key);
+            setHistory(true);
+          }}
+        >
+          View history
+        </Button>
+      ),
+    });
+  };
   // A topic's page, or one of its conversations on it.
   const topicPath = (topic, example) =>
     liveTopicPath({ ...scope, basic, cohort }, topic, undefined, example);
@@ -982,8 +1144,9 @@ function ReadyDashboard({
         name: topic.name,
         back: topicPath(topic),
       }),
-    // Rename, merge or split…: the topic page with its ⋯ menu open.
-    edit: canWrite ? (topic) => open(topic, "edit") : undefined,
+    // Rename, merge or split…: the list in edit mode, as the design's row
+    // menu turns Edit topics on.
+    edit: canWrite && config.status === "live" ? editFromRow : undefined,
     hide: canWrite
       ? (topic) =>
           runTopicEdit({
@@ -1051,10 +1214,45 @@ function ReadyDashboard({
       )}
     </Stack>
   );
+  // Split view: every topic's values of the Split by property as dots, or
+  // why there is nothing to split and the way on.
+  const splitView = breakdown && (
+    <LiveSplitView
+      breakdown={breakdown}
+      topics={shown}
+      measure={model.measure}
+      lens={lens}
+      units={counted}
+      topicPath={topicPath}
+      filterCount={filters.length}
+      onBack={() => setSplit(null)}
+      onSplit={(item) => setSplit(splitFromKey(item))}
+      onRemoveFilter={() =>
+        setRows(rowsWithoutSplitKey(rows, breakdown.property?.key))
+      }
+    />
+  );
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
   else if (filtering) body = loading;
+  else if (editing && grid && source)
+    body = (
+      <EditTopics
+        key={lensId}
+        projectId={projectId}
+        lens={lens}
+        topics={shown}
+        measure={model.measure}
+        units={counted}
+        labels={source.outcome_labels}
+        // An order needs every topic: none while a search or filters
+        // narrow the list.
+        canReorder={!topicQuery(query) && !filters.length}
+        onOrder={() => change({ sort: POSITION_SORT.id })}
+        onDone={finishEditing}
+      />
+    );
   else if (map)
     body = (
       <>
@@ -1062,14 +1260,16 @@ function ReadyDashboard({
           <LiveMap
             scope={scope}
             basic={basic}
-            days={periods.id}
+            days={String(
+              (Date.parse(date.end) - Date.parse(date.start)) / 86400000,
+            )}
             query={query}
             lens={mapDid ? "did" : lensId}
             slots={mapSlots}
             canWrite={canWrite}
             onSettings={canWrite ? onSettings : undefined}
             onOpen={(t) => open(t)}
-            onReview={() => setReview(true)}
+            onReview={(id) => setReview(id || true)}
             onExample={(t, id) => open(t, null, id)}
             onBack={() => chooseView("bars")}
             onNavigate={navigate}
@@ -1130,12 +1330,19 @@ function ReadyDashboard({
     body = (
       <>
         {stale}
-        <Alert
-          severity="info"
-          action={<Button onClick={() => setSplit(null)}>Clear split</Button>}
-        >
-          {breakdown.blocked.message}
-        </Alert>
+        {splitView}
+      </>
+    );
+  else if (noSessions && filters.length > 0)
+    body = (
+      <>
+        {stale}
+        <NoMatches
+          many={counted.many}
+          note={source?.filters_note}
+          onEdit={setFilterAnchor}
+          onClear={() => setRows([])}
+        />
       </>
     );
   else if (noSessions || !shown.length)
@@ -1145,9 +1352,7 @@ function ReadyDashboard({
         <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
           <Typography variant="m3">
             {noSessions
-              ? filters.length
-                ? `No ${counted.many} match these filters`
-                : `No ${counted.many} in this period`
+              ? `No ${counted.many} in this period`
               : query
                 ? `No topic name contains “${query.trim()}”`
                 : "No topics in this period"}
@@ -1182,30 +1387,31 @@ function ReadyDashboard({
               onHover={setHovered}
             />
           ))}
-        {breakdown?.note && (
-          <Typography variant="s1" color="text.secondary">
-            {breakdown.note}
-          </Typography>
-        )}
         {filters.length > 0 && (
           <Typography variant="s1" color="text.secondary">
             Topic details keep these filters in this tab.
           </Typography>
         )}
-        <Results
-          key={lensId + view}
-          topics={shown}
-          model={model}
-          view={view}
-          lens={lens}
-          topicPath={topicPath}
-          onOpen={(t) => open(t)}
-          handoffs={handoffs}
-          releases={releases}
-          highlight={hovered}
-          noProblem={!query && lensId === "short" ? source?.no_problem : null}
-          crossScope={crossable ? crossScope : null}
-        />
+        {breakdown ? (
+          splitView
+        ) : (
+          <Results
+            key={lensId + view}
+            topics={shown}
+            model={model}
+            view={view}
+            lens={lens}
+            topicPath={topicPath}
+            onOpen={(t) => open(t)}
+            handoffs={handoffs}
+            releases={releases}
+            highlight={hovered}
+            noProblem={
+              !query && lensId === "short" ? source?.no_problem : null
+            }
+            crossScope={crossable ? crossScope : null}
+          />
+        )}
         {topicQuery(query) && (
           <Typography
             variant="s1"
@@ -1225,12 +1431,19 @@ function ReadyDashboard({
     shown.length > 0 &&
     !filtering &&
     (!split || (!!breakdown && !breakdown.blocked));
+  const matchCount = panelCount(
+    filters.length > 0,
+    filtering || (!source && overview.isFetching),
+    source?.totals,
+    counted,
+  );
   const statusView = {
     days: periods.id,
     label: periods.label,
     filtered: filters.length > 0,
     all: source?.totals?.sessions,
     matched: source?.totals?.matched_sessions,
+    note: source?.filters_note || undefined,
   };
   // One toolbar row of selects, then a quiet row with the status, Sort and
   // Find. The ⋯ goes to the hub's tab row where there is one.
@@ -1245,7 +1458,10 @@ function ReadyDashboard({
           {lens && (
             <Choice
               label="Group by"
-              options={map ? mapGroupings(groupings, config) : groupings}
+              options={groupByOptions(
+                map ? mapGroupings(groupings, config) : groupings,
+                canAddGrouping,
+              )}
               value={mapDid ? "did" : lens.id}
               onSelect={chooseGrouping}
               caption={`Which way to group the ${counted.many}. Each one is a list of topics found by itself.`}
@@ -1272,8 +1488,9 @@ function ReadyDashboard({
                 caption={measureCaption}
               />
             )}
-          {/* Split by on the grid and on Who is hit hardest, which then
-              checks only that attribute. */}
+          {/* Split by on the grid, where a split draws on the outcome bars,
+              and on Who is hit hardest, which then checks only that
+              attribute. */}
           {(grid || view === "hurt") && (
             <Suspense fallback={null}>
               <LiveSplit
@@ -1319,6 +1536,11 @@ function ReadyDashboard({
               rows={rows}
               onApply={setRows}
               unit={config.unit}
+              units={counted}
+              voice={voice}
+              anchor={filterAnchor}
+              onAnchor={setFilterAnchor}
+              matchCount={matchCount}
             />
           </TopicsActionSlot>
         </Stack>
@@ -1363,20 +1585,53 @@ function ReadyDashboard({
               onRefresh();
             }}
             onReview={() => setReview(true)}
+            onEdit={lens && !editing ? startEditing : undefined}
+            onAlerts={showAlerts}
             onExport={exportable ? download : undefined}
-            onAlerts={() => navigate(paths.dashboard.alerts)}
             onCopyApi={grid && lens && source ? copyApi : undefined}
           />
         </Stack>
+        <ScopeChips
+          rows={rows}
+          filters={filters}
+          onApply={setRows}
+          onAnchor={setFilterAnchor}
+        />
       </Stack>
       <StatusNotices
         config={config}
         canWrite={canWrite}
         onSettings={onSettings}
       />
+      {lens && !map && (
+        <LensSorting lens={lens} empty={Boolean(source) && !topics.length} />
+      )}
       {body}
+      {(adding || addGrouping) && (
+        <NewGroupingDrawer
+          projectId={projectId}
+          config={config}
+          onCreated={(id) => id && chooseGrouping(id)}
+          onClose={() => {
+            setAdding(false);
+            onAddGroupingClosed?.();
+          }}
+        />
+      )}
       {review && (
-        <LiveReview projectId={projectId} onClose={() => setReview(false)} />
+        <ReviewDrawer
+          projectId={projectId}
+          units={counted}
+          focusId={typeof review === "string" ? review : undefined}
+          onClose={() => setReview(false)}
+        />
+      )}
+      {history && lens && (
+        <TopicHistory
+          projectId={projectId}
+          lens={lens}
+          onClose={() => setHistory(false)}
+        />
       )}
     </Stack>
   );
@@ -1387,6 +1642,9 @@ LiveDashboard.propTypes = {
   canWrite: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
+  // Settings asked for the New grouping drawer.
+  addGrouping: PropTypes.bool,
+  onAddGroupingClosed: PropTypes.func,
 };
 
 ReadyDashboard.propTypes = {

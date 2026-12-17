@@ -26,6 +26,7 @@ import {
   Tab,
   Tabs,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
@@ -554,6 +555,7 @@ export function mergeTraceFilterProperties({
         ...(field.allowCustomValue !== undefined
           ? { allowCustomValue: field.allowCustomValue }
           : {}),
+        ...(field.operators ? { operators: field.operators } : {}),
       };
       return attachPropertyRegistryIdentity(
         property,
@@ -1070,6 +1072,11 @@ const SINGLE_VALUE_OPS = new Set([
 
 // List ops — multi-select picker.
 const LIST_VALUE_OPS = new Set(["in", "not_in"]);
+// A list op's words with one value and with several.
+const LIST_VALUE_WORDS = {
+  in: ["is", "is one of"],
+  not_in: ["is not", "is not one of"],
+};
 
 // ---------------------------------------------------------------------------
 // Hook: fetch properties from dashboard metrics
@@ -2055,9 +2062,14 @@ export function PropertyPicker({
   catalogCategoryCountsExact = false,
   catalogQueryProvenance = null,
   propertyFilter,
+  splitMode = null,
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
+  // The row the arrow keys point at (-1: none), in the order rows show.
+  const [highlight, setHighlight] = useState(-1);
+  // Split by: whether the properties it can't use are listed, greyed.
+  const [showUnavailable, setShowUnavailable] = useState(false);
   const autoExactSearchIdentityRef = useRef(null);
   const propertyOptionsListRef = useRef(null);
   const [visiblePropertyLimit, setVisiblePropertyLimit] = useState(
@@ -2465,6 +2477,7 @@ export function PropertyPicker({
       autoExactSearchIdentityRef.current = null;
       setSearch("");
       setCategory("all");
+      setShowUnavailable(false);
     }
   }, [open]);
 
@@ -2756,9 +2769,23 @@ export function PropertyPicker({
       exactAttributeBrowseStatus === "exhausted" ||
       exactAttributeReadState === "error" ||
       exactAttributeReadState === "degraded";
+  // Under the unified catalog the retained-key lookup stays idle, so its
+  // own end never comes: the catalog's settled search (no page left, no
+  // read in flight, not deferred to the legacy read) is the end instead.
+  const unifiedCatalogSearchExhausted = Boolean(
+    unifiedCatalogActive &&
+      trimmedSearch &&
+      searchedCatalogOwnsResults &&
+      !unifiedCatalogSearchLoading &&
+      !searchedCatalog.hasNextPage &&
+      !searchedCatalog.isFetching &&
+      !searchedCatalog.isError &&
+      !legacyAttributeFallbackActive,
+  );
   const manualAttributeProperty = useMemo(
     () =>
-      debouncedSearch === search.trim() && !effectiveAttributeLoading
+      (debouncedSearch === search.trim() && !effectiveAttributeLoading) ||
+      unifiedCatalogSearchExhausted
         ? buildManualAttributeProperty({
             search,
             category,
@@ -2768,8 +2795,9 @@ export function PropertyPicker({
             // offered only after the frozen retained catalog is exhausted.
             enabled:
               enableExactAttributeLookup &&
-              exactAttributeDiscoveryTerminal &&
-              !effectiveHasNextAttributePage,
+              ((exactAttributeDiscoveryTerminal &&
+                !effectiveHasNextAttributePage) ||
+                unifiedCatalogSearchExhausted),
             hasCategorySidebar,
           })
         : null,
@@ -2783,6 +2811,7 @@ export function PropertyPicker({
       hasCategorySidebar,
       propertiesWithExactAttribute,
       search,
+      unifiedCatalogSearchExhausted,
     ],
   );
 
@@ -2883,6 +2912,157 @@ export function PropertyPicker({
     [hiddenCount, revealNextPropertyBatch],
   );
 
+  // A pick closes the picker and starts the next open on All, unsearched.
+  const finishPick = () => {
+    setSearch("");
+    setCategory("all");
+    onClose();
+  };
+  const chooseProperty = (prop) => {
+    // The Popper unmounts this row; keep focus on its trigger.
+    anchorEl?.focus?.();
+    onSelect(prop);
+    finishPick();
+  };
+  const chooseLeading = (select) => {
+    anchorEl?.focus?.();
+    select();
+    finishPick();
+  };
+  // Split by's own rows: a pinned None, then (unsearched, on All) the
+  // suggested properties, which the lists below then leave out.
+  const splitNone = Boolean(splitMode?.onNone);
+  const splitSuggestions =
+    splitMode && !trimmedSearch && category === "all"
+      ? splitMode.suggestions ?? []
+      : [];
+  const suggestedIds = new Set(splitSuggestions.map((item) => item.id));
+  const listedProperties = suggestedIds.size
+    ? visibleProperties.filter((prop) => !suggestedIds.has(prop.id))
+    : visibleProperties;
+  const groupRows = Boolean(
+    splitMode && hasCategorySidebar && category === "all",
+  );
+  const unavailableShown =
+    splitMode && showUnavailable
+      ? filterPropertiesForPicker({
+          properties: (splitMode.unavailable ?? []).map(
+            (item) => item.property,
+          ),
+          category,
+          search,
+          hasCategorySidebar,
+        })
+      : [];
+  const unavailableReason = new Map(
+    (splitMode?.unavailable ?? []).map((item) => [item.property, item.reason]),
+  );
+  // Every row the keys can reach, in the order they show.
+  const navItems = [
+    ...(splitNone
+      ? [{ key: "none", select: () => chooseLeading(splitMode.onNone) }]
+      : []),
+    ...splitSuggestions.map((item) => ({
+      key: `suggested:${item.id}`,
+      select: () => chooseLeading(item.onSelect),
+    })),
+    ...listedProperties.map((prop, idx) => ({
+      key: `property:${prop.category}:${prop.id}:${idx}`,
+      select: () => chooseProperty(prop),
+    })),
+    ...(manualAttributeProperty
+      ? [
+          {
+            key: "manual",
+            select: () => {
+              onSelect(manualAttributeProperty);
+              finishPick();
+            },
+          },
+        ]
+      : []),
+  ];
+  const highlighted = navItems[highlight]?.key;
+  // Typing points at the first match (after Split by's None); browsing
+  // points at nothing until an arrow key is pressed.
+  const firstMatch = splitNone ? 1 : 0;
+  useEffect(() => {
+    setHighlight(trimmedSearch ? firstMatch : -1);
+  }, [trimmedSearch, category, open, firstMatch]);
+  useEffect(() => {
+    if (highlight < 0) return;
+    propertyOptionsListRef.current
+      ?.querySelector?.('[data-highlighted="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [highlight]);
+  const handleSearchKeyDown = (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!navItems.length) return;
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setHighlight((current) =>
+        Math.min(navItems.length - 1, Math.max(0, current + step)),
+      );
+      return;
+    }
+    if (event.key === "Enter") {
+      const item = navItems[highlight];
+      if (!item) return;
+      event.preventDefault();
+      item.select();
+      return;
+    }
+    if (event.key === "Escape") {
+      // Close this picker only, not the panel it opened from.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+  };
+  // A row's look while the keys point at it or it is the current split.
+  const rowState = (key, selected = false) => ({
+    props: {
+      "data-highlighted": highlighted === key ? "true" : undefined,
+      // Split by's rows are options of one list; the filter's are buttons.
+      "aria-selected": splitMode ? selected : undefined,
+    },
+    sx: {
+      ...(selected && { bgcolor: "action.selected" }),
+      ...(highlighted === key && !selected && { bgcolor: "action.hover" }),
+    },
+  });
+  const noneState = rowState("none", !splitMode?.selectedId);
+  const manualState = rowState("manual");
+  // Split by counts only while searching; its rail shows no totals, since
+  // the catalog's totals count properties it can't use.
+  const railCounts = splitMode ? {} : counts;
+  const showResultCount =
+    Number.isSafeInteger(displayedPropertyCount) &&
+    (!splitMode || Boolean(trimmedSearch));
+  const shownName = (prop) =>
+    splitMode?.formatName ? splitMode.formatName(prop.name) : prop.name;
+  const groupLabel = (key) =>
+    categories.find((cat) => cat.key === key)?.label ?? key;
+  const groupHeader = (label, extra) => (
+    <Typography
+      component="div"
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 0.5,
+        px: 1.5,
+        pt: 1,
+        pb: 0.25,
+        typography: "s3",
+        fontWeight: 500,
+        color: "text.tertiary",
+      }}
+    >
+      {label}
+      {extra}
+    </Typography>
+  );
+
   return (
     <Popper
       open={open}
@@ -2907,6 +3087,7 @@ export function PropertyPicker({
               placeholder="Search properties..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
               autoFocus
               InputProps={{
                 startAdornment: (
@@ -2918,7 +3099,7 @@ export function PropertyPicker({
                     />
                   </InputAdornment>
                 ),
-                endAdornment: Number.isSafeInteger(displayedPropertyCount) && (
+                endAdornment: showResultCount && (
                   <InputAdornment position="end">
                     <Typography
                       variant="caption"
@@ -3001,6 +3182,9 @@ export function PropertyPicker({
           <Box sx={{ display: "flex", flex: 1, overflow: "hidden" }}>
             {hasCategorySidebar && (
               <Box
+                role="tablist"
+                aria-label="Property categories"
+                aria-orientation="vertical"
                 sx={{
                   width: 130,
                   borderRight: "1px solid",
@@ -3012,7 +3196,13 @@ export function PropertyPicker({
                 {categories.map((cat) => (
                   <Box
                     key={cat.key}
+                    // Tab steps through the rail from the search field;
+                    // Enter or Space picks a category.
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={category === cat.key}
                     onClick={() => setCategory(cat.key)}
+                    onKeyDown={clickOnActivationKey}
                     sx={{
                       display: "flex",
                       alignItems: "center",
@@ -3057,16 +3247,16 @@ export function PropertyPicker({
                     >
                       {cat.label}
                     </Typography>
-                    {(counts[cat.key] === null ||
-                      Number.isSafeInteger(counts[cat.key])) && (
+                    {(railCounts[cat.key] === null ||
+                      Number.isSafeInteger(railCounts[cat.key])) && (
                       <Typography
                         aria-label={
-                          counts[cat.key] === null
+                          railCounts[cat.key] === null
                             ? `${cat.label} property count ${isCategoryCountLoading(cat.key) ? "loading" : "unavailable"}`
                             : `${cat.label} property count`
                         }
                         title={
-                          counts[cat.key] === null
+                          railCounts[cat.key] === null
                             ? isCategoryCountLoading(cat.key)
                               ? "Loading exact count"
                               : "Exact count unavailable"
@@ -3074,11 +3264,11 @@ export function PropertyPicker({
                         }
                         sx={{ fontSize: 12, color: "text.disabled" }}
                       >
-                        {counts[cat.key] === null
+                        {railCounts[cat.key] === null
                           ? isCategoryCountLoading(cat.key)
                             ? "…"
                             : "—"
-                          : counts[cat.key]}
+                          : railCounts[cat.key]}
                       </Typography>
                     )}
                   </Box>
@@ -3089,8 +3279,107 @@ export function PropertyPicker({
               ref={propertyOptionsListRef}
               data-filter-property-options-list
               onScroll={handlePropertyScroll}
+              role={splitMode ? "listbox" : undefined}
+              aria-label={splitMode ? "Split by property" : undefined}
               sx={{ flex: 1, overflow: "auto", maxHeight: 280 }}
             >
+              {splitNone && (
+                <Box
+                  role="option"
+                  data-split-option="none"
+                  onClick={() => chooseLeading(splitMode.onNone)}
+                  {...noneState.props}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    px: 1.5,
+                    py: 0.75,
+                    cursor: "pointer",
+                    "&:hover": { bgcolor: "action.hover" },
+                    ...noneState.sx,
+                  }}
+                >
+                  <Iconify
+                    icon="solar:close-linear"
+                    width={14}
+                    sx={{ color: "text.secondary", flexShrink: 0 }}
+                  />
+                  <Typography sx={{ fontSize: 12, flex: 1 }}>None</Typography>
+                </Box>
+              )}
+              {splitSuggestions.length > 0 && (
+                <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
+                  {groupHeader(
+                    "Suggested",
+                    splitMode.suggestionsTip && (
+                      <Tooltip title={splitMode.suggestionsTip} arrow>
+                        <Box
+                          component="span"
+                          tabIndex={0}
+                          aria-label={splitMode.suggestionsTip}
+                          sx={{ display: "inline-flex" }}
+                        >
+                          <Iconify icon="solar:info-circle-linear" width={12} />
+                        </Box>
+                      </Tooltip>
+                    ),
+                  )}
+                  {splitSuggestions.map((item) => {
+                    const key = `suggested:${item.id}`;
+                    const state = rowState(
+                      key,
+                      splitMode.selectedId === item.id,
+                    );
+                    return (
+                      <Box
+                        key={key}
+                        role="option"
+                        data-split-option={item.id}
+                        title={item.tip}
+                        onClick={() => chooseLeading(item.onSelect)}
+                        {...state.props}
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 1,
+                          px: 1.5,
+                          py: 0.75,
+                          cursor: "pointer",
+                          "&:hover": { bgcolor: "action.hover" },
+                          ...state.sx,
+                        }}
+                      >
+                        <Typography noWrap sx={{ fontSize: 12, flex: 1 }}>
+                          {item.label}
+                        </Typography>
+                        {item.chip && (
+                          <Box
+                            component="span"
+                            aria-label={item.chipLabel}
+                            sx={{
+                              flexShrink: 0,
+                              px: 0.75,
+                              borderRadius: "4px",
+                              typography: "s3",
+                              fontWeight: 500,
+                              fontVariantNumeric: "tabular-nums",
+                              bgcolor: item.top
+                                ? "status.danger.bg"
+                                : "action.hover",
+                              color: item.top
+                                ? "status.danger.fg"
+                                : "text.secondary",
+                            }}
+                          >
+                            {item.chip}
+                          </Box>
+                        )}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
                 !canLoadNextAttributePage &&
@@ -3168,75 +3457,114 @@ export function PropertyPicker({
                     </Typography>
                   </Box>
                 )}
-              {visibleProperties.map((prop, idx) => (
-                <Box
-                  key={`${prop.category}:${prop.id}:${idx}`}
-                  data-filter-property-option={prop.id}
-                  data-filter-property-category={prop.category}
-                  data-filter-property-label={prop.name}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    // The Popper unmounts this row; keep focus on its trigger.
-                    anchorEl?.focus?.();
-                    onSelect(prop);
-                    onClose();
-                    setSearch("");
-                    setCategory("all");
-                  }}
-                  onKeyDown={clickOnActivationKey}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    px: 1.5,
-                    py: 0.6,
-                    cursor: "pointer",
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "28px",
-                    "&:hover": { bgcolor: "action.hover" },
-                  }}
-                >
-                  <OverflowText
-                    text={prop.name}
-                    sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
-                  />
-                  {prop.outputType && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={
-                        prop.outputType === "SCORE"
-                          ? "score"
-                          : prop.outputType === "PASS_FAIL"
-                            ? "P/F"
-                            : prop.outputType
-                      }
-                      sx={{ flexShrink: 0 }}
-                    />
-                  )}
-                  {hasCategorySidebar && prop.category && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={prop.category}
+              {listedProperties.map((prop, idx) => {
+                const key = `property:${prop.category}:${prop.id}:${idx}`;
+                const state = rowState(key, splitMode?.selectedId === prop.id);
+                const name = shownName(prop);
+                // Split by groups All under one header per category, so
+                // its rows drop the category and output-type chips.
+                const firstOfGroup =
+                  idx === 0 ||
+                  listedProperties[idx - 1].category !== prop.category;
+                const header =
+                  groupRows && firstOfGroup
+                    ? groupHeader(groupLabel(prop.category))
+                    : null;
+                return (
+                  <React.Fragment key={`${prop.category}:${prop.id}:${idx}`}>
+                    {header}
+                    <Box
+                      data-filter-property-option={prop.id}
+                      data-filter-property-category={prop.category}
+                      data-filter-property-label={prop.name}
+                      role={splitMode ? "option" : "button"}
+                      tabIndex={0}
+                      title={name !== prop.name ? prop.name : undefined}
+                      onClick={() => chooseProperty(prop)}
+                      onKeyDown={clickOnActivationKey}
+                      {...state.props}
                       sx={{
-                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        px: 1.5,
+                        py: 0.6,
+                        cursor: "pointer",
+                        contentVisibility: "auto",
+                        containIntrinsicSize: "28px",
+                        "&:hover": { bgcolor: "action.hover" },
+                        ...state.sx,
                       }}
-                    />
-                  )}
+                    >
+                      <OverflowText
+                        text={name}
+                        sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
+                      />
+                      {prop.outputType && !groupRows && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={
+                            prop.outputType === "SCORE"
+                              ? "score"
+                              : prop.outputType === "PASS_FAIL"
+                                ? "P/F"
+                                : prop.outputType
+                          }
+                          sx={{ flexShrink: 0 }}
+                        />
+                      )}
+                      {hasCategorySidebar && prop.category && !groupRows && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={prop.category}
+                          sx={{
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                    </Box>
+                  </React.Fragment>
+                );
+              })}
+              {unavailableShown.length > 0 && (
+                <Box data-split-unavailable>
+                  {groupHeader("Can’t split")}
+                  {unavailableShown.map((prop, idx) => (
+                    <Box
+                      key={`${prop.category}:${prop.id}:${idx}`}
+                      role="option"
+                      aria-disabled="true"
+                      aria-selected={false}
+                      title={unavailableReason.get(prop) || undefined}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        px: 1.5,
+                        py: 0.6,
+                        cursor: "default",
+                        color: "text.disabled",
+                      }}
+                    >
+                      <OverflowText
+                        text={shownName(prop)}
+                        sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
+                      />
+                    </Box>
+                  ))}
                 </Box>
-              ))}
+              )}
               {manualAttributeProperty && (
                 <Box
                   data-filter-property-option={manualAttributeProperty.id}
                   data-filter-property-manual-exact
                   onClick={() => {
                     onSelect(manualAttributeProperty);
-                    onClose();
-                    setSearch("");
-                    setCategory("all");
+                    finishPick();
                   }}
+                  {...manualState.props}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3247,6 +3575,7 @@ export function PropertyPicker({
                     borderTop: filtered.length > 0 ? "1px solid" : "none",
                     borderColor: "divider",
                     "&:hover": { bgcolor: "action.hover" },
+                    ...manualState.sx,
                   }}
                 >
                   <Iconify
@@ -3308,6 +3637,31 @@ export function PropertyPicker({
                   onLoadMoreCatalog={effectiveLoadNextCatalogPage}
                 />
               )}
+              {splitMode?.unavailable?.length > 0 && (
+                <Box
+                  sx={{
+                    position: "sticky",
+                    bottom: 0,
+                    px: 1.5,
+                    py: 0.5,
+                    borderTop: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                  }}
+                >
+                  <Button
+                    size="small"
+                    aria-expanded={showUnavailable}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setShowUnavailable((shown) => !shown)}
+                    sx={{ px: 0, minWidth: 0 }}
+                  >
+                    {showUnavailable
+                      ? "Show less"
+                      : `Show ${splitMode.unavailable.length} more`}
+                  </Button>
+                </Box>
+              )}
             </Box>
           </Box>
         </Paper>
@@ -3336,6 +3690,21 @@ const boundExactValueSearchInput = (value, maxUtf8Bytes) =>
 
 const pickerValueKey = (value, storageType) =>
   getPickerValueIdentity(value, storageType);
+
+// The arrow keys move through a value picker's rows, from its search field
+// too; Enter or Space then picks the row in focus.
+function moveValueFocus(event) {
+  const rows = [
+    ...event.currentTarget.querySelectorAll("[data-filter-value-option]"),
+  ];
+  if (!rows.length) return;
+  event.preventDefault();
+  const at = rows.indexOf(document.activeElement);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  let next = at + step;
+  if (at < 0) next = step > 0 ? 0 : rows.length - 1;
+  rows[Math.min(rows.length - 1, Math.max(0, next))].focus();
+}
 
 // A one-line label (a field name, a value) that names itself in full on hover,
 // only when the line cuts it off (the shared OverflowTooltip measures on hover).
@@ -3866,6 +4235,8 @@ function ValuePicker({
                 e.stopPropagation();
                 closePicker({ restoreFocus: true });
               }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp")
+                moveValueFocus(e);
             }}
             sx={{
               width: { xs: 280, sm: 320 },
@@ -4034,6 +4405,7 @@ function ValuePicker({
                   cursor: "pointer",
                   bgcolor: isSelected ? "action.selected" : "transparent",
                   "&:hover": { bgcolor: "action.hover" },
+                  "&:focus-visible": { bgcolor: "action.hover" },
                 }}
               >
                 {singleSelect ? (
@@ -4229,8 +4601,10 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  valueListWords = false,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
+  const propertyButtonRef = useRef(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
@@ -4418,16 +4792,30 @@ function FilterRow({
     [index, filter, onChange],
   );
 
+  // With `valueListWords`, a value-list operator reads by how many values
+  // the row holds: "is" or "is one of", "is not" or "is not one of".
+  const valueCount = Array.isArray(filter.value)
+    ? filter.value.length
+    : Number(Boolean(filter.value));
+  const operatorLabel = (op) =>
+    valueListWords && LIST_VALUE_WORDS[op.value]
+      ? LIST_VALUE_WORDS[op.value][valueCount > 1 ? 1 : 0]
+      : op.label;
+
   const renderValueInput = () => {
     if (!filter.field) {
+      // A value needs a property first, so the empty value opens the
+      // row's property picker.
       return (
         <Button
           size="small"
           variant="outlined"
-          disabled
+          onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
             flex: 1,
             borderColor: "divider",
+            color: "text.disabled",
+            fontWeight: 400,
           }}
         >
           Select property first
@@ -4728,7 +5116,7 @@ function FilterRow({
       }}
     >
       <Button
-        ref={(el) => el}
+        ref={propertyButtonRef}
         size="small"
         variant="outlined"
         onClick={(e) => setPickerAnchor(e.currentTarget)}
@@ -4810,7 +5198,7 @@ function FilterRow({
       >
         {ops.map((op) => (
           <MenuItem key={op.value} value={op.value}>
-            {op.label}
+            {operatorLabel(op)}
           </MenuItem>
         ))}
       </Select>
@@ -4838,6 +5226,67 @@ const DEFAULT_ROW = {
   value: [],
   valueTypes: [],
 };
+
+// Basic or Query, as this viewer last chose it for a family of panels. Only
+// the mode is kept, never the rows; storage may be unavailable (a private
+// window), and then the panel opens on Basic.
+const MODE_MEMORY_PREFIX = "filter-panel-mode:";
+function readRememberedMode(key) {
+  if (!key) return "basic";
+  try {
+    const mode = globalThis.localStorage?.getItem(MODE_MEMORY_PREFIX + key);
+    return mode === "query" ? "query" : "basic";
+  } catch {
+    return "basic";
+  }
+}
+function rememberMode(key, mode) {
+  if (!key) return;
+  try {
+    globalThis.localStorage?.setItem(MODE_MEMORY_PREFIX + key, mode);
+  } catch {
+    // The mode is a convenience; the panel works without it.
+  }
+}
+
+// "1,204 / 184,230": what the applied filters keep, of all.
+const countFormat = new Intl.NumberFormat("en-US");
+function MatchCount({ count }) {
+  if (!count) return null;
+  if (count.pending)
+    return (
+      <Typography
+        role="status"
+        sx={{ fontSize: 12, color: "text.disabled", whiteSpace: "nowrap" }}
+      >
+        Counting…
+      </Typography>
+    );
+  const { matched, total, many = "sessions" } = count;
+  if (!Number.isFinite(matched) || !Number.isFinite(total)) return null;
+  const tip = `${countFormat.format(matched)} of ${countFormat.format(total)} ${many} match`;
+  return (
+    <Tooltip title={tip} arrow>
+      <Typography
+        role="status"
+        aria-label={tip}
+        data-filter-panel-match
+        sx={{
+          fontSize: 12,
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        <Box component="b" sx={{ fontWeight: 600, color: "text.primary" }}>
+          {countFormat.format(matched)}
+        </Box>
+        {` / ${countFormat.format(total)}`}
+      </Typography>
+    </Tooltip>
+  );
+}
+MatchCount.propTypes = { count: PropTypes.object };
 
 const TraceFilterPanel = ({
   anchorEl,
@@ -4879,6 +5328,13 @@ const TraceFilterPanel = ({
   loadNextCatalogPage: externalLoadNextCatalogPage,
   catalogCategoryCounts: externalCatalogCategoryCounts = null,
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
+  // The host's count of what the applied filters keep, for the footer:
+  // {matched, total, many} or {pending: true} while it reads.
+  matchCount = null,
+  // Remembers Basic or Query for the panels sharing this key.
+  modeMemoryKey,
+  // Value-list operators read "is" / "is one of" by how many values.
+  valueListWords = false,
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -4979,7 +5435,13 @@ const TraceFilterPanel = ({
     categoriesOverride ??
     (hasSkillProperties ? [...CATEGORIES, SKILLS_CATEGORY] : CATEGORIES);
   const effectiveDefaultRow = defaultRowOverride || DEFAULT_ROW;
-  const [activeTab, setActiveTab] = useState("basic");
+  const [activeTab, setActiveTab] = useState(() =>
+    readRememberedMode(modeMemoryKey),
+  );
+  const chooseTab = (tab) => {
+    setActiveTab(tab);
+    rememberMode(modeMemoryKey, tab);
+  };
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -5732,6 +6194,9 @@ const TraceFilterPanel = ({
     onApply(null);
     onClose();
   }, [onApply, onClose, effectiveDefaultRow]);
+  // Whether any row is a whole filter (a property and, unless its operator
+  // takes none, a value): Clear all and the match count wait for one.
+  const hasCompleteFilter = Boolean(computeValidFilters(rows));
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -5906,8 +6371,9 @@ const TraceFilterPanel = ({
         {showQueryTab && (
           <Tabs
             value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
-            sx={{ boxShadow: "none",
+            onChange={(_, v) => chooseTab(v)}
+            sx={{
+              boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
               "& .MuiTab-root": {
@@ -5943,6 +6409,7 @@ const TraceFilterPanel = ({
                   properties={properties}
                   projectId={observeId}
                   allowWorkspaceScope={allowWorkspaceScope}
+                  valueListWords={valueListWords}
                   onChange={handleChange}
                   onRemove={handleRemove}
                   source={source}
@@ -5951,9 +6418,10 @@ const TraceFilterPanel = ({
                   freeSoloValues={freeSoloValues}
                   operatorFilter={operatorFilter}
                   defaultOperatorForType={defaultOperatorForType}
+                  // Under the unified catalog the picker offers "Use exact
+                  // attribute" once the catalog search has settled empty.
                   enableExactAttributeLookup={Boolean(
-                    !unifiedPropertyCatalogActive &&
-                      observeId &&
+                    observeId &&
                       (exactAttributeSource === "traces" ||
                         exactAttributeSource === "spans"),
                   )}
@@ -6033,14 +6501,23 @@ const TraceFilterPanel = ({
               >
                 Add filter
               </Button>
-              <Stack direction="row" spacing={1} sx={{ ml: "auto" }}>
-                <Button
-                  size="small"
-                  data-filter-panel-action="clear"
-                  onClick={handleClear}
-                >
-                  Clear all
-                </Button>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={{ ml: "auto" }}
+              >
+                <MatchCount count={hasCompleteFilter ? matchCount : null} />
+                {/* Shown once a row is complete: before, nothing to clear. */}
+                {hasCompleteFilter && (
+                  <Button
+                    size="small"
+                    data-filter-panel-action="clear"
+                    onClick={handleClear}
+                  >
+                    Clear all
+                  </Button>
+                )}
               </Stack>
             </Stack>
           </Box>
@@ -6157,16 +6634,20 @@ const TraceFilterPanel = ({
             <Stack
               direction="row"
               justifyContent="flex-end"
+              alignItems="center"
               spacing={1}
               sx={{ mt: 1 }}
             >
-              <Button
-                size="small"
-                data-filter-panel-action="clear"
-                onClick={handleClear}
-              >
-                Clear all
-              </Button>
+              <MatchCount count={hasCompleteFilter ? matchCount : null} />
+              {hasCompleteFilter && (
+                <Button
+                  size="small"
+                  data-filter-panel-action="clear"
+                  onClick={handleClear}
+                >
+                  Clear all
+                </Button>
+              )}
             </Stack>
             <Typography
               sx={{ fontSize: 12, color: "text.disabled", mt: 1, px: 0.5 }}
@@ -6221,6 +6702,14 @@ TraceFilterPanel.propTypes = {
   loadNextCatalogPage: PropTypes.func,
   catalogCategoryCounts: PropTypes.object,
   catalogCategoryCountsExact: PropTypes.bool,
+  matchCount: PropTypes.shape({
+    matched: PropTypes.number,
+    total: PropTypes.number,
+    many: PropTypes.string,
+    pending: PropTypes.bool,
+  }),
+  modeMemoryKey: PropTypes.string,
+  valueListWords: PropTypes.bool,
 };
 
 export default React.memo(TraceFilterPanel);

@@ -5,9 +5,11 @@ import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
   useNavigate,
+  useOutletContext,
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import {
   Alert,
   Box,
@@ -47,11 +49,16 @@ import {
   fetchTopicUnits,
   topicErrorStatus,
 } from "../api/topicApi";
-import { PERIODS, liveTopicPath, reportWindow } from "../live/liveModel";
+import {
+  PERIODS,
+  liveTopicPath,
+  periodOfWindow,
+  reportWindow,
+} from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
 import { deltaText, metric, shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
-import { Choice, ScopeFilter } from "../TopicsScope";
+import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
 import { DetailChart } from "../TopicDetailSummary";
 import OutcomeBar, { OutcomeLegend } from "../OutcomeBars";
@@ -377,11 +384,17 @@ export default function LiveTopicDetail() {
   const cohort = params.get("cohort");
   const { missing, filters, rows, save } = useLiveCohort(projectId, cohort);
   const config = useTopicsConfig(projectId);
+  // The filter panel's place: the Filter pill, a chip, "+" or Edit filters.
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  // A voice project filters its calls by their own fields.
+  const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
   const [initial] = useState(() => reportWindow("14", Date.now()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
-  const days = (Date.parse(end) - Date.parse(start)) / DAY;
-  const current = PERIODS.find((period) => Number(period.id) === days);
+  // The preset whose window this is (Yesterday, not Past 24h, for a whole
+  // day before today).
+  const shownPeriod = periodOfWindow(start, end);
+  const current = PERIODS.find((period) => period.id === shownPeriod);
   const periods = current
     ? PERIODS
     : [
@@ -466,21 +479,44 @@ export default function LiveTopicDetail() {
             rows={rows}
             onApply={applyRows}
             unit={config.data?.unit}
+            units={config.data?.unit_label}
+            voice={voice}
+            anchor={filterAnchor}
+            onAnchor={setFilterAnchor}
           />
         </TopicsActionSlot>
       </Box>
+      {filters.length > 0 && (
+        <Box sx={{ px: { xs: 1.5, sm: 3 }, pt: 1.5 }}>
+          <ScopeChips
+            rows={rows}
+            filters={filters}
+            onApply={applyRows}
+            onAnchor={setFilterAnchor}
+          />
+        </Box>
+      )}
       <ScopedTopic
         key={cohort ?? "all"}
         cohort={cohort}
         filters={filters}
         start={start}
         end={end}
+        onEditFilters={setFilterAnchor}
+        onClearFilters={() => applyRows([])}
       />
     </>
   );
 }
 
-function ScopedTopic({ cohort, filters, start, end }) {
+function ScopedTopic({
+  cohort,
+  filters,
+  start,
+  end,
+  onEditFilters,
+  onClearFilters,
+}) {
   const { observeId: projectId, topicId, lens } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -561,7 +597,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const backParams = new URLSearchParams({ lens, measure, compare });
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
-  if ([1, 7, 14, 30].includes(days)) backParams.set("days", String(days));
+  const backPeriod = periodOfWindow(range.start, range.end);
+  if (backPeriod) backParams.set("days", backPeriod);
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
@@ -656,6 +693,19 @@ function ScopedTopic({ cohort, filters, start, end }) {
     edit(
       { op: "unmerge", topic_ids: [topic.id] },
       { message: `"${topic.name}" is its own topic again.` },
+    );
+  // The filters leave this topic no sessions: say so, with a way to change
+  // them, rather than draw empty charts.
+  if (cohort && topic.sessions === 0 && onEditFilters)
+    return (
+      <Box sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+        <NoMatches
+          many={units}
+          note={data.filters_note}
+          onEdit={onEditFilters}
+          onClear={onClearFilters}
+        />
+      </Box>
     );
   if (topic.merged_into)
     return (
@@ -1535,4 +1585,7 @@ ScopedTopic.propTypes = {
   filters: PropTypes.array.isRequired,
   start: PropTypes.string.isRequired,
   end: PropTypes.string.isRequired,
+  /** Opens the filter panel at the element given. */
+  onEditFilters: PropTypes.func,
+  onClearFilters: PropTypes.func,
 };

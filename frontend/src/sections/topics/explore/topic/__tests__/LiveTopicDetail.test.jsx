@@ -774,6 +774,21 @@ describe("live topic page header", () => {
     expect(seed.population).toHaveLength(2);
   });
 
+  it("says no sessions match when the filters leave the topic empty", () => {
+    h.detail.mockReturnValue({
+      data: detail({ topic: { sessions: 0 }, filters_note: "Tenant is x" }),
+    });
+    const store = createLiveCohorts("p1", "ws");
+    mount({ store, cohort: store.save([{ ...panelRow }]) });
+    expect(screen.getByText("No matching sessions")).toHaveAttribute(
+      "title",
+      "Tenant is x",
+    );
+    expect(screen.getByRole("button", { name: "Edit filters" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search().has("cohort")).toBe(false);
+  });
+
   it("says when a filtered topic has no retained sessions to hand to Ask", async () => {
     const store = createLiveCohorts("p1", "ws");
     mount({ store, cohort: store.save([{ ...panelRow }]) });

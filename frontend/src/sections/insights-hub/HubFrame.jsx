@@ -513,6 +513,13 @@ HubFit.propTypes = {
 const SCOPE_GROUP = "Scope";
 const PROJECTS_GROUP = "Projects";
 
+// What a switch says: a project's data now fills the page; All projects
+// works on Topics only, and a topic opened from it opens in its project.
+const switchedText = (option) =>
+  option.value
+    ? `Switched to ${option.label}. Everything on this page now uses its data.`
+    : "All projects works on Topics only. Opening a topic returns to its project.";
+
 // Searchable: type part of a name to narrow the list. With Topics on, the
 // menu has two groups: Scope, holding All projects (which only Topics
 // reads), then Projects, each with its kind where the list says it.
@@ -600,7 +607,7 @@ function ProjectPicker({ projectId, onChange }) {
       )}
       onChange={(_event, option) => {
         if (!option || option.value === (projectId ?? null)) return;
-        enqueueSnackbar(`Showing ${option.label}`, { variant: "info" });
+        enqueueSnackbar(switchedText(option), { variant: "info" });
         onChange(option.value);
       }}
       renderInput={(params) => (
@@ -812,7 +819,8 @@ export default function HubFrame({
   const setProject = useCallback(
     (id) => {
       if (id !== undefined && id !== (projectId ?? null))
-        navigate(hubPath(id, activeTab));
+        // All projects is Topics' cross-project overview.
+        navigate(hubPath(id, id ? activeTab : HUB_TABS.TOPICS));
     },
     [navigate, projectId, activeTab],
   );

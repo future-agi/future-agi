@@ -201,6 +201,8 @@ export function MoreMenu({ onExport, items }) {
     children.push(
       <MenuItem
         key={item.id}
+        // The item is named by its label; the line under it describes it.
+        aria-label={item.detail ? item.label : undefined}
         disabled={item.disabled || !item.onClick}
         aria-describedby={
           item.detail ? `${detailId}-detail-${index}` : undefined
@@ -269,9 +271,9 @@ MoreMenu.propTypes = {
       onClick: PropTypes.func,
       disabled: PropTypes.bool,
       count: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
-      divider: PropTypes.bool,
-      // A line under the label saying what the item does.
+      // A line under the label saying what the item does or opens.
       detail: PropTypes.string,
+      divider: PropTypes.bool,
     }),
   ),
 };

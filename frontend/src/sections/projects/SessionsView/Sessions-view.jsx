@@ -220,7 +220,14 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   );
 
   // --- Extra filters from TraceFilterPanel (popover) ---
-  const [extraFilters, setExtraFilters] = useState([]);
+  const [extraFilters, setExtraFiltersRaw] = useState([]);
+  // Saved filters hide the chips strip until they change again, as on the
+  // Trace page.
+  const [filterChipsSaved, setFilterChipsSaved] = useState(false);
+  const setExtraFilters = useCallback((value) => {
+    setExtraFiltersRaw(value);
+    setFilterChipsSaved(false);
+  }, []);
   const [isFilterOpen, setIsFilterOpen] = useUrlState(
     "sessionFilterOpen",
     false,
@@ -753,6 +760,55 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeViewConfig]);
 
+  // Save keeps the filters for this project: in the saved view when one is
+  // open, else in this browser, and they come back on the next visit.
+  // After the saved-view effect above, which clears them on the default tab.
+  const filtersStorageKey = isUserMode
+    ? null
+    : `observe-sessions-filters-${observeId}`;
+  const restoredFiltersKeyRef = useRef(null);
+  useEffect(() => {
+    if (!filtersStorageKey || activeViewTabId) return;
+    if (restoredFiltersKeyRef.current === filtersStorageKey) return;
+    restoredFiltersKeyRef.current = filtersStorageKey;
+    try {
+      const raw = localStorage.getItem(filtersStorageKey);
+      const restored = hydrateStoredFilterList(
+        raw ? JSON.parse(raw)?.extra_filters : [],
+      );
+      if (restored.length) {
+        setExtraFiltersRaw(restored);
+        setFilterChipsSaved(true);
+      }
+    } catch {
+      /* ignore a corrupted entry */
+    }
+  }, [filtersStorageKey, activeViewTabId]);
+  const saveFilters = useCallback(() => {
+    if (activeViewTabId) {
+      handleSaveView();
+    } else {
+      try {
+        localStorage.setItem(
+          filtersStorageKey,
+          JSON.stringify({ extra_filters: extraFilters }),
+        );
+      } catch {
+        /* quota exceeded */
+      }
+      enqueueSnackbar("Filters saved", { variant: "success" });
+    }
+    setFilterChipsSaved(true);
+  }, [activeViewTabId, handleSaveView, filtersStorageKey, extraFilters]);
+  const forgetSavedFilters = useCallback(() => {
+    if (!filtersStorageKey) return;
+    try {
+      localStorage.removeItem(filtersStorageKey);
+    } catch {
+      /* noop */
+    }
+  }, [filtersStorageKey]);
+
   // --- Replay sessions ---
   const {
     openReplaySessionDrawer,
@@ -1077,6 +1133,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onApplyExtraFilters={(filters) => {
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
+          // The panel's Clear all forgets saved filters, as on Trace.
+          if (!filters?.length) forgetSavedFilters();
         }}
         // Columns
         columns={displayColumns}
@@ -1205,7 +1263,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       {/* Filter chips. Inject `display_name` so chips render the column's
           human-readable label instead of the raw snake_case / UUID id. */}
       <FilterChips
-        extraFilters={extraFilters.map((f) => ({
+        extraFilters={(filterChipsSaved ? [] : extraFilters).map((f) => ({
           ...f,
           display_name:
             f.display_name ||
@@ -1221,7 +1279,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onClearAll={() => {
           setExternalFilterAnchor(null);
           setExtraFilters([]);
+          forgetSavedFilters();
         }}
+        // A project's strip saves; the all-projects (user) view has none.
+        onSave={filtersStorageKey ? saveFilters : undefined}
         onAddFilter={(anchorEl) => {
           setExternalFilterAnchor(anchorEl || null);
           setIsFilterOpen(true);

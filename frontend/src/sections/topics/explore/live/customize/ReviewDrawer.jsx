@@ -1,0 +1,434 @@
+import React, { useEffect, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  List,
+  ListItemButton,
+  ListItemText,
+  ListSubheader,
+  Popover,
+  Skeleton,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+  useTheme,
+} from "@mui/material";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
+import Iconify from "src/components/iconify";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { errorMessage } from "../../api/configApi";
+import {
+  useReviewDecision,
+  useReviewMiniMap,
+  useTopicReview,
+} from "../../api/reviewApi";
+import { shortDay } from "../../exploreModel";
+import { useLiveRead } from "../liveApi";
+import { compactCount } from "../liveModel";
+import CustomizeDrawer from "./CustomizeDrawer";
+import { DailyBars, InfoTip } from "./customizeParts";
+import { reviewTotals, mergeTargets } from "./reviewModel";
+
+// Review new topics: what the nightly run found that fits no topic yet,
+// each with when it was first seen, its units a day, a quote and where it
+// sits on the map. Add topic adds it to What users want; Merge into puts
+// its units in a topic you pick (the suggested one first); Ignore keeps
+// them under Other, with Undo. Opened from one suggestion, the drawer
+// scrolls to it and marks it briefly.
+
+const FLASH_MS = 1600;
+// Mini-maps read for the first cards only: one request each.
+const MAX_MAPS = 6;
+const CAUGHT_UP_HELP =
+  "Topics looks for new groups every night. New ones wait here for you.";
+
+// The suggestion beside the topic it sits next to, on a flat map.
+function MiniMap({ projectId, reviewId }) {
+  const theme = useTheme();
+  const mini = useReviewMiniMap(projectId, reviewId);
+  const data = mini.data;
+  if (mini.isLoading) return <Skeleton variant="rounded" height={120} />;
+  if (!data?.bounds || !(data.points ?? []).length) return null;
+  const [x0, y0] = data.bounds.min;
+  const [x1, y1] = data.bounds.max;
+  const w = 560;
+  const hgt = 120;
+  const sx = (x) => ((x - x0) / (x1 - x0 || 1)) * (w - 16) + 8;
+  const sy = (y) => ((y - y0) / (y1 - y0 || 1)) * (hgt - 16) + 8;
+  const scale = (w - 16) / (x1 - x0 || 1);
+  const fill = {
+    bg: theme.palette.divider,
+    island: theme.palette.primary.main,
+    target: theme.palette.text.secondary,
+  };
+  return (
+    <Box>
+      <Box
+        component="svg"
+        viewBox={`0 0 ${w} ${hgt}`}
+        role="img"
+        aria-label={data.caption || "Where it sits on the map"}
+        sx={{ width: "100%", height: hgt, display: "block" }}
+      >
+        {data.points.map((p, i) => (
+          <circle
+            key={i}
+            cx={sx(p.x)}
+            cy={sy(p.y)}
+            r={p.cls === "bg" ? 1.5 : 2.5}
+            fill={fill[p.cls] ?? fill.bg}
+          />
+        ))}
+        {data.target && (
+          <circle
+            cx={sx(data.target.centroid[0])}
+            cy={sy(data.target.centroid[1])}
+            r={Math.max(8, data.target.radius * scale)}
+            fill="none"
+            stroke={theme.palette.text.secondary}
+          />
+        )}
+        {data.island && (
+          <circle
+            cx={sx(data.island.centroid[0])}
+            cy={sy(data.island.centroid[1])}
+            r={Math.max(8, data.island.radius * scale)}
+            fill="none"
+            stroke={theme.palette.primary.main}
+            strokeDasharray="4 3"
+          />
+        )}
+      </Box>
+      {data.caption && (
+        <Typography variant="s3" color="text.secondary">
+          {data.caption}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+MiniMap.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  reviewId: PropTypes.string.isRequired,
+};
+
+// Merge into ▾: the suggested topic first, then every topic, searchable.
+function MergeMenu({ anchor, item, topics, onPick, onClose }) {
+  const [query, setQuery] = useState("");
+  const { suggested, others } = mergeTargets(item, topics, query);
+  const row = (topic) => (
+    <ListItemButton key={topic.id} onClick={() => onPick(topic)}>
+      <ListItemText primary={topic.name} />
+      <Typography variant="s1" color="text.secondary">
+        {Number.isFinite(topic.sessions) ? compactCount(topic.sessions) : ""}
+      </Typography>
+    </ListItemButton>
+  );
+  return (
+    <Popover
+      open
+      anchorEl={anchor}
+      onClose={onClose}
+      anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      slotProps={{ paper: { sx: { width: 300, p: 1.5 } } }}
+    >
+      <TextField
+        size="small"
+        fullWidth
+        autoFocus
+        placeholder="Find a topic…"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        inputProps={{ "aria-label": "Find a topic" }}
+      />
+      <List dense sx={{ maxHeight: 300, overflowY: "auto" }}>
+        {suggested && <ListSubheader disableSticky>Suggested</ListSubheader>}
+        {suggested && row(suggested)}
+        {suggested && others.length > 0 && (
+          <ListSubheader disableSticky>All topics</ListSubheader>
+        )}
+        {others.map(row)}
+        {!suggested && !others.length && (
+          <Typography variant="s1" color="text.secondary" sx={{ p: 1 }}>
+            No matching topic
+          </Typography>
+        )}
+      </List>
+    </Popover>
+  );
+}
+MergeMenu.propTypes = {
+  anchor: PropTypes.object,
+  item: PropTypes.object.isRequired,
+  topics: PropTypes.array.isRequired,
+  onPick: PropTypes.func.isRequired,
+  onClose: PropTypes.func.isRequired,
+};
+
+function Suggestion({ item, projectId, canWrite, topics, units, flash, map }) {
+  const decision = useReviewDecision();
+  const [anchor, setAnchor] = useState(null);
+  const decide = async (action, into = null) => {
+    try {
+      await decision.mutateAsync({
+        projectId,
+        itemId: item.id,
+        action,
+        into,
+        name: action === "accept" ? item.name : null,
+      });
+      return true;
+    } catch (err) {
+      enqueueSnackbar(errorMessage(err, "Could not update this suggestion."), {
+        variant: "error",
+      });
+      return false;
+    }
+  };
+  const add = async () => {
+    if (await decide("accept"))
+      enqueueSnackbar(
+        `Added “${item.name}” to What users want · sorting 30 days`,
+        { variant: "success" },
+      );
+  };
+  const merge = async (topic) => {
+    setAnchor(null);
+    if (await decide("merge", topic.id))
+      enqueueSnackbar(
+        `Merged “${item.name}” into “${topic.name}”. Its ${formatCount(item.sessions)} ${units.many} move there after the next sort run, in about 10 minutes.`,
+        { variant: "success" },
+      );
+  };
+  const ignore = async () => {
+    if (!(await decide("ignore"))) return;
+    const undo = (key) => (
+      <Button
+        color="inherit"
+        size="small"
+        onClick={() => {
+          closeSnackbar(key);
+          decide("reopen");
+        }}
+      >
+        Undo
+      </Button>
+    );
+    enqueueSnackbar(
+      `Ignored “${item.name}”. Its ${units.many} stay under Other, and it will not be suggested again unless it doubles.`,
+      { variant: "info", action: undo },
+    );
+  };
+  const daily = item.daily ?? [];
+  const first = daily.findIndex((n) => n > 0);
+  return (
+    <Stack
+      gap={1.25}
+      data-review-id={item.id}
+      sx={{
+        py: 2,
+        borderTop: 1,
+        borderColor: "divider",
+        transition: "background-color .4s",
+        bgcolor: flash ? "action.selected" : "transparent",
+      }}
+    >
+      <Stack direction="row" alignItems="center" gap={1}>
+        <Typography variant="m3" sx={{ fontWeight: 600 }}>
+          {item.name}
+        </Typography>
+        {item.first_seen && (
+          <Tooltip arrow title={`First seen ${shortDay(item.first_seen)}`}>
+            <Chip size="small" label={shortDay(item.first_seen)} />
+          </Tooltip>
+        )}
+        <Box sx={{ flex: 1 }} />
+        <Typography
+          variant="s1"
+          sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+          title={`${formatCount(item.sessions)} ${units.many} this week`}
+        >
+          {formatCount(item.sessions)}
+        </Typography>
+      </Stack>
+      {daily.length > 0 && (
+        <DailyBars
+          values={daily}
+          height={40}
+          highlightFrom={first < 0 ? 0 : first}
+          label={`${units.many} a day: ${daily.join(", ")}`}
+        />
+      )}
+      {map && <MiniMap projectId={projectId} reviewId={item.id} />}
+      {item.quotes?.slice(0, 1).map(({ quote }) => (
+        <Typography
+          key={quote}
+          variant="s1"
+          color="text.secondary"
+          sx={{ overflowWrap: "anywhere" }}
+        >
+          {`“${quote}”`}
+        </Typography>
+      ))}
+      {canWrite && (
+        <Stack direction="row" alignItems="center" gap={1}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={decision.isPending}
+            startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+            onClick={add}
+          >
+            Add topic
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            aria-haspopup="menu"
+            disabled={decision.isPending}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            onClick={(event) => setAnchor(event.currentTarget)}
+          >
+            Merge into
+          </Button>
+          <Box sx={{ flex: 1 }} />
+          <Button
+            size="small"
+            color="inherit"
+            disabled={decision.isPending}
+            title="Keeps its units under Other. The nightly run will not suggest it again unless it doubles in size."
+            onClick={ignore}
+          >
+            Ignore
+          </Button>
+        </Stack>
+      )}
+      {anchor && (
+        <MergeMenu
+          anchor={anchor}
+          item={item}
+          topics={topics}
+          onPick={merge}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </Stack>
+  );
+}
+Suggestion.propTypes = {
+  item: PropTypes.object.isRequired,
+  projectId: PropTypes.string.isRequired,
+  canWrite: PropTypes.bool,
+  topics: PropTypes.array.isRequired,
+  units: PropTypes.object.isRequired,
+  flash: PropTypes.bool,
+  // Whether to read and draw its mini-map (the first few cards only).
+  map: PropTypes.bool,
+};
+
+export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
+  const query = useTopicReview(projectId);
+  const canWrite = useCanStartRuns();
+  const items = query.data?.items ?? [];
+  // The topics a suggestion can merge into: its grouping's, this week.
+  const want = useLiveRead(
+    "overview",
+    { project_id: projectId, lens: items[0]?.lens ?? "want" },
+    canWrite && items.length > 0,
+  );
+  const topics = want.data?.topics ?? [];
+  const body = useRef(null);
+  const [flash, setFlash] = useState(null);
+  const ready = items.some((item) => item.id === focusId);
+  useEffect(() => {
+    if (!focusId || !ready) return undefined;
+    // The drawer's body mounts in a portal a render later: look then.
+    const look = setTimeout(() => {
+      const card = body.current?.querySelector(`[data-review-id="${focusId}"]`);
+      card?.scrollIntoView?.({ block: "nearest" });
+    }, 0);
+    setFlash(focusId);
+    const timer = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => {
+      clearTimeout(look);
+      clearTimeout(timer);
+    };
+  }, [focusId, ready]);
+  const totals = reviewTotals(items);
+  let content;
+  if (query.isLoading) content = <Skeleton variant="rounded" height={180} />;
+  else if (query.isError)
+    content = (
+      <Alert
+        severity="warning"
+        action={<Button onClick={() => query.refetch()}>Retry</Button>}
+      >
+        Could not load the new topics.
+      </Alert>
+    );
+  else if (!items.length)
+    content = (
+      <Stack alignItems="center" gap={1} sx={{ py: 6 }}>
+        <Iconify icon="solar:check-circle-linear" width={24} />
+        <Stack direction="row" alignItems="center" gap={0.75}>
+          <Typography variant="m3" sx={{ fontWeight: 600 }}>
+            All caught up
+          </Typography>
+          <InfoTip title={CAUGHT_UP_HELP} />
+        </Stack>
+      </Stack>
+    );
+  else
+    content = (
+      <Stack>
+        <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1 }}>
+          <Typography variant="s1" sx={{ fontWeight: 500 }}>
+            {`${totals.count} new · ${formatCount(totals.sessions)} ${units.many}`}
+          </Typography>
+          <InfoTip
+            title={`Groups Topics found in ${units.many} that fit no existing topic. Until you decide, their ${units.many} count under Other. Added topics go to What users want.`}
+          />
+        </Stack>
+        {items.map((item, i) => (
+          <Suggestion
+            key={item.id}
+            item={item}
+            projectId={projectId}
+            canWrite={canWrite}
+            topics={topics}
+            units={units}
+            flash={flash === item.id}
+            map={i < MAX_MAPS || item.id === focusId}
+          />
+        ))}
+      </Stack>
+    );
+  return (
+    <CustomizeDrawer
+      title={`Review new topics (${items.length})`}
+      width={640}
+      onClose={onClose}
+      bodyRef={body}
+    >
+      {content}
+    </CustomizeDrawer>
+  );
+}
+
+ReviewDrawer.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  units: PropTypes.shape({
+    one: PropTypes.string,
+    many: PropTypes.string,
+  }).isRequired,
+  // The suggestion to scroll to and mark, when opened from one.
+  focusId: PropTypes.string,
+  onClose: PropTypes.func.isRequired,
+};

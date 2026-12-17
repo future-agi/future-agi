@@ -185,11 +185,13 @@ export default function TopicRowMenu({
             <ListItemText>Copy feature request</ListItemText>
           </MenuItem>
         )}
+        {/* Live rows open Edit topics, where the row's own controls
+            rename, merge, split or hide it; Hide topic hides it at once. */}
         {(onEdit || onHide) && <Divider />}
         {onEdit && (
           <MenuItem onClick={choose(onEdit)}>
             <ListItemIcon>
-              <Iconify icon="solar:pen-linear" width={16} />
+              <Iconify icon="solar:pen-2-linear" width={16} />
             </ListItemIcon>
             <ListItemText>Rename, merge or split…</ListItemText>
           </MenuItem>
@@ -234,7 +236,7 @@ TopicRowMenu.propTypes = {
   sessionsLink: PropTypes.func,
   // "Sessions", or "Trace" for a project read by traces.
   listName: PropTypes.string,
-  // Rename, merge or split…: opens the topic with its changes.
+  // A live row's Rename, merge or split…: the list in Edit topics.
   onEdit: PropTypes.func,
   // Hides the topic, with an Undo.
   onHide: PropTypes.func,

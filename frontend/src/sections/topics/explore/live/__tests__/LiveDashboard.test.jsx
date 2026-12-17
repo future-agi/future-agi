@@ -553,6 +553,39 @@ describe("the status line", () => {
       /0 of 184,230 sessions in Past 7D match the filters/,
     );
   });
+
+  it("spells the filters out and says how a session matches", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "model",
+        fieldName: "Model",
+        fieldType: "string",
+        apiColType: "SYSTEM_METRIC",
+        operator: "in",
+        value: ["gpt-5.1-mini"],
+      },
+    ]);
+    const some = {
+      ...overviewOf([REFUNDS], { sessions: 8410, matched_sessions: 508 }),
+      filters_note: "Model is gpt-5.1-mini",
+    };
+    serve({ overview: () => ok(some) });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    await waitFor(
+      () =>
+        expect(status()).toHaveAccessibleDescription(
+          /508 of 8,410 sessions in Past 7D match the filters: Model is gpt-5\.1-mini\. A session matches if any call in it matches\./,
+        ),
+      { timeout: 8000 },
+    );
+    // The applied filter shows as a chip under the toolbar.
+    const chips = screen.getByTestId("topics-filter-chips");
+    expect(within(chips).getByText("gpt-5.1-mini")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Filter · 1 applied" }),
+    ).toBeVisible();
+  });
 });
 
 describe("the toolbar and the Explore strip", () => {
@@ -836,7 +869,9 @@ describe("a scope with no sessions", () => {
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });
 
-  it("says no sessions match the filters, with a way to clear them", async () => {
+  // The design changed this state: a card with a filter icon, the filters
+  // in words on its title, Edit filters and Clear filters.
+  it("says no sessions match the filters, with ways to edit or clear them", async () => {
     const liveCohorts = createLiveCohorts("one", "ws");
     const cohort = liveCohorts.save([
       {
@@ -848,17 +883,19 @@ describe("a scope with no sessions", () => {
       },
     ]);
     serve({
-      overview: () => ok(overviewOf([idle], { matched_sessions: 0 })),
+      overview: () =>
+        ok({
+          ...overviewOf([idle], { matched_sessions: 0 }),
+          filters_note: "Duration over 60",
+        }),
     });
     setup({ entry: `/?cohort=${cohort}`, liveCohorts });
-    expect(
-      await screen.findByText("No sessions match these filters", undefined, {
-        timeout: 8000,
-      }),
-    ).toBeVisible();
-    // The empty state's own button; the filter bar has an icon one too.
-    const message = screen.getByText("No sessions match these filters");
-    const empty = within(message.parentElement);
+    const title = await screen.findByText("No matching sessions", undefined, {
+      timeout: 8000,
+    });
+    expect(title).toHaveAttribute("title", "Duration over 60");
+    const empty = within(title.closest('[role="status"]'));
+    expect(empty.getByRole("button", { name: "Edit filters" })).toBeVisible();
     expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });

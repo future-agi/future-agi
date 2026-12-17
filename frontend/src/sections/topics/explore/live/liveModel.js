@@ -6,12 +6,62 @@ import {
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId } from "../measures";
 
+// The time range's presets, as the hub's other tabs offer them. Today and
+// Yesterday are calendar days (UTC, as the daily counts are). Past 14D and
+// Past 24h are what older links carry: still read and named, offered only
+// where a longer range can't draw (14D on the map and the volume views).
 export const PERIODS = [
+  { id: "today", label: "Today" },
+  { id: "yesterday", label: "Yesterday" },
   { id: "7", label: "Past 7D" },
-  { id: "14", label: "Past 14D" },
   { id: "30", label: "Past 30D" },
-  { id: "1", label: "Past 24h" },
+  { id: "90", label: "Past 3M" },
+  { id: "14", label: "Past 14D", legacy: true },
+  { id: "1", label: "Past 24h", legacy: true },
 ];
+export const DEFAULT_PERIOD = "7";
+const DAY_MS = 86400000;
+const CALENDAR_DAYS = new Set(["today", "yesterday"]);
+// Ranges longer than the map and the volume views draw.
+const LONG_PERIODS = new Set(["30", "90"]);
+const SHORT_VIEW_PERIODS = new Set(["today", "yesterday", "7", "14"]);
+
+/**
+ * The presets a view offers and the one it shows for the `days` asked for.
+ * A long range on a view that draws two weeks at most shows Past 14D; an
+ * older link's preset stays shown while it is the one chosen; anything
+ * else unknown shows Past 7D.
+ */
+export function periodChoices(days, shortView = false) {
+  const asked = days || DEFAULT_PERIOD;
+  const offered = (period) => {
+    if (period.id === asked) return !shortView || !LONG_PERIODS.has(asked);
+    if (shortView) return SHORT_VIEW_PERIODS.has(period.id);
+    return !period.legacy;
+  };
+  const options = PERIODS.filter(offered);
+  const want = shortView && LONG_PERIODS.has(asked) ? "14" : asked;
+  const chosen =
+    options.find((period) => period.id === want) ??
+    options.find((period) => period.id === DEFAULT_PERIOD);
+  return { options, chosen };
+}
+
+/** The preset whose window is exactly `start` to `end`, else null. */
+export function periodOfWindow(start, end) {
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  const match = PERIODS.find((period) => {
+    const window = reportWindow(period.id, to);
+    return Date.parse(window.start) === from && Date.parse(window.end) === to;
+  });
+  return match?.id ?? null;
+}
+
+/** The days a preset spans, for a row's daily bars: a calendar day is 1. */
+export const periodDays = (id) =>
+  CALENDAR_DAYS.has(id) ? 1 : Number(id) || Number(DEFAULT_PERIOD);
 export const BASELINES = [
   { id: "prev7", label: "Previous 7 days" },
   { id: "prev30", label: "Previous 30 days" },
@@ -225,9 +275,20 @@ export function liveSorts({ measure, compare, words, unresolved } = {}) {
   ];
 }
 export function reportWindow(days, end) {
-  const span = Number(PERIODS.find((p) => p.id === days)?.id ?? "7");
+  if (CALENDAR_DAYS.has(days)) {
+    // Today runs from midnight to now (a minute at least); Yesterday is the
+    // whole day before.
+    const midnight = Math.floor(end / DAY_MS) * DAY_MS;
+    const from = days === "today" ? midnight : midnight - DAY_MS;
+    const to = days === "today" ? Math.max(end, midnight + 60000) : midnight;
+    return {
+      start: new Date(from).toISOString(),
+      end: new Date(to).toISOString(),
+    };
+  }
+  const span = Number(PERIODS.find((p) => p.id === days)?.id ?? DEFAULT_PERIOD);
   return {
-    start: new Date(end - span * 86400000).toISOString(),
+    start: new Date(end - span * DAY_MS).toISOString(),
     end: new Date(end).toISOString(),
   };
 }

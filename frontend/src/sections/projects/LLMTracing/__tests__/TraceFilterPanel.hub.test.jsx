@@ -1,0 +1,243 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import TraceFilterPanel from "../TraceFilterPanel";
+
+// What the Insights hub asks of the shared filter panel: Clear all only once
+// a row is a whole filter, an empty value that opens the property picker,
+// value-list operators that read "is" / "is one of", the Basic or Query
+// choice kept, and the live match count in the footer.
+
+const propertyCatalogMock = vi.hoisted(() => vi.fn());
+const filterValuesMock = vi.hoisted(() => vi.fn());
+const exactAttributeMock = vi.hoisted(() => vi.fn());
+
+vi.mock("src/hooks/use-ai-filter", () => ({
+  useAIFilter: () => ({ parseQuery: vi.fn(), loading: false, error: null }),
+}));
+vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useDashboardFilterValues: filterValuesMock,
+  useLegacyDashboardMetricsPaginated: filterValuesMock,
+  usePropertyCatalog: propertyCatalogMock,
+}));
+vi.mock("../useExactTraceAttributeProperties", () => ({
+  useExactTraceAttributeProperties: exactAttributeMock,
+}));
+
+const idle = {
+  metrics: [],
+  values: [],
+  data: { pages: [] },
+  categoryCounts: null,
+  categoryCountsExact: false,
+  legacyFallbackRequired: false,
+  error: null,
+  isLoading: false,
+  isFetching: false,
+  isError: false,
+  isSuccess: true,
+  hasNextPage: false,
+  isFetchingNextPage: false,
+  isFetchNextPageError: false,
+  cursorChainStopped: false,
+  queryReadState: "complete",
+  fetchNextPage: vi.fn(),
+  refetch: vi.fn(),
+};
+
+const PROPERTIES = [
+  { id: "model", name: "Model", category: "system", type: "string" },
+  { id: "latency", name: "Latency", category: "system", type: "number" },
+];
+const modelRow = (value) => ({
+  field: "model",
+  fieldName: "Model",
+  fieldCategory: "system",
+  fieldType: "string",
+  operator: "in",
+  value,
+});
+
+// Values come from this stand-in, one per click.
+function PickValue({ value, onChange }) {
+  const picked = Array.isArray(value) ? value : [];
+  return (
+    <button
+      type="button"
+      onClick={() => onChange([...picked, `v${picked.length + 1}`])}
+    >
+      Pick a value
+    </button>
+  );
+}
+PickValue.propTypes = { value: PropTypes.any, onChange: PropTypes.func };
+
+const anchors = [];
+function panel(props = {}) {
+  const anchorEl = document.createElement("button");
+  document.body.appendChild(anchorEl);
+  anchors.push(anchorEl);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <TraceFilterPanel
+        anchorEl={anchorEl}
+        open
+        onClose={vi.fn()}
+        onApply={vi.fn()}
+        currentFilters={[]}
+        properties={PROPERTIES}
+        projectId="project-1"
+        showAi={false}
+        showQueryTab={false}
+        ValuePickerOverride={PickValue}
+        {...props}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  propertyCatalogMock.mockReturnValue(idle);
+  filterValuesMock.mockReturnValue(idle);
+  exactAttributeMock.mockReturnValue({ ...idle, data: [] });
+  try {
+    globalThis.localStorage?.clear();
+  } catch {
+    // No storage in this environment.
+  }
+});
+
+afterEach(() => {
+  while (anchors.length) anchors.pop().remove();
+});
+
+describe("Clear all", () => {
+  it("waits for a whole filter", () => {
+    panel();
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    fireEvent.click(screen.getByText("Model"));
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Pick a value" }));
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeVisible();
+  });
+});
+
+describe("the empty value", () => {
+  it("opens the row's property picker", () => {
+    panel();
+    expect(screen.queryByPlaceholderText("Search properties...")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select property first" }),
+    );
+    expect(screen.getByPlaceholderText("Search properties...")).toBeVisible();
+  });
+});
+
+describe("value-list operators", () => {
+  it("read is or is one of by how many values the row holds", () => {
+    panel({ valueListWords: true, currentFilters: [modelRow(["gpt-5.1"])] });
+    expect(screen.getByText("is")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Pick a value" }));
+    expect(screen.getByText("is one of")).toBeVisible();
+  });
+
+  it("keep the tracing words elsewhere", () => {
+    panel({ currentFilters: [modelRow(["gpt-5.1", "gpt-4o"])] });
+    expect(screen.getByText("equals")).toBeVisible();
+  });
+});
+
+describe("Basic or Query", () => {
+  it("opens on the mode last chosen for the same panels", () => {
+    const first = panel({ showQueryTab: true, modeMemoryKey: "hub" });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    first.unmount();
+    panel({ showQueryTab: true, modeMemoryKey: "hub" });
+    expect(screen.getByRole("tab", { name: "Query" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("opens on Basic where nothing is kept", () => {
+    const first = panel({ showQueryTab: true, modeMemoryKey: "hub" });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    first.unmount();
+    panel({ showQueryTab: true });
+    expect(screen.getByRole("tab", { name: "Basic" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+});
+
+describe("the value picker's keys", () => {
+  it("move through the values with the arrows and pick with Enter", () => {
+    panel({
+      ValuePickerOverride: undefined,
+      properties: [
+        {
+          id: "status",
+          name: "Status",
+          category: "system",
+          type: "string",
+          choices: ["OK", "ERROR", "UNSET"],
+        },
+      ],
+      currentFilters: [
+        {
+          field: "status",
+          fieldName: "Status",
+          fieldCategory: "system",
+          fieldType: "string",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="status"]'),
+    );
+    const search = screen.getByPlaceholderText("Search values...");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+    const focused = document.activeElement;
+    expect(focused).toHaveAttribute("data-filter-value-option", "ERROR");
+    fireEvent.keyDown(focused, { key: "Enter" });
+    expect(
+      document.querySelector('[data-filter-value-option="ERROR"]'),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("the match count", () => {
+  const count = { matched: 1204, total: 184230, many: "sessions" };
+
+  it("shows what the applied filters keep, of all", () => {
+    panel({ matchCount: count, currentFilters: [modelRow(["gpt-5.1"])] });
+    const line = screen.getByRole("status", {
+      name: "1,204 of 184,230 sessions match",
+    });
+    expect(line).toHaveTextContent("1,204 / 184,230");
+  });
+
+  it("says it is counting while the page reads", () => {
+    panel({
+      matchCount: { pending: true },
+      currentFilters: [modelRow(["gpt-5.1"])],
+    });
+    expect(screen.getByText("Counting…")).toBeVisible();
+  });
+
+  it("waits for a whole filter", () => {
+    panel({ matchCount: count });
+    expect(screen.queryByText("1,204")).toBeNull();
+  });
+});

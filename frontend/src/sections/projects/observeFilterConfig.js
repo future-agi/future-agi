@@ -12,7 +12,14 @@ import { ID_ONLY_FIELDS } from "./LLMTracing/idFields";
 
 // The Sessions list's own fields (always available).
 export const SESSION_FILTER_FIELDS = [
-  { id: "session_id", name: "Session ID", category: "system", type: "string" },
+  // An id: exact values only (is / is not), as Trace ID and Span ID.
+  {
+    id: "session_id",
+    name: "Session ID",
+    category: "system",
+    type: "string",
+    operators: ["in", "not_in"],
+  },
   {
     id: "first_message",
     name: "First Message",
@@ -173,6 +180,20 @@ export const OBSERVE_FILTER_CONFIG = {
 
 export const filterConfigFor = (unit) =>
   OBSERVE_FILTER_CONFIG[unit] || OBSERVE_FILTER_CONFIG.traces;
+
+// A voice (simulator) project's calls, as its Observe page filters them:
+// Call ID, call Status and Duration lead, on the voice-call catalog.
+const voiceSettings = filterPanelSettings({
+  mode: "traces",
+  tab: "trace",
+  isSimulator: true,
+});
+export const VOICE_FILTER_CONFIG = {
+  ...OBSERVE_FILTER_CONFIG.traces,
+  tab: voiceSettings.effectiveFilterTab,
+  propertyNamespace: voiceSettings.propertyNamespace,
+  isSimulator: true,
+};
 
 const RANGE_OPS = new Set(["between", "not_between"]);
 

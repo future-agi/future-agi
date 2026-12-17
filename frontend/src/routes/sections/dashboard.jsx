@@ -1677,7 +1677,7 @@ export const dashboardRoutes = (
             {
               path: HUB_TABS.TOPICS,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicsOverview />
                 </CapabilityGate>
               ),
@@ -1685,7 +1685,7 @@ export const dashboardRoutes = (
             {
               path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicPage />
                 </CapabilityGate>
               ),

@@ -58,8 +58,17 @@ export const defaultHubTab = (source, topics = false) =>
   HUB_TABS.ASK;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The periods the Topics tab offers, in days.
-const TOPICS_PERIOD_DAYS = [1, 7, 14, 30];
+// The periods the Topics tab offers, in days (Past 3M reads 90).
+const TOPICS_PERIOD_DAYS = [1, 7, 14, 30, 90];
+
+// A window that is today from midnight (UTC), or all of yesterday, reads
+// back as the Topics tab names it: Today or Yesterday.
+function calendarDay(start, end, now) {
+  const today = Math.floor(now / DAY_MS) * DAY_MS;
+  if (start === today && end > start && end <= today + DAY_MS) return "today";
+  if (start === today - DAY_MS && end === today) return "yesterday";
+  return null;
+}
 
 /**
  * The query string a topic page hands back to the Topics tab: the topic's
@@ -67,15 +76,16 @@ const TOPICS_PERIOD_DAYS = [1, 7, 14, 30];
  * overview opens on what the topic page showed. A topic page holds its
  * period as `start` and `end`; only a whole Topics period goes back.
  */
-export function topicsTabSearch(lens, search = "") {
+export function topicsTabSearch(lens, search = "", now = Date.now()) {
   const from = new URLSearchParams(search);
   const next = new URLSearchParams({ lens });
+  const start = Date.parse(from.get("start"));
+  const end = Date.parse(from.get("end"));
   let days = Number(from.get("days"));
-  if (!TOPICS_PERIOD_DAYS.includes(days)) {
-    days =
-      (Date.parse(from.get("end")) - Date.parse(from.get("start"))) / DAY_MS;
-  }
-  if (TOPICS_PERIOD_DAYS.includes(days)) next.set("days", String(days));
+  if (!TOPICS_PERIOD_DAYS.includes(days)) days = (end - start) / DAY_MS;
+  const day = from.has("days") ? null : calendarDay(start, end, now);
+  if (day) next.set("days", day);
+  else if (TOPICS_PERIOD_DAYS.includes(days)) next.set("days", String(days));
   const cohort = from.get("cohort");
   if (cohort) next.set("cohort", cohort);
   return next.toString();
