@@ -412,6 +412,85 @@ def test_the_trace_list_statement_sends_a_10k_topic_as_external_data(column):
     assert ids[0] not in sent and ids[-1] not in sent
 
 
+class _Recorder:
+    """A ClickHouse stand-in that answers every statement with no rows and
+    keeps each one, as the client would send it after external data."""
+
+    def __init__(self):
+        from clickhouse_driver import Client
+
+        self.driver = Client(host="localhost")
+        self.sizes: list[int] = []
+        self.external = 0
+
+    def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None, **_):
+        from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+        from tracer.services.clickhouse.query_service import QueryResult
+
+        sent, bound, tables = externalize_id_sets(query, dict(params or {}))
+        rendered = self.driver.substitute_params(
+            sent, bound or {}, self.driver.connection.context
+        )
+        self.sizes.append(len(rendered))
+        self.external += len(tables)
+        return QueryResult(
+            data=[], row_count=0, backend_used="clickhouse", query_time_ms=1.0
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("column", ["session_id", "trace_id"])
+def test_the_trace_list_reader_sends_a_10k_topic_as_external_data(column):
+    """The Trace list's bounded filter page (where QA saw the 500): every
+    statement it issues for a 10,000-id topic stays under max_query_size."""
+    from tracer.selectors.trace_filter_reads import read_bounded_filter_page
+    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+        ObserveTraceListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    filters = [
+        {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [
+                    (end - timedelta(days=7)).isoformat(),
+                    end.isoformat(),
+                ],
+            },
+        },
+        {
+            "column_id": column,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": ids,
+            },
+        },
+    ]
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=PROJECT, filters=filters, page_size=25
+    )
+    recorder = _Recorder()
+
+    read_bounded_filter_page(
+        builder=builder,
+        analytics=recorder,
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=25,
+        deadline_ms=60_000,
+    )
+
+    assert recorder.sizes
+    assert recorder.external > 0
+    assert max(recorder.sizes) < 262_144, recorder.sizes
+
+
 @pytest.mark.django_db
 def test_with_topics_off_the_session_list_reads_as_before(observe_project):
     from tracer.views.trace_session import TraceSessionView

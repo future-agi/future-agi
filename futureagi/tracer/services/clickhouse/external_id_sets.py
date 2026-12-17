@@ -75,16 +75,33 @@ def _table(name: str, values) -> dict[str, Any]:
     }
 
 
+def _is_read(query: str) -> bool:
+    """One read statement (SELECT, WITH … SELECT, EXPLAIN). A mutation runs
+    in the background, after its statement's external tables are gone, so
+    it always keeps its literals."""
+    from tracer.services.clickhouse.server_readonly import ensure_read_statement
+
+    try:
+        ensure_read_statement(query)
+    except RuntimeError:
+        return False
+    return True
+
+
 def externalize_id_sets(
     query: str, params: Any
 ) -> tuple[str, Any, list[dict[str, Any]]]:
-    """``(query, params, external_tables)``: each large id list that the
-    statement uses only as an ``IN`` operand (a tuple) or an ``arrayJoin``
+    """``(query, params, external_tables)``: in a read statement, each large
+    id list used only as an ``IN`` operand (a tuple) or an ``arrayJoin``
     array (a list) moves out of ``params`` into an external table, and its
     placeholder reads that table. With none, the query and params come back
     as they were and the table list is empty."""
     # An INSERT's rows (a list) are data, not bound parameters.
     if not params or not isinstance(params, dict):
+        return query, params, []
+    if not any(_is_id_list(value) for value in params.values()):
+        return query, params, []
+    if not _is_read(query):
         return query, params, []
     tables: list[dict[str, Any]] = []
     rest = params

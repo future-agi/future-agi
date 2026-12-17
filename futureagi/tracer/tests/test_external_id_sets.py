@@ -71,8 +71,25 @@ def test_not_in_and_repeated_uses_read_the_same_table():
 
 def test_duplicates_are_sent_once():
     ids = _ids(EXTERNAL_IDS_MIN)
-    _, _, tables = externalize_id_sets("x IN %(ids)s", {"ids": ids + ids[:5]})
+    _, _, tables = externalize_id_sets(
+        "SELECT 1 FROM t WHERE x IN %(ids)s", {"ids": ids + ids[:5]}
+    )
     assert [row["id"] for row in tables[0]["data"]] == list(ids)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "ALTER TABLE t DELETE WHERE id IN %(ids)s",
+        "ALTER TABLE t UPDATE seen = 1 WHERE id IN %(ids)s",
+        "INSERT INTO t SELECT * FROM s WHERE id IN %(ids)s",
+        "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM s WHERE id IN %(ids)s",
+    ],
+)
+def test_a_mutation_keeps_its_literals(query):
+    """A mutation runs after its statement's external tables are gone."""
+    params = {"ids": _ids(EXTERNAL_IDS_MIN + 1)}
+    assert externalize_id_sets(query, params) == (query, params, [])
 
 
 def test_an_array_expanded_by_array_join_reads_the_table_as_an_array():
@@ -106,7 +123,7 @@ def test_a_large_id_list_the_statement_never_reads_is_dropped():
 
 
 @pytest.mark.parametrize(
-    "query, value",
+    "where, value",
     [
         # Small lists keep their literals.
         ("x IN %(ids)s", tuple(str(i) for i in range(EXTERNAL_IDS_MIN))),
@@ -121,10 +138,14 @@ def test_a_large_id_list_the_statement_never_reads_is_dropped():
         # An array read other than by arrayJoin keeps its order and literal.
         ("indexOf(CAST(%(ids)s AS Array(String)), x)", list(map(str, range(2000)))),
         # A tuple is not an arrayJoin array.
-        ("arrayJoin(CAST(%(ids)s AS Array(String)))", tuple(map(str, range(2000)))),
+        (
+            "x IN arrayJoin(CAST(%(ids)s AS Array(String)))",
+            tuple(map(str, range(2000))),
+        ),
     ],
 )
-def test_anything_else_is_left_as_it_was(query, value):
+def test_anything_else_is_left_as_it_was(where, value):
+    query = f"SELECT 1 FROM t WHERE {where}"
     params = {"ids": value}
     assert externalize_id_sets(query, params) == (query, params, [])
 
@@ -298,6 +319,22 @@ def test_a_13k_array_join_seed_expands_to_the_same_ids(id_table):
     )
     assert sent == literal
     assert len(literal) == 13_000
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("readonly", [1, 2])
+def test_external_tables_are_read_under_a_read_only_profile(id_table, readonly):
+    """The read-replica lane's profile is locked at readonly=1 and the
+    application's reads run at readonly=2: both take external data."""
+    driver, _client, rows = id_table
+    ids = _topic(rows)
+    sql, bound, tables = externalize_id_sets(
+        "SELECT count() FROM units WHERE sid IN %(ids)s", {"ids": ids}
+    )
+    [(count,)] = driver.execute(
+        sql, bound, external_tables=tables, settings={"readonly": readonly}
+    )
+    assert count == len({str(row[1]) for row in rows} & set(ids))
 
 
 @pytest.mark.integration
