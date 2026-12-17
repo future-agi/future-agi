@@ -1,6 +1,6 @@
 """Verify reconcile_layout bounds system.query_log reads by event_date."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -24,7 +24,7 @@ def _fake_intent(requested_at):
 
 
 def test_reconcile_layout_bounds_query_log_by_event_date():
-    intent = _fake_intent(datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc))
+    intent = _fake_intent(datetime(2026, 12, 15, 10, 30, tzinfo=UTC))
     store = MagicMock()
     store.execute.side_effect = [[(1,)], [(0,)], [(0,)]]
     qs = MagicMock()
@@ -47,7 +47,7 @@ def test_reconcile_layout_bounds_query_log_by_event_date():
 
 
 def test_reconcile_layout_fails_closed_when_query_not_finished():
-    intent = _fake_intent(datetime(2026, 12, 15, 10, 30, tzinfo=timezone.utc))
+    intent = _fake_intent(datetime(2026, 12, 15, 10, 30, tzinfo=UTC))
     store = MagicMock()
     store.execute.side_effect = [[(0,)], [(0,)], [(0,)]]
     qs = MagicMock()
