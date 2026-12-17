@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  splitPickerProperties,
+  splitSuggestionOption,
+  splitTriggerTip,
+  suggestionProperty,
+} from "../splitPicker";
+
+// Split by lists the filter's catalog: what a split can use, and what it
+// can't with the reason, plus the server's own split keys.
+
+const CATALOG = [
+  { id: "trace_id", name: "Trace ID", category: "system", type: "string" },
+  { id: "model", name: "Model", category: "system", type: "string" },
+  { id: "latency", name: "Latency", category: "system", type: "number" },
+  {
+    id: "tone",
+    name: "Tone",
+    category: "eval",
+    type: "string",
+    outputType: "PASS_FAIL",
+  },
+  {
+    id: "metadata.plan_tier",
+    name: "metadata.plan_tier",
+    category: "attribute",
+    type: "string",
+  },
+  { id: "tags", name: "tags", category: "attribute", type: "array" },
+];
+
+describe("splitPickerProperties", () => {
+  it("lists what a split can use, the server's keys after System", () => {
+    const { usable } = splitPickerProperties(CATALOG);
+    expect(usable.map((p) => p.id)).toEqual([
+      "model",
+      "provider",
+      "prompt_version",
+      "service_version",
+      "environment",
+      "tool_name",
+      "tone",
+      "metadata.plan_tier",
+    ]);
+    expect(usable.find((p) => p.id === "tool_name")).toMatchObject({
+      name: "Tool",
+      category: "system",
+    });
+  });
+
+  it("keeps what a split can't use, each with its reason", () => {
+    const { unavailable } = splitPickerProperties(CATALOG);
+    expect(
+      unavailable.map(({ property, reason }) => [property.id, reason]),
+    ).toEqual([
+      ["trace_id", "Per-session ID: can’t be split"],
+      ["latency", "Metric: can’t be split"],
+      ["tags", "List: can’t be split"],
+    ]);
+  });
+
+  it("turns a pick into the split it starts, or none", () => {
+    const { toSplit } = splitPickerProperties(CATALOG);
+    expect(toSplit(CATALOG[4])).toEqual({
+      key: "metadata.plan_tier",
+      type: "attribute",
+      value_type: "string",
+      label: "metadata.plan_tier",
+    });
+    expect(toSplit(CATALOG[0])).toBeNull();
+  });
+});
+
+describe("a suggested split", () => {
+  const item = {
+    key: "gen_ai.guardrail.result",
+    label: "Result",
+    type: "attribute",
+    value_type: "string",
+    gap_label: "↓11",
+    why: "Result = flagged is 11 points lower on Track an order",
+    top: false,
+  };
+
+  it("reads its raw key on the trigger, a System field by its name", () => {
+    expect(suggestionProperty(item)).toEqual({
+      key: "gen_ai.guardrail.result",
+      type: "attribute",
+      value_type: "string",
+      label: "gen_ai.guardrail.result",
+    });
+    expect(
+      suggestionProperty({
+        key: "prompt_version",
+        label: "Prompt version",
+        type: "system",
+        value_type: "string",
+      }),
+    ).toMatchObject({ type: "system", label: "Prompt version" });
+  });
+
+  it("shows its gap as a chip, the sentence behind it on hover", () => {
+    const onSelect = vi.fn();
+    expect(splitSuggestionOption(item, 1, onSelect)).toEqual({
+      id: "gen_ai.guardrail.result",
+      label: "Result",
+      chip: "↓11",
+      chipLabel: "Biggest gap ↓11",
+      top: false,
+      tip: "Result = flagged is 11 points lower on Track an order",
+      onSelect,
+    });
+    const first = splitSuggestionOption({ ...item, top: true }, 0, onSelect);
+    expect(first.top).toBe(true);
+    expect(first.tip).toMatch(/^Explains most · /);
+  });
+});
+
+describe("splitTriggerTip", () => {
+  it("names the full key, its name and its kind", () => {
+    expect(
+      splitTriggerTip({
+        key: "prompt_version",
+        label: "Prompt Version",
+        type: "system",
+      }),
+    ).toBe("prompt_version (Prompt Version) · System");
+    expect(
+      splitTriggerTip({
+        key: "metadata.plan_tier",
+        label: "metadata.plan_tier",
+        type: "attribute",
+      }),
+    ).toBe("metadata.plan_tier · Attribute");
+  });
+});

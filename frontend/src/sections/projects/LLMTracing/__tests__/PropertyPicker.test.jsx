@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as PropertyPickerModule from "../PropertyPicker";
 import * as TraceFilterPanelModule from "../TraceFilterPanel";
@@ -330,5 +330,169 @@ describe("PropertyPicker", () => {
       document.querySelector("[data-filter-property-manual-exact]"),
     ).not.toBeInTheDocument();
     expect(screen.getByText("No properties found")).toBeInTheDocument();
+  });
+
+  it("offers 'Use exact attribute:' under the catalog once its search settles", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], browseStatus: undefined }),
+    );
+    renderPicker({ unifiedCatalogActive: true });
+
+    typeSearch("order.region");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-filter-property-manual-exact]"),
+      ).toHaveTextContent("Use exact attribute: order.region"),
+    );
+  });
+});
+
+describe("PropertyPicker keys", () => {
+  const search = () => screen.getByPlaceholderText("Search properties...");
+  const highlighted = () => {
+    const row = document.querySelector('[data-highlighted="true"]');
+    return row?.getAttribute("data-filter-property-option");
+  };
+
+  it("moves with the arrow keys and picks with Enter", () => {
+    const { onSelect, onClose } = renderPicker();
+    expect(highlighted()).toBeUndefined();
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    fireEvent.keyDown(search(), { key: "ArrowDown" });
+    expect(highlighted()).toBe("toxicity");
+    fireEvent.keyDown(search(), { key: "ArrowUp" });
+    expect(highlighted()).toBe("latency");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "latency" }),
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("points at the first match while typing", () => {
+    const { onSelect } = renderPicker();
+    typeSearch("plan");
+    expect(highlighted()).toBe("customer.plan");
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "customer.plan" }),
+    );
+  });
+
+  it("closes on Esc, and the Esc goes no further", () => {
+    const { onClose } = renderPicker();
+    const handled = !fireEvent.keyDown(search(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(handled).toBe(true);
+  });
+
+  it("steps through the category rail with Tab and Shift+Tab", () => {
+    renderPicker();
+    fireEvent.keyDown(search(), { key: "Tab" });
+    expect(visibleOptionIds()).toEqual(["latency"]);
+    fireEvent.keyDown(search(), { key: "Tab" });
+    expect(visibleOptionIds()).toEqual(["toxicity"]);
+    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
+    expect(visibleOptionIds()).toEqual(["customer.plan"]);
+  });
+});
+
+describe("PropertyPicker for Split by", () => {
+  const TRACE_ID = {
+    id: "trace_id",
+    name: "Trace ID",
+    category: "system",
+    type: "string",
+  };
+  const splitMode = (overrides = {}) => ({
+    selectedId: null,
+    onNone: vi.fn(),
+    suggestions: [
+      {
+        id: "customer.plan",
+        label: "Plan",
+        chip: "↓36",
+        chipLabel: "Biggest gap ↓36",
+        top: true,
+        tip: "Explains most · Plan = pro is 36 points lower on Refunds",
+        onSelect: vi.fn(),
+      },
+    ],
+    suggestionsTip: "Biggest resolution gap when split by this",
+    unavailable: [
+      { property: TRACE_ID, reason: "Per-session ID: can’t be split" },
+    ],
+    formatName: (name) => name,
+    ...overrides,
+  });
+
+  it("pins None and leads with the suggested splits", () => {
+    const mode = splitMode();
+    const { onClose } = renderPicker({ splitMode: mode });
+    const none = document.querySelector('[data-split-option="none"]');
+    expect(none).toHaveAttribute("aria-selected", "true");
+    const suggested = document.querySelector(
+      '[data-split-option="customer.plan"]',
+    );
+    expect(suggested).toHaveTextContent("Plan↓36");
+    expect(suggested).toHaveAttribute("title", mode.suggestions[0].tip);
+    expect(screen.getByText("Suggested")).toBeVisible();
+    // A suggested property is not listed a second time.
+    expect(visibleOptionIds()).toEqual(["latency", "toxicity", "thumbs"]);
+    fireEvent.click(suggested);
+    expect(mode.suggestions[0].onSelect).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("groups All by category, without chips or rail totals", () => {
+    renderPicker({ splitMode: splitMode() });
+    // The rail's System and the list's System header.
+    expect(screen.getAllByText("System")).toHaveLength(2);
+    expect(screen.queryByLabelText("All property count")).toBeNull();
+    expect(screen.queryByLabelText("Property search result count")).toBeNull();
+    const row = document.querySelector(
+      '[data-filter-property-option="latency"]',
+    );
+    expect(row).toHaveAttribute("role", "option");
+    expect(row.querySelector(".MuiChip-root")).toBeNull();
+    typeSearch("lat");
+    expect(
+      screen.getByLabelText("Property search result count"),
+    ).toBeVisible();
+  });
+
+  it("marks the current split", () => {
+    renderPicker({ splitMode: splitMode({ selectedId: "latency" }) });
+    expect(
+      document.querySelector('[data-filter-property-option="latency"]'),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      document.querySelector('[data-split-option="none"]'),
+    ).toHaveAttribute("aria-selected", "false");
+  });
+
+  it("lists what can't split behind Show N more, with the reason", () => {
+    renderPicker({ splitMode: splitMode() });
+    expect(screen.queryByText("Trace ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    expect(screen.getByText("Can’t split")).toBeVisible();
+    const row = screen.getByText("Trace ID").closest('[role="option"]');
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAttribute("title", "Per-session ID: can’t be split");
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.queryByText("Trace ID")).toBeNull();
+  });
+
+  it("picks None from the keys too", () => {
+    const mode = splitMode();
+    renderPicker({ splitMode: mode });
+    const input = screen.getByPlaceholderText("Search properties...");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mode.onNone).toHaveBeenCalled();
   });
 });
