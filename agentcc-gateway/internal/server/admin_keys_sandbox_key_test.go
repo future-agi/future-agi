@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,11 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // pythonISOFormat is the layout of Python's datetime.isoformat() for an aware
@@ -95,5 +102,185 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 				t.Fatalf("created sandbox key expiry = %v, want %v", key.ExpiresAt, expiry)
 			}
 		})
+	}
+}
+
+func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
+	const (
+		orgA       = "11111111-1111-4111-8111-111111111111"
+		orgB       = "22222222-2222-4222-8222-222222222222"
+		orgC       = "33333333-3333-4333-8333-333333333333"
+		wsA        = "44444444-4444-4444-8444-444444444444"
+		modelA     = "vertex_ai/gemini-3.7-flash"
+		modelB     = "vertex_ai/gemini-3.8-flash"
+		adminToken = "synthetic-admin-fixture"
+	)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Admin.Token = adminToken
+	cfg.Auth.Enabled = true
+	cfg.OrgProviders.AllowPrivateURLs = true
+	cfg.Providers["vertex_ai"] = config.ProviderConfig{
+		BaseURL:   upstream.URL,
+		APIKey:    "global-vertex-key",
+		APIFormat: "gemini",
+		Models:    []string{modelA, modelB},
+	}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	t.Cleanup(func() { registry.Close() })
+
+	tenants := tenant.NewStore()
+	tenants.Set(orgA, &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"vertex_ai": {
+				Enabled:   true,
+				APIKey:    "org-a-vertex-key",
+				BaseURL:   upstream.URL,
+				APIFormat: "gemini",
+				Models:    []string{modelA},
+			},
+		},
+	})
+	tenants.Set(orgB, &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"vertex_ai": {
+				Enabled:   true,
+				APIKey:    "org-b-vertex-key",
+				BaseURL:   upstream.URL,
+				APIFormat: "gemini",
+				Models:    []string{modelA, modelB},
+			},
+		},
+	})
+	tenants.Set(orgC, &tenant.OrgConfig{})
+
+	ks := auth.NewKeyStore(cfg.Auth, true)
+	srv := New(cfg, "", registry, pipeline.NewEngine(), ks, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	releaseTestServer(t, srv)
+	srv.ready.Store(true)
+
+	mintKey := func(orgID, workspaceID, runID string, allowedModels []string) (string, string) {
+		t.Helper()
+		expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
+		expiresAt := expiry.Format(pythonISOFormat)
+		meta := map[string]string{
+			"scope":      "simulate_sandbox",
+			"run_id":     runID,
+			"ephemeral":  "true",
+			"expires_at": expiresAt,
+			"org_id":     orgID,
+			"user_id":    "sandbox:" + runID,
+		}
+		if workspaceID != "" {
+			meta["workspace_id"] = workspaceID
+		}
+		body, marshalErr := json.Marshal(map[string]any{
+			"name":       "sandbox-" + runID,
+			"owner":      "simulate-sandbox",
+			"models":     allowedModels,
+			"expires_at": expiresAt,
+			"metadata":   meta,
+		})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/-/keys", strings.NewReader(string(body)))
+		setAdminAuth(req, adminToken)
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create sandbox key %s: status %d, body %s", runID, w.Code, w.Body.String())
+		}
+		var created struct {
+			ID  string `json:"id"`
+			Key string `json:"key"`
+		}
+		if decodeErr := json.Unmarshal(w.Body.Bytes(), &created); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		return created.ID, created.Key
+	}
+
+	idA, rawA := mintKey(orgA, wsA, "job-a", []string{modelA, modelB})
+	_, rawC := mintKey(orgC, "", "job-c", []string{modelA})
+
+	storedA := ks.Get(idA)
+	if storedA == nil || storedA.Source != "ephemeral" {
+		t.Fatalf("expected ephemeral stored key for org A, got %+v", storedA)
+	}
+	if storedA.Metadata["workspace_id"] != wsA {
+		t.Fatalf("workspace_id = %q, want %q", storedA.Metadata["workspace_id"], wsA)
+	}
+	if id := ks.Identity(storedA); id.OrgID != orgA || id.UserID != "" {
+		t.Fatalf("identity = %+v, want OrgID=%s and empty non-person UserID", id, orgA)
+	}
+
+	ks.SyncFromHashes([]auth.SyncedKey{{
+		ID:       "listed-org-a",
+		KeyHash:  auth.HashKey("sk-listed-org-a"),
+		Metadata: map[string]string{"org_id": orgA, "user_id": "user-1"},
+	}})
+	if ks.Authenticate(rawA) == nil {
+		t.Fatal("sandbox key for org A dropped by SyncFromHashes")
+	}
+
+	resolve := func(rawKey, model string) (providers.Provider, string, error) {
+		rc := models.AcquireRequestContext()
+		defer rc.Release()
+		rc.Model = model
+		rc.Request = &models.ChatCompletionRequest{Model: model}
+		rc.Metadata["authorization"] = "Bearer " + rawKey
+		srv.handlers.peekKeyOrgID(rc)
+		orgID, orgCfg := srv.handlers.resolveOrgConfig(rc)
+		if orgID != "" {
+			rc.Metadata["org_id"] = orgID
+		}
+		p, _, resolveErr := srv.handlers.resolveProviderOrgFirst(context.Background(), rc, orgID, orgCfg, model)
+		return p, rc.Provider, resolveErr
+	}
+
+	providerA, providerID, err := resolve(rawA, modelA)
+	if err != nil {
+		t.Fatalf("org A sandbox key failed to resolve %s: %v", modelA, err)
+	}
+	if providerID != "vertex_ai" || !providers.IsOrgInstance(providerA, orgA) || providers.IsOrgInstance(providerA, orgB) {
+		t.Fatalf("resolved provider id=%q isOrgA=%v isOrgB=%v, want org A vertex_ai",
+			providerID, providers.IsOrgInstance(providerA, orgA), providers.IsOrgInstance(providerA, orgB))
+	}
+
+	for _, tc := range []struct {
+		name  string
+		key   string
+		model string
+	}{
+		{name: "org-a-cannot-reach-org-b-model", key: rawA, model: modelB},
+		{name: "org-c-without-vertex-cannot-reach-global-or-other-org", key: rawC, model: modelA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, resolveErr := resolve(tc.key, tc.model)
+			var apiErr *models.APIError
+			if !errors.As(resolveErr, &apiErr) || apiErr.Status != http.StatusForbidden {
+				t.Fatalf("resolve(%s) err = %v, want 403 APIError", tc.model, resolveErr)
+			}
+		})
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+modelA+`","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+rawA)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Org-Id", orgB)
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || errorCode(t, w) != middleware.CodeOrgMismatch {
+		t.Fatalf("cross-org X-Org-Id status = %d %s, want 403 %s", w.Code, w.Body.String(), middleware.CodeOrgMismatch)
 	}
 }
