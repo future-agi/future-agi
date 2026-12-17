@@ -191,7 +191,8 @@ export default function ErrorFeedDetailView() {
     [issueListQuery?.data],
   );
   const currentIssueIdx = issueIds.indexOf(id);
-  const prevIssueId = currentIssueIdx > 0 ? issueIds[currentIssueIdx - 1] : null;
+  const prevIssueId =
+    currentIssueIdx > 0 ? issueIds[currentIssueIdx - 1] : null;
   const nextIssueId =
     currentIssueIdx >= 0 && currentIssueIdx < issueIds.length - 1
       ? issueIds[currentIssueIdx + 1]
@@ -740,7 +741,10 @@ export default function ErrorFeedDetailView() {
                         onClick={goToPrevIssue}
                         sx={{ p: 0.25 }}
                       >
-                        <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                        <Iconify
+                          icon="solar:alt-arrow-left-linear"
+                          width={14}
+                        />
                       </IconButton>
                     </span>
                   </Tooltip>
@@ -780,7 +784,9 @@ export default function ErrorFeedDetailView() {
                     size="small"
                     aria-label="Keyboard shortcuts"
                     onClick={(e) =>
-                      setShortcutsAnchor((cur) => (cur ? null : e.currentTarget))
+                      setShortcutsAnchor((cur) =>
+                        cur ? null : e.currentTarget,
+                      )
                     }
                     sx={{ color: "text.secondary" }}
                   >
@@ -1109,38 +1115,40 @@ export default function ErrorFeedDetailView() {
                 ["J / ]", "Next issue"],
                 ["K / [", "Previous issue"],
                 ["1 – 4", "Switch tabs"],
-                ["E", "Resolve / reopen"],
+                canTriage && ["E", "Resolve / reopen"],
                 ["Esc", "Back to Error Feed"],
                 ["?", "Toggle this help"],
-              ].map(([keyLabel, desc]) => (
-                <Stack
-                  key={keyLabel}
-                  direction="row"
-                  alignItems="center"
-                  justifyContent="space-between"
-                  gap={1}
-                >
-                  <Typography typography="s3" color="text.secondary">
-                    {desc}
-                  </Typography>
-                  <Box
-                    component="kbd"
-                    sx={{
-                      px: 0.75,
-                      py: 0.15,
-                      borderRadius: "4px",
-                      bgcolor: "background.neutral",
-                      border: "1px solid",
-                      borderColor: "divider",
-                      fontSize: "11px",
-                      fontFamily: "monospace",
-                      color: "text.primary",
-                    }}
+              ]
+                .filter(Boolean)
+                .map(([keyLabel, desc]) => (
+                  <Stack
+                    key={keyLabel}
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    gap={1}
                   >
-                    {keyLabel}
-                  </Box>
-                </Stack>
-              ))}
+                    <Typography typography="s3" color="text.secondary">
+                      {desc}
+                    </Typography>
+                    <Box
+                      component="kbd"
+                      sx={{
+                        px: 0.75,
+                        py: 0.15,
+                        borderRadius: "4px",
+                        bgcolor: "background.neutral",
+                        border: "1px solid",
+                        borderColor: "divider",
+                        fontSize: "11px",
+                        fontFamily: "monospace",
+                        color: "text.primary",
+                      }}
+                    >
+                      {keyLabel}
+                    </Box>
+                  </Stack>
+                ))}
             </Stack>
           </Popover>
           <LinearTeamPicker

@@ -163,6 +163,10 @@ from .views.agent_version import (
     CreateAgentVersionView,
     RestoreAgentVersionView,
 )
+from .views.agent_version_diff import (
+    AgentVersionChangelogView,
+    AgentVersionDiffView,
+)
 from .views.agent_versions import (
     AgentBuildPreflightView,
     AgentVersionChangeView,
@@ -838,6 +842,21 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
         AgentVersionPreflightLogsView.as_view(),
         name="agent-version-preflight-logs",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/diff/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/diff/<uuid:target_version_id>/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff-direct",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/changelog/",
+        AgentVersionChangelogView.as_view(),
+        name="agent-versions-changelog",
     ),
     # Simulator Agent API endpoints
     path(
