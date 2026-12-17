@@ -55,7 +55,7 @@ function ExpressionColumnBody({ datasetId, editId, onClose }) {
     enabled: Boolean(editId),
   });
   const initial = initialOf(config?.data?.result?.metadata);
-  const url = endpoints.develop.w5.addExpressionColumn(datasetId);
+  const url = endpoints.develop?.w5?.addExpressionColumn?.(datasetId) ?? "";
 
   const test = async (expr) => {
     try {

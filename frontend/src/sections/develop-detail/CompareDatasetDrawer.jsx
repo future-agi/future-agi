@@ -7,6 +7,9 @@ import { useParams } from "react-router";
 import CompareDrawerSkeleton from "./Common/CompareDrawerSkeleton";
 import Tooltip from "@mui/material/Tooltip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import { useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerPaperWidth } from "src/utils/drawerLayer";
+
 const CompareDatasetDrawer = ({
   onCompareDatasetDrawerClose,
   compareDatasetDrawerVisible,
@@ -109,18 +112,32 @@ const CompareDatasetDrawer = ({
       option.value !== datasetId, // Exclude current dataset from filtered list
   );
 
+  const covered = useDrawerCovered(compareDatasetDrawerVisible);
   return (
     <SideDrawer
       size="md"
       open={compareDatasetDrawerVisible}
+      // This drawer tracks its own cover below, so SideDrawer must not hide
+      // it with visibility: hidden as well.
+      overlay
+      // The active modal hides this drawer from assistive technology and
+      // traps Tab above it. Keep the Open button focusable during dismissal
+      // so the focus trap can restore focus before the cover is removed.
+      sx={covered ? { opacity: 0, pointerEvents: "none" } : undefined}
       onClose={onCompareDatasetDrawerClose}
-      variant="persistent"
+      variant="temporary"
       PaperProps={{
+        role: "dialog",
+        "aria-modal": true,
+        "aria-label": "Compare datasets",
         sx: {
-          width: "35%",
+          // The whole screen on a phone, 35% from sm up.
+          width: rightDrawerPaperWidth("35%"),
           height: "100vh",
           position: "fixed",
           zIndex: 20,
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
           display: "flex",
           flexDirection: "column",
         },
@@ -141,7 +158,9 @@ const CompareDatasetDrawer = ({
         >
           {/* Design system: drawer title 15/600, the current dataset as one quiet line. */}
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}>
+            <Typography
+              sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}
+            >
               Compare datasets
             </Typography>
             <Tooltip title={currentDataset?.label}>
@@ -210,6 +229,7 @@ const CompareDatasetDrawer = ({
                   onClick={() => handleCheckboxChange(val?.value, val?.label)}
                 >
                   <Checkbox
+                    inputProps={{ "aria-label": val.label }}
                     sx={{
                       paddingX: 1.5,
                       "&:hover": { backgroundColor: "transparent" },
