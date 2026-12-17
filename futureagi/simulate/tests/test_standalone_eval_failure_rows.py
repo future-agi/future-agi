@@ -30,6 +30,7 @@ from simulate.services.call_rerun import EVAL_ONLY_STAGED_AT_KEY
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
+    REASON_EVAL_RESULT_NOT_SAVED,
     needs_write,
     normalize_eval_entry,
     scoring_due,
@@ -202,9 +203,7 @@ def test_standalone_whole_grading_error_writes_failed_rows_and_prevents_timeout(
     with patch.object(
         xl,
         "_build_transcript_data",
-        side_effect=_one_shot_raise(
-            OperationalError("429 insufficient db connection")
-        ),
+        side_effect=_one_shot_raise(OperationalError("429 insufficient db connection")),
     ):
         xl._run_evaluations_standalone(call)
 
@@ -519,10 +518,14 @@ def test_standalone_loop_pre_single_eval_error_batches_fallback_and_isolates_con
     assert mock_close_old_connections.call_count == 2
     reloaded = CallExecution.objects.get(id=call.id)
     assert reloaded.eval_outputs[str(cfg2.id)] == cfg2_verdict
+    assert (
+        REASON_EVAL_RESULT_NOT_SAVED
+        == "Not scored: this evaluator failed before its result could be saved."
+    )
     for cfg in (cfg1, cfg3):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
-        assert row["reason"] == REASON_EVAL_GRADING_FAILED
+        assert row["reason"] == REASON_EVAL_RESULT_NOT_SAVED
     assert (
         reloaded.eval_outputs[str(cfg1.id)]["timestamp"]
         == reloaded.eval_outputs[str(cfg3.id)]["timestamp"]
@@ -691,6 +694,7 @@ def test_single_eval_error_uses_failed_evaluation_reason_without_fallback_tx(
     assert val_row["status"] == StatusType.FAILED.value
     assert val_row["reason"] == EVALUATION_FAILED_REASON
     assert val_row["reason"] != REASON_EVAL_GRADING_FAILED
+    assert val_row["reason"] != REASON_EVAL_RESULT_NOT_SAVED
     assert mock_close_old_connections.call_count == 2
 
     call_cfg, _te2, _rt2, (cfg_setup,), _tpl2 = _make_call_fixture(
@@ -718,6 +722,7 @@ def test_single_eval_error_uses_failed_evaluation_reason_without_fallback_tx(
     assert cfg_row["status"] == StatusType.FAILED.value
     assert cfg_row["reason"] == "custom setup error"
     assert cfg_row["reason"] != REASON_EVAL_GRADING_FAILED
+    assert cfg_row["reason"] != REASON_EVAL_RESULT_NOT_SAVED
     assert mock_close_old_connections.call_count == 2
 
 
@@ -967,6 +972,6 @@ def test_standalone_single_eval_save_db_error_triggers_post_loop_fallback(
     reloaded = CallExecution.objects.get(id=call.id)
     row = reloaded.eval_outputs[str(cfg.id)]
     assert row["status"] == StatusType.FAILED.value
-    assert row["reason"] == REASON_EVAL_GRADING_FAILED
+    assert row["reason"] == REASON_EVAL_RESULT_NOT_SAVED
     assert row["output"] is None
     assert reloaded.call_metadata["eval_completed"] is True

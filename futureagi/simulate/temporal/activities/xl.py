@@ -48,13 +48,15 @@ from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.call_rerun import _CALL_PHASE_STATUSES, EVAL_ONLY_STAGED_AT_KEY
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
 )
 from simulate.services.harness_evals import effective_simulation_mapping
-from simulate.services.scoring_status import REASON_EVAL_GRADING_FAILED
+from simulate.services.scoring_status import (
+    REASON_EVAL_GRADING_FAILED,
+    REASON_EVAL_RESULT_NOT_SAVED,
+)
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
     RunSimulateEvaluationsOutput,
@@ -1347,6 +1349,8 @@ def _has_existing_eval_row(existing: Any) -> bool:
 
 
 def _staged_at_token(call_metadata: Any) -> Any:
+    from simulate.services.call_rerun import EVAL_ONLY_STAGED_AT_KEY
+
     return (
         call_metadata.get(EVAL_ONLY_STAGED_AT_KEY)
         if isinstance(call_metadata, dict)
@@ -1362,6 +1366,7 @@ def _can_write_standalone_failure_rows(
 ) -> bool:
     """Inside-lock gate for standalone failure-row fallback and recovery."""
     from simulate.models import TestExecution
+    from simulate.services.call_rerun import _CALL_PHASE_STATUSES
 
     if locked_call is None or te_row is None:
         return False
@@ -1670,7 +1675,7 @@ def _run_evaluations_standalone(
                                 eval_id,
                                 _build_failed_eval_row(
                                     failed_config,
-                                    reason=REASON_EVAL_GRADING_FAILED,
+                                    reason=REASON_EVAL_RESULT_NOT_SAVED,
                                     timestamp=now_iso,
                                 ),
                             ):
@@ -1679,7 +1684,7 @@ def _run_evaluations_standalone(
                             locked.eval_outputs = outputs
                             locked.save(update_fields=["eval_outputs", "updated_at"])
                             call_execution.eval_outputs = outputs
-            except Exception as recovery_err:
+            except Exception as recovery_err:  # noqa: BLE001 - best-effort recovery
                 logger.warning(
                     "standalone_per_eval_failure_row_write_failed",
                     call_execution_id=str(call_execution.id),
@@ -1798,7 +1803,7 @@ def _run_evaluations_standalone(
                             call_execution.eval_outputs = outputs
                         if "call_metadata" in update_fields:
                             call_execution.call_metadata = metadata
-        except Exception as recovery_err:
+        except Exception as recovery_err:  # noqa: BLE001 - best-effort recovery
             logger.warning(
                 "standalone_eval_failure_row_write_failed",
                 call_execution_id=str(call_execution.id),
