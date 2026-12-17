@@ -157,4 +157,21 @@ describe("RefusedValuesForm", () => {
     expect(screen.getByTestId("agent-keys-rows")).toBeInTheDocument();
     expect(screen.queryByTestId("values-to-update-rows")).toBeNull();
   });
+
+  it("reads missing keys from credentials_present when status is warn and ready_to_submit is true", () => {
+    const warnRows = valuesFromPreflight({
+      ready_to_submit: true,
+      rejected: [],
+      credential_files: [FILE],
+      checks: [
+        { id: "credentials_present", status: "warn", missing: [MISSING] },
+        { id: "credential_files", status: "warn", missing: [FILE] },
+      ],
+    });
+
+    expect(warnRows).toEqual([
+      { name: FILE, reason: "missing", kind: "file" },
+      { name: MISSING, reason: "missing", kind: "value" },
+    ]);
+  });
 });

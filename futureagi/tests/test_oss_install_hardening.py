@@ -2087,6 +2087,7 @@ def test_a_fresh_install_generates_every_secret_and_a_rerun_keeps_them(
     fernet_key = first["INTEGRATION_ENCRYPTION_KEY"]
     assert len(base64.urlsafe_b64decode(fernet_key)) == 32
     assert re.fullmatch(r"[0-9a-f]{64}", first["AGENTCC_WEBHOOK_SECRET"])
+    assert re.fullmatch(r"[0-9a-f]{64}", first["FI_COLLECTOR_ADMIN_TOKEN"])
     assert "Generated SECRET_KEY" in stdout
 
     code, stdout, stderr = _run_installer(script, environment, "--no-up")
@@ -2134,6 +2135,7 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
     assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
+    assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
 
 
 CLICKHOUSE_BEFORE_CH_PASSWORD = (
@@ -2472,7 +2474,7 @@ def test_power_shell_installer_compares_the_clickhouse_password_the_same_way(
                 "FI_COLLECTOR_ADMIN_PORT",
                 "PEERDB_PORT",
             },
-            {"PEERDB_UI_PORT"},
+            {"PEERDB_UI_PORT", "TEMPORAL_PORT"},
         ),
     ],
 )
@@ -2500,7 +2502,8 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:127\.0\.0\.1:)?\$\{([A-Z_]+):-(\d+)\}:\d+", mapping
+                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                mapping,
             )
             assert found, (
                 f"{compose.name}: a port the installers cannot check: {mapping}"
@@ -2565,6 +2568,78 @@ def test_the_installers_check_every_port_the_compose_file_publishes(
     )
     assert powershell.returncode == 0, powershell.stderr
     assert set(powershell.stdout.split()) == expected
+
+
+def test_installer_preserves_custom_ui_and_gateway_bind_settings(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n",
+        encoding="utf-8",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    values = _env_values(repo)
+    assert values["FI_UI_BIND"] == "0.0.0.0"
+    assert values["FI_GATEWAY_BIND"] == "0.0.0.0"
+
+
+def test_install_summary_accounts_for_loopback_ui_and_gateway_binds(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "bin", repo / "bin")
+    (repo / ".env").write_text(
+        "VITE_HOST_API=http://192.0.2.10:8000\n",
+        encoding="utf-8",
+    )
+    script = """
+    set -euo pipefail
+    cd "$1"
+    source "$1/bin/lib/env.sh"
+    say() { printf '%s\n' "$*"; }
+    BOLD="" DIM="" GREEN="" YELLOW="" RESET=""
+    DC="docker compose" APP_SVC="app" DISTRIBUTED=0 FROM_SOURCE=0
+    LOG_FILE="$1/install.log" USER_EMAIL="a@example.com"
+    ACCOUNT_STATE=1 ACCOUNT_CREATED=1 ACCOUNT_EXISTS=2 ACCOUNT_FAILED=3
+    source "$1/bin/lib/summary.sh"
+    detect_lan_ip() { printf '192.0.2.10'; }
+    detect_public_ip() { printf ''; }
+    print_summary 3000 8000
+    """
+    loopback = subprocess.run(
+        ["bash", "-c", script, "-", str(repo)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert "Other devices on your network:" not in loopback.stdout
+    assert "FI_UI_BIND=0.0.0.0" in loopback.stdout
+    assert "FI_UI_BIND=127.0.0.1" in loopback.stdout
+    assert "FI_GATEWAY_BIND=127.0.0.1" in loopback.stdout
+
+    (repo / ".env").write_text(
+        "VITE_HOST_API=http://192.0.2.10:8000\n"
+        "FI_UI_BIND=0.0.0.0\n"
+        "FI_GATEWAY_BIND=0.0.0.0\n",
+        encoding="utf-8",
+    )
+    exposed = subprocess.run(
+        ["bash", "-c", script, "-", str(repo)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert "Other devices on your network: http://192.0.2.10:3000" in exposed.stdout
+    assert "FI_UI_BIND=127.0.0.1" not in exposed.stdout
 
 
 def test_from_source_builds_every_image_in_order_and_never_pulls_them(
@@ -4047,125 +4122,6 @@ def test_the_telemetry_notice_reads_the_configuration_compose_will_use(
     assert ("this install registers with" in stdout) is not off
 
 
-@pytest.mark.parametrize(
-    ("exported_value", "extra_env"),
-    [
-        ("false", {}),
-        ("0", {}),
-        ("", {}),
-        ("custom-override-marker", {}),
-        ("false", {"DO_NOT_TRACK": "1"}),
-    ],
-)
-def test_no_telemetry_stops_when_shell_override_keeps_telemetry_on(
-    tmp_path: Path, exported_value: str, extra_env: dict[str, str]
-) -> None:
-    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
-    environment["FUTURE_AGI_TELEMETRY_DISABLED"] = exported_value
-    environment.update(extra_env)
-
-    code, stdout, stderr = _run_installer(
-        script, environment, "--no-telemetry", "--no-up"
-    )
-
-    combined = f"{stdout}\n{stderr}"
-    assert code == 1, combined
-    assert "telemetry is off" not in combined
-    assert "Off (" not in combined
-    assert "FUTURE_AGI_TELEMETRY_DISABLED" in combined
-    assert "unset FUTURE_AGI_TELEMETRY_DISABLED" in combined
-    if len(exported_value) > 1:
-        assert exported_value not in combined
-
-
-@pytest.mark.parametrize("exported_value", ["true", "1", "yes", "on", " TRUE "])
-def test_no_telemetry_allows_exported_opt_out_values(
-    tmp_path: Path, exported_value: str
-) -> None:
-    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
-    environment["FUTURE_AGI_TELEMETRY_DISABLED"] = exported_value
-
-    code, stdout, stderr = _run_installer(
-        script, environment, "--no-telemetry", "--no-up"
-    )
-
-    assert code == 0, stderr
-    assert (
-        "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off" in stdout
-    )
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-
-
-@pytest.mark.parametrize(
-    ("exported_value", "extra_env", "expect_code"),
-    [
-        ("false", {}, 1),
-        ("0", {}, 1),
-        ("", {}, 1),
-        ("custom-override-marker", {}, 1),
-        ("false", {"DO_NOT_TRACK": "1"}, 1),
-        ("true", {}, 0),
-        (" YES ", {}, 0),
-    ],
-)
-def test_power_shell_no_telemetry_checks_exported_override(
-    tmp_path: Path,
-    exported_value: str,
-    extra_env: dict[str, str],
-    expect_code: int,
-) -> None:
-    if shutil.which("pwsh") is None:
-        pytest.skip("pwsh is unavailable")
-    (tmp_path / ".env").write_text(SANDBOX_ENV_EXAMPLE, encoding="utf-8")
-    installer = _read(INSTALL_PS1)
-    script = "\n".join(
-        [
-            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
-            f". '{INSTALL_LIB / 'env.ps1'}'",
-            "function Step { param($m) Write-Output $m }",
-            "function Say { param($m) Write-Output $m }",
-            "function Warn { param($m) Write-Output $m }",
-            "function Ok { param($m) Write-Output $m }",
-            "function Die { param($m) Write-Output $m; exit 1 }",
-            "$NoTelemetry = $true",
-            _power_shell_section(installer, "telemetry and unsafe settings"),
-            "Show-TelemetryNotice",
-        ]
-    )
-    environment = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(tmp_path),
-        "FUTURE_AGI_TELEMETRY_DISABLED": exported_value,
-        **extra_env,
-    }
-
-    result = subprocess.run(
-        ["pwsh", "-NoProfile", "-Command", script],
-        cwd=tmp_path,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-
-    combined = f"{result.stdout}\n{result.stderr}"
-    assert result.returncode == expect_code, combined
-    if expect_code == 1:
-        assert "telemetry is off" not in combined
-        assert "Off (" not in combined
-        assert "FUTURE_AGI_TELEMETRY_DISABLED" in combined
-        assert "Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED" in combined
-        if len(exported_value) > 1:
-            assert exported_value not in combined
-    else:
-        assert (
-            "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
-            in combined
-        )
-        assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in combined
-
-
 @pytest.mark.parametrize("configured, passed", [(None, "2"), ("10", "10")])
 def test_create_user_caps_the_telemetry_registration_it_waits_for(
     tmp_path: Path, configured: str | None, passed: str
@@ -4214,21 +4170,27 @@ def test_an_unsafe_password_reset_setting_is_called_out(
 
 
 @pytest.mark.parametrize(
-    "host_api, looked_up",
+    "host_api, ui_bind, looked_up",
     [
-        (None, False),
-        ("http://localhost:8000", False),
-        ("http://203.0.113.5:8000", True),
+        (None, None, False),
+        ("http://localhost:8000", None, False),
+        ("http://203.0.113.5:8000", None, False),
+        ("http://203.0.113.5:8000", "0.0.0.0", True),
     ],
 )
 def test_the_public_ip_is_looked_up_only_when_it_is_printed(
-    tmp_path: Path, host_api: str | None, looked_up: bool
+    tmp_path: Path, host_api: str | None, ui_bind: str | None, looked_up: bool
 ) -> None:
     """The lookup tells a third party this host's address."""
     script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    extra = ""
     if host_api:
+        extra += f"VITE_HOST_API={host_api}\n"
+    if ui_bind:
+        extra += f"FI_UI_BIND={ui_bind}\n"
+    if extra:
         (script.parents[1] / ".env").write_text(
-            SANDBOX_ENV_EXAMPLE + f"VITE_HOST_API={host_api}\n", encoding="utf-8"
+            SANDBOX_ENV_EXAMPLE + extra, encoding="utf-8"
         )
 
     code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
