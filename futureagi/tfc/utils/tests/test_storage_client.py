@@ -1022,6 +1022,19 @@ def test_existing_s3_bucket_existence_is_verified_once_per_process(monkeypatch):
     assert client.exists_calls == 1
 
 
+def test_reset_storage_client_clears_bucket_verification_cache(monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, STORAGE_BACKEND="minio")
+    client_one = FakeBucketClient(exists=True)
+    client_two = FakeBucketClient(exists=True)
+
+    storage_client.ensure_bucket(client_one, "futureagi")
+    storage_client.reset_storage_client()
+    storage_client.ensure_bucket(client_two, "futureagi")
+
+    assert client_one.exists_calls == 1
+    assert client_two.exists_calls == 1
+
+
 class FlakyBucketClient(FakeBucketClient):
     """The first policy write fails as a dropped connection does; later ones land."""
 

@@ -280,6 +280,8 @@ def reset_storage_client():
     global _client
     _client = None
     _presign_clients.clear()
+    _verified_buckets.clear()
+    _checked_bucket_policies.clear()
 
 
 def _get_presign_storage_client() -> Minio:
