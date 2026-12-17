@@ -2637,10 +2637,13 @@ def _reconcile_template_row_attribution(
         if payload.get("persona") not in (None, "")
         else incoming_meta.get("persona") or incoming_meta.get("persona_name")
     )
+    # Do not treat a lone chat-engine ``call_metadata.scenario_name`` as
+    # submitted row identity: chat results emit the target scenario name
+    # without persona/situation/ideal_outcome, which must still be refused on
+    # template run tests rather than silently mis-attributed.
     submitted_scenario = (
         payload.get("scenario")
         or incoming_meta.get("scenario")
-        or incoming_meta.get("scenario_name")
         or incoming_meta.get("situation")
     )
     submitted_outcome = (
@@ -2710,6 +2713,12 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = replaced
         merged["persona_name"] = submitted_name or "Unknown persona"
         merged["persona_attribution"] = "mapped"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
         return
 
@@ -2728,6 +2737,12 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = {"persona": "Unknown persona"}
         merged["persona_name"] = "Unknown persona"
         merged["persona_attribution"] = "unknown"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
 
 

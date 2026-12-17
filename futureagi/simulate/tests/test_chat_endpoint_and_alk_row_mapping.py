@@ -210,3 +210,91 @@ def test_call_read_serializers_expose_persona_attribution():
     assert ser.get_persona_attribution(call_mapped) == "mapped"
     assert ser.get_persona_attribution(call_unknown) == "unknown"
     assert ser.get_persona_attribution(call_empty) is None
+
+
+def test_chat_sink_lone_scenario_name_still_refused_on_template_run_test():
+    """Real chat sink emits call_metadata.scenario_name without persona/outcome; must still refuse with 400."""
+    call = SimpleNamespace(
+        row_id="row-template-1",
+        test_execution=SimpleNamespace(execution_metadata={}),
+        scenario=SimpleNamespace(metadata={"origin": "template"}),
+        call_metadata={
+            "external_runner": "alk",
+            "row_id": "row-template-1",
+            "row_data": {
+                "persona": {"name": "Marie Dubois"},
+                "situation": "Dispute charge on CARD118",
+                "ideal_outcome": "Passes when agent verifies Marie and CARD118",
+                "outcome": "Passes when agent verifies Marie and CARD118",
+            },
+        },
+    )
+    with pytest.raises(ALKSimulateIngestionError):
+        _reconcile_template_row_attribution(
+            call,
+            {
+                "status": "completed",
+                "call_metadata": {"scenario_name": "R37 Banking"},
+            },
+            sdk_caller=True,
+        )
+
+
+def test_reconciled_call_detaches_template_row_id_and_blocks_serializer_leak():
+    """Reconciled mapped/unknown calls detach row_id and never leak template cells on read paths."""
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+    from simulate.services.run_results_v3 import _shared_columns
+
+    call = SimpleNamespace(
+        row_id="row-template-99",
+        scenario=SimpleNamespace(name="R37 Banking", metadata={"origin": "template"}),
+        test_execution=SimpleNamespace(execution_metadata={}),
+        call_metadata={
+            "external_runner": "alk",
+            "row_id": "row-template-99",
+            "row_data": {
+                "persona": {"name": "Marie Dubois"},
+                "situation": "Dispute charge on CARD118",
+                "ideal_outcome": "Passes when agent verifies Marie and CARD118",
+                "outcome": "Passes when agent verifies Marie and CARD118",
+            },
+        },
+    )
+    _reconcile_template_row_attribution(
+        call,
+        {
+            "status": "completed",
+            "persona": {"name": "Zoltan Verifier"},
+            "scenario": "Hotel refund has not arrived",
+            "ideal_outcome": "Agent confirms hotel refund timeline",
+        },
+        sdk_caller=True,
+    )
+    assert call.row_id is None
+    assert "row_id" not in call.call_metadata
+    assert call.call_metadata["template_row_id_replaced"] == "row-template-99"
+
+    leaked_sources = SimpleNamespace(
+        metadata=call.call_metadata,
+        row_data=call.call_metadata["row_data"],
+        row_dimensions={
+            "outcome": "Marie CARD118 outcome",
+            "situation": "Marie situation",
+        },
+        scenario_dimensions={
+            "outcome": "Marie CARD118 outcome",
+            "situation": "Marie situation",
+        },
+        scenario_metadata={},
+    )
+    shared = _shared_columns(call, leaked_sources)
+    assert shared["ideal_outcome"] == "Agent confirms hotel refund timeline"
+    assert "CARD118" not in str(shared)
+    assert "Marie" not in str(shared)
+
+    ser = CallExecutionDetailSerializer()
+    call.row_id = "row-template-99"
+    cols = ser.get_scenario_columns(call)
+    assert cols["ideal_outcome"] == "Agent confirms hotel refund timeline"
+    assert "Marie" not in str(cols)
+    assert "CARD118" not in str(cols)

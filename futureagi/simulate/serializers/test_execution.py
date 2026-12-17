@@ -1236,6 +1236,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         if isinstance(obj, dict) and "count" in obj:
             return {}
 
+        # Reconciled external calls must never leak unrelated template row cells.
+        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+            row_data = call_metadata.get("row_data")
+            return dict(row_data) if isinstance(row_data, dict) else {}
+
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these
         # columns for the reran row. obj.row_id survives the reset.
