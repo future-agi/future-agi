@@ -128,6 +128,10 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_frozen_results import (
+    ExperimentFrozenResultsDetailView,
+    ExperimentFrozenResultsListView,
+)
 from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiments import (
@@ -1612,6 +1616,17 @@ urlpatterns = [
         "experiment-runs/compare/",
         RunComparisonView.as_view(),
         name="experiment-run-compare",
+    ),
+    # Frozen experiment results snapshots and regression diff comparison.
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/",
+        ExperimentFrozenResultsListView.as_view(),
+        name="experiment-frozen-results-list",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/<str:snapshot_id>/",
+        ExperimentFrozenResultsDetailView.as_view(),
+        name="experiment-frozen-results-detail",
     ),
 ]
 from model_hub.views.dataset_folders import (  # noqa: E402

@@ -2254,6 +2254,8 @@ model_hub/services/experiment_defaults.py:0: error: Returning Any from function 
 model_hub/services/experiment_defaults.py:0: error: Returning Any from function declared to return "bool | None"  [no-any-return]
 model_hub/services/experiment_defaults.py:0: error: Returning Any from function declared to return "bool | None"  [no-any-return]
 model_hub/services/experiment_defaults.py:0: error: Returning Any from function declared to return "bool | None"  [no-any-return]
+model_hub/services/experiment_frozen_results.py:0: error: Argument 1 to "deepcopy" has incompatible type "Mapping[Any, Any]"; expected "dict[str, Any]"  [arg-type]
+model_hub/services/experiment_frozen_results.py:0: error: Statement is unreachable  [unreachable]
 model_hub/services/experiment_output_diff.py:0: error: "object" has no attribute "error"  [attr-defined]
 model_hub/services/experiment_output_diff.py:0: error: "object" has no attribute "id"  [attr-defined]
 model_hub/services/experiment_output_diff.py:0: error: "object" has no attribute "status"  [attr-defined]
