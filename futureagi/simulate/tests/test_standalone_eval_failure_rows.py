@@ -26,6 +26,7 @@ from simulate.models import (
     SimulatorAgent,
     TestExecution,
 )
+from simulate.services.call_rerun import EVAL_ONLY_STAGED_AT_KEY
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
@@ -790,3 +791,182 @@ def test_outer_recovery_failure_logs_sanitized_warning_without_leaking_secret(
     for entry in logs:
         assert "exc_info" not in entry
         assert "exception" not in entry
+
+
+@pytest.mark.parametrize(
+    ("initial_staged_at", "new_staged_at"),
+    [
+        (None, "2026-12-17T10:00:00+00:00"),
+        ("2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
+        ("2026-12-17T09:00:00+00:00", None),
+    ],
+    ids=[
+        "fresh_to_restaged",
+        "rerun_to_newer_rerun",
+        "rerun_to_restored",
+    ],
+)
+def test_standalone_whole_grading_error_skips_when_restaged_or_restored(
+    organization, workspace, initial_staged_at, new_staged_at
+):
+    initial_metadata: dict = {"eval_completed": False}
+    if initial_staged_at is not None:
+        initial_metadata[EVAL_ONLY_STAGED_AT_KEY] = initial_staged_at
+    call, _te, _rt, _configs, _template = _make_call_fixture(
+        organization,
+        workspace,
+        run_status=TestExecution.ExecutionStatus.EVALUATING,
+        call_status=CallExecution.CallStatus.ANALYZING,
+        eval_count=2,
+        call_metadata=initial_metadata,
+    )
+    expected_metadata: dict = {}
+
+    def restage_before_raise():
+        metadata = dict(CallExecution.objects.get(id=call.id).call_metadata or {})
+        if new_staged_at is None:
+            metadata.pop(EVAL_ONLY_STAGED_AT_KEY, None)
+        else:
+            metadata[EVAL_ONLY_STAGED_AT_KEY] = new_staged_at
+        metadata["eval_completed"] = False
+        CallExecution.objects.filter(id=call.id).update(call_metadata=metadata)
+        expected_metadata.update(metadata)
+
+    with patch.object(
+        xl,
+        "_build_transcript_data",
+        side_effect=_one_shot_raise(
+            OperationalError("whole grading error"),
+            before_raise=restage_before_raise,
+        ),
+    ):
+        xl._run_evaluations_standalone(call)
+
+    reloaded = CallExecution.objects.get(id=call.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata == expected_metadata
+    assert reloaded.call_metadata.get("eval_completed") is False
+
+
+def test_standalone_whole_grading_error_writes_rows_when_stage_token_matches(
+    organization, workspace
+):
+    staged_at = "2026-12-17T09:00:00+00:00"
+    call, _te, _rt, (cfg1, cfg2), _template = _make_call_fixture(
+        organization,
+        workspace,
+        run_status=TestExecution.ExecutionStatus.EVALUATING,
+        call_status=CallExecution.CallStatus.ANALYZING,
+        eval_count=2,
+        call_metadata={
+            "eval_completed": False,
+            EVAL_ONLY_STAGED_AT_KEY: staged_at,
+        },
+    )
+
+    with patch.object(
+        xl,
+        "_build_transcript_data",
+        side_effect=_one_shot_raise(OperationalError("whole grading error")),
+    ):
+        xl._run_evaluations_standalone(call)
+
+    reloaded = CallExecution.objects.get(id=call.id)
+    for cfg in (cfg1, cfg2):
+        row = reloaded.eval_outputs[str(cfg.id)]
+        assert row["status"] == StatusType.FAILED.value
+        assert row["reason"] == REASON_EVAL_GRADING_FAILED
+    assert reloaded.call_metadata["eval_completed"] is True
+    assert reloaded.call_metadata[EVAL_ONLY_STAGED_AT_KEY] == staged_at
+
+
+@pytest.mark.parametrize(
+    ("initial_staged_at", "new_staged_at"),
+    [
+        (None, "2026-12-17T10:00:00+00:00"),
+        ("2026-12-17T09:00:00+00:00", "2026-12-17T10:00:00+00:00"),
+    ],
+    ids=["fresh_to_restaged", "rerun_to_newer_rerun"],
+)
+def test_standalone_post_loop_fallback_skips_when_restaged(
+    organization, workspace, initial_staged_at, new_staged_at
+):
+    initial_metadata: dict = {"eval_completed": False}
+    if initial_staged_at is not None:
+        initial_metadata[EVAL_ONLY_STAGED_AT_KEY] = initial_staged_at
+    call, _te, _rt, _configs, _template = _make_call_fixture(
+        organization,
+        workspace,
+        run_status=TestExecution.ExecutionStatus.EVALUATING,
+        call_status=CallExecution.CallStatus.ANALYZING,
+        eval_count=1,
+        call_metadata=initial_metadata,
+    )
+
+    def fail_and_restage(*_args, **_kwargs):
+        metadata = dict(CallExecution.objects.get(id=call.id).call_metadata or {})
+        metadata[EVAL_ONLY_STAGED_AT_KEY] = new_staged_at
+        metadata["eval_completed"] = False
+        CallExecution.objects.filter(id=call.id).update(call_metadata=metadata)
+        raise RuntimeError("failed before writing row")
+
+    with (
+        patch.object(
+            xl, "_build_transcript_data", return_value=dict(SAMPLE_TRANSCRIPT_DATA)
+        ),
+        patch.object(xl, "_run_single_evaluation", side_effect=fail_and_restage),
+    ):
+        xl._run_evaluations_standalone(call)
+
+    reloaded = CallExecution.objects.get(id=call.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata.get("eval_completed") is False
+
+
+def test_standalone_single_eval_save_db_error_triggers_post_loop_fallback(
+    organization, workspace, mock_close_old_connections
+):
+    call, _te, _rt, (cfg,), _template = _make_call_fixture(
+        organization,
+        workspace,
+        run_status=TestExecution.ExecutionStatus.EVALUATING,
+        call_status=CallExecution.CallStatus.ANALYZING,
+        eval_count=1,
+    )
+    real_save = CallExecution.save
+    save_failures = 0
+
+    def fail_single_eval_save(self, *args, **kwargs):
+        nonlocal save_failures
+        if kwargs.get("update_fields") == ["eval_outputs"]:
+            save_failures += 1
+            assert str(cfg.id) in (self.eval_outputs or {})
+            raise OperationalError("db connection lost during save")
+        return real_save(self, *args, **kwargs)
+
+    mock_close_old_connections.reset_mock()
+    with (
+        patch.object(
+            xl, "_build_transcript_data", return_value=dict(SAMPLE_TRANSCRIPT_DATA)
+        ),
+        patch.object(
+            evals_mod,
+            "run_eval_func",
+            return_value={
+                "output": "Passed",
+                "reason": "Looks good",
+                "output_type": "Pass/Fail",
+            },
+        ),
+        patch.object(CallExecution, "save", fail_single_eval_save),
+    ):
+        xl._run_evaluations_standalone(call, eval_config_ids=[cfg.id])
+
+    assert save_failures == 2
+    assert mock_close_old_connections.call_count == 3
+    reloaded = CallExecution.objects.get(id=call.id)
+    row = reloaded.eval_outputs[str(cfg.id)]
+    assert row["status"] == StatusType.FAILED.value
+    assert row["reason"] == REASON_EVAL_GRADING_FAILED
+    assert row["output"] is None
+    assert reloaded.call_metadata["eval_completed"] is True

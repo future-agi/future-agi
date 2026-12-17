@@ -128,8 +128,8 @@ WRITERS = {
     f"{_XL}::_run_evaluations_standalone": Filed(
         GRADES,
         "marks evals skipped when the call has no transcript, or failed when "
-        "whole-grading raises, leaving existing dict rows and cancelled or "
-        "in-call-phase rows untouched",
+        "grading raises without a stored row, leaving existing dict rows and "
+        "cancelled, in-call-phase, or restaged rows untouched",
     ),
     f"{_EXECUTOR}::TestExecutor._mark_processing_skipped_for_eval_rerun": Filed(
         GRADES, "the grader's skip outcome; skip_existing keeps a stored verdict"

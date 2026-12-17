@@ -30,6 +30,7 @@ from uuid import uuid4
 import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
@@ -47,7 +48,7 @@ from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.call_rerun import _CALL_PHASE_STATUSES
+from simulate.services.call_rerun import _CALL_PHASE_STATUSES, EVAL_ONLY_STAGED_AT_KEY
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
@@ -1345,9 +1346,19 @@ def _has_existing_eval_row(existing: Any) -> bool:
     return isinstance(existing, dict) and bool(existing)
 
 
+def _staged_at_token(call_metadata: Any) -> Any:
+    return (
+        call_metadata.get(EVAL_ONLY_STAGED_AT_KEY)
+        if isinstance(call_metadata, dict)
+        else None
+    )
+
+
 def _can_write_standalone_failure_rows(
     locked_call: CallExecution | None,
     te_row: Mapping[str, Any] | None,
+    *,
+    initial_staged_at: Any = None,
 ) -> bool:
     """Inside-lock gate for standalone failure-row fallback and recovery."""
     from simulate.models import TestExecution
@@ -1360,6 +1371,8 @@ def _can_write_standalone_failure_rows(
     ):
         return False
     if locked_call.status in _CALL_PHASE_STATUSES:
+        return False
+    if _staged_at_token(locked_call.call_metadata) != initial_staged_at:
         return False
     return True
 
@@ -1485,6 +1498,7 @@ def _run_evaluations_standalone(
     run_test: Any = None
     configs: list[Any] | None = None
     failed_without_row: list[Any] = []
+    initial_staged_at = _staged_at_token(getattr(call_execution, "call_metadata", None))
 
     try:
         close_old_connections()
@@ -1492,6 +1506,9 @@ def _run_evaluations_standalone(
 
         # Refresh from DB to get latest data
         call_execution.refresh_from_db()
+        initial_staged_at = _staged_at_token(
+            getattr(call_execution, "call_metadata", None)
+        )
 
         # Mark evaluations as started
         if not call_execution.call_metadata:
@@ -1611,7 +1628,9 @@ def _run_evaluations_standalone(
                     if isinstance(call_execution.eval_outputs, dict)
                     else None
                 )
-                if not _has_existing_eval_row(existing_row):
+                if not _has_existing_eval_row(existing_row) or isinstance(
+                    e, DjangoDBError
+                ):
                     failed_without_row.append(eval_config)
 
         if failed_without_row:
@@ -1625,13 +1644,15 @@ def _run_evaluations_standalone(
                     )
                     te_row = (
                         TestExecution.objects.filter(id=locked.test_execution_id)
-                        .values("status", "execution_metadata")
+                        .values("status")
                         .first()
                         if locked is not None
                         else None
                     )
                     if locked is not None and _can_write_standalone_failure_rows(
-                        locked, te_row
+                        locked,
+                        te_row,
+                        initial_staged_at=initial_staged_at,
                     ):
                         outputs = (
                             dict(locked.eval_outputs)
@@ -1714,13 +1735,15 @@ def _run_evaluations_standalone(
                     )
                     te_row = (
                         TestExecution.objects.filter(id=locked.test_execution_id)
-                        .values("status", "execution_metadata")
+                        .values("status")
                         .first()
                         if locked is not None
                         else None
                     )
                     if locked is None or not _can_write_standalone_failure_rows(
-                        locked, te_row
+                        locked,
+                        te_row,
+                        initial_staged_at=initial_staged_at,
                     ):
                         logger.info(
                             "standalone_eval_failure_rows_skipped_gate",
