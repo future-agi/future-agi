@@ -115,9 +115,7 @@ export default function LiveTopicTable({
                 key={column.label}
                 align={column.align}
                 sortDirection={
-                  column.key && sort.key === column.key
-                    ? sort.direction
-                    : false
+                  column.key && sort.key === column.key ? sort.direction : false
                 }
               >
                 {column.key ? (

@@ -215,9 +215,7 @@ def test_rows_carry_the_description_and_when_first_seen(observe_project):
     rows = rows_by_id(observe_project)
 
     assert rows[str(refunds.id)]["description"] == "Where a refund is"
-    assert rows[str(refunds.id)]["first_seen_at"].startswith(
-        seen.date().isoformat()
-    )
+    assert rows[str(refunds.id)]["first_seen_at"].startswith(seen.date().isoformat())
     assert rows[str(login.id)]["description"] == ""
     # The measure a day beside the sparkline's sessions, on the same days.
     daily = rows[str(refunds.id)]["measure_daily"]

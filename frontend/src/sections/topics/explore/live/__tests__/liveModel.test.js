@@ -372,8 +372,10 @@ describe("live Topics", () => {
       { ...scope, filters: [] },
     );
     const [, header, row] = csv.split("\n");
-    expect(header).toContain("Completed,Partly resolved,Escalated,Unresolved");
-    expect(row).toBe("Fix CI,10,50,60,70,-10,6,1,1,2");
+    expect(header).toContain(
+      '"Completed","Partly resolved","Escalated","Unresolved"',
+    );
+    expect(row).toBe('"Fix CI",10,50,60,70,-10,6,1,1,2');
   });
 
   it("opens scoped live actions without serializing customer filters", () => {

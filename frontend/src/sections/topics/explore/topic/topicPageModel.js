@@ -102,7 +102,9 @@ export function chartPeriod(cell, against, release = null) {
 // resolved on the resolution rate, else the measure's first word.
 export function lineWord(measureId, label, labels) {
   if (measureId === "resolution_rate") return labels?.resolved || "Resolved";
-  const word = String(label || "").replace(/^Eval · /, "").split(" ")[0];
+  const word = String(label || "")
+    .replace(/^Eval · /, "")
+    .split(" ")[0];
   return word || "Measure";
 }
 

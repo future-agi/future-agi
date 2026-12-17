@@ -413,11 +413,13 @@ describe("Live Topics workspace", () => {
     await screen.findAllByRole("link", { name: /^Refunds/ });
     expect(screen.getAllByRole("button", MORE)).toHaveLength(1);
     openMenu();
+    // The design's ⋯ also copies the list's API call.
     expect(menuItems()).toEqual([
       "New topics",
       "Settings",
       "Refresh",
       "Export CSV",
+      "Copy API call",
     ]);
     expect(
       screen.getByRole("menuitem", { name: "Export CSV" }),
@@ -457,7 +459,12 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     openMenu();
-    expect(menuItems()).toEqual(["New topics", "Refresh", "Export CSV"]);
+    expect(menuItems()).toEqual([
+      "New topics",
+      "Refresh",
+      "Export CSV",
+      "Copy API call",
+    ]);
   });
   it("keeps New topics waiting and says Paused while sorting is paused", async () => {
     serveLive({ status: "paused_credits" });

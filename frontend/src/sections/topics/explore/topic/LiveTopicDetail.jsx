@@ -68,12 +68,7 @@ import TopicTranscript from "./TopicTranscript";
 import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
-import {
-  chartPeriod,
-  lineWord,
-  silentTip,
-  storyOrder,
-} from "./topicPageModel";
+import { chartPeriod, lineWord, silentTip, storyOrder } from "./topicPageModel";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
 import { checkQuestion, explainQuestion } from "../topicHandoffs";
 
