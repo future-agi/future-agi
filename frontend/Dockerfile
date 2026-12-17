@@ -62,7 +62,7 @@ COPY . ./
 # The files stay in git (README.md links to assets/readme). The build fails if
 # the bundle ever references one of these paths; pass an empty value to keep
 # them all: --build-arg PRUNE_PUBLIC_ASSETS=
-ARG PRUNE_PUBLIC_ASSETS="assets/readme assets/login_signup assets/images/home assets/images/about assets/images/contact assets/images/faqs assets/background mock/multimodal prototype-mock-sw.js"
+ARG PRUNE_PUBLIC_ASSETS="assets/readme assets/login_signup assets/images/home assets/images/about assets/images/contact assets/images/faqs assets/images/evals assets/images/get-started assets/images/conversation assets/background mock/multimodal prototype-mock-sw.js"
 
 # vite.config.js already sets build.sourcemap=false; deleting *.map is a guard
 # so a config change cannot ship source maps.
@@ -76,7 +76,8 @@ RUN yarn build \
             exit 1; \
         fi; \
     fi \
-    && node scripts/prototype-leak-scan.mjs dist
+    && node scripts/prototype-leak-scan.mjs dist \
+    && rm -f dist/offline-icon-coverage.json dist/.public-bundle-modules.json
 
 # Stage 1b (dev only): live Vite dev server for hot reload. Selected via
 # `target: dev` in docker-compose.dev.yml. Source is bind-mounted at runtime;

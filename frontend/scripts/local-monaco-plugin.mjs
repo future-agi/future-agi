@@ -5,6 +5,12 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const prefix = "assets/monaco/vs/";
 
+// English strings ship in *.nls.js; localized *.nls.<locale>.js packs are only
+// loaded when loader.config sets vs/nls availableLanguages, which this app does not.
+export function isUnusedMonacoLocaleFile(fileName) {
+  return /\.nls\.[^.]+\.js$/.test(fileName);
+}
+
 // @monaco-editor/react does NOT guarantee the editor package is installed.
 // Never silently fall back to its CDN. Acquire/lock monaco-editor on the build VM.
 function localEditorRoot() {
@@ -51,7 +57,7 @@ export function localMonacoPlugin() {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const file = path.join(dir, entry.name);
           if (entry.isDirectory()) emit(file);
-          else if (entry.isFile())
+          else if (entry.isFile() && !isUnusedMonacoLocaleFile(entry.name))
             this.emitFile({
               type: "asset",
               fileName:
