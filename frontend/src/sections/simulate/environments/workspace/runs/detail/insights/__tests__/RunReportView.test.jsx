@@ -315,4 +315,51 @@ describe("RunReportView", () => {
 
     expect(onShowCalls).not.toHaveBeenCalled();
   });
+
+  // `totals.count` counts the trials the report kept, not the ones it read. A report that read
+  // every trial and kept none must not say nothing was read.
+  it("says none of the trials fit when a report read some and kept none", () => {
+    mocks.model = { tree: [], categories: [], order: [] };
+    mocks.run = {
+      data: {
+        ...completedRun("run1"),
+        result: { totals: { count: 0 }, sample_size: 4 },
+        analysed_count: 0,
+        sample_size: 4,
+      },
+      isLoading: false,
+      isError: false,
+    };
+    render(view());
+
+    expect(
+      screen.getByText(/none of the 4 trials fit this question/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no trials were read/)).toBeNull();
+  });
+
+  it("still says nothing was read when the report read no trial", () => {
+    mocks.model = { tree: [], categories: [], order: [] };
+    mocks.run = {
+      data: {
+        ...completedRun("run1"),
+        result: { totals: { count: 0 }, sample_size: 0 },
+        analysed_count: 0,
+        sample_size: 0,
+      },
+      isLoading: false,
+      isError: false,
+    };
+    render(view());
+
+    expect(screen.getByText(/no trials were read/)).toBeInTheDocument();
+  });
+
+  it("counts the trials a report kept as analysed, not read", () => {
+    render(view());
+
+    expect(
+      screen.getByText(/4 trials analysed · 2 categories/),
+    ).toBeInTheDocument();
+  });
 });
