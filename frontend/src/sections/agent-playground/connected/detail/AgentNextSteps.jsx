@@ -22,6 +22,7 @@ import {
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { sourceLabel } from "../connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
@@ -34,11 +35,18 @@ import {
 } from "./autoTracerCatalog";
 import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
+import { LineSkeleton } from "./bits";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
 import ObserveProjectPicker from "./ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 const NEXT_STEPS_HIDDEN_PREFIX = "agent.nextSteps.hidden.";
+
+const ENDED_UNBUILT = new Set([
+  ENV_STATUS.FAILED,
+  ENV_STATUS.CANCELLED,
+  ENV_STATUS.SOURCE_FAILED,
+]);
 
 const readHidden = (agentId) => {
   if (!agentId) return false;
@@ -402,7 +410,8 @@ export default function AgentNextSteps({ agent }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const managed = Boolean(agent?.managedByEnvironment);
-  const canEditRole = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const canEditRole =
+    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const canEdit = canEditRole && !managed;
   const denied = (action) =>
     managed
@@ -436,12 +445,13 @@ export default function AgentNextSteps({ agent }) {
         ? Boolean(agent.observabilityEnabled)
         : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
+  const envLoading = !environments.data;
   const envs = environments.data ?? [];
-  const envCount = environments.data ? envs.length : agent.environmentCount;
-  const envDone = environments.data
-    ? envs.some((e) => e.status === "ready" || e.lastRun)
-    : agent.environmentCount > 0;
-  const envPending = !envDone && envCount > 0;
+  const envDone = envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun);
+  const envCount = envDone
+    ? 0
+    : envs.filter((e) => !ENDED_UNBUILT.has(e.status)).length;
+  const envPending = envCount > 0;
   const busy = link.isPending || observability.isPending;
 
   useEffect(() => {
@@ -696,38 +706,46 @@ export default function AgentNextSteps({ agent }) {
   const primaryStep =
     !tracesDone && traces?.action
       ? "traces"
-      : !envDone && !envPending
+      : !envLoading && !envDone && !envPending
         ? "environment"
         : null;
 
   const viewEnvironments = () =>
     navigate(`${agentDetailPath(agent.id, "environments")}${search}`);
 
-  const environment = envPending
+  const environment = envLoading
     ? {
-        title: `${envCount} environment${envCount === 1 ? "" : "s"} not ready yet`,
-        body: "Environment · approve or finish building it before scenarios can run",
-        action: { label: "Review environments", onClick: viewEnvironments },
+        title: (
+          <LineSkeleton
+            data-testid="next-step-environment-loading"
+            sx={{ width: "40%" }}
+          />
+        ),
+        body: <LineSkeleton sx={{ width: "80%" }} />,
       }
-    : envDone
+    : envPending
       ? {
-          title: envs.length
-            ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
-            : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
-          body: "Environment · scenarios run against simulated tools, data and callers",
-          action: { label: "View environments", onClick: viewEnvironments },
+          title: `${envCount} environment${envCount === 1 ? "" : "s"} not ready yet`,
+          body: `Environment · approve or finish building ${envCount === 1 ? "it" : "them"} before scenarios can run`,
+          action: { label: "Review environments", onClick: viewEnvironments },
         }
-      : {
-          title: "Build an environment",
-          body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
-          actionNode: (
-            <BuildEnvironmentButton
-              agent={agent}
-              canEdit={canEditRole}
-              primary={primaryStep === "environment"}
-            />
-          ),
-        };
+      : envDone
+        ? {
+            title: `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`,
+            body: "Environment · scenarios run against simulated tools, data and callers",
+            action: { label: "View environments", onClick: viewEnvironments },
+          }
+        : {
+            title: "Build an environment",
+            body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
+            actionNode: (
+              <BuildEnvironmentButton
+                agent={agent}
+                canEdit={canEditRole}
+                primary={primaryStep === "environment"}
+              />
+            ),
+          };
 
   const copy = confirming && CONFIRM[confirming];
 
