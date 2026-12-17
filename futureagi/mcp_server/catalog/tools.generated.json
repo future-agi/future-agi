@@ -21628,6 +21628,10 @@
             "type": "string",
             "description": "Comma-separated connected account pool IDs."
           },
+          "billing_mode": {
+            "type": "string",
+            "description": "Comma-separated billing modes (managed, byok)."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21721,6 +21725,7 @@
             "session_id",
             "api_key_id",
             "account_pool_id",
+            "billing_mode",
             "request_id",
             "model",
             "provider",

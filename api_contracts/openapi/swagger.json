@@ -14182,6 +14182,13 @@
                         "type": "string"
                     },
                     {
+                        "name": "billing_mode",
+                        "in": "query",
+                        "description": "Comma-separated billing modes (managed, byok).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
                         "name": "request_id",
                         "in": "query",
                         "required": false,

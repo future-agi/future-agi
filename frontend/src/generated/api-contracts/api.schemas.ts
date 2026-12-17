@@ -68930,6 +68930,10 @@ export type AgentccRequestLogsListParams = {
    * Comma-separated connected account pool IDs.
    */
   account_pool_id?: string;
+  /**
+   * Comma-separated billing modes (managed, byok).
+   */
+  billing_mode?: string;
   request_id?: string;
   /**
    * Comma-separated model names.

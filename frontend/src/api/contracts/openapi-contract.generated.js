@@ -7945,6 +7945,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          billing_mode: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
           request_id: {
             required: false,
             schema: {

@@ -8572,6 +8572,10 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .string()
     .optional()
     .describe("Comma-separated connected account pool IDs."),
+  billing_mode: zod
+    .string()
+    .optional()
+    .describe("Comma-separated billing modes (managed, byok)."),
   request_id: zod.string().optional(),
   model: zod
     .string()
