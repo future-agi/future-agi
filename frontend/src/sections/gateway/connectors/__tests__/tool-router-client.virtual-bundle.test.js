@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildVirtualMcpBundlePlan } from "../tool-router-client";
+import {
+  buildVirtualMcpBundlePlan,
+  getToolRouterStats,
+} from "../tool-router-client";
 
 describe("buildVirtualMcpBundlePlan", () => {
   it("never labels runtime-discovered MCP connector bundles as 0 schemas or ~100% savings", () => {
@@ -68,8 +71,12 @@ describe("buildVirtualMcpBundlePlan", () => {
     expect(plan.exposedToolsLabel).toBe("3 router meta-tools");
     expect(plan.tokenSavingsKnown).toBe(true);
     expect(plan.exposedTokens).toBe(420);
-    expect(plan.fullCatalogTokens).toBe(7 * 148);
-    const expectedSavings = Number(((1 - 420 / (7 * 148)) * 100).toFixed(2));
+    // With no override the baseline is the whole indexed tool catalog, and
+    // never less than the bundle's own live-discovered tools.
+    const baseline = Math.max(getToolRouterStats().toolCount * 148, 7 * 148);
+    expect(plan.fullCatalogTokens).toBe(baseline);
+    expect(plan.fullCatalogTokens).toBeGreaterThanOrEqual(7 * 148);
+    const expectedSavings = Number(((1 - 420 / baseline) * 100).toFixed(2));
     expect(plan.tokenSavingsPct).toBe(expectedSavings);
     expect(plan.tokenSavingsLabel).toBe(`${expectedSavings}%`);
   });
