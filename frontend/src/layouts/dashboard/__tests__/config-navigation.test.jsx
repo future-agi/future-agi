@@ -20,7 +20,10 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
 
 let queryClient;
 afterEach(() => {

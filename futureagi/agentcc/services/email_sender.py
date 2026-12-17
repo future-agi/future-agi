@@ -1,6 +1,7 @@
 import logging
+import re
 import smtplib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -15,6 +16,90 @@ from tfc.temporal.drop_in import temporal_activity
 
 logger = logging.getLogger(__name__)
 EMAIL_DELIVERY_ERROR = "Failed to send alert email."
+
+# The Temporal task queue event alert emails are sent from. A worker must poll
+# it, or queued sends never run.
+ALERT_EMAIL_QUEUE = "default"
+WORKER_STATUS_CACHE_KEY = "agentcc:email-alert-worker-available"
+WORKER_STATUS_CACHE_SECONDS = 30
+WORKER_STATUS_TIMEOUT_SECONDS = 3
+MAX_DELIVERY_ERROR_LENGTH = 500
+
+# A provider's HTTP error ends with its response body, which is not ours to
+# store; the status alone says what went wrong.
+_PROVIDER_HTTP_ERROR = re.compile(r"^(SendGrid|Resend) error \(HTTP \d+\)")
+
+
+def safe_delivery_error(error):
+    """The part of a send error that is safe to keep on the alert and show.
+
+    send_alert_email's errors are fixed messages, except the provider HTTP
+    errors, whose response body is dropped. No error carries credentials.
+    """
+    text = str(error or EMAIL_DELIVERY_ERROR)
+    match = _PROVIDER_HTTP_ERROR.match(text)
+    if match:
+        return f"{match.group(0)}."
+    return text[:MAX_DELIVERY_ERROR_LENGTH]
+
+
+def dispatch_error_message(exc):
+    """Why an event email could not be queued, without the exception's text."""
+    return (
+        f"The email could not be queued ({type(exc).__name__}). Email alerts "
+        f"need a Temporal server and a worker on the '{ALERT_EMAIL_QUEUE}' queue."
+    )
+
+
+def record_delivery_error(alert_id, message):
+    from agentcc.models import AgentccEmailAlert
+
+    AgentccEmailAlert.no_workspace_objects.filter(id=alert_id).update(
+        last_error=message, last_error_at=datetime.now(UTC)
+    )
+
+
+def clear_delivery_error(alert_id):
+    from agentcc.models import AgentccEmailAlert
+
+    AgentccEmailAlert.no_workspace_objects.filter(
+        id=alert_id, last_error__isnull=False
+    ).update(last_error=None, last_error_at=None)
+
+
+def alert_email_worker_available():
+    """True if a Temporal worker polled the alert email queue recently.
+
+    False when none did or Temporal cannot be reached: either way a queued
+    event email is not sent. Cached briefly, so listing alerts does not ask
+    Temporal every time.
+    """
+    from django.core.cache import cache
+
+    cached = cache.get(WORKER_STATUS_CACHE_KEY)
+    if cached is not None:
+        return cached
+
+    try:
+        from tfc.temporal.common.client import _run_async_in_sync_context, get_client
+        from tfc.temporal.health import a_queue_has_live_poller
+
+        async def _check():
+            client = await get_client()
+            return await a_queue_has_live_poller(
+                client, ALERT_EMAIL_QUEUE, datetime.now(UTC)
+            )
+
+        available = bool(
+            _run_async_in_sync_context(_check, timeout=WORKER_STATUS_TIMEOUT_SECONDS)
+        )
+    except Exception as exc:  # noqa: BLE001 - unreachable Temporal means no worker
+        logger.warning(
+            "Could not check the email alert worker (%s)", type(exc).__name__
+        )
+        available = False
+    cache.set(WORKER_STATUS_CACHE_KEY, available, WORKER_STATUS_CACHE_SECONDS)
+    return available
 
 
 def send_alert_email(
@@ -46,7 +131,7 @@ def send_alert_email(
 
     # Check cooldown
     if check_cooldown and not recipient_override and alert.last_triggered_at:
-        elapsed = (datetime.now(timezone.utc) - alert.last_triggered_at).total_seconds()
+        elapsed = (datetime.now(UTC) - alert.last_triggered_at).total_seconds()
         if elapsed < alert.cooldown_minutes * 60:
             return {"success": False, "error": "Alert is in cooldown period."}
 
@@ -65,7 +150,7 @@ def send_alert_email(
 
         # Update last_triggered_at on success (skip for test sends)
         if result.get("success") and not recipient_override:
-            alert.last_triggered_at = datetime.now(timezone.utc)
+            alert.last_triggered_at = datetime.now(UTC)
             alert.save(update_fields=["last_triggered_at"])
 
         return result
@@ -227,13 +312,14 @@ def _send_via_smtp(config, recipients, subject, body):
                 pass
 
 
-@temporal_activity(max_retries=0, time_limit=120, queue="default")
+@temporal_activity(max_retries=0, time_limit=120, queue=ALERT_EMAIL_QUEUE)
 def send_alert_email_activity(alert_id, event_type, context):
     """Send one alert email off the request path.
 
     Log ingestion started the alert's cooldown when it fired, so this sends
     without checking it again, and a provider that fails is not retried until
-    the cooldown ends.
+    the cooldown ends. A failed send is kept on the alert as its last delivery
+    error; a sent one clears it.
     """
     from agentcc.models import AgentccEmailAlert
 
@@ -243,10 +329,9 @@ def send_alert_email_activity(alert_id, event_type, context):
     if alert is None:
         return
     result = send_alert_email(alert, event_type, context, check_cooldown=False)
-    if not result.get("success"):
-        logger.warning(
-            "Alert email %s for %s not sent: %s",
-            alert_id,
-            event_type,
-            result.get("error"),
-        )
+    if result.get("success"):
+        clear_delivery_error(alert.id)
+        return
+    error = safe_delivery_error(result.get("error"))
+    logger.warning("Alert email %s for %s not sent: %s", alert_id, event_type, error)
+    record_delivery_error(alert.id, error)

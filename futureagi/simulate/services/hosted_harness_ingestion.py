@@ -1083,7 +1083,11 @@ def _store_event(
         attempt.job.save(
             update_fields=["current_stage", "content_updated_at", "updated_at"]
         )
-    if rejection is None and event["type"] == "scenario_started":
+    if (
+        rejection is None
+        and event["type"] == "scenario_started"
+        and attempt.cleanup_verified_at is None
+    ):
         scenario_key = event["payload"]["scenario_key"]
         execution = HostedHarnessExecution.no_workspace_objects.filter(
             job=attempt.job, execution_key=scenario_key
@@ -3061,13 +3065,14 @@ def _ingest_hosted_visual_artifacts(
 def parse_hosted_tool_trace_rows(
     artifact: HostedHarnessArtifact,
 ) -> list[dict[str, Any]]:
-    """Read raw JSONL dict rows from a sealed tool_trace artifact."""
+    """Read tool calls from a sealed tool_trace, excluding the kit's stray_calls summary."""
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
+        tool_name_keys = {"name", "tool", "tool_name"}
         rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
@@ -3076,8 +3081,11 @@ def parse_hosted_tool_trace_rows(
                 value = _load_artifact_json(line, field="tool trace artifact")
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict):
-                rows.append(value)
+            if not isinstance(value, dict):
+                continue
+            if "stray_calls" in value and tool_name_keys.isdisjoint(value):
+                continue
+            rows.append(value)
         return rows
     finally:
         if response is not None:

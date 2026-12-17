@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
