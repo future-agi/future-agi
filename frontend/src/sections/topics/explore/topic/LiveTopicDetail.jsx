@@ -90,6 +90,8 @@ const section = { ...panel, p: 2 };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
 const HOUR = 3600000;
+// A little longer than a drawer's closing slide.
+const DRAWER_CLOSE_MS = 320;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The most sessions a report reads, so the most a topic hands it.
@@ -592,6 +594,21 @@ function ScopedTopic({
     setParams(next, { replace: true });
     setEditing(true);
   }, [asksEdit, params, setParams]);
+  // The transcript's "Fix plan →": the drawer closes first and gives focus
+  // back to the card that opened it, which would undo a scroll made at the
+  // click. The scroll waits until the drawer has gone.
+  const fixPlanPending = useRef(false);
+  const openExample = params.get("example");
+  useEffect(() => {
+    if (openExample || !fixPlanPending.current) return undefined;
+    fixPlanPending.current = false;
+    const timer = setTimeout(() => {
+      const card = document.getElementById(CLOSE_LOOP_ID);
+      card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      card?.focus?.({ preventScroll: true });
+    }, DRAWER_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [openExample]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
@@ -1127,10 +1144,8 @@ function ScopedTopic({
         release: marker?.cohorts?.[1] ?? null,
         fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
         onFixPlan: () => {
+          fixPlanPending.current = true;
           open(null);
-          document
-            .getElementById(CLOSE_LOOP_ID)
-            ?.scrollIntoView({ behavior: "smooth" });
         },
         openAll,
         units,
@@ -1569,6 +1584,7 @@ function ScopedTopic({
           projectId={projectId}
           topic={topic}
           lensName={data.lens?.name}
+          measure={measure}
           measureLabel={value?.label}
           now={value?.unit === "pct" ? value?.value : undefined}
           units={units}

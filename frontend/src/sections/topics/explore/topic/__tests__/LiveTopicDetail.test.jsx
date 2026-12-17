@@ -992,6 +992,38 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBe("watch");
   });
 
+  it("names and reads an alert by its own measure, not the page's", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: ["got_worse"], lens: "short" },
+        alert: { id: "a1", status: "on" },
+      }),
+    });
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a1",
+            kind: "measure_above",
+            measure: "resolution_rate",
+            threshold: 0.9,
+            status: "on",
+            frequency_min: 60,
+            last_value: 0.62,
+            send_to: { slack: false, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
+    mount({ lens: "short" });
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
+      "Resolution rate now62% · alert at 90%",
+    );
+    expect(within(view).queryByText(/Ended badly/)).toBeNull();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();
@@ -2035,6 +2067,39 @@ describe("live topic conversations", () => {
     expect(
       within(card).getByRole("button", { name: "Fix plan" }),
     ).toBeVisible();
+  });
+
+  it("goes to the fix plan from the transcript once the drawer has closed", async () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        series: series.map((point) => ({ ...point, ended_badly: 20 })),
+        topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
+      }),
+    });
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "unresolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [{ index: 0, role: "agent", text: "It is done.", broke: true }],
+        links: {},
+      },
+    });
+    const plan = document.createElement("section");
+    plan.id = "fix-plan";
+    plan.scrollIntoView = vi.fn();
+    document.body.appendChild(plan);
+    try {
+      mount({ example: "u1" });
+      const card = screen.getByRole("region", { name: "Ended badly" });
+      fireEvent.click(within(card).getByRole("button", { name: "Fix plan" }));
+      // Not at the click: the closing drawer would give focus back first.
+      expect(plan.scrollIntoView).not.toHaveBeenCalled();
+      expect(search().has("example")).toBe(false);
+      await waitFor(() => expect(plan.scrollIntoView).toHaveBeenCalled());
+    } finally {
+      plan.remove();
+    }
   });
 
   it("opens every conversation in Sessions with the topic as its filter", () => {
