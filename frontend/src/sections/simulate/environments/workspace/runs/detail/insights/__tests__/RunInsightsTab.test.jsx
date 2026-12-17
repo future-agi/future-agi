@@ -73,10 +73,13 @@ vi.mock("../RunReportView", () => ({
 
 const { default: RunInsightsTab } = await import("../RunInsightsTab");
 
-const renderTab = (props = {}) => {
+// `known` seeds the run's report list in the cache, as the tab's own read leaves it (this
+// file stubs that read); null leaves it unloaded.
+const renderTab = (props = {}, { known = [] } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (known) client.setQueryData(["run-insights", "ex1", "configs"], known);
   const invalidate = vi.spyOn(client, "invalidateQueries");
   const view = render(
     <QueryClientProvider client={client}>
@@ -375,7 +378,8 @@ describe("RunInsightsTab", () => {
   it("starts again without reading the list after the server refused a start", async () => {
     const user = userEvent.setup();
     mocks.startRunReport.mockRejectedValueOnce(
-      Object.assign(new Error("refused"), { response: { status: 400 } }),
+      // As the app's axios rejects: the body and a statusCode, no response.
+      { message: "refused", statusCode: 400 },
     );
     renderTab();
     await user.click(emptyStateNew());
@@ -496,5 +500,56 @@ describe("RunInsightsTab", () => {
     expect(
       screen.getByText(/You have 0.1 credits left this month./),
     ).toBeInTheDocument();
+  });
+
+  it("starts again without reading the list after a refusal of any status", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport
+      .mockRejectedValueOnce({ message: "no credits", statusCode: 402 })
+      .mockRejectedValueOnce({ message: "busy", statusCode: 409 });
+    renderTab();
+    await user.click(emptyStateNew());
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await user.click(screen.getByRole("button", { name: "Run report" }));
+      // eslint-disable-next-line no-await-in-loop
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Run report" }),
+        ).toBeEnabled(),
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+    expect(mocks.fetchRunConfigs).not.toHaveBeenCalled();
+    expect(mocks.startRunReport).toHaveBeenCalledTimes(3);
+  });
+
+  // With no list in the cache the reports known before the start are not known: every report
+  // would look new, so a retry posts again rather than opening one that was already there.
+  it("posts again after a lost start when the report list was never loaded", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport.mockRejectedValueOnce(new Error("network down"));
+    renderTab({}, { known: null });
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled(),
+    );
+    mocks.fetchRunConfigs.mockResolvedValue([
+      {
+        id: "cfg-old",
+        lens: "failures",
+        question: "Where is the agent failing?",
+        latest_run: { id: "r-old" },
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+    expect(mocks.startRunReport).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Report cfg-old")).toBeNull();
   });
 });
