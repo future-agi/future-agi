@@ -39,7 +39,10 @@ describe("gateway response cache setup notice", () => {
   it("Providers > Cache names the config key and links the doc when the gateway cache is off", () => {
     render(
       <CacheStatusView
-        config={{ cache: { enabled: false }, gateway: { cache_enabled: false } }}
+        config={{
+          cache: { enabled: false },
+          gateway: { cache_enabled: false },
+        }}
         gatewayId="g"
       />,
     );
