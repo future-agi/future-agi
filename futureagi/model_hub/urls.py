@@ -1488,3 +1488,36 @@ urlpatterns += [
         name="workspace-tag-detail",
     ),
 ]
+
+# Dataset imports: production traces, generated rows and saved sources.
+from model_hub.views.dataset_imports import (  # noqa: E402
+    DatasetImportJobView,
+    DatasetImportSourceRefreshView,
+    DatasetImportSourcesView,
+    DatasetImportSourceView,
+    DatasetImportsView,
+)
+
+urlpatterns += [
+    path("datasets/imports/", DatasetImportsView.as_view(), name="dataset-imports"),
+    path(
+        "datasets/imports/jobs/<uuid:job_id>/",
+        DatasetImportJobView.as_view(),
+        name="dataset-import-job",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/",
+        DatasetImportSourcesView.as_view(),
+        name="dataset-import-sources",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/<uuid:source_id>/",
+        DatasetImportSourceView.as_view(),
+        name="dataset-import-source",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/<uuid:source_id>/refresh/",
+        DatasetImportSourceRefreshView.as_view(),
+        name="dataset-import-source-refresh",
+    ),
+]
