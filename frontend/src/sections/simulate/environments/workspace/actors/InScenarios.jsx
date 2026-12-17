@@ -16,12 +16,25 @@ const TIP = {
 export default function InScenarios({ name, names, then }) {
   const list = (
     <Stack sx={{ minHeight: 0 }}>
-      <Typography sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ typography: "s1", fontWeight: 600, mb: 0.5 }}>
         {C.tipTitle(name)}
       </Typography>
-      <Box sx={{ overflow: "auto", minHeight: 0 }}>
+      <Box
+        component="ul"
+        sx={{
+          overflow: "auto",
+          minHeight: 0,
+          m: 0,
+          pl: 2,
+          listStyleType: "disc",
+        }}
+      >
         {names.map((one) => (
-          <Box key={one} sx={{ fontFamily: MONO, fontSize: 12 }}>
+          <Box
+            component="li"
+            key={one}
+            sx={{ typography: "s3", fontFamily: MONO, py: 0.25 }}
+          >
             {one}
           </Box>
         ))}
