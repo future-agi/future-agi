@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { act, render, screen, waitFor } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -57,7 +57,12 @@ vi.mock("../../evaluate/useRunCallIndex", () => ({
 
 vi.mock("../RunReportView", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ configId }) => <div>Report {configId}</div>,
+  default: ({ configId, startedRunId }) => (
+    <>
+      <div>Report {configId}</div>
+      <div>{`opened on run ${startedRunId ?? "latest"}`}</div>
+    </>
+  ),
 }));
 
 const { default: RunInsightsTab } = await import("../RunInsightsTab");
@@ -215,5 +220,103 @@ describe("RunInsightsTab", () => {
     expect(
       screen.getByText("Wait for this run to finish."),
     ).toBeInTheDocument();
+  });
+
+  // A report started again keeps its config, so the view stays and would show the last run
+  // until the list refetched: it opens on the run the server just made.
+  it("opens the started report on its new run", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+    expect(screen.getByText("opened on run r1")).toBeInTheDocument();
+  });
+
+  // The start can't be taken back once sent, but a person who cancelled has left the builder:
+  // the report is kept, and the page stays where they went.
+  it("does not open a report whose start finished after Cancel", async () => {
+    const user = userEvent.setup();
+    let finish;
+    mocks.startRunReport.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() => expect(mocks.startRunReport).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await act(async () => finish({ config_id: "cfg1", run_id: "r1" }));
+
+    expect(screen.queryByText("Report cfg1")).toBeNull();
+    expect(screen.getByText("No reports yet")).toBeInTheDocument();
+  });
+
+  it("offers a retry when the run's trials could not be counted", async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    mocks.cost = {
+      data: undefined,
+      error: new Error("network down"),
+      isSuccess: false,
+      isLoading: false,
+      isError: true,
+      refetch,
+    };
+    renderTab();
+    await user.click(emptyStateNew());
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(refetch).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+  });
+
+  it("says why a report is held back for credits even when the server gave no words", async () => {
+    const user = userEvent.setup();
+    mocks.cost = {
+      ...PRICED,
+      data: {
+        ...PRICED.data,
+        credits: { estimate: 3, limited: true, message: null },
+      },
+    };
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(
+      screen.getByText(/credits don.t cover this report/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open billing" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+  });
+
+  it("sends no one to billing when the credit check itself was unavailable", async () => {
+    const user = userEvent.setup();
+    mocks.cost = {
+      ...PRICED,
+      data: {
+        ...PRICED.data,
+        credits: {
+          estimate: 3,
+          limited: true,
+          unavailable: true,
+          message: "Credits could not be checked just now.",
+        },
+      },
+    };
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(
+      screen.getByText("Credits could not be checked just now."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open billing" })).toBeNull();
   });
 });
