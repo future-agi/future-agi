@@ -101,6 +101,7 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -232,6 +233,7 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
 
@@ -1350,6 +1352,11 @@ urlpatterns = [
         ExperimentDerivedVariablesView.as_view(),
         name="experiments-v2-derived-variables",
     ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/schedule/",
+        ExperimentScheduleView.as_view(),
+        name="experiment-schedule",
+    ),
     # Experiment V2 Feedback
     path(
         "experiments/v2/<uuid:experiment_id>/feedback/get-template/",
@@ -1370,6 +1377,11 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    path(
+        "experiment-runs/compare/",
+        RunComparisonView.as_view(),
+        name="experiment-run-compare",
     ),
 ]
 from model_hub.views.dataset_folders import (  # noqa: E402

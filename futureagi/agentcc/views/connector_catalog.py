@@ -61,14 +61,20 @@ _BUNDLE_ERRORS = dict.fromkeys(
 
 
 def _rest_runtime_configured() -> bool | None:
-    """Return True when this process knows the REST connectors runtime is wired.
+    """Return whether the REST connectors runtime is known configured/absent.
 
-    ``AGENTCC_CONNECTORS_RUNTIME_URL`` is read by the Go connectors service;
-    deployments need not pass it to the backend. An unset value therefore
-    means "unknown", not "absent", and the catalog fails open (``None``) so
-    REST-only apps stay connectable instead of being held as coming soon.
+    ``AGENTCC_CONNECTORS_RUNTIME_URL`` belongs to the Go connectors service and
+    deployments need not pass it to Django, so an unset URL fails open
+    (``None``). Setting ``AGENTCC_REST_RUNTIME_CONFIGURED`` explicitly to a
+    falsy value (for example ``false``) signals that the runtime is absent so
+    REST-only connectors report ``rest_runtime_not_configured``.
     """
     if (os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL") or "").strip():
+        return True
+    explicit = (os.environ.get("AGENTCC_REST_RUNTIME_CONFIGURED") or "").strip().lower()
+    if explicit in {"0", "false", "no", "off"}:
+        return False
+    if explicit in {"1", "true", "yes", "on"}:
         return True
     return None
 

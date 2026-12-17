@@ -130,7 +130,9 @@ function HeroCard({ row, onTryInPlayground }) {
       value: priceDisplay,
       sub:
         inputPrice != null || outputPrice != null
-          ? "Catalog pricing"
+          ? row.uncatalogued
+            ? "Gateway pricing"
+            : "Catalog pricing"
           : "Not reported",
     },
     {

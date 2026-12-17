@@ -1,4 +1,3 @@
-import gc
 import json
 import re
 import uuid
@@ -1020,6 +1019,7 @@ class EvaluationRunner:
         update_metric_status=True,
         use_working_copy=False,
         log_version_lookup_failure=True,
+        actor_user_id=None,
     ):
         if use_working_copy and version_number is not None:
             raise ValueError(
@@ -1056,6 +1056,7 @@ class EvaluationRunner:
         self.source_configs = {} if source_configs is None else source_configs
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        self.actor_user_id = actor_user_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
         self.log_version_lookup_failure = log_version_lookup_failure
@@ -2682,8 +2683,6 @@ class EvaluationRunner:
             else:
                 value = choice_result
 
-        gc.collect()
-
         return value
 
     def _run_evaluation(self, row, mappings, config):
@@ -3087,6 +3086,7 @@ class EvaluationRunner:
         runtime_config=None,
         organization_id=None,
         workspace_id=None,
+        actor_user_id=None,
     ):
         """Create evaluation instance based on configuration.
 
@@ -3132,6 +3132,11 @@ class EvaluationRunner:
             ),
             "workspace_id": (
                 str(resolved_workspace_id) if resolved_workspace_id else None
+            ),
+            "actor_user_id": (
+                str(actor_user_id if actor_user_id is not None else self.actor_user_id)
+                if (actor_user_id is not None or self.actor_user_id is not None)
+                else None
             ),
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,

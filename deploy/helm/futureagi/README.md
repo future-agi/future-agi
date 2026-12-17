@@ -1075,6 +1075,8 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
 | `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
+| `FI_API_SECRET_PEPPER` | HMAC-SHA256 pepper (>= 32 chars) shared by Django and fi-collector for `OrgApiKey` secret verification | newly created/sealed `OrgApiKey` secret hashes fail verification until the previous pepper is kept in `FI_API_SECRET_PEPPERS_RETIRED` |
+| `FI_API_SECRET_PEPPERS_RETIRED` | comma-separated retired `FI_API_SECRET_PEPPER` values accepted during pepper rotation (empty by default) | hashes written under a retired pepper stop verifying before rehash/backfill |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
@@ -1099,6 +1101,7 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
   --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+  --from-literal=FI_API_SECRET_PEPPER="$(openssl rand -hex 32)" \
   --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
@@ -1513,6 +1516,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
 | `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
+| `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
+| `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |
 | `config.email.replyTo` | `""` | [DEFAULT_REPLY_TO_EMAIL] Reply-To of app emails. Empty: no Reply-To header, so replies go to the sender. |
@@ -1533,6 +1538,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated. |
+| `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |

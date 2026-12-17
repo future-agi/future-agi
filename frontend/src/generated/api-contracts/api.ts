@@ -35,6 +35,8 @@ import type {
   AccessRemoveApi,
   AccountPoolCreateRequestApi,
   AccountPoolMutationResponseApi,
+  AccountPoolOAuthCallbackResponseApi,
+  AccountPoolOAuthClientConfigListResponseApi,
   AccountPoolOAuthClientConfigRequestApi,
   AccountPoolOAuthClientConfigResponseApi,
   AccountPoolOAuthExchangeRequestApi,
@@ -42,10 +44,14 @@ import type {
   AccountPoolOAuthStartResponseApi,
   AccountPoolPolicyRequestApi,
   AccountPoolPolicyResponseApi,
+  AccountPoolTestRequestApi,
+  AccountPoolTestResponseApi,
   AccountPoolUpdateRequestApi,
   AccountPoolsAnalyticsResponseApi,
   AccountPoolsHealthResponseApi,
   AccountPoolsListResponseApi,
+  AccountPoolsModelsRefreshResponseApi,
+  AccountPoolsModelsResponseApi,
   AccountsAccessTokenResponseApi,
   AccountsAwsMarketplaceLaunchSoftwareCreateBody,
   AccountsAwsMarketplaceVerifyTokenCreateBody,
@@ -182,6 +188,7 @@ import type {
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
   AgentccAccountPoolsAnalyticsListParams,
+  AgentccAccountPoolsOauthCallbackListParams,
   AgentccAnalyticsAttribution200,
   AgentccAnalyticsAttributionParams,
   AgentccAnalyticsCostBreakdown200,
@@ -216,6 +223,7 @@ import type {
   AgentccEmailAlertsListParams,
   AgentccEmptyRequestApi,
   AgentccErrorResponseApi,
+  AgentccGatewaysMcpAnalyticsListParams,
   AgentccGuardrailConfigsPiiEntitiesParams,
   AgentccGuardrailConfigsTopicsParams,
   AgentccGuardrailFeedbackApi,
@@ -227,6 +235,7 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccMcpAnalyticsListParams,
   AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
@@ -662,6 +671,8 @@ import type {
   ExperimentRerunStartResponseApi,
   ExperimentRowDiffResponseApi,
   ExperimentRunStartResponseApi,
+  ExperimentScheduleResponseApi,
+  ExperimentScheduleWriteApi,
   ExperimentStatsResponseApi,
   ExperimentStopResponseApi,
   ExperimentStringResultResponseApi,
@@ -1068,6 +1079,8 @@ import type {
   LocalFileDatasetCreateStartedResponseApi,
   LoginRequestApi,
   LogoutRequestApi,
+  MCPAnalyticsErrorResponseApi,
+  MCPAnalyticsResponseApi,
   MCPAnalyticsSummaryResponseApi,
   MCPAnalyticsTimelineResponseApi,
   MCPAnalyticsToolsResponseApi,
@@ -1469,6 +1482,7 @@ import type {
   PromptSimulationUpdateRequestApi,
   PromptTemplateApi,
   PromptTemplatePatchApi,
+  ProviderConnectionTestResponseApi,
   ProviderStatusResponseApi,
   PublicConfigResponseApi,
   PublishGroupingApi,
@@ -1565,6 +1579,8 @@ import type {
   RotateRequestApi,
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
+  RunComparisonRequestApi,
+  RunComparisonResponseApi,
   RunExportV3RequestApi,
   RunInsightConfigApi,
   RunInsightEstimateResponseApi,
@@ -12567,6 +12583,235 @@ export const agentccAccountPoolsHealthList = async (
   );
 };
 
+export type agentccAccountPoolsModelsListResponse200 = {
+  data: AccountPoolsModelsResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsModelsListResponseSuccess =
+  agentccAccountPoolsModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsModelsListResponseError =
+  agentccAccountPoolsModelsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsModelsListResponse =
+  | agentccAccountPoolsModelsListResponseSuccess
+  | agentccAccountPoolsModelsListResponseError;
+
+export const getAgentccAccountPoolsModelsListUrl = () => {
+  return `/agentcc/account-pools/models/`;
+};
+
+/**
+ * GET /agentcc/account-pools/models[/]
+ */
+export const agentccAccountPoolsModelsList = async (
+  options?: RequestInit,
+): Promise<agentccAccountPoolsModelsListResponse> => {
+  return apiMutator<agentccAccountPoolsModelsListResponse>(
+    getAgentccAccountPoolsModelsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsModelsRefreshCreateResponse200 = {
+  data: AccountPoolsModelsRefreshResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsModelsRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsModelsRefreshCreateResponseSuccess =
+  agentccAccountPoolsModelsRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsModelsRefreshCreateResponseError =
+  agentccAccountPoolsModelsRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsModelsRefreshCreateResponse =
+  | agentccAccountPoolsModelsRefreshCreateResponseSuccess
+  | agentccAccountPoolsModelsRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsModelsRefreshCreateUrl = () => {
+  return `/agentcc/account-pools/models/refresh/`;
+};
+
+/**
+ * POST /agentcc/account-pools/models/refresh[/]
+ */
+export const agentccAccountPoolsModelsRefreshCreate = async (
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsModelsRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsModelsRefreshCreateResponse>(
+    getAgentccAccountPoolsModelsRefreshCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthCallbackListResponse200 = {
+  data: AccountPoolOAuthCallbackResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthCallbackListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthCallbackListResponseSuccess =
+  agentccAccountPoolsOauthCallbackListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthCallbackListResponseError =
+  agentccAccountPoolsOauthCallbackListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthCallbackListResponse =
+  | agentccAccountPoolsOauthCallbackListResponseSuccess
+  | agentccAccountPoolsOauthCallbackListResponseError;
+
+export const getAgentccAccountPoolsOauthCallbackListUrl = (
+  params?: AgentccAccountPoolsOauthCallbackListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/account-pools/oauth/callback/?${stringifiedParams}`
+    : `/agentcc/account-pools/oauth/callback/`;
+};
+
+/**
+ * GET /agentcc/account-pools/oauth/callback[/]
+ */
+export const agentccAccountPoolsOauthCallbackList = async (
+  params?: AgentccAccountPoolsOauthCallbackListParams,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthCallbackListResponse> => {
+  return apiMutator<agentccAccountPoolsOauthCallbackListResponse>(
+    getAgentccAccountPoolsOauthCallbackListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthClientConfigListResponse200 = {
+  data: AccountPoolOAuthClientConfigListResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthClientConfigListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthClientConfigListResponseSuccess =
+  agentccAccountPoolsOauthClientConfigListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthClientConfigListResponseError =
+  agentccAccountPoolsOauthClientConfigListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthClientConfigListResponse =
+  | agentccAccountPoolsOauthClientConfigListResponseSuccess
+  | agentccAccountPoolsOauthClientConfigListResponseError;
+
+export const getAgentccAccountPoolsOauthClientConfigListUrl = () => {
+  return `/agentcc/account-pools/oauth/client-config/`;
+};
+
+export const agentccAccountPoolsOauthClientConfigList = async (
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthClientConfigListResponse> => {
+  return apiMutator<agentccAccountPoolsOauthClientConfigListResponse>(
+    getAgentccAccountPoolsOauthClientConfigListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsOauthClientConfigCreateResponse200 = {
+  data: AccountPoolOAuthClientConfigResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsOauthClientConfigCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsOauthClientConfigCreateResponseSuccess =
+  agentccAccountPoolsOauthClientConfigCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsOauthClientConfigCreateResponseError =
+  agentccAccountPoolsOauthClientConfigCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsOauthClientConfigCreateResponse =
+  | agentccAccountPoolsOauthClientConfigCreateResponseSuccess
+  | agentccAccountPoolsOauthClientConfigCreateResponseError;
+
+export const getAgentccAccountPoolsOauthClientConfigCreateUrl = () => {
+  return `/agentcc/account-pools/oauth/client-config/`;
+};
+
+export const agentccAccountPoolsOauthClientConfigCreate = async (
+  accountPoolOAuthClientConfigRequestApi: AccountPoolOAuthClientConfigRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsOauthClientConfigCreateResponse> => {
+  return apiMutator<agentccAccountPoolsOauthClientConfigCreateResponse>(
+    getAgentccAccountPoolsOauthClientConfigCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolOAuthClientConfigRequestApi),
+    },
+  );
+};
+
 export type agentccAccountPoolsOauthClientConfigUpdateResponse200 = {
   data: AccountPoolOAuthClientConfigResponseApi;
   status: 200;
@@ -12732,6 +12977,48 @@ export const agentccAccountPoolsPolicyList = async (
   );
 };
 
+export type agentccAccountPoolsPolicyCreateResponse200 = {
+  data: AccountPoolPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsPolicyCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsPolicyCreateResponseSuccess =
+  agentccAccountPoolsPolicyCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsPolicyCreateResponseError =
+  agentccAccountPoolsPolicyCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsPolicyCreateResponse =
+  | agentccAccountPoolsPolicyCreateResponseSuccess
+  | agentccAccountPoolsPolicyCreateResponseError;
+
+export const getAgentccAccountPoolsPolicyCreateUrl = () => {
+  return `/agentcc/account-pools/policy/`;
+};
+
+export const agentccAccountPoolsPolicyCreate = async (
+  accountPoolPolicyRequestApi: AccountPoolPolicyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsPolicyCreateResponse> => {
+  return apiMutator<agentccAccountPoolsPolicyCreateResponse>(
+    getAgentccAccountPoolsPolicyCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolPolicyRequestApi),
+    },
+  );
+};
+
 export type agentccAccountPoolsPolicyUpdateResponse200 = {
   data: AccountPoolPolicyResponseApi;
   status: 200;
@@ -12770,6 +13057,51 @@ export const agentccAccountPoolsPolicyUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(accountPoolPolicyRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsTestCreateResponse200 = {
+  data: AccountPoolTestResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsTestCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsTestCreateResponseSuccess =
+  agentccAccountPoolsTestCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsTestCreateResponseError =
+  agentccAccountPoolsTestCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsTestCreateResponse =
+  | agentccAccountPoolsTestCreateResponseSuccess
+  | agentccAccountPoolsTestCreateResponseError;
+
+export const getAgentccAccountPoolsTestCreateUrl = () => {
+  return `/agentcc/account-pools/test/`;
+};
+
+/**
+ * POST /agentcc/account-pools/test[/]
+ */
+export const agentccAccountPoolsTestCreate = async (
+  accountPoolTestRequestApi: AccountPoolTestRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsTestCreateResponse> => {
+  return apiMutator<agentccAccountPoolsTestCreateResponse>(
+    getAgentccAccountPoolsTestCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolTestRequestApi),
     },
   );
 };
@@ -15430,6 +15762,88 @@ export const agentccGatewaysProtectTemplates = async (
   );
 };
 
+export type agentccGatewaysMcpAnalyticsListResponse200 = {
+  data: MCPAnalyticsResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse400 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse401 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 401;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse403 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 403;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403>;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponseSuccess =
+  agentccGatewaysMcpAnalyticsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpAnalyticsListResponseError = (
+  | agentccGatewaysMcpAnalyticsListResponse400
+  | agentccGatewaysMcpAnalyticsListResponse401
+  | agentccGatewaysMcpAnalyticsListResponse403
+  | agentccGatewaysMcpAnalyticsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpAnalyticsListResponse =
+  | agentccGatewaysMcpAnalyticsListResponseSuccess
+  | agentccGatewaysMcpAnalyticsListResponseError;
+
+export const getAgentccGatewaysMcpAnalyticsListUrl = (
+  gatewayId: string,
+  params?: AgentccGatewaysMcpAnalyticsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/gateways/${gatewayId}/mcp-analytics/?${stringifiedParams}`
+    : `/agentcc/gateways/${gatewayId}/mcp-analytics/`;
+};
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccGatewaysMcpAnalyticsList = async (
+  gatewayId: string,
+  params?: AgentccGatewaysMcpAnalyticsListParams,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpAnalyticsListResponse> => {
+  return apiMutator<agentccGatewaysMcpAnalyticsListResponse>(
+    getAgentccGatewaysMcpAnalyticsListUrl(gatewayId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccGatewaysReadResponse200 = {
   data: GatewayDetailResponseApi;
   status: 200;
@@ -18055,6 +18469,86 @@ export const agentccMcpRegistryDelete = async (
   );
 };
 
+export type agentccMcpAnalyticsListResponse200 = {
+  data: MCPAnalyticsResponseApi;
+  status: 200;
+};
+
+export type agentccMcpAnalyticsListResponse400 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpAnalyticsListResponse401 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpAnalyticsListResponse403 = {
+  data: MCPAnalyticsErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpAnalyticsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403>;
+};
+
+export type agentccMcpAnalyticsListResponseSuccess =
+  agentccMcpAnalyticsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpAnalyticsListResponseError = (
+  | agentccMcpAnalyticsListResponse400
+  | agentccMcpAnalyticsListResponse401
+  | agentccMcpAnalyticsListResponse403
+  | agentccMcpAnalyticsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpAnalyticsListResponse =
+  | agentccMcpAnalyticsListResponseSuccess
+  | agentccMcpAnalyticsListResponseError;
+
+export const getAgentccMcpAnalyticsListUrl = (
+  params?: AgentccMcpAnalyticsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/analytics/?${stringifiedParams}`
+    : `/agentcc/mcp/analytics/`;
+};
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccMcpAnalyticsList = async (
+  params?: AgentccMcpAnalyticsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpAnalyticsListResponse> => {
+  return apiMutator<agentccMcpAnalyticsListResponse>(
+    getAgentccMcpAnalyticsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccOrgConfigsListResponse200 = {
   data: AgentccOrgConfigsList200;
   status: 200;
@@ -18899,6 +19393,54 @@ export const agentccProviderCredentialsRotate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccProviderCredentialApi),
+    },
+  );
+};
+
+export type agentccProviderCredentialsTestResponse200 = {
+  data: ProviderConnectionTestResponseApi;
+  status: 200;
+};
+
+export type agentccProviderCredentialsTestResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccProviderCredentialsTestResponseSuccess =
+  agentccProviderCredentialsTestResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccProviderCredentialsTestResponseError =
+  agentccProviderCredentialsTestResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccProviderCredentialsTestResponse =
+  | agentccProviderCredentialsTestResponseSuccess
+  | agentccProviderCredentialsTestResponseError;
+
+export const getAgentccProviderCredentialsTestUrl = (id: string) => {
+  return `/agentcc/provider-credentials/${id}/test/`;
+};
+
+/**
+ * Only the saved key goes to the saved base URL; nothing in the body is
+read and no model id or secret is returned.
+ * @summary Report whether the saved credential reaches its provider.
+ */
+export const agentccProviderCredentialsTest = async (
+  id: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccProviderCredentialsTestResponse> => {
+  return apiMutator<agentccProviderCredentialsTestResponse>(
+    getAgentccProviderCredentialsTestUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
     },
   );
 };
@@ -44736,6 +45278,82 @@ export const modelHubExperimentDetailList = async (
   );
 };
 
+export type experimentRunsCompareResponse200 = {
+  data: RunComparisonResponseApi;
+  status: 200;
+};
+
+export type experimentRunsCompareResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunsCompareResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunsCompareResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunsCompareResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunsCompareResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunsCompareResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunsCompareResponseSuccess =
+  experimentRunsCompareResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentRunsCompareResponseError = (
+  | experimentRunsCompareResponse400
+  | experimentRunsCompareResponse403
+  | experimentRunsCompareResponse404
+  | experimentRunsCompareResponse409
+  | experimentRunsCompareResponse500
+  | experimentRunsCompareResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunsCompareResponse =
+  | experimentRunsCompareResponseSuccess
+  | experimentRunsCompareResponseError;
+
+export const getExperimentRunsCompareUrl = () => {
+  return `/model-hub/experiment-runs/compare/`;
+};
+
+/**
+ * Compare compatible persisted runs. Requires the same dataset version, exact example/trial plan and selected evaluator binding. At most 10,000 planned and recorded items per run; excess evidence is rejected, never truncated. Tenant and workspace scope comes from authentication. Optional metadata_equals and split_name selectors select whole case/trial identities when either side matches; the response preserves both sides and reports selected/total counts. Optional include_trial_stability returns per-example counts, observed assessed-score population standard deviations and paired candidate-minus-baseline deltas; deviations are null below two assessed trials and imply no statistical significance. An optional release_gate derives a case-level verdict requiring valid evidence for the complete plan on both sides; a failed gate still returns 200. Optional diff_case returns one bounded canonical output comparison for an exact pinned case/trial; it does not read traces or make writes. This endpoint does not execute tasks or attest caller-supplied evidence.
+ */
+export const experimentRunsCompare = async (
+  runComparisonRequestApi: RunComparisonRequestApi,
+  options?: RequestInit,
+): Promise<experimentRunsCompareResponse> => {
+  return apiMutator<experimentRunsCompareResponse>(
+    getExperimentRunsCompareUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runComparisonRequestApi),
+    },
+  );
+};
+
 export type modelHubExperimentsListResponse200 = {
   data: ExperimentLegacyDetailResponseApi;
   status: 200;
@@ -46823,6 +47441,231 @@ export const modelHubExperimentsV2RowsRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type experimentScheduleReadResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleReadResponseSuccess =
+  experimentScheduleReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleReadResponseError = (
+  | experimentScheduleReadResponse400
+  | experimentScheduleReadResponse403
+  | experimentScheduleReadResponse404
+  | experimentScheduleReadResponse409
+  | experimentScheduleReadResponse500
+  | experimentScheduleReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleReadResponse =
+  | experimentScheduleReadResponseSuccess
+  | experimentScheduleReadResponseError;
+
+export const getExperimentScheduleReadUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const experimentScheduleRead = async (
+  experimentId: string,
+  options?: RequestInit,
+): Promise<experimentScheduleReadResponse> => {
+  return apiMutator<experimentScheduleReadResponse>(
+    getExperimentScheduleReadUrl(experimentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type experimentScheduleWriteResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleWriteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleWriteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleWriteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleWriteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleWriteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleWriteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleWriteResponseSuccess =
+  experimentScheduleWriteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleWriteResponseError = (
+  | experimentScheduleWriteResponse400
+  | experimentScheduleWriteResponse403
+  | experimentScheduleWriteResponse404
+  | experimentScheduleWriteResponse409
+  | experimentScheduleWriteResponse500
+  | experimentScheduleWriteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleWriteResponse =
+  | experimentScheduleWriteResponseSuccess
+  | experimentScheduleWriteResponseError;
+
+export const getExperimentScheduleWriteUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.
+ */
+export const experimentScheduleWrite = async (
+  experimentId: string,
+  experimentScheduleWriteApi: ExperimentScheduleWriteApi,
+  options?: RequestInit,
+): Promise<experimentScheduleWriteResponse> => {
+  return apiMutator<experimentScheduleWriteResponse>(
+    getExperimentScheduleWriteUrl(experimentId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentScheduleWriteApi),
+    },
+  );
+};
+
+export type experimentScheduleDeleteResponse200 = {
+  data: ExperimentScheduleResponseApi;
+  status: 200;
+};
+
+export type experimentScheduleDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentScheduleDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentScheduleDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentScheduleDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentScheduleDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentScheduleDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentScheduleDeleteResponseSuccess =
+  experimentScheduleDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentScheduleDeleteResponseError = (
+  | experimentScheduleDeleteResponse400
+  | experimentScheduleDeleteResponse403
+  | experimentScheduleDeleteResponse404
+  | experimentScheduleDeleteResponse409
+  | experimentScheduleDeleteResponse500
+  | experimentScheduleDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentScheduleDeleteResponse =
+  | experimentScheduleDeleteResponseSuccess
+  | experimentScheduleDeleteResponseError;
+
+export const getExperimentScheduleDeleteUrl = (experimentId: string) => {
+  return `/model-hub/experiments/v2/${experimentId}/schedule/`;
+};
+
+/**
+ * Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const experimentScheduleDelete = async (
+  experimentId: string,
+  options?: RequestInit,
+): Promise<experimentScheduleDeleteResponse> => {
+  return apiMutator<experimentScheduleDeleteResponse>(
+    getExperimentScheduleDeleteUrl(experimentId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

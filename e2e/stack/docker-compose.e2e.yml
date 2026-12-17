@@ -62,6 +62,10 @@ services:
       start_interval: 1s
   temporal:
     image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
+    # Distributed does not publish Temporal on the host; the E2E suite connects
+    # to TEMPORAL_PORT directly for workflow/schedule assertions.
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
     environment:

@@ -196,7 +196,7 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
           provider: "openai-codex",
           redirect_uri: undefined,
         }),
-        expect.any(Object),
+        expect.objectContaining({ withCredentials: true }),
       );
     });
     expect(openSpy).toHaveBeenCalledWith(

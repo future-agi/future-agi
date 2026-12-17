@@ -52,6 +52,7 @@ import {
   shownMCPTabs,
 } from "./tabs";
 import { isMCPRuntimeOff } from "./hooks/mcpRuntimeState";
+import { isHostedClosed, isHostedDeployment } from "./hooks/hostedAvailability";
 import { usePendingApprovalCount } from "./hooks/usePendingApprovalCount";
 import { toolCallFeatures } from "./hooks/useMCPToolCallFeatures";
 import {
@@ -251,7 +252,7 @@ OffNoticeTab.propTypes = {
 };
 
 const MCPManagementSection = () => {
-  const { gatewayId } = useGatewayContext();
+  const { gatewayId, hosted: gatewayHosted, deploymentModeConfirmed } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   // Drafts and answers live only in this mounted session, never in URLs or
   // browser storage. A different organization or gateway starts a new session.
@@ -259,11 +260,13 @@ const MCPManagementSection = () => {
     <MCPManagementSession
       key={JSON.stringify([currentOrganizationId, gatewayId])}
       gatewayId={gatewayId}
+      gatewayHosted={gatewayHosted}
+      deploymentModeConfirmed={deploymentModeConfirmed}
     />
   );
 };
 
-const MCPManagementSession = ({ gatewayId }) => {
+const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirmed }) => {
   const { tab: pathSlug } = useParams();
   const [searchParams] = useSearchParams();
   const fromConnector = Boolean(
@@ -293,7 +296,19 @@ const MCPManagementSession = ({ gatewayId }) => {
     !statusError && mcpStatus?.features?.client_installs === true;
   // Share the cache's last authoritative restriction with live-list guards;
   // the current verdict still reports rejected or semantically failed reads.
-  const mcpOff = isMCPRuntimeOff(mcpStatus);
+  const hostedDeployment = isHostedDeployment({
+    status: mcpStatus,
+    gatewayHosted,
+    deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    gatewayHosted,
+    deploymentModeConfirmed,
+  });
+  const mcpOff = isMCPRuntimeOff(mcpStatus) || hostedClosed;
   const { explorer: toolCallExplorer } = toolCallFeatures({
     data: mcpStatus,
     isError: statusError,
@@ -324,6 +339,8 @@ const MCPManagementSession = ({ gatewayId }) => {
     status: mcpStatus,
     isError: statusError,
     mcpConfig,
+    hosted: hostedDeployment,
+    deploymentModeConfirmed,
   });
   // The banner says MCP is off for this organization; each tab says what
   // adding does there. The banner's Turn on MCP stays the one action. Try a
@@ -813,6 +830,10 @@ const MCPManagementSession = ({ gatewayId }) => {
   );
 };
 
-MCPManagementSession.propTypes = { gatewayId: PropTypes.string };
+MCPManagementSession.propTypes = {
+  gatewayId: PropTypes.string,
+  gatewayHosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
+};
 
 export default MCPManagementSection;
