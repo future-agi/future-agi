@@ -18,6 +18,7 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_audit import DatasetAuditView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.dataset_version_changes import DatasetVersionChangesView
 from model_hub.views.dataset_version_table import DatasetVersionTableView
@@ -196,6 +197,7 @@ from model_hub.views.prompt_template import (  # UserResponseSchemaView,
     UploadFileView,
     UserResponseSchemaViewSet,
 )
+from model_hub.views.row_activity import RowActivityView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -1519,5 +1521,12 @@ urlpatterns += [
         "datasets/<uuid:dataset_id>/sources/<uuid:source_id>/refresh/",
         DatasetImportSourceRefreshView.as_view(),
         name="dataset-import-source-refresh",
+    ),
+    # Dataset collaboration reads: audit history and row activity.
+    path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/activity/",
+        RowActivityView.as_view(),
+        name="dataset-row-activity",
     ),
 ]
