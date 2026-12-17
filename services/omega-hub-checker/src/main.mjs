@@ -43,7 +43,7 @@ export async function processJob(job, { client, config, identity, log = console.
   try {
     const raw = await client.bytes(job.bundleUrl);
     const registry = { context: (body) => client.context(job, body), previousBundle: () => client.bytes(job.previousBundleUrl) };
-    const sandbox = (args) => sandboxStep({ ...args, attempt: job.attempt ?? 1, image: config.image, timeoutMs: config.timeoutMs, isStopping });
+    const sandbox = (args) => sandboxStep({ ...args, attempt: job.attempt ?? 1, image: config.image, timeoutMs: config.timeoutMs, owner: config.containerOwner, isStopping });
     const { report, bundle, log: runLog } = await checkSubmission({ job, raw, registry, sandbox, checker });
     const answer = await client.result(job, { report, bundle, log: runLog });
     log(`job ${job.job}: ${report.outcome} -> ${answer.submission ?? answer.status}`);
@@ -61,7 +61,8 @@ export async function processJob(job, { client, config, identity, log = console.
 
 async function main(argv) {
   const config = loadConfig();
-  reapOrphans();
+  const reaped = reapOrphans({ owner: config.containerOwner });
+  if (reaped.length) console.log(`removed ${reaped.length} leftover sandbox container(s) of ${config.containerOwner}`);
   const identity = runnerIdentity(config.image);
   const client = registryClient(config);
   const state = {

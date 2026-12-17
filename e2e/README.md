@@ -1335,7 +1335,8 @@ ephemeral runner, all seven in parallel:
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not
-Blacksmith. While set, the override applies to every journey of every run and
+Blacksmith. Runs there set `CTXHUB_GCP_PROJECT` to that project; while it is
+unset, the runner approves no GCP host. While set, the override applies to every journey of every run and
 nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
 $10 per day. Actions expression comparison ignores case, so `Blacksmith`
 also selects it. Both runners share the same 185-minute job limit (170 minutes
