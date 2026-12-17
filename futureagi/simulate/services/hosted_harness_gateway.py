@@ -16744,7 +16744,9 @@ def store_source_archive(
     links = links or {}
     validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
-    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+    # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
+    # synchronous source folder uploads do not stall on CPU compression.
+    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=1) as tar:
         for relative in sorted([*members, *links], key=path_order):
             if relative in links:
                 target = links[relative]

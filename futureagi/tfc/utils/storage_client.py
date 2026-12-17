@@ -779,6 +779,7 @@ PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
 # Buckets whose anonymous policy this process has already checked.
 _checked_bucket_policies: set[str] = set()
+_verified_buckets: set[str] = set()
 
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
@@ -919,38 +920,45 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
     if STORAGE_BACKEND == "gcs":
         # GCS buckets are pre-created via Terraform with IAM — skip
         return
-    if not client.bucket_exists(bucket_name):
-        try:
-            client.make_bucket(bucket_name)
-        except S3Error as exc:
-            # Another worker created it between the check and here. Only this
-            # code means ours: BucketAlreadyExists is someone else's bucket.
-            if exc.code != "BucketAlreadyOwnedByYou":
-                raise
-        policy = {
-            "Version": "2012-10-17",
-            "Statement": [
-                _anonymous_read_statement(bucket_name),
-                _private_objects_statement(bucket_name),
-            ],
-        }
-        try:
-            client.set_bucket_policy(bucket_name, json.dumps(policy))
-        except (
-            MinioException,
-            urllib3.exceptions.HTTPError,
-            OSError,
-            RuntimeError,
-            ValueError,
-        ) as exc:
-            logger.warning(
-                "storage_bucket_policy_create_failed",
-                bucket=bucket_name,
-                error=str(exc),
-            )
-            return
-        _checked_bucket_policies.add(bucket_name)
+    if bucket_name in _verified_buckets and (
+        STORAGE_BACKEND != "minio" or bucket_name in _checked_bucket_policies
+    ):
         return
+    if bucket_name not in _verified_buckets:
+        if not client.bucket_exists(bucket_name):
+            try:
+                client.make_bucket(bucket_name)
+            except S3Error as exc:
+                # Another worker created it between the check and here. Only this
+                # code means ours: BucketAlreadyExists is someone else's bucket.
+                if exc.code != "BucketAlreadyOwnedByYou":
+                    raise
+            _verified_buckets.add(bucket_name)
+            policy = {
+                "Version": "2012-10-17",
+                "Statement": [
+                    _anonymous_read_statement(bucket_name),
+                    _private_objects_statement(bucket_name),
+                ],
+            }
+            try:
+                client.set_bucket_policy(bucket_name, json.dumps(policy))
+            except (
+                MinioException,
+                urllib3.exceptions.HTTPError,
+                OSError,
+                RuntimeError,
+                ValueError,
+            ) as exc:
+                logger.warning(
+                    "storage_bucket_policy_create_failed",
+                    bucket=bucket_name,
+                    error=str(exc),
+                )
+                return
+            _checked_bucket_policies.add(bucket_name)
+            return
+        _verified_buckets.add(bucket_name)
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,
     # counted only when the policy is known to be as tight as it gets.
     if (

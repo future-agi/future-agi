@@ -604,8 +604,10 @@ class FakeBucketClient:
         self.set_error = set_error
         self.set_calls = []
         self.get_calls = 0
+        self.exists_calls = 0
 
     def bucket_exists(self, bucket_name):
+        self.exists_calls += 1
         return self.exists
 
     def make_bucket(self, bucket_name):
@@ -1005,8 +1007,19 @@ def test_existing_bucket_policy_is_checked_once_per_process(monkeypatch):
     storage_client.ensure_bucket(client, "futureagi")
     storage_client.ensure_bucket(client, "futureagi")
 
+    assert client.exists_calls == 1
     assert client.get_calls == 1
     assert len(client.set_calls) == 1
+
+
+def test_existing_s3_bucket_existence_is_verified_once_per_process(monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, STORAGE_BACKEND="s3")
+    client = FakeBucketClient(exists=True)
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.exists_calls == 1
 
 
 class FlakyBucketClient(FakeBucketClient):
