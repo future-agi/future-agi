@@ -138488,12 +138488,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         methods: {
-          title: "Methods",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            "x-nullable": true,
-          },
+          $ref: "#/definitions/TwoFactorMethods",
         },
         recovery_codes_remaining: {
           title: "Recovery codes remaining",
@@ -196821,6 +196816,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TwoFactorMethods: {
+      required: ["totp", "passkey"],
+      type: "object",
+      properties: {
+        totp: {
+          $ref: "#/definitions/TOTPStatus",
+        },
+        passkey: {
+          $ref: "#/definitions/PasskeyStatus",
+        },
+      },
+    },
     AnnotationLabelValueUpdate: {
       required: ["row_id", "label_id", "value", "column_id"],
       type: "object",
@@ -225748,6 +225755,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    PasskeyStatus: {
+      required: ["enabled", "count"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    TOTPStatus: {
+      required: ["enabled", "confirmed_at"],
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        confirmed_at: {
+          title: "Confirmed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
     },
     UsageInvoiceLineItem: {
       required: [
