@@ -30,10 +30,10 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 
 /**
  * The `sandboxRoutes` keys the console route manifest admits, or will admit once
- * the omega-ee manifest change for OME-1823 is on omega-ee dev. Checked in on
+ * the omega-ee manifest change is on omega-ee dev. Checked in on
  * purpose: a new route added to sandboxesApi.js must be listed here (admitted)
  * or put behind an opt-in capability in routeCapabilities.js, so the console
- * never offers a control whose request the gateway refuses (OME-1823). This
+ * never offers a control whose request the gateway refuses. This
  * list is not read from the manifest; keep it in step with the omega-ee copy.
  *
  * The first block is in today's omega-ee dev manifest (lifecycle there covers
