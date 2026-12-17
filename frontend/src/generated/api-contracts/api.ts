@@ -310,6 +310,9 @@ import type {
   AutomationRuleEvaluateAcceptedResponseApi,
   AutomationRuleEvaluateResponseApi,
   BaseColumnsResponseApi,
+  BestOfCreatedResponseApi,
+  BestOfReadResponseApi,
+  BestOfWriteApi,
   BillingPortalResponseApi,
   BuildSecretAnswerApi,
   BuildSecretAnswerResponseApi,
@@ -355,6 +358,9 @@ import type {
   ClaimGroupingRequestApi,
   ClaimInvestigationsRequestApi,
   ClaimInvestigationsResponseApi,
+  ClassificationResponseApi,
+  ClassificationSavedResponseApi,
+  ClassificationSetupApi,
   ClassifyColumnRequestApi,
   ClickHouseHealthErrorResponseApi,
   ClickHouseHealthResponseApi,
@@ -451,8 +457,10 @@ import type {
   DatasetBaselinePinRequestApi,
   DatasetBaselineResponseApi,
   DatasetBehaviorRequestApi,
+  DatasetBestOfReadParams,
   DatasetCellDataRequestApi,
   DatasetCellDataResponseApi,
+  DatasetClassificationReadParams,
   DatasetColumnDetailResponseApi,
   DatasetColumnRunsStatusResponseApi,
   DatasetColumnsMutationResponseApi,
@@ -460,6 +468,7 @@ import type {
   DatasetCreateStartedResponseApi,
   DatasetCreationProgressResponseApi,
   DatasetDeleteApi,
+  DatasetDerivedMetricsReadParams,
   DatasetDerivedVariablesResponseApi,
   DatasetEvalStatsResponseApi,
   DatasetExplanationSummaryResponseApi,
@@ -471,6 +480,8 @@ import type {
   DatasetOptimizationApi,
   DatasetOptimizationCreateApi,
   DatasetOptimizationDetailApiResponseApi,
+  DatasetResultColumnValuesParams,
+  DatasetResultsAnalysisParams,
   DatasetResultsReadParams,
   DatasetResultsResponseApi,
   DatasetRowDataRequestApi,
@@ -516,6 +527,8 @@ import type {
   DerivedMetricRunsApi,
   DerivedMetricValidationApi,
   DerivedMetricWriteApi,
+  DerivedMetricsRequestApi,
+  DerivedMetricsResponseApi,
   DerivedVariableDetailResponseApi,
   DerivedVariableExtractRequestApi,
   DerivedVariablePreviewRequestApi,
@@ -1503,6 +1516,10 @@ import type {
   ResendInviteResponseApi,
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
+  ResultColumnValuesResponseApi,
+  ResultColumnsRequestApi,
+  ResultColumnsResponseApi,
+  ResultsAnalysisResponseApi,
   ResultsRunsListParams,
   ResultsRunsResponseApi,
   ResultsToDatasetAllFailedApi,
@@ -35534,6 +35551,353 @@ export const datasetBaselineUnpin = async (
   );
 };
 
+export type datasetBestOfReadResponse200 = {
+  data: BestOfReadResponseApi;
+  status: 200;
+};
+
+export type datasetBestOfReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetBestOfReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetBestOfReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetBestOfReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetBestOfReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetBestOfReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetBestOfReadResponseSuccess = datasetBestOfReadResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type datasetBestOfReadResponseError = (
+  | datasetBestOfReadResponse400
+  | datasetBestOfReadResponse403
+  | datasetBestOfReadResponse404
+  | datasetBestOfReadResponse409
+  | datasetBestOfReadResponse500
+  | datasetBestOfReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetBestOfReadResponse =
+  | datasetBestOfReadResponseSuccess
+  | datasetBestOfReadResponseError;
+
+export const getDatasetBestOfReadUrl = (
+  datasetId: string,
+  params?: DatasetBestOfReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/best-of/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/best-of/`;
+};
+
+/**
+ * Read stored-score options for runs, or a persisted result by id. Reads never execute an evaluator. Requires dataset/workspace access.
+ */
+export const datasetBestOfRead = async (
+  datasetId: string,
+  params?: DatasetBestOfReadParams,
+  options?: RequestInit,
+): Promise<datasetBestOfReadResponse> => {
+  return apiMutator<datasetBestOfReadResponse>(
+    getDatasetBestOfReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetBestOfCreateResponse201 = {
+  data: BestOfCreatedResponseApi;
+  status: 201;
+};
+
+export type datasetBestOfCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetBestOfCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetBestOfCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetBestOfCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetBestOfCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetBestOfCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetBestOfCreateResponseSuccess =
+  datasetBestOfCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetBestOfCreateResponseError = (
+  | datasetBestOfCreateResponse400
+  | datasetBestOfCreateResponse403
+  | datasetBestOfCreateResponse404
+  | datasetBestOfCreateResponse409
+  | datasetBestOfCreateResponse500
+  | datasetBestOfCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetBestOfCreateResponse =
+  | datasetBestOfCreateResponseSuccess
+  | datasetBestOfCreateResponseError;
+
+export const getDatasetBestOfCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/best-of/`;
+};
+
+/**
+ * Persist an outright-win comparison of stored scores for 2-8 runs. Ties are deterministic; shares include Wilson 95% intervals. Requires workspace write access. Only max_score mode is accepted; no evaluator or LLM is called.
+ */
+export const datasetBestOfCreate = async (
+  datasetId: string,
+  bestOfWriteApi: BestOfWriteApi,
+  options?: RequestInit,
+): Promise<datasetBestOfCreateResponse> => {
+  return apiMutator<datasetBestOfCreateResponse>(
+    getDatasetBestOfCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bestOfWriteApi),
+    },
+  );
+};
+
+export type datasetClassificationReadResponse200 = {
+  data: ClassificationResponseApi;
+  status: 200;
+};
+
+export type datasetClassificationReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetClassificationReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetClassificationReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetClassificationReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetClassificationReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetClassificationReadResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetClassificationReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type datasetClassificationReadResponseSuccess =
+  datasetClassificationReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetClassificationReadResponseError = (
+  | datasetClassificationReadResponse400
+  | datasetClassificationReadResponse403
+  | datasetClassificationReadResponse404
+  | datasetClassificationReadResponse409
+  | datasetClassificationReadResponse500
+  | datasetClassificationReadResponse503
+  | datasetClassificationReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetClassificationReadResponse =
+  | datasetClassificationReadResponseSuccess
+  | datasetClassificationReadResponseError;
+
+export const getDatasetClassificationReadUrl = (
+  datasetId: string,
+  params?: DatasetClassificationReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/classification/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/classification/`;
+};
+
+/**
+ * Read setup and columns; with runs, classify captured truth against recorded example/trial outputs. Preview fields never persist. Runs must be visible on the dataset. Incomplete evidence is 409; work-bound excess is 503.
+ */
+export const datasetClassificationRead = async (
+  datasetId: string,
+  params?: DatasetClassificationReadParams,
+  options?: RequestInit,
+): Promise<datasetClassificationReadResponse> => {
+  return apiMutator<datasetClassificationReadResponse>(
+    getDatasetClassificationReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetClassificationReplaceResponse200 = {
+  data: ClassificationSavedResponseApi;
+  status: 200;
+};
+
+export type datasetClassificationReplaceResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetClassificationReplaceResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetClassificationReplaceResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetClassificationReplaceResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetClassificationReplaceResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetClassificationReplaceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetClassificationReplaceResponseSuccess =
+  datasetClassificationReplaceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetClassificationReplaceResponseError = (
+  | datasetClassificationReplaceResponse400
+  | datasetClassificationReplaceResponse403
+  | datasetClassificationReplaceResponse404
+  | datasetClassificationReplaceResponse409
+  | datasetClassificationReplaceResponse500
+  | datasetClassificationReplaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetClassificationReplaceResponse =
+  | datasetClassificationReplaceResponseSuccess
+  | datasetClassificationReplaceResponseError;
+
+export const getDatasetClassificationReplaceUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/classification/`;
+};
+
+/**
+ * Replace the dataset classification setup. Requires workspace write access and a live truth column on this dataset; does not rewrite data or run outputs.
+ */
+export const datasetClassificationReplace = async (
+  datasetId: string,
+  classificationSetupApi: ClassificationSetupApi,
+  options?: RequestInit,
+): Promise<datasetClassificationReplaceResponse> => {
+  return apiMutator<datasetClassificationReplaceResponse>(
+    getDatasetClassificationReplaceUrl(datasetId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(classificationSetupApi),
+    },
+  );
+};
+
 export type modelHubDatasetsClassifyColumnCreateResponse200 = {
   data: DynamicColumnCreateResponseApi;
   status: 200;
@@ -36064,6 +36428,177 @@ export const modelHubDatasetsConditionalColumnCreate = async (
   );
 };
 
+export type datasetDerivedMetricsReadResponse200 = {
+  data: DerivedMetricsResponseApi;
+  status: 200;
+};
+
+export type datasetDerivedMetricsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetDerivedMetricsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetDerivedMetricsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetDerivedMetricsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetDerivedMetricsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetDerivedMetricsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetDerivedMetricsReadResponseSuccess =
+  datasetDerivedMetricsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetDerivedMetricsReadResponseError = (
+  | datasetDerivedMetricsReadResponse400
+  | datasetDerivedMetricsReadResponse403
+  | datasetDerivedMetricsReadResponse404
+  | datasetDerivedMetricsReadResponse409
+  | datasetDerivedMetricsReadResponse500
+  | datasetDerivedMetricsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetDerivedMetricsReadResponse =
+  | datasetDerivedMetricsReadResponseSuccess
+  | datasetDerivedMetricsReadResponseError;
+
+export const getDatasetDerivedMetricsReadUrl = (
+  datasetId: string,
+  params?: DatasetDerivedMetricsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/derived-metrics/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/derived-metrics/`;
+};
+
+/**
+ * Read persisted run metrics or evaluate a draft on selected live runs. Values are row-level means of stored assessed tries; missing values stay null. Uses the editor's bounded expression grammar; only finite numeric results are exposed. Functions: min/max/abs/round.
+ */
+export const datasetDerivedMetricsRead = async (
+  datasetId: string,
+  params?: DatasetDerivedMetricsReadParams,
+  options?: RequestInit,
+): Promise<datasetDerivedMetricsReadResponse> => {
+  return apiMutator<datasetDerivedMetricsReadResponse>(
+    getDatasetDerivedMetricsReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetDerivedMetricsReplaceResponse200 = {
+  data: DerivedMetricsResponseApi;
+  status: 200;
+};
+
+export type datasetDerivedMetricsReplaceResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetDerivedMetricsReplaceResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetDerivedMetricsReplaceResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetDerivedMetricsReplaceResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetDerivedMetricsReplaceResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetDerivedMetricsReplaceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetDerivedMetricsReplaceResponseSuccess =
+  datasetDerivedMetricsReplaceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetDerivedMetricsReplaceResponseError = (
+  | datasetDerivedMetricsReplaceResponse400
+  | datasetDerivedMetricsReplaceResponse403
+  | datasetDerivedMetricsReplaceResponse404
+  | datasetDerivedMetricsReplaceResponse409
+  | datasetDerivedMetricsReplaceResponse500
+  | datasetDerivedMetricsReplaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetDerivedMetricsReplaceResponse =
+  | datasetDerivedMetricsReplaceResponseSuccess
+  | datasetDerivedMetricsReplaceResponseError;
+
+export const getDatasetDerivedMetricsReplaceUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/derived-metrics/`;
+};
+
+/**
+ * Atomically replace the dataset's ordered run metric definitions. Requires workspace write access. Empty metrics removes all definitions; GET never writes. At most 50 definitions and 2000 characters per formula.
+ */
+export const datasetDerivedMetricsReplace = async (
+  datasetId: string,
+  derivedMetricsRequestApi: DerivedMetricsRequestApi,
+  options?: RequestInit,
+): Promise<datasetDerivedMetricsReplaceResponse> => {
+  return apiMutator<datasetDerivedMetricsReplaceResponse>(
+    getDatasetDerivedMetricsReplaceUrl(datasetId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(derivedMetricsRequestApi),
+    },
+  );
+};
+
 export type modelHubDatasetsDerivedVariablesListResponse200 = {
   data: DatasetDerivedVariablesResponseApi;
   status: 200;
@@ -36530,6 +37065,242 @@ export const modelHubDatasetsPreviewCreate = async (
   );
 };
 
+export type datasetResultColumnsReadResponse200 = {
+  data: ResultColumnsResponseApi;
+  status: 200;
+};
+
+export type datasetResultColumnsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetResultColumnsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetResultColumnsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetResultColumnsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetResultColumnsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetResultColumnsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetResultColumnsReadResponseSuccess =
+  datasetResultColumnsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetResultColumnsReadResponseError = (
+  | datasetResultColumnsReadResponse400
+  | datasetResultColumnsReadResponse403
+  | datasetResultColumnsReadResponse404
+  | datasetResultColumnsReadResponse409
+  | datasetResultColumnsReadResponse500
+  | datasetResultColumnsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetResultColumnsReadResponse =
+  | datasetResultColumnsReadResponseSuccess
+  | datasetResultColumnsReadResponseError;
+
+export const getDatasetResultColumnsReadUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/result-columns/`;
+};
+
+export const datasetResultColumnsRead = async (
+  datasetId: string,
+  options?: RequestInit,
+): Promise<datasetResultColumnsReadResponse> => {
+  return apiMutator<datasetResultColumnsReadResponse>(
+    getDatasetResultColumnsReadUrl(datasetId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetResultColumnsReplaceResponse200 = {
+  data: ResultColumnsResponseApi;
+  status: 200;
+};
+
+export type datasetResultColumnsReplaceResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetResultColumnsReplaceResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetResultColumnsReplaceResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetResultColumnsReplaceResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetResultColumnsReplaceResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetResultColumnsReplaceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetResultColumnsReplaceResponseSuccess =
+  datasetResultColumnsReplaceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetResultColumnsReplaceResponseError = (
+  | datasetResultColumnsReplaceResponse400
+  | datasetResultColumnsReplaceResponse403
+  | datasetResultColumnsReplaceResponse404
+  | datasetResultColumnsReplaceResponse409
+  | datasetResultColumnsReplaceResponse500
+  | datasetResultColumnsReplaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetResultColumnsReplaceResponse =
+  | datasetResultColumnsReplaceResponseSuccess
+  | datasetResultColumnsReplaceResponseError;
+
+export const getDatasetResultColumnsReplaceUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/result-columns/`;
+};
+
+export const datasetResultColumnsReplace = async (
+  datasetId: string,
+  resultColumnsRequestApi: ResultColumnsRequestApi,
+  options?: RequestInit,
+): Promise<datasetResultColumnsReplaceResponse> => {
+  return apiMutator<datasetResultColumnsReplaceResponse>(
+    getDatasetResultColumnsReplaceUrl(datasetId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(resultColumnsRequestApi),
+    },
+  );
+};
+
+export type datasetResultColumnValuesResponse200 = {
+  data: ResultColumnValuesResponseApi;
+  status: 200;
+};
+
+export type datasetResultColumnValuesResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetResultColumnValuesResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetResultColumnValuesResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetResultColumnValuesResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetResultColumnValuesResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetResultColumnValuesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetResultColumnValuesResponseSuccess =
+  datasetResultColumnValuesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetResultColumnValuesResponseError = (
+  | datasetResultColumnValuesResponse400
+  | datasetResultColumnValuesResponse403
+  | datasetResultColumnValuesResponse404
+  | datasetResultColumnValuesResponse409
+  | datasetResultColumnValuesResponse500
+  | datasetResultColumnValuesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetResultColumnValuesResponse =
+  | datasetResultColumnValuesResponseSuccess
+  | datasetResultColumnValuesResponseError;
+
+export const getDatasetResultColumnValuesUrl = (
+  datasetId: string,
+  params: DatasetResultColumnValuesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/result-columns/values/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/result-columns/values/`;
+};
+
+export const datasetResultColumnValues = async (
+  datasetId: string,
+  params: DatasetResultColumnValuesParams,
+  options?: RequestInit,
+): Promise<datasetResultColumnValuesResponse> => {
+  return apiMutator<datasetResultColumnValuesResponse>(
+    getDatasetResultColumnValuesUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type datasetResultsReadResponse200 = {
   data: DatasetResultsResponseApi;
   status: 200;
@@ -36617,6 +37388,100 @@ export const datasetResultsRead = async (
 ): Promise<datasetResultsReadResponse> => {
   return apiMutator<datasetResultsReadResponse>(
     getDatasetResultsReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetResultsAnalysisResponse200 = {
+  data: ResultsAnalysisResponseApi;
+  status: 200;
+};
+
+export type datasetResultsAnalysisResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetResultsAnalysisResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetResultsAnalysisResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetResultsAnalysisResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetResultsAnalysisResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetResultsAnalysisResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetResultsAnalysisResponseSuccess =
+  datasetResultsAnalysisResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetResultsAnalysisResponseError = (
+  | datasetResultsAnalysisResponse400
+  | datasetResultsAnalysisResponse403
+  | datasetResultsAnalysisResponse404
+  | datasetResultsAnalysisResponse409
+  | datasetResultsAnalysisResponse500
+  | datasetResultsAnalysisResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetResultsAnalysisResponse =
+  | datasetResultsAnalysisResponseSuccess
+  | datasetResultsAnalysisResponseError;
+
+export const getDatasetResultsAnalysisUrl = (
+  datasetId: string,
+  params: DatasetResultsAnalysisParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/results/analysis/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/results/analysis/`;
+};
+
+/**
+ * Read full filtered immutable run evidence. Runs, baseline and candidate must all be visible in the authenticated dataset/workspace. Strict version, plan and evaluator snapshots are preserved. Comparisons are descriptive paired trial means, not statistical significance or causal diagnosis. Unsupported group_by is 400; incomplete population or work-bound excess is 503, never a truncated success.
+ */
+export const datasetResultsAnalysis = async (
+  datasetId: string,
+  params: DatasetResultsAnalysisParams,
+  options?: RequestInit,
+): Promise<datasetResultsAnalysisResponse> => {
+  return apiMutator<datasetResultsAnalysisResponse>(
+    getDatasetResultsAnalysisUrl(datasetId, params),
     {
       ...options,
       method: "GET",

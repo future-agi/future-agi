@@ -10678,6 +10678,160 @@ export interface DatasetBaselinePinRequestApi {
   run_id: string;
 }
 
+export type BestOfReadResponseApiResult = { [key: string]: string };
+
+export interface BestOfReadResponseApi {
+  status: boolean;
+  result: BestOfReadResponseApiResult;
+}
+
+export type BestOfWriteApiMode =
+  (typeof BestOfWriteApiMode)[keyof typeof BestOfWriteApiMode];
+
+export const BestOfWriteApiMode = {
+  max_score: "max_score",
+} as const;
+
+export interface BestOfWriteApi {
+  /** @maxItems 8 */
+  run_ids: string[];
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  eval_id: string;
+  mode?: BestOfWriteApiMode;
+  /** @maxItems 10000 */
+  row_ids?: string[];
+}
+
+export type BestOfCreatedApiStatus =
+  (typeof BestOfCreatedApiStatus)[keyof typeof BestOfCreatedApiStatus];
+
+export const BestOfCreatedApiStatus = {
+  completed: "completed",
+} as const;
+
+export interface BestOfCreatedApi {
+  id: string;
+  status: BestOfCreatedApiStatus;
+}
+
+export interface BestOfCreatedResponseApi {
+  status: boolean;
+  result: BestOfCreatedApi;
+}
+
+export type ClassificationSetupApiLabelMap = { [key: string]: string };
+
+export interface ClassificationSetupApi {
+  truth_column: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   * @pattern \Aoutput(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
+   */
+  predicted: string;
+  /** @maxLength 512 */
+  positive?: string;
+  label_map?: ClassificationSetupApiLabelMap;
+}
+
+export interface ClassificationColumnApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  data_type: string;
+}
+
+export interface ClassificationIntervalApi {
+  low: number;
+  high: number;
+}
+
+export interface ClassificationAccuracyApi {
+  value: number;
+  ci: ClassificationIntervalApi;
+}
+
+export interface ClassificationClassApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  /** @minimum 0 */
+  support: number;
+  /** @minimum 0 */
+  predicted: number;
+}
+
+export interface ClassificationPositiveApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  /** @minimum 0 */
+  support: number;
+}
+
+export interface ClassificationCellApi {
+  /** @minLength 1 */
+  truth: string;
+  /** @minLength 1 */
+  predicted: string;
+  /** @minimum 0 */
+  count: number;
+  row_ids: string[];
+}
+
+export interface ClassificationMatrixApi {
+  labels: string[];
+  cells: ClassificationCellApi[];
+}
+
+export interface ClassificationRunApi {
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  unparsed: number;
+  /** @minimum 0 */
+  correct: number;
+  accuracy: ClassificationAccuracyApi;
+  macro_f1: number;
+  classes: ClassificationClassApi[];
+  positive: ClassificationPositiveApi;
+  matrix: ClassificationMatrixApi;
+}
+
+export type ClassificationResultApiRuns = {
+  [key: string]: ClassificationRunApi;
+};
+
+export interface ClassificationResultApi {
+  setup: ClassificationSetupApi;
+  columns: ClassificationColumnApi[];
+  runs?: ClassificationResultApiRuns;
+  truth_labels?: string[];
+  predicted_labels?: string[];
+}
+
+export interface ClassificationResponseApi {
+  status: boolean;
+  result: ClassificationResultApi;
+}
+
+export interface ClassificationSavedResultApi {
+  setup: ClassificationSetupApi;
+}
+
+export interface ClassificationSavedResponseApi {
+  status: boolean;
+  result: ClassificationSavedResultApi;
+}
+
 export interface ClassifyColumnRequestApi {
   column_id: string;
   labels: string[];
@@ -10799,6 +10953,89 @@ export interface ConditionalColumnRequestApi {
   /** @minLength 1 */
   new_column_name: string;
   concurrency?: number;
+}
+
+export type ModelHubDerivedMetricResultApiFormat =
+  (typeof ModelHubDerivedMetricResultApiFormat)[keyof typeof ModelHubDerivedMetricResultApiFormat];
+
+export const ModelHubDerivedMetricResultApiFormat = {
+  percent: "percent",
+  number: "number",
+  usd: "usd",
+  ms: "ms",
+} as const;
+
+export interface ModelHubDerivedMetricResultApi {
+  /** @minLength 1 */
+  id: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9_]{0,39}$
+   */
+  name: string;
+  formula: string;
+  format: ModelHubDerivedMetricResultApiFormat;
+  higher_is_better?: boolean;
+}
+
+export type DerivedMetricValueApiParts = { [key: string]: number };
+
+export interface DerivedMetricValueApi {
+  value: number;
+  parts: DerivedMetricValueApiParts;
+}
+
+export type DerivedMetricsResultApiValues = {
+  [key: string]: { [key: string]: DerivedMetricValueApi };
+};
+
+export type DerivedMetricsResultApiErrors = { [key: string]: string };
+
+export interface DerivedMetricsResultApi {
+  metrics: ModelHubDerivedMetricResultApi[];
+  values?: DerivedMetricsResultApiValues;
+  errors?: DerivedMetricsResultApiErrors;
+}
+
+export interface DerivedMetricsResponseApi {
+  status: boolean;
+  result: DerivedMetricsResultApi;
+}
+
+export type ModelHubDerivedMetricApiFormat =
+  (typeof ModelHubDerivedMetricApiFormat)[keyof typeof ModelHubDerivedMetricApiFormat];
+
+export const ModelHubDerivedMetricApiFormat = {
+  percent: "percent",
+  number: "number",
+  usd: "usd",
+  ms: "ms",
+} as const;
+
+export interface ModelHubDerivedMetricApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9_]{0,39}$
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  formula: string;
+  format: ModelHubDerivedMetricApiFormat;
+  higher_is_better?: boolean;
+}
+
+export interface DerivedMetricsRequestApi {
+  metrics: ModelHubDerivedMetricApi[];
 }
 
 export type DerivedVariableDetailApiSchema = { [key: string]: unknown };
@@ -10997,6 +11234,90 @@ export interface PreviewDatasetOperationResponseApi {
   result: PreviewDatasetOperationResultApi;
 }
 
+export type ResultColumnApiKind =
+  (typeof ResultColumnApiKind)[keyof typeof ResultColumnApiKind];
+
+export const ResultColumnApiKind = {
+  path: "path",
+  expression: "expression",
+} as const;
+
+export type ResultColumnApiAppliesTo =
+  (typeof ResultColumnApiAppliesTo)[keyof typeof ResultColumnApiAppliesTo];
+
+export const ResultColumnApiAppliesTo = {
+  row: "row",
+  run: "run",
+} as const;
+
+export type ResultColumnApiType =
+  (typeof ResultColumnApiType)[keyof typeof ResultColumnApiType];
+
+export const ResultColumnApiType = {
+  number: "number",
+  text: "text",
+  boolean: "boolean",
+} as const;
+
+export interface ResultColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  name: string;
+  kind?: ResultColumnApiKind;
+  /** @maxLength 2048 */
+  path?: string;
+  /** @maxLength 2048 */
+  expr?: string;
+  applies_to?: ResultColumnApiAppliesTo;
+  type?: ResultColumnApiType;
+  /** @minLength 1 */
+  created_by?: string;
+  /** @minLength 1 */
+  created_at?: string;
+}
+
+export interface ResultColumnsResultApi {
+  columns: ResultColumnApi[];
+}
+
+export interface ResultColumnsResponseApi {
+  status: boolean;
+  result: ResultColumnsResultApi;
+}
+
+export interface ResultColumnsRequestApi {
+  columns: ResultColumnApi[];
+}
+
+export type ResultColumnValuesResultApiRowOrders = { [key: string]: number };
+
+export type ResultColumnValuesResultApiValues = { [key: string]: string };
+
+export type ResultColumnValuesResultApiCellErrors = { [key: string]: string };
+
+export type ResultColumnValuesResultApiErrors = { [key: string]: string };
+
+export interface ResultColumnValuesResultApi {
+  columns: ResultColumnApi[];
+  example_ids: string[];
+  row_orders: ResultColumnValuesResultApiRowOrders;
+  values: ResultColumnValuesResultApiValues;
+  cell_errors: ResultColumnValuesResultApiCellErrors;
+  errors: ResultColumnValuesResultApiErrors;
+}
+
+export interface ResultColumnValuesResponseApi {
+  status: boolean;
+  result: ResultColumnValuesResultApi;
+}
+
 export interface ResultsPaginationApi {
   page: number;
   page_size: number;
@@ -11045,6 +11366,367 @@ export interface DatasetResultsResultApi {
 export interface DatasetResultsResponseApi {
   status: boolean;
   result: DatasetResultsResultApi;
+}
+
+export interface AnalysisRunApi {
+  run_id: string;
+  dataset_id: string;
+  experiment_id: string;
+  dataset_version_id: string;
+  /** @minLength 1 */
+  task_kind: string;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minimum 0 */
+  planned_trials: number;
+  /** @minimum 0 */
+  recorded_trials: number;
+  /** @minimum 0 */
+  missing_trials: number;
+  /** Sum of the stored per-row price figure; null unless every recorded trial in view has one (see cost_n and cost_expected_n). */
+  cost_total?: number;
+  /**
+   * Recorded trials in view with a stored price figure.
+   * @minimum 0
+   */
+  cost_n?: number;
+  /**
+   * Recorded trials in view (what cost_n is out of).
+   * @minimum 0
+   */
+  cost_expected_n?: number;
+}
+
+export type AnalysisMetricApiFamily =
+  (typeof AnalysisMetricApiFamily)[keyof typeof AnalysisMetricApiFamily];
+
+export const AnalysisMetricApiFamily = {
+  eval: "eval",
+} as const;
+
+export type AnalysisMetricApiAggregation =
+  (typeof AnalysisMetricApiAggregation)[keyof typeof AnalysisMetricApiAggregation];
+
+export const AnalysisMetricApiAggregation = {
+  assessed_trial_mean: "assessed_trial_mean",
+} as const;
+
+export type AnalysisMetricApiDenominatorUnit =
+  (typeof AnalysisMetricApiDenominatorUnit)[keyof typeof AnalysisMetricApiDenominatorUnit];
+
+export const AnalysisMetricApiDenominatorUnit = {
+  example_trial: "example_trial",
+} as const;
+
+export type AnalysisValueApiScoreStatusCounts = { [key: string]: number };
+
+/**
+ * Binary classification over full filtered example/trials: expected_column_id, tp, fp, tn, fn, n_used, n_skipped, precision, recall, f1, accuracy. Undefined ratios are null; pass/true/1 is positive.
+ */
+export type AnalysisValueApiClassificationSummary = { [key: string]: unknown };
+
+export interface AnalysisValueApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  /** @minimum 0 */
+  missing_n: number;
+  evaluator_version_id: string;
+  /** @minLength 1 */
+  unavailable_reason: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  score_status_counts: AnalysisValueApiScoreStatusCounts;
+  /** Binary classification over full filtered example/trials: expected_column_id, tp, fp, tn, fn, n_used, n_skipped, precision, recall, f1, accuracy. Undefined ratios are null; pass/true/1 is positive. */
+  readonly classification_summary?: AnalysisValueApiClassificationSummary;
+}
+
+export type AvailabilityApiState =
+  (typeof AvailabilityApiState)[keyof typeof AvailabilityApiState];
+
+export const AvailabilityApiState = {
+  available: "available",
+  unavailable: "unavailable",
+  incompatible: "incompatible",
+} as const;
+
+export interface AvailabilityApi {
+  state: AvailabilityApiState;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface OverlapApi {
+  /** @minimum 0 */
+  n_shared: number;
+  /** @minimum 0 */
+  excluded_candidate: number;
+  /** @minimum 0 */
+  excluded_baseline: number;
+}
+
+export interface AnalysisComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  p_value: number;
+  significant: boolean;
+  availability: AvailabilityApi;
+  overlap?: OverlapApi;
+}
+
+export interface AnalysisMetricApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  family: AnalysisMetricApiFamily;
+  aggregation: AnalysisMetricApiAggregation;
+  denominator_unit: AnalysisMetricApiDenominatorUnit;
+  higher_is_better: boolean;
+  pass_threshold: number;
+  per_run: AnalysisValueApi[];
+  vs_baseline: AnalysisComparisonApi[];
+}
+
+export interface UnsharedEvaluatorApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  name: string;
+  scored_run_ids: string[];
+  missing_run_ids: string[];
+}
+
+export type AnalysisVerdictApiStatus =
+  (typeof AnalysisVerdictApiStatus)[keyof typeof AnalysisVerdictApiStatus];
+
+export const AnalysisVerdictApiStatus = {
+  observed_difference: "observed_difference",
+  unavailable: "unavailable",
+} as const;
+
+export interface AnalysisVerdictApi {
+  run_id: string;
+  baseline_run_id: string;
+  /** @minLength 1 */
+  metric: string;
+  status: AnalysisVerdictApiStatus;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minLength 1 */
+  reason: string;
+  significant: boolean;
+}
+
+export type AnalysisScopeApiPopulation =
+  (typeof AnalysisScopeApiPopulation)[keyof typeof AnalysisScopeApiPopulation];
+
+export const AnalysisScopeApiPopulation = {
+  full_filtered_plan: "full_filtered_plan",
+} as const;
+
+export interface AnalysisScopeApi {
+  population: AnalysisScopeApiPopulation;
+  complete: boolean;
+}
+
+export interface BreakdownValueApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface BreakdownComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface BreakdownGroupApi {
+  /**
+   * Split name; null for the examples with no split.
+   * @minLength 1
+   */
+  label: string;
+  /** True for the group of examples that belong to no split. */
+  no_split: boolean;
+  per_run: BreakdownValueApi[];
+  vs_baseline: BreakdownComparisonApi[];
+}
+
+/**
+ * baseline: an example's splits are the baseline run's; own: each run's.
+ */
+export type BreakdownApiMembership =
+  (typeof BreakdownApiMembership)[keyof typeof BreakdownApiMembership];
+
+export const BreakdownApiMembership = {
+  baseline: "baseline",
+  own: "own",
+} as const;
+
+export interface BreakdownApi {
+  /**
+   * split, or meta:<key>.
+   * @minLength 1
+   */
+  group_by: string;
+  /** @minLength 1 */
+  metric: string;
+  groups: BreakdownGroupApi[];
+  /**
+   * Number of groups before the 50-group cap.
+   * @minimum 0
+   */
+  groups_total: number;
+  /** True when groups were cut to the cap. */
+  truncated: boolean;
+  /** baseline: an example's splits are the baseline run's; own: each run's. */
+  membership: BreakdownApiMembership;
+  /** @minLength 1 */
+  description: string;
+}
+
+export type OpsMetricApiKey =
+  (typeof OpsMetricApiKey)[keyof typeof OpsMetricApiKey];
+
+export const OpsMetricApiKey = {
+  "ops:latency": "ops:latency",
+  "ops:tokens": "ops:tokens",
+  "ops:cost": "ops:cost",
+} as const;
+
+export type OpsMetricApiFamily =
+  (typeof OpsMetricApiFamily)[keyof typeof OpsMetricApiFamily];
+
+export const OpsMetricApiFamily = {
+  ops: "ops",
+} as const;
+
+export interface OpsPerRunApi {
+  run_id: string;
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  expected_n: number;
+  p50?: number;
+  p99?: number;
+}
+
+export interface OpsComparisonApi {
+  run_id: string;
+  baseline_run_id: string;
+  delta: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  n_shared: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  ci95: number[];
+  p_value: number;
+  significant: boolean;
+  availability: AvailabilityApi;
+}
+
+export interface OpsMetricApi {
+  key: OpsMetricApiKey;
+  /** @minLength 1 */
+  name: string;
+  family: OpsMetricApiFamily;
+  higher_is_better: boolean;
+  per_run: OpsPerRunApi[];
+  vs_baseline: OpsComparisonApi[];
+}
+
+export interface ObservedFailureApi {
+  run_id: string;
+  /** @minLength 1 */
+  metric: string;
+  /** @minimum 0 */
+  failed_trials: number;
+  /** @minimum 0 */
+  assessed_trials: number;
+  /** @maxItems 50 */
+  example_ids: string[];
+  /** @minimum 0 */
+  examples_total: number;
+  examples_has_more: boolean;
+  causal: boolean;
+}
+
+export interface ObservedFailuresApi {
+  groups: ObservedFailureApi[];
+  /** @minimum 0 */
+  total: number;
+  has_more: boolean;
+  availability: AvailabilityApi;
+}
+
+export type ResultsAnalysisResultApiAvailability = {
+  [key: string]: AvailabilityApi;
+};
+
+export interface ResultsAnalysisResultApi {
+  dataset_id: string;
+  running: boolean;
+  runs: AnalysisRunApi[];
+  metrics: AnalysisMetricApi[];
+  unshared_evaluators?: UnsharedEvaluatorApi[];
+  verdicts: AnalysisVerdictApi[];
+  baseline_run_id: string;
+  /** @minLength 1 */
+  baseline_label: string;
+  candidate_run_id: string;
+  /** @minimum 0 */
+  examples_in_view: number;
+  /** @minimum 0 */
+  examples_total: number;
+  scope: AnalysisScopeApi;
+  default_evals: string[];
+  preference: string;
+  human: string;
+  agent: string;
+  worklist: string;
+  breakdown: BreakdownApi;
+  breakdown_options: string[];
+  pattern: string;
+  root_causes: string;
+  ops?: OpsMetricApi[];
+  observed_failures: ObservedFailuresApi;
+  availability: ResultsAnalysisResultApiAvailability;
+}
+
+export interface ResultsAnalysisResponseApi {
+  status: boolean;
+  result: ResultsAnalysisResultApi;
 }
 
 export interface DatasetRowRunsFlagsApi {
@@ -69346,6 +70028,224 @@ export type ModelHubDatasetOptimizationList200 = {
   results: DatasetOptimizationListApi[];
 };
 
+export type DatasetBestOfReadParams = {
+  id?: string;
+  example_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs?: string;
+  /**
+   * @maxLength 370000
+   */
+  row_ids?: string;
+};
+
+export type DatasetClassificationReadParams = {
+  /**
+   * @maxLength 296
+   */
+  runs?: string;
+  truth_column?: string;
+  /**
+   * @minLength 1
+   * @maxLength 512
+   * @pattern \Aoutput(?:\.[A-Za-z_][A-Za-z0-9_]*)*$
+   */
+  predicted?: string;
+  /**
+   * @maxLength 512
+   */
+  positive?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  label_map?: string;
+};
+
+export type DatasetDerivedMetricsReadParams = {
+  /**
+   * @maxLength 2000
+   */
+  runs?: string;
+  /**
+   * @maxLength 2000
+   */
+  formula?: string;
+};
+
+export type DatasetResultColumnValuesParams = {
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  /**
+   * @minLength 1
+   * @maxLength 512000
+   */
+  filters?: string;
+  /**
+   * Strict expression over the results: an and(...) of op(field, value) conditions, op one of eq, neq, gt, gte, lt, lte, in, has_substring. Fields: run_id (eq, in); status (eq, in); eval.<evaluator id> score and eval.<evaluator id>.passed (eq true/false); vs_baseline.<evaluator id> (eq, in of worse, better, unchanged; needs a baseline); input and output (has_substring, case-insensitive, at most 256 characters; output is any try's output of the run; structured values are read as JSON text); metadata.<key> (eq, neq, in on the dataset row's top-level metadata; a missing key reads as null; numbers, text and booleans are distinct). A row matches when one run satisfies every condition. or and not are refused. Applies before paging; total counts the matching rows.
+   * @maxLength 65536
+   */
+  filter?: string;
+  show?: DatasetResultColumnValuesShow;
+  /**
+   * @maxLength 200
+   */
+  search?: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  sort?: string;
+  agg?: DatasetResultColumnValuesAgg;
+  mix_versions?: boolean;
+  /**
+   * @maxLength 6500
+   */
+  columns?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  draft?: string;
+};
+
+export type DatasetResultColumnValuesShow =
+  (typeof DatasetResultColumnValuesShow)[keyof typeof DatasetResultColumnValuesShow];
+
+export const DatasetResultColumnValuesShow = {
+  all: "all",
+  errors: "errors",
+  failed: "failed",
+  flaky: "flaky",
+  regressed: "regressed",
+  improved: "improved",
+  changed: "changed",
+} as const;
+
+export type DatasetResultColumnValuesAgg =
+  (typeof DatasetResultColumnValuesAgg)[keyof typeof DatasetResultColumnValuesAgg];
+
+export const DatasetResultColumnValuesAgg = {
+  mean: "mean",
+  median: "median",
+  na_rate: "na_rate",
+  mode: "mode",
+  max: "max",
+  pass_at_k: "pass_at_k",
+  pass_hat_k: "pass_hat_k",
+  "at_least:1": "at_least:1",
+  "at_least:2": "at_least:2",
+  "at_least:3": "at_least:3",
+  "at_least:4": "at_least:4",
+  "at_least:5": "at_least:5",
+  "at_least:6": "at_least:6",
+  "at_least:7": "at_least:7",
+  "at_least:8": "at_least:8",
+  "at_least:9": "at_least:9",
+  "at_least:10": "at_least:10",
+  "at_least:11": "at_least:11",
+  "at_least:12": "at_least:12",
+  "at_least:13": "at_least:13",
+  "at_least:14": "at_least:14",
+  "at_least:15": "at_least:15",
+  "at_least:16": "at_least:16",
+  "at_least:17": "at_least:17",
+  "at_least:18": "at_least:18",
+  "at_least:19": "at_least:19",
+  "at_least:20": "at_least:20",
+  "at_least:21": "at_least:21",
+  "at_least:22": "at_least:22",
+  "at_least:23": "at_least:23",
+  "at_least:24": "at_least:24",
+  "at_least:25": "at_least:25",
+  "at_least:26": "at_least:26",
+  "at_least:27": "at_least:27",
+  "at_least:28": "at_least:28",
+  "at_least:29": "at_least:29",
+  "at_least:30": "at_least:30",
+  "at_least:31": "at_least:31",
+  "at_least:32": "at_least:32",
+  "at_least:33": "at_least:33",
+  "at_least:34": "at_least:34",
+  "at_least:35": "at_least:35",
+  "at_least:36": "at_least:36",
+  "at_least:37": "at_least:37",
+  "at_least:38": "at_least:38",
+  "at_least:39": "at_least:39",
+  "at_least:40": "at_least:40",
+  "at_least:41": "at_least:41",
+  "at_least:42": "at_least:42",
+  "at_least:43": "at_least:43",
+  "at_least:44": "at_least:44",
+  "at_least:45": "at_least:45",
+  "at_least:46": "at_least:46",
+  "at_least:47": "at_least:47",
+  "at_least:48": "at_least:48",
+  "at_least:49": "at_least:49",
+  "at_least:50": "at_least:50",
+  "at_least:51": "at_least:51",
+  "at_least:52": "at_least:52",
+  "at_least:53": "at_least:53",
+  "at_least:54": "at_least:54",
+  "at_least:55": "at_least:55",
+  "at_least:56": "at_least:56",
+  "at_least:57": "at_least:57",
+  "at_least:58": "at_least:58",
+  "at_least:59": "at_least:59",
+  "at_least:60": "at_least:60",
+  "at_least:61": "at_least:61",
+  "at_least:62": "at_least:62",
+  "at_least:63": "at_least:63",
+  "at_least:64": "at_least:64",
+  "at_least:65": "at_least:65",
+  "at_least:66": "at_least:66",
+  "at_least:67": "at_least:67",
+  "at_least:68": "at_least:68",
+  "at_least:69": "at_least:69",
+  "at_least:70": "at_least:70",
+  "at_least:71": "at_least:71",
+  "at_least:72": "at_least:72",
+  "at_least:73": "at_least:73",
+  "at_least:74": "at_least:74",
+  "at_least:75": "at_least:75",
+  "at_least:76": "at_least:76",
+  "at_least:77": "at_least:77",
+  "at_least:78": "at_least:78",
+  "at_least:79": "at_least:79",
+  "at_least:80": "at_least:80",
+  "at_least:81": "at_least:81",
+  "at_least:82": "at_least:82",
+  "at_least:83": "at_least:83",
+  "at_least:84": "at_least:84",
+  "at_least:85": "at_least:85",
+  "at_least:86": "at_least:86",
+  "at_least:87": "at_least:87",
+  "at_least:88": "at_least:88",
+  "at_least:89": "at_least:89",
+  "at_least:90": "at_least:90",
+  "at_least:91": "at_least:91",
+  "at_least:92": "at_least:92",
+  "at_least:93": "at_least:93",
+  "at_least:94": "at_least:94",
+  "at_least:95": "at_least:95",
+  "at_least:96": "at_least:96",
+  "at_least:97": "at_least:97",
+  "at_least:98": "at_least:98",
+  "at_least:99": "at_least:99",
+  "at_least:100": "at_least:100",
+} as const;
+
 export type DatasetResultsReadParams = {
   /**
    * @minLength 1
@@ -69532,6 +70432,64 @@ export type DatasetResultsReadShape =
 export const DatasetResultsReadShape = {
   grid: "grid",
   matrix: "matrix",
+} as const;
+
+export type DatasetResultsAnalysisParams = {
+  /**
+   * @minLength 1
+   * @maxLength 296
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  baseline?: string;
+  cand?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  filters?: string;
+  /**
+   * none, split, or meta:<key> to group by one scalar example metadata key.
+   * @minLength 1
+   */
+  group_by?: string;
+  /**
+   * shared compares runs on the examples and trials both plans contain.
+   */
+  overlap?: DatasetResultsAnalysisOverlap;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  bmetric?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  wmetric?: string;
+  include?: DatasetResultsAnalysisInclude;
+  /**
+   * Captured source or snapshot column UUID; pass/true/1 is positive.
+   */
+  expected_column_id?: string;
+};
+
+export type DatasetResultsAnalysisOverlap =
+  (typeof DatasetResultsAnalysisOverlap)[keyof typeof DatasetResultsAnalysisOverlap];
+
+export const DatasetResultsAnalysisOverlap = {
+  exact: "exact",
+  shared: "shared",
+} as const;
+
+export type DatasetResultsAnalysisInclude =
+  (typeof DatasetResultsAnalysisInclude)[keyof typeof DatasetResultsAnalysisInclude];
+
+export const DatasetResultsAnalysisInclude = {
+  root_causes: "root_causes",
 } as const;
 
 export type DatasetRowRunsReadParams = {
