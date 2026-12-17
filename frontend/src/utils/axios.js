@@ -2606,6 +2606,10 @@ export const endpoints = {
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
     updateApiKey: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
     revokeApiKey: (id) => apiPath("/agentcc/api-keys/{id}/revoke/", { id: id }),
+    rotateApiKeySecret: (id) =>
+      apiPath("/agentcc/api-keys/{id}/rotate-secret/", { id: id }),
+    endApiKeyGracePeriod: (id) =>
+      apiPath("/agentcc/api-keys/{id}/end-grace-period/", { id: id }),
     syncApiKeys: apiPath("/agentcc/api-keys/sync/"),
     guardrailPolicies: apiPath("/agentcc/guardrail-policies/"),
     guardrailPolicyDetail: (id) =>

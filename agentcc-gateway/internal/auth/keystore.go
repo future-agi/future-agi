@@ -60,6 +60,14 @@ type APIKey struct {
 	UpdatedAt           time.Time         `json:"updated_at"`
 	ExpiresAt           *time.Time        `json:"expires_at,omitempty"`
 
+	// PrevKeyHash is the hash of the secret a rotation replaced, which keeps
+	// authenticating this key until PrevExpiresAt (TH-14033; see
+	// keystore_rotation.go). Never serialized. Guarded by KeyStore.mu.
+	PrevKeyHash string `json:"-"`
+	// PrevExpiresAt is when the previous secret stops working. Guarded by
+	// KeyStore.mu.
+	PrevExpiresAt *time.Time `json:"previous_key_expires_at,omitempty"`
+
 	// addedSeq and addedAt mark a key this process added with Create or
 	// LoadFromHashes: the store's add sequence and its monotonic clock at the
 	// insert. Both are zero for a key from config.yaml or from a full key
@@ -181,9 +189,12 @@ func (k *APIKey) GetLastUsedAt() *time.Time {
 
 // KeyStore manages API keys.
 type KeyStore struct {
-	mu         sync.RWMutex
-	byHash     map[string]*APIKey // SHA-256 hash → key
-	byID       map[string]*APIKey // key ID → key
+	mu     sync.RWMutex
+	byHash map[string]*APIKey // SHA-256 hash → key
+	byID   map[string]*APIKey // key ID → key
+	// byPrevHash indexes the previous secret of rotated keys (previous hash
+	// → key); see keystore_rotation.go. Guarded by mu.
+	byPrevHash map[string]*APIKey
 	counter    int
 	delegation delegatedEligibility
 	revocation *keyRevocationCheck // guarded by mu; nil only in single-instance mode
@@ -282,6 +293,7 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 	start := time.Now()
 	ks := &KeyStore{
 		byHash:        make(map[string]*APIKey),
+		byPrevHash:    make(map[string]*APIKey),
 		byID:          make(map[string]*APIKey),
 		syncGrace:     config.DefaultKeySyncGrace,
 		now:           time.Now,
@@ -515,7 +527,7 @@ func (ks *KeyStore) Lookup(rawKey string) *APIKey {
 	hash := HashKey(rawKey)
 
 	ks.mu.RLock()
-	key := ks.byHash[hash]
+	key := ks.lookupLocked(hash)
 	ks.mu.RUnlock()
 
 	return key
@@ -951,6 +963,12 @@ type SyncedKey struct {
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
+	// PrevKeyHash and PrevExpiresAt describe a secret rotation (TH-14033):
+	// PrevExpiresAt marks a key whose hash was replaced in place, and
+	// PrevKeyHash, when set, is the replaced secret that keeps working until
+	// PrevExpiresAt.
+	PrevKeyHash   string
+	PrevExpiresAt *time.Time
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -999,6 +1017,21 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		}
 		key.ExpiresAt = &t
 	}
+	if k.PreviousKeyHash != nil && *k.PreviousKeyHash != "" {
+		if !isSHA256Hex(*k.PreviousKeyHash) {
+			return SyncedKey{}, errors.New("previous_key_hash must be a hex SHA-256")
+		}
+		key.PrevKeyHash = strings.ToLower(*k.PreviousKeyHash)
+	}
+	if k.PreviousKeyExpiresAt != nil && strings.TrimSpace(*k.PreviousKeyExpiresAt) != "" {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*k.PreviousKeyExpiresAt))
+		if err != nil {
+			return SyncedKey{}, fmt.Errorf("previous_key_expires_at: %w", err)
+		}
+		key.PrevExpiresAt = &t
+	} else if key.PrevKeyHash != "" {
+		return SyncedKey{}, errors.New("previous_key_hash requires previous_key_expires_at")
+	}
 	return key, nil
 }
 
@@ -1018,6 +1051,12 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 	if sk.CreatedAt != nil && !sk.CreatedAt.IsZero() {
 		createdAt = *sk.CreatedAt
 	}
+	key := newSyncedAPIKey(sk, id, createdAt, now)
+	applyPreviousSecret(key, sk)
+	return key
+}
+
+func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey {
 	return &APIKey{
 		ID:                  id,
 		KeyHash:             sk.KeyHash,
@@ -1055,13 +1094,23 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if ks.refuseSyncedHash(sk, ks.latched733) || ks.blockedHashes[sk.KeyHash] {
 			continue
 		}
-		if _, exists := ks.byHash[sk.KeyHash]; exists {
+		if existing, exists := ks.byHash[sk.KeyHash]; exists {
+			// The key already holds this secret: a push may still end its
+			// previous secret early (TH-14033).
+			ks.shortenPreviousLocked(existing, sk)
 			continue
 		}
 
 		id := sk.ID
 		if id == "" {
 			id = newKeyID()
+		}
+		// A secret rotation: the same key under a new hash (TH-14033).
+		if existing := ks.byID[id]; existing != nil && sk.PrevExpiresAt != nil {
+			if ks.rotateLocked(existing, sk) {
+				added++
+			}
+			continue
 		}
 		if idTaken(ks.byID, id, sk) {
 			continue
@@ -1076,6 +1125,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		added++
 	}
 	ks.mu.Unlock()
@@ -1266,8 +1316,10 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		key := syncedKeyToAPIKey(sk, id)
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		loaded++
 	}
+	ks.prunePrevLocked()
 	return loaded, true, false
 }
 
@@ -1417,8 +1469,10 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 
 		ks.byHash[sk.KeyHash] = key
 		ks.byID[id] = key
+		ks.indexPrevLocked(key)
 		loaded++
 	}
+	ks.prunePrevLocked()
 
 	return loaded, true
 }

@@ -40,6 +40,10 @@ func (ks *KeyStore) revokeKeyLocked(key *APIKey) bool {
 		return false
 	}
 	ks.blockedHashes[key.KeyHash] = true
+	// A revoke ends both of a rotated key's secrets (TH-14033).
+	if key.PrevKeyHash != "" {
+		ks.blockedHashes[key.PrevKeyHash] = true
+	}
 	key.Status = "revoked"
 	key.UpdatedAt = ks.now()
 	key.mintedAt = time.Time{}

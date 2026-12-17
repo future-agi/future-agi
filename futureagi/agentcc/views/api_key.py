@@ -14,14 +14,21 @@ from agentcc.permissions import (
 )
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
+    AgentccAPIKeyResponseSerializer,
+    AgentccAPIKeyRotateSecretResponseSerializer,
+    AgentccAPIKeyRotateSecretSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
 from agentcc.services import auth_bridge
 from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.key_rotation import previous_secret_usage
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.permissions.rbac import IsNotViewer
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -48,6 +55,8 @@ class AgentccAPIKeyViewSet(
             "partial_update",
             "destroy",
             "revoke",
+            "rotate_secret",
+            "end_grace_period",
             "sync",
         ):
             permissions.append(IsNotViewer())
@@ -57,6 +66,8 @@ class AgentccAPIKeyViewSet(
             "partial_update",
             "destroy",
             "revoke",
+            "rotate_secret",
+            "end_grace_period",
         ):
             # A session support started for the user may not mint, change,
             # revoke or delete a gateway key. Sync takes no input: it may
@@ -97,7 +108,9 @@ class AgentccAPIKeyViewSet(
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            return self._gm.success_response(AgentccAPIKeySerializer(instance).data)
+            data = AgentccAPIKeySerializer(instance).data
+            data.update(previous_secret_usage(instance))
+            return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("API key not found")
         except Exception as e:
@@ -264,6 +277,116 @@ class AgentccAPIKeyViewSet(
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    @validated_request(
+        AgentccAPIKeyRotateSecretSerializer,
+        responses={200: AgentccAPIKeyRotateSecretResponseSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="rotate-secret")
+    def rotate_secret(self, request, pk=None):
+        """Replace the key's secret in place (TH-14033).
+
+        The key keeps its ID, name, budget, models, providers and limits. The
+        new secret is in this response only. The old secret keeps working for
+        the grace period chosen (24 hours by default).
+        """
+        try:
+            api_key = self.get_object()
+            grace = request.validated_data["grace_period"]
+            api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
+                api_key, grace=grace
+            )
+            self._audit_secret_event(
+                request,
+                api_key,
+                "GATEWAY_KEY_SECRET_ROTATED",
+                {"grace_period": grace, "gateway_failed": gateway_failed},
+            )
+            data = AgentccAPIKeySerializer(api_key).data
+            data["key"] = raw_key  # Only returned by this response.
+            data["grace_period"] = grace
+            if gateway_failed:
+                data["warning"] = (
+                    "Secret rotated, but the gateway could not be reached. The "
+                    "gateway accepts the new secret after its next sync."
+                )
+            return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except SecretRotationRefused as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("api_key_rotate_secret_error", error=str(e))
+            return self._gm.bad_request(str(e))
+
+    @validated_request(
+        EmptyRequestSerializer,
+        responses={200: AgentccAPIKeyResponseSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="end-grace-period")
+    def end_grace_period(self, request, pk=None):
+        """Stop the previous secret now, before its grace period runs out."""
+        try:
+            api_key = self.get_object()
+            api_key, gateway_failed = auth_bridge.end_previous_secret(api_key)
+            self._audit_secret_event(
+                request,
+                api_key,
+                "GATEWAY_KEY_SECRET_GRACE_ENDED",
+                {"gateway_failed": gateway_failed},
+            )
+            data = AgentccAPIKeySerializer(api_key).data
+            if gateway_failed:
+                data["warning"] = (
+                    "Grace period ended, but the gateway could not be reached. "
+                    "The previous secret stops working after the gateway's next sync."
+                )
+            return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except SecretRotationRefused as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("api_key_end_grace_period_error", error=str(e))
+            return self._gm.bad_request(str(e))
+
+    def _audit_secret_event(self, request, api_key, action, extra):
+        """Audit a rotation event: who acted, the key and the grace expiry.
+
+        Never a secret or a secret's hash.
+        """
+        from accounts.models.audit_log import AuditAction, AuditScope
+        from tfc.utils.audit import log_audit
+
+        org = getattr(request, "organization", None) or api_key.organization
+        if org is None:
+            return
+        org_api_key = getattr(request, "org_api_key", None)
+        actor_metadata = (
+            {"actor_type": "api_key", "actor_api_key_id": str(org_api_key.pk)}
+            if org_api_key is not None
+            else {"actor_type": "user"}
+        )
+        expires_at = api_key.previous_key_expires_at
+        log_audit(
+            organization=org,
+            action=getattr(AuditAction, action),
+            scope=AuditScope.ORGANIZATION,
+            target_id=api_key.id,
+            changes={
+                "previous_key_expires_at": (
+                    expires_at.isoformat() if expires_at else None
+                )
+            },
+            metadata={
+                "key_prefix": api_key.key_prefix,
+                "previous_key_prefix": api_key.previous_key_prefix,
+                "gateway_key_id": api_key.gateway_key_id,
+                **actor_metadata,
+                **extra,
+            },
+            actor=request.user,
+        )
 
     @action(detail=False, methods=["post"])
     def sync(self, request):

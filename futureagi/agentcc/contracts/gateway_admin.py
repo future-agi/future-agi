@@ -1321,6 +1321,8 @@ class SyncedKey(GatewayAdminContractModel):
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    previous_key_hash: str | None = Field(None, validation_alias=AliasChoices('previous_key_hash', 'previousKeyHash'))
+    previous_key_expires_at: str | None = Field(None, validation_alias=AliasChoices('previous_key_expires_at', 'previousKeyExpiresAt'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

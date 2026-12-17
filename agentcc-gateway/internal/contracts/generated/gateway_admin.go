@@ -1288,17 +1288,19 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
-	ID                  string            `json:"id"`
-	Name                *string           `json:"name,omitempty"`
-	Owner               *string           `json:"owner,omitempty"`
-	KeyHash             string            `json:"key_hash"`
-	KeyPrefix           *string           `json:"key_prefix,omitempty"`
-	Models              []string          `json:"models,omitempty"`
-	Providers           []string          `json:"providers,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
-	CreatedAt           *string           `json:"created_at,omitempty"`
-	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	MetadataEnforcement  *string           `json:"metadata_enforcement,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 *string           `json:"name,omitempty"`
+	Owner                *string           `json:"owner,omitempty"`
+	KeyHash              string            `json:"key_hash"`
+	KeyPrefix            *string           `json:"key_prefix,omitempty"`
+	Models               []string          `json:"models,omitempty"`
+	Providers            []string          `json:"providers,omitempty"`
+	Metadata             map[string]string `json:"metadata,omitempty"`
+	CreatedAt            *string           `json:"created_at,omitempty"`
+	ExpiresAt            *string           `json:"expires_at,omitempty"`
+	PreviousKeyHash      *string           `json:"previous_key_hash,omitempty"`
+	PreviousKeyExpiresAt *string           `json:"previous_key_expires_at,omitempty"`
 }
 
 type ImportKeysRequest struct {

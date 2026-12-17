@@ -627,6 +627,9 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     )
     created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
+    # Secret rotation (TH-14033): present once the key was rotated.
+    previous_key_hash = serializers.CharField(required=False)
+    previous_key_expires_at = serializers.DateTimeField(required=False)
 
 
 class APIKeyBulkResponseSerializer(serializers.Serializer):

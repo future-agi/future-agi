@@ -4834,6 +4834,12 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "previous_key_hash": {
+          "type": "string"
+        },
+        "previous_key_expires_at": {
+          "type": "string"
         }
       }
     },

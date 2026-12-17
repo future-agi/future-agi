@@ -136,7 +136,7 @@ func (ks *KeyStore) configPending(key *APIKey) bool {
 func (ks *KeyStore) ConfigKeyPending(raw string) bool {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	key := ks.byHash[HashKey(raw)]
+	key := ks.lookupLocked(HashKey(raw))
 	return key != nil && key.IsActive() && ks.configPending(key)
 }
 
@@ -177,7 +177,7 @@ func (ks *KeyStore) KeySyncPending(raw string) bool {
 		ks.mu.RUnlock()
 		return false
 	}
-	_, known := ks.byHash[hash]
+	known := ks.lookupLocked(hash) != nil
 	blocked := ks.blockedHashes[hash]
 	elapsed := ks.now().Sub(ks.createdAt)
 	ks.mu.RUnlock()

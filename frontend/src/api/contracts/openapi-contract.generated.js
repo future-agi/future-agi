@@ -5818,6 +5818,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/api-keys/{id}/end-grace-period/": {
+      post: {
+        operationId: "agentcc_api-keys_end_grace_period",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccAPIKeyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/api-keys/{id}/revoke/": {
       post: {
         operationId: "agentcc_api-keys_revoke",
@@ -5830,6 +5849,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           201: {
             $ref: "#/definitions/AgentccAPIKey",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/api-keys/{id}/rotate-secret/": {
+      post: {
+        operationId: "agentcc_api-keys_rotate_secret",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccAPIKeyRotateSecret",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccAPIKeyRotateSecretResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -83248,6 +83286,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "date-time",
           "x-nullable": true,
         },
+        previous_key_prefix: {
+          title: "Previous key prefix",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        previous_key_expires_at: {
+          title: "Previous key expires at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        previous_secret_active: {
+          title: "Previous secret active",
+          type: "string",
+          readOnly: true,
+        },
+        secret_rotated_at: {
+          title: "Secret rotated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
         organization: {
           title: "Organization",
           type: "string",
@@ -83272,6 +83335,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+      },
+    },
+    AgentccAPIKeyResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentccAPIKey",
+        },
+      },
+    },
+    AgentccAPIKeyRotateSecret: {
+      type: "object",
+      properties: {
+        grace_period: {
+          title: "Grace period",
+          type: "string",
+          enum: ["none", "1h", "24h", "7d", "30d"],
+          default: "24h",
+        },
+      },
+    },
+    AgentccAPIKeyRotateSecretResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentccAPIKeyRotateSecretResult",
         },
       },
     },
@@ -142953,6 +143053,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "date-time",
           "x-nullable": true,
         },
+        previous_key_hash: {
+          title: "Previous key hash",
+          type: "string",
+          minLength: 1,
+        },
+        previous_key_expires_at: {
+          title: "Previous key expires at",
+          type: "string",
+          format: "date-time",
+        },
       },
     },
     AWSMarketplaceLaunchClaimResult: {
@@ -148278,6 +148388,156 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Provider key",
           type: "boolean",
           readOnly: true,
+        },
+      },
+    },
+    AgentccAPIKeyRotateSecretResult: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        project: {
+          title: "Project",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        user: {
+          title: "User",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        gateway_key_id: {
+          title: "Gateway key id",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        key_prefix: {
+          title: "Key prefix",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        owner: {
+          title: "Owner",
+          type: "string",
+          maxLength: 255,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["active", "revoked", "expired"],
+          readOnly: true,
+        },
+        allowed_models: {
+          title: "Allowed models",
+          type: "object",
+        },
+        allowed_providers: {
+          title: "Allowed providers",
+          type: "object",
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+        },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+        },
+        last_used_at: {
+          title: "Last used at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        previous_key_prefix: {
+          title: "Previous key prefix",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        previous_key_expires_at: {
+          title: "Previous key expires at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        previous_secret_active: {
+          title: "Previous secret active",
+          type: "string",
+          readOnly: true,
+        },
+        secret_rotated_at: {
+          title: "Secret rotated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        organization: {
+          title: "Organization",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        grace_period: {
+          title: "Grace period",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        warning: {
+          title: "Warning",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
         },
       },
     },
