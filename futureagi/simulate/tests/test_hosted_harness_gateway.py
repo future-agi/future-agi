@@ -3381,6 +3381,26 @@ def test_source_scan_reads_many_sdk_calls_in_linear_time():
     assert reads == ([], [], [])
 
 
+def test_a_branch_between_two_google_sdks_is_not_a_model_key_choice():
+    # GEMINI_API_KEY (the Google GenAI SDK) and GOOGLE_GENERATIVE_AI_API_KEY (the
+    # Vercel AI SDK) are one vendor: choosing between them is not an OR choice.
+    from simulate.services.hosted_harness_gateway import _split_js_sdk_implied_keys
+
+    both = {"GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"}
+    js = (
+        "export function getModel(mode: string) {\n"
+        '  if (mode === "sdk") return new GoogleGenAI();\n'
+        "  return createGoogleGenerativeAI();\n"
+        "}\n"
+    )
+    assert _split_js_sdk_implied_keys(js, both) == (both, set())
+    assert detect_source_api_key_reads(_source_tarball({"llm.ts": js})) == (
+        ["GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"],
+        [],
+        [],
+    )
+
+
 def test_source_scan_does_not_extract_test_files():
     archive = _source_tarball(
         {

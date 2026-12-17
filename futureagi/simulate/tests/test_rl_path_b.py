@@ -3798,6 +3798,21 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
+        "agent": {
+            **(run.payload.get("agent") or {}),
+            "secret_refs": {
+                alias: {
+                    "manager": "platform-vault",
+                    "key": f"k-{alias.lower()}",
+                    "purpose": "target_provider",
+                }
+                for alias in (
+                    "GOOGLE_GENERATIVE_AI_API_KEY",
+                    "GOOGLE_GENERATIVE_AI_BASE_URL",
+                    "CRM_API_KEY",
+                )
+            },
+        },
     }
     run.save(update_fields=["payload", "updated_at"])
     monkeypatch.setattr(
@@ -3850,6 +3865,12 @@ def test_path_b_closes_model_base_url_egress_hosts(
     secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
     assert "GOOGLE_GENERATIVE_AI_API_KEY" not in secrets
     assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in secrets
+    # The refs were seeded, so this fails if the Google ones are not stripped; the
+    # ordinary ref staying shows the check is not just an empty dict.
+    dispatched_refs = job["agent"]["secret_refs"]
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in dispatched_refs
+    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in dispatched_refs
+    assert "CRM_API_KEY" in dispatched_refs
 
 
 def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
