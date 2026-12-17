@@ -3,7 +3,7 @@
 import re
 import time
 from collections.abc import Callable, Iterable
-from typing import Any, TypeVar, cast
+from typing import Any, Protocol, TypeVar, cast
 from uuid import UUID
 
 import psycopg
@@ -198,7 +198,15 @@ def _read_metadata_relation(instance: Model, name: str) -> Model | None:
     return value
 
 
-def read_evaluation_workspace(row: Row) -> Workspace | None:
+class _TransientEvaluationRow(Protocol):
+    """A stored evaluation's row object: no Row model, an already-loaded Dataset."""
+
+    dataset: Model
+
+
+def read_evaluation_workspace(
+    row: Row | _TransientEvaluationRow,
+) -> Workspace | None:
     # These are independently routed reads. The Row's alias is not necessarily
     # the Dataset's or Workspace's, and cached relations need no retry boundary.
     # Row.dataset is a required foreign key, and Dataset.workspace points at
@@ -208,5 +216,5 @@ def read_evaluation_workspace(row: Row) -> Workspace | None:
     if isinstance(row, Model):
         dataset = cast(Model, _read_metadata_relation(row, "dataset"))
     else:
-        dataset = cast(Model, row.dataset)
+        dataset = row.dataset
     return cast("Workspace | None", _read_metadata_relation(dataset, "workspace"))
