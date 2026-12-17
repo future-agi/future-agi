@@ -1163,3 +1163,82 @@ def test_offline_recovery_does_not_rely_on_py311_cancel_swallowing_wait_for(
     assert len(heartbeats) >= 1
     assert captured["stop_event"].is_set() is True
     assert proxy.wait_for_calls == 0
+
+
+def test_offline_recovery_heartbeater_periodic_timeout_and_same_tick_expiry_cancel(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "_OFFLINE_RECOVERY_HEARTBEAT_INTERVAL_SECONDS",
+        0.0,
+    )
+
+    def _silent_chunk(self, _att, *, heartbeat=None, max_entries=None, stop_event=None):
+        return True, False
+
+    periodic_heartbeats: list[dict[str, Any]] = []
+
+    async def _periodic_run_db(fn, *args, **kwargs):
+        result = fn(*args, **kwargs)
+        for _ in range(20):
+            if len(periodic_heartbeats) >= 3:
+                break
+            await asyncio.sleep(0)
+        return result
+
+    _stub_offline_recovery_attempt(monkeypatch, _silent_chunk)
+    monkeypatch.setattr(hosted_harness_gateway, "_run_db", _periodic_run_db)
+
+    periodic_env = ActivityEnvironment()
+    periodic_env.on_heartbeat = lambda *details: periodic_heartbeats.extend(details)
+
+    async def _exercise_periodic():
+        return await _run_with_deadline(
+            periodic_env.run(
+                recover_hosted_harness_offline_delivery,
+                HostedHarnessOfflineRecoveryInput(attempt_id="attempt-race"),
+            )
+        )
+
+    out = asyncio.run(_exercise_periodic())
+    assert out == HostedHarnessOfflineRecoveryOutput(completed=True, has_more=False)
+    assert len(periodic_heartbeats) >= 3
+
+    def _run_expiry_race(yields: int) -> None:
+        captured: dict[str, Any] = {}
+
+        def _chunk(self, _att, *, heartbeat=None, max_entries=None, stop_event=None):
+            captured["stop_event"] = stop_event
+            return True, False
+
+        async def _expiry_race_run_db(fn, *args, **kwargs):
+            result = fn(*args, **kwargs)
+            for _ in range(yields):
+                await asyncio.sleep(0)
+            return result
+
+        _stub_offline_recovery_attempt(monkeypatch, _chunk)
+        monkeypatch.setattr(hosted_harness_gateway, "_run_db", _expiry_race_run_db)
+
+        race_heartbeats: list[dict[str, Any]] = []
+        race_env = ActivityEnvironment()
+        race_env.on_heartbeat = lambda *details: race_heartbeats.extend(details)
+
+        async def _exercise_race():
+            return await _run_with_deadline(
+                race_env.run(
+                    recover_hosted_harness_offline_delivery,
+                    HostedHarnessOfflineRecoveryInput(attempt_id="attempt-race"),
+                )
+            )
+
+        race_out = asyncio.run(_exercise_race())
+        assert race_out == HostedHarnessOfflineRecoveryOutput(
+            completed=True, has_more=False
+        )
+        assert len(race_heartbeats) >= 1
+        assert captured["stop_event"].is_set() is True
+
+    for yields in (1, 2):
+        _run_expiry_race(yields)
