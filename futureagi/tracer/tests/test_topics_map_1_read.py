@@ -735,3 +735,359 @@ def test_dot_ids_are_deterministic_and_shared_across_lenses(live_project, no_map
 
     assert first == again
     assert set(first) == set(short_ids)
+
+
+# ─── Dots that keep the group's own numbers ──────────────────────────────────
+def test_largest_remainder_adds_up_exactly():
+    split = map_read.largest_remainder(
+        10, {"resolved": 61, "partial": 4, "escalated": 3, "unresolved": 32}
+    )
+    assert split == {"resolved": 6, "partial": 0, "escalated": 0, "unresolved": 4}
+    assert map_read.largest_remainder(7, {"a": 1, "b": 1, "c": 1}) == {
+        "a": 3,
+        "b": 2,
+        "c": 2,
+    }
+    assert map_read.largest_remainder(0, {"a": 1}) == {"a": 0}
+    assert map_read.largest_remainder(5, {"a": 0, "b": 0}) == {"a": 0, "b": 0}
+
+
+@pytest.mark.django_db
+def test_dots_are_drawn_per_outcome_in_the_groups_own_shares(live_project):
+    from tracer.services.topics import store
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    # 40 mapped units, half unresolved; the group's exact mix this week is
+    # 75% resolved and 25% unresolved (most of its units have no position).
+    group(
+        live_project,
+        "want",
+        refunds,
+        40,
+        prefix="r",
+        outcomes=("resolved", "unresolved"),
+    )
+    window = (NOW - timedelta(days=14), NOW)
+    base = store.assignments(live_project, "want", window=window)
+
+    rows = map_read._sample(
+        base,
+        live_project,
+        "want",
+        "v1",
+        [str(refunds.id)],
+        (NOW - timedelta(days=7), NOW),
+        8,
+        map_read.POINT_FIELDS,
+        mix={"resolved": 300, "unresolved": 100},
+    )
+
+    outcomes = [row["fact__outcome"] for row in rows]
+    assert len(rows) == 8
+    assert outcomes.count("resolved") == 6 and outcomes.count("unresolved") == 2
+    # Each outcome's dots are its first units in md5 order, and so is the
+    # whole list.
+    hashes = [row["order_hash"] for row in rows]
+    assert hashes == sorted(hashes)
+
+
+@pytest.mark.django_db
+def test_an_outcome_short_of_mapped_units_leaves_its_dots_to_the_rest(live_project):
+    from tracer.services.topics import store
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    window = (NOW - timedelta(days=14), NOW)
+    base = store.assignments(live_project, "want", window=window)
+
+    rows = map_read._sample(
+        base,
+        live_project,
+        "want",
+        "v1",
+        [str(refunds.id)],
+        (NOW - timedelta(days=7), NOW),
+        6,
+        map_read.POINT_FIELDS,
+        mix={"resolved": 1, "unresolved": 1},
+    )
+
+    assert len(rows) == 6
+    assert {row["fact__outcome"] for row in rows} == {"resolved"}
+
+
+def test_since_is_named_as_the_maps_days_are():
+    end = datetime(2026, 12, 17, 10, tzinfo=UTC)
+    day0 = end - timedelta(days=14)
+    days = [(day0 + timedelta(days=i)).date().isoformat() for i in range(14)]
+    night = datetime(2026, 12, 12, 3, tzinfo=UTC)
+    noon = datetime(2026, 12, 12, 11, tzinfo=UTC)
+    before = datetime(2026, 11, 2, tzinfo=UTC)
+    # Dec 12 at 03:00 falls in the day that runs from Dec 11 at 10:00, as
+    # its dots do.
+    assert map_read.since_label(night, day0, days) == "Dec 11"
+    assert map_read.since_label(noon, day0, days) == "Dec 12"
+    assert map_read.since_label(before, day0, days) == "Nov 2"
+
+
+def test_groups_side_by_side_never_share_a_colour():
+    clusters = [
+        _c("a", 100, centroid=[0.0, 0.0, 0.0], radius=1.0, dots=10),
+        _c("b", 90, centroid=[2.5, 0.0, 0.0], radius=1.0, dots=10),
+        _c("c", 80, centroid=[20.0, 0.0, 0.0], radius=1.0, dots=10),
+    ]
+    color_indexes(clusters)
+    by_id = {c["id"]: c["color_index"] for c in clusters}
+    # a and b are not listed as neighbours, but their halos nearly touch.
+    assert by_id["a"] != by_id["b"]
+    # Far away, c takes a colour not used yet rather than repeating a.
+    assert by_id["c"] not in (by_id["a"], by_id["b"])
+
+
+def test_story_attributes_come_from_the_failing_parts():
+    def lobe(lid, failing, rows):
+        return {
+            "id": lid,
+            "outcome_mix": {"unresolved": failing, "escalated": 0},
+            "top_attrs": rows,
+        }
+
+    linked = {"key": "short", "v": "x", "share": 1.0, "lift": 9.9}
+    prompt = {"key": "prompt_version", "v": "v2.4", "share": 1.0, "lift": 1.2}
+    channel = {"key": "channel", "v": "email", "share": 0.4, "lift": 2.0}
+    language = {"key": "repo_language", "v": "Go", "share": 0.8, "lift": 4.0}
+    refund = lobe("refund:fail", 90, [linked, prompt, channel])
+    upgrade = lobe("upgrade:fail", 40, [language])
+    clusters = [
+        _c("refund", 100, lobes=[refund]),
+        _c("upgrade", 100, lobes=[upgrade]),
+    ]
+    for cluster in clusters:
+        cluster["flags"] = {"handoff_expected": False}
+
+    keys, values = map_read._stories(clusters, "country")
+
+    assert keys == ["prompt_version", "repo_language", "country"]
+    assert values == {"prompt_version": "v2.4", "repo_language": "Go"}
+    assert map_read._stories([], None) == ([], {})
+
+
+@pytest.mark.django_db
+def test_other_and_islands_each_keep_their_own_outcomes(live_project, no_map_lobes):
+    from tracer.models.topics import TopicReviewItem
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    item = TopicReviewItem.objects.create(
+        project=live_project,
+        lens="want",
+        proposed_name="Gift cards",
+        sessions=4,
+        first_seen=NOW - timedelta(days=2),
+        daily=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2],
+        quotes=[],
+        centroid=[0.0, 1.0, 0.0],
+        embed_model="hash-v1",
+    )
+    group(
+        live_project,
+        "want",
+        None,
+        4,
+        prefix="near",
+        centre=(-5.0, 0.0),
+        outcomes=("unresolved",),
+        embeddings={"want": [0.0, 1.0, 0.0]},
+    )
+    group(
+        live_project,
+        "want",
+        None,
+        6,
+        prefix="far",
+        centre=(5.0, -5.0),
+        embeddings={"want": [0.0, 0.0, 1.0]},
+    )
+
+    result = model_for(live_project)
+
+    clusters = {c["id"]: c for c in result["clusters"]}
+    island = clusters[f"sug:{item.id}"]
+    other = clusters["other"]
+    assert island["outcome_mix"]["unresolved"] == 4
+    assert sum(island["outcome_mix"].values()) == island["size"] == 4
+    # Other's own units only: the island's 4 unresolved units left it.
+    assert other["outcome_mix"]["unresolved"] == 0
+    assert sum(other["outcome_mix"].values()) == other["size"] == 6
+    # The island's first day with units names its since.
+    assert island["emerging"]["first_seen"] == result["meta"]["days"][12]
+
+
+@pytest.mark.django_db
+def test_a_suggestion_just_added_draws_as_a_sorting_island(live_project, no_map_lobes):
+    from tracer.models.topics import TopicReviewItem
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    item = TopicReviewItem.objects.create(
+        project=live_project,
+        lens="want",
+        proposed_name="Gift cards",
+        sessions=4,
+        first_seen=NOW - timedelta(days=2),
+        daily=[2, 2],
+        quotes=[],
+        centroid=[0.0, 1.0, 0.0],
+        embed_model="hash-v1",
+        state="accepted",
+    )
+    added = topic(
+        live_project,
+        "Gift cards",
+        status="active",
+        origin="review",
+        origin_ref={"review_id": str(item.id)},
+        first_seen_at=item.first_seen,
+        sort_progress={"done": 0, "total": None, "started_at": NOW.isoformat()},
+    )
+    group(
+        live_project,
+        "want",
+        None,
+        4,
+        prefix="near",
+        centre=(-5.0, 0.0),
+        embeddings={"want": [0.0, 1.0, 0.0]},
+    )
+    group(
+        live_project,
+        "want",
+        None,
+        6,
+        prefix="far",
+        centre=(5.0, -5.0),
+        embeddings={"want": [0.0, 0.0, 1.0]},
+    )
+
+    result = model_for(live_project)
+
+    clusters = {c["id"]: c for c in result["clusters"]}
+    gift = clusters[str(added.id)]
+    assert gift["kind"] == "added"
+    assert gift["flags"]["sorting"] is True
+    assert gift["size"] == 4 and gift["dots"] == 4
+    assert gift["color_index"] == map_read.EMERGING_COLOR
+    assert gift["emerging"]["review_id"] == str(item.id)
+    drawn = {p["id"] for p in result["points"] if p["cluster_id"] == str(added.id)}
+    assert drawn == {f"near-{i:03d}" for i in range(4)}
+    assert all(
+        p["topic_id"] == str(added.id)
+        for p in result["points"]
+        if p["cluster_id"] == str(added.id)
+    )
+    assert clusters["other"]["size"] == 6
+    assert not any(c["kind"] == "emerging" for c in result["clusters"])
+
+
+@pytest.mark.django_db
+def test_a_topic_added_then_undone_is_not_drawn(live_project, no_map_lobes):
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    undone = topic(
+        live_project,
+        "Refund status (part)",
+        status="hidden",
+        origin_ref={"removed": True},
+    )
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    group(live_project, "want", undone, 3, prefix="u", centre=(5.0, 5.0))
+
+    result = model_for(live_project)
+
+    clusters = {c["id"]: c for c in result["clusters"]}
+    assert str(undone.id) not in clusters
+    assert clusters["other"]["size"] == 3
+    drawn = {p["cluster_id"] for p in result["points"] if p["id"].startswith("u-")}
+    assert drawn == {"other"}
+
+
+@pytest.mark.django_db
+def test_a_grouping_sorted_again_waits_for_its_sort(live_project, no_map_lobes):
+    from tracer.tests._topics import topic
+
+    progress = {"done": 25, "total": 100, "started_at": NOW.isoformat()}
+    a = topic(live_project, "Refund status", sort_progress=progress)
+    b = topic(live_project, "Track an order", sort_progress=progress)
+    topic(live_project, "Login")
+    layout(live_project, "want")
+    group(live_project, "want", a, 5, prefix="a")
+    group(live_project, "want", b, 5, prefix="b")
+
+    result = model_for(live_project)
+
+    assert result["meta"]["state"] == "sorting"
+    assert result["meta"]["sorting_pct"] == 0.25
+    assert result["points"] == []
+
+
+@pytest.mark.django_db
+def test_a_renamed_topic_reads_its_new_name_at_once(live_project, no_map_lobes):
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    first = model_for(live_project)
+    refunds.name = "Refund questions"
+    refunds.save(update_fields=["name", "updated_at"])
+
+    again = model_for(live_project)
+
+    def name(result):
+        return next(c["name"] for c in result["clusters"] if c["id"] == str(refunds.id))
+
+    assert name(first) == "Refund status"
+    assert name(again) == "Refund questions"
+
+
+@pytest.mark.django_db
+def test_smaller_reads_and_topic_pages_draw_from_one_build(live_project, no_map_lobes):
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    login = topic(live_project, "Login")
+    sub = topic(live_project, "Refund late", parent=refunds)
+    layout(live_project, "want")
+    made = group(live_project, "want", refunds, 30, prefix="r")
+    TopicAssignment.objects.filter(fact__in=made[:5]).update(sub_topic=sub)
+    group(live_project, "want", login, 12, prefix="l", centre=(4.0, 0.0))
+
+    full = model_for(live_project)
+    small = model_for(live_project, max_points=100)
+    page = model_for(live_project, topic_id=str(refunds.id))
+
+    def refund_of(result):
+        return next(c for c in result["clusters"] if c["id"] == str(refunds.id))
+
+    # The tile's read keeps every group's exact size and mix, in fewer dots.
+    assert len(small["points"]) <= 100
+    assert refund_of(small)["size"] == 30
+    assert refund_of(small)["outcome_mix"] == refund_of(full)["outcome_mix"]
+    # A topic page: one dot stands for as many units as on the hub's map,
+    # with the topic's subtopics.
+    spp = full["meta"]["sessions_per_point"]
+    assert page["meta"]["sessions_per_point"] == spp
+    expected = [{"id": str(sub.id), "name": "Refund late", "sessions": 5}]
+    assert refund_of(page)["subtopics"] == expected
+    assert "subtopics" not in refund_of(full)

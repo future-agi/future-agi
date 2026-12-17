@@ -208,6 +208,10 @@ class TopicMapMetaSerializer(serializers.Serializer):
     caption = serializers.CharField(allow_null=True)
     attr_keys = serializers.ListField(child=serializers.CharField())
     story_key = serializers.CharField(allow_null=True)
+    # Additive: every story attribute, first first, and the value each one
+    # tells the story in (keys are attribute keys).
+    story_keys = serializers.ListField(child=serializers.CharField(), required=False)
+    story_values = serializers.JSONField(required=False)
     filter_note = serializers.CharField(allow_null=True)
     matched = serializers.IntegerField(allow_null=True)
     state = serializers.ChoiceField(choices=["ok", "sorting", "no_layout"])

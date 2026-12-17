@@ -101,6 +101,25 @@ def _fallback_ask(fact) -> str:
     return transcript.cut(answer or fact.summary or "", CARD_CHARS)
 
 
+def _reading(fact) -> dict:
+    """What a unit's reading recorded, for a drawer whose conversation text
+    can't be read: what the user asked for and what the agent did, each in
+    one line, and the words quoted from it."""
+    readings = fact.lens_readings if isinstance(fact.lens_readings, dict) else {}
+
+    def answer(lens: str) -> str:
+        reading = readings.get(lens)
+        value = reading.get("answer") if isinstance(reading, dict) else None
+        return transcript.cut(str(value or ""), CARD_CHARS)
+
+    quotes = [
+        transcript.cut(str(quote.get("quote") or ""), CARD_CHARS)
+        for quote in fact.quotes or []
+        if isinstance(quote, dict) and quote.get("quote")
+    ]
+    return {"asked": answer("want"), "did": answer("did"), "quotes": quotes[:3]}
+
+
 def _turn(value) -> int | None:
     if isinstance(value, bool):
         return None
@@ -418,7 +437,7 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 code="transcript_unavailable",
             )
         text = loaded.get(unit_id)
-        if not text:
+        if not text and fact is None:
             return self._gm.not_found(f"This {label['one']} is no longer available")
         entries = store.topics_for_units(project, [unit_id], [lens]).get(unit_id) or []
         entry = next((e for e in entries if e.get("lens") == lens), None)
@@ -431,9 +450,16 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             if entry and entry.get("topic_id")
             else None
         )
-        turns = transcript.parse_turns(
-            text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
-        )
+        # The conversation's text is no longer stored (or was never kept):
+        # the drawer reads what its reading recorded instead of nothing.
+        text = text or {}
+        missing = not text.get("content")
+        turns: list[dict] = []
+        if not missing:
+            turns = transcript.parse_turns(
+                text["content"], unit=unit, broke_turn=fact.broke_turn if fact else None
+            )
+        reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")
         return self._gm.success_response(
             {
@@ -450,6 +476,8 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                 "links": transcript.links(
                     project.id, unit, unit_id, started_at, text.get("trace_ids")
                 ),
+                "text_missing": missing,
+                "reading": reading,
             }
         )
 
