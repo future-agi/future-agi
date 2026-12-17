@@ -186,7 +186,7 @@ function TierCard({ tier, isCurrent, onUpgrade, signupCreditEligible = true }) {
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Free" : "Upgrade to PAYG"}
+          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
         </Button>
       )}
       {isCurrent && (
@@ -736,7 +736,8 @@ export function resolveMatrixPlans(plansData) {
     return keys.map((key) => {
       const cfg = plansData[key] || {};
       const name = cfg.display_name || V2_MATRIX_PLAN_LABELS[key] || key;
-      const monthly = cfg.platform_fee_monthly ?? cfg.monthly_usd;
+      // The catalog price first, as the plan card reads it.
+      const monthly = cfg.monthly_usd ?? cfg.platform_fee_monthly;
       const priceHint =
         typeof monthly === "number" && monthly > 0
           ? ` (${fCurrency(monthly)}/mo)`
@@ -1346,7 +1347,7 @@ export default function PricingPage() {
   const downgradeMutation = useMutation({
     mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
     onSuccess: () => {
-      enqueueSnackbar("Downgraded to Free plan", { variant: "success" });
+      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
     },
     onError: (err) =>
