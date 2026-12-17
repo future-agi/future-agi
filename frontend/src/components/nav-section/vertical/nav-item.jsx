@@ -60,7 +60,7 @@ const NavItem = forwardRef(
     const inLink = !hasChild && !disabled;
     // A row is 24 px in the desktop sidebar; the phone drawer asks for a
     // taller row (rowHeight) so each one is a full tap target.
-    const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+    const linkHeight = rowHeight ? `${rowHeight}px` : "20px";
 
     const renderContent = (
       <StyledNavItem
@@ -321,15 +321,15 @@ const StyledNavItem = styled(ListItemButton, {
       }),
     },
     icon: {
-      width: 14,
-      height: 14,
+      width: 12,
+      height: 12,
       flexShrink: 0,
       color: active ? theme.palette.text.primary : theme.palette.action.active,
     },
     label: {
       ...noWrapStyles,
-      fontSize: "12px",
-      lineHeight: "20px",
+      fontSize: "10px",
+      lineHeight: "16px",
       fontWeight: 400,
       textTransform: "none",
     },
@@ -361,16 +361,16 @@ const StyledNavItem = styled(ListItemButton, {
     // Root item
     ...(!subItem && {
       ...baseStyles.item,
-      minHeight: 24,
+      minHeight: 20,
       "& .icon": {
         ...baseStyles.icon,
         "& > span": {
-          height: "14px",
-          width: "14px",
+          height: "12px",
+          width: "12px",
         },
         "& svg": {
-          width: "14px",
-          height: "14px",
+          width: "12px",
+          height: "12px",
         },
       },
       "& .sub-icon": {
@@ -412,7 +412,7 @@ const StyledNavItem = styled(ListItemButton, {
     // Sub item
     ...(subItem && {
       ...baseStyles.item,
-      minHeight: 24,
+      minHeight: 20,
       "& .icon": {
         ...baseStyles.icon,
 

@@ -594,110 +594,110 @@ window.DS = {
    },
    "role": {
     "display": {
-     "size": 32,
-     "line": 40,
+     "size": 27,
+     "line": 34,
      "weight": 600,
      "tracking": "-0.02em",
      "use": "Rare: onboarding and empty-product heroes."
     },
     "title-lg": {
-     "size": 24,
-     "line": 32,
+     "size": 20,
+     "line": 27,
      "weight": 600,
      "tracking": "-0.01em",
      "use": "Rare: large headings on onboarding and empty-product pages."
     },
     "title-md": {
-     "size": 20,
-     "line": 28,
+     "size": 17,
+     "line": 24,
      "weight": 600,
      "tracking": "-0.01em",
      "use": "Rare: hero numbers and wide-dialog titles. Not page titles."
     },
     "title-sm": {
-     "size": 15,
-     "line": 22,
+     "size": 13,
+     "line": 19,
      "weight": 600,
      "tracking": "0",
      "use": "Page title, object header, dialog and drawer title."
     },
     "title-xs": {
-     "size": 12,
-     "line": 18,
+     "size": 10,
+     "line": 15,
      "weight": 500,
      "tracking": "0",
      "use": "Section title, panel title, group heading."
     },
     "body-md": {
-     "size": 12,
-     "line": 18,
+     "size": 10,
+     "line": 15,
      "weight": 400,
      "tracking": "0",
      "use": "Paragraphs, input values, long text."
     },
     "body-sm": {
-     "size": 12,
-     "line": 18,
+     "size": 10,
+     "line": 15,
      "weight": 400,
      "tracking": "0",
      "use": "UI default: table cells, nav, menus, lists."
     },
     "label-md": {
-     "size": 12,
-     "line": 18,
+     "size": 10,
+     "line": 15,
      "weight": 500,
      "tracking": "0",
      "use": "Buttons, row names, field labels, tabs."
     },
     "label-sm": {
-     "size": 11,
-     "line": 16,
+     "size": 9,
+     "line": 14,
      "weight": 500,
      "tracking": "0",
      "use": "Badges, tags, small buttons."
     },
     "caption": {
-     "size": 11,
-     "line": 16,
+     "size": 9,
+     "line": 14,
      "weight": 400,
      "tracking": "0",
      "use": "Descriptions under names, helper text, column headers."
     },
     "overline": {
-     "size": 11,
-     "line": 16,
+     "size": 9,
+     "line": 14,
      "weight": 500,
      "tracking": "0.04em",
      "case": "uppercase",
      "use": "Section labels only. Never sentences."
     },
     "code-sm": {
-     "size": 11,
-     "line": 16,
+     "size": 9,
+     "line": 14,
      "weight": 400,
      "tracking": "0",
      "family": "mono",
      "use": "Inline code, IDs, hashes, JSON."
     },
     "code-md": {
-     "size": 12,
-     "line": 18,
+     "size": 10,
+     "line": 15,
      "weight": 400,
      "tracking": "0",
      "family": "mono",
      "use": "Code blocks."
     },
     "metric-lg": {
-     "size": 24,
-     "line": 32,
+     "size": 20,
+     "line": 27,
      "weight": 600,
      "tracking": "-0.01em",
      "numeric": "tabular",
      "use": "Headline numbers in metric strips."
     },
     "metric-md": {
-     "size": 15,
-     "line": 22,
+     "size": 13,
+     "line": 19,
      "weight": 600,
      "tracking": "0",
      "numeric": "tabular",
@@ -705,7 +705,7 @@ window.DS = {
     }
    },
    "productAlias": {
-    "$description": "The product's own text variants (sx typography: \"s1\" \u2026 \"l3\"), each an alias of a role above. They carry size and line height only, so a screen keeps its weights. A theme must define them: without them every such text falls back to MUI's 14\u201316px default.",
+    "$description": "The product's own text variants (sx typography: \"s1\" \u00e2\u20ac\u00a6 \"l3\"), each an alias of a role above. They carry size and line height only, so a screen keeps its weights. A theme must define them: without them every such text falls back to MUI's 14\u00e2\u20ac\u201c16px default.",
     "s1": "body-sm",
     "s1_2": "body-md",
     "s2": "caption",
@@ -762,40 +762,40 @@ window.DS = {
   },
   "size": {
    "control": {
-    "xs": 24,
-    "sm": 28,
-    "md": 32,
-    "lg": 36
+    "xs": 20,
+    "sm": 24,
+    "md": 28,
+    "lg": 30
    },
    "controlPaddingX": {
-    "xs": 8,
-    "sm": 10,
-    "md": 12,
-    "lg": 14
+    "xs": 6,
+    "sm": 8,
+    "md": 8,
+    "lg": 10
    },
    "icon": {
-    "xs": 12,
-    "sm": 14,
-    "md": 16,
-    "lg": 20
+    "xs": 10,
+    "sm": 12,
+    "md": 14,
+    "lg": 17
    },
    "row": {
-    "compact": 28,
-    "default": 36,
-    "twoLine": 48
+    "compact": 24,
+    "default": 30,
+    "twoLine": 40
    },
    "tableHeader": {
-    "compact": 28,
-    "default": 32
+    "compact": 24,
+    "default": 28
    },
    "badge": {
-    "sm": 18,
-    "md": 20
+    "sm": 16,
+    "md": 18
    },
    "avatar": {
-    "sm": 20,
-    "md": 24,
-    "lg": 32
+    "sm": 18,
+    "md": 20,
+    "lg": 28
    },
    "drawer": {
     "sm": 480,

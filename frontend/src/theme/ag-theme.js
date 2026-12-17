@@ -20,15 +20,16 @@ function core(mode) {
       accentColor: p.border.focus,
       browserColorScheme: dark ? "dark" : "light",
       fontFamily: FONT,
-      // Design system table: values 12/18, headers 11/500 (label-sm).
-      fontSize: "12px",
+      // Design system table: values 10/15, headers 9/500 (label-sm); cell padding at 70% (spacing 6).
+      fontSize: "10px",
+      spacing: 6,
       foregroundColor: p.text.primary,
       backgroundColor: p.background.paper,
       cellTextColor: p.text.secondary,
       borderColor: p.border.subtle,
       headerBackgroundColor: p.background.paper,
       headerTextColor: p.text.subtitle,
-      headerFontSize: "11px",
+      headerFontSize: "9px",
       headerFontWeight: 500,
       selectedRowBackgroundColor: p.action.selected,
       rowHoverColor: p.action.hover,
@@ -82,11 +83,11 @@ function promptParams(mode) {
     borderColor: p.divider,
     columnBorder: true,
     headerColumnBorder: true,
-    headerFontSize: 11,
+    headerFontSize: 9,
     headerFontWeight: 500,
     wrapperBorderRadius: 0,
     rowHoverColor: "transparent",
-    fontSize: 12,
+    fontSize: 10,
   };
 }
 
@@ -103,7 +104,7 @@ export const AG_THEME_OVERRIDES = {
     wrapperBorderRadius: 0,
   },
   withColumnBorder: { columnBorder: true, headerColumnBorder: true },
-  dataGrid: { columnBorder: true, headerColumnBorder: true, headerHeight: 32 },
+  dataGrid: { columnBorder: true, headerColumnBorder: true, headerHeight: 28 },
   dataGridPadded: {
     columnBorder: true,
     headerColumnBorder: true,

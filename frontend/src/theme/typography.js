@@ -30,8 +30,8 @@ export const secondaryFont = "Inter, sans-serif";
 
 // ----------------------------------------------------------------------
 
-// Type comes from the Future AGI Design System (ds-tokens.js): 12px UI default,
-// 12px body, 11px smallest text (and the uppercase overline, `subheader`), weights 400/500/600 — fontWeightBold is 600, so
+// Type comes from the Future AGI Design System (ds-tokens.js): 10px UI default,
+// 10px body, 9px smallest text (and the uppercase overline, `subheader`), weights 400/500/600 — fontWeightBold is 600, so
 // anything asking for bold renders semibold. The legacy custom variants below
 // are snapped onto the same scale so existing screens keep their meaning.
 export const typography = {
@@ -51,24 +51,24 @@ export const typography = {
   fontFamily: primaryFont,
   fontSecondaryFamily: secondaryFont,
   subheader: {
-    fontSize: pxToRem(11),
-    lineHeight: "16px",
+    fontSize: pxToRem(9),
+    lineHeight: "14px",
     fontWeight: 500,
     letterSpacing: "0.04em",
   },
-  // Interface and reading text are both 12px; nothing uses 13px.
-  s1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s1_2: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s2: { fontSize: pxToRem(11), lineHeight: "16px" },
-  s2_1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s3: { fontSize: pxToRem(11), lineHeight: "16px" },
+  // Interface and reading text are both 10px.
+  s1: { fontSize: pxToRem(10), lineHeight: "15px" },
+  s1_2: { fontSize: pxToRem(10), lineHeight: "15px" },
+  s2: { fontSize: pxToRem(9), lineHeight: "14px" },
+  s2_1: { fontSize: pxToRem(10), lineHeight: "15px" },
+  s3: { fontSize: pxToRem(9), lineHeight: "14px" },
   // Page titles: compact, like Linear and PostHog.
-  m1: { fontSize: pxToRem(15), lineHeight: "22px" },
-  m2: { fontSize: pxToRem(15), lineHeight: "22px" },
-  // 15px is only for drawer/dialog titles (m2); m3 was used for body and
-  // card text, so it is the 12px section/body size.
-  m3: { fontSize: pxToRem(12), lineHeight: "18px" },
-  l1: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l2: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l3: { fontSize: pxToRem(20), lineHeight: "28px" },
+  m1: { fontSize: pxToRem(13), lineHeight: "19px" },
+  m2: { fontSize: pxToRem(13), lineHeight: "19px" },
+  // 13px is only for drawer/dialog titles (m2); m3 was used for body and
+  // card text, so it is the 10px section/body size.
+  m3: { fontSize: pxToRem(10), lineHeight: "15px" },
+  l1: { fontSize: pxToRem(20), lineHeight: "27px" },
+  l2: { fontSize: pxToRem(20), lineHeight: "27px" },
+  l3: { fontSize: pxToRem(17), lineHeight: "24px" },
 };

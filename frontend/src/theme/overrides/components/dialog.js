@@ -27,8 +27,8 @@ export function dialog(theme) {
       styleOverrides: {
         root: {
           padding: theme.spacing(2, 2.5, 1),
-          fontSize: 15,
-          lineHeight: "22px",
+          fontSize: 13,
+          lineHeight: "19px",
           fontWeight: 600,
         },
       },
@@ -37,8 +37,8 @@ export function dialog(theme) {
       styleOverrides: {
         root: {
           padding: theme.spacing(1, 2.5),
-          fontSize: 12,
-          lineHeight: "20px",
+          fontSize: 10,
+          lineHeight: "17px",
         },
         dividers: {
           borderTop: 0,

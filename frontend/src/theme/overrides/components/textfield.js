@@ -17,8 +17,8 @@ export function textField(theme) {
   };
 
   const font = {
-    label: { fontSize: 12, lineHeight: "18px" },
-    value: { fontSize: 12, lineHeight: "18px" },
+    label: { fontSize: 10, lineHeight: "15px" },
+    value: { fontSize: 10, lineHeight: "15px" },
   };
 
   return {
@@ -26,10 +26,10 @@ export function textField(theme) {
     MuiFormHelperText: {
       styleOverrides: {
         root: {
-          marginTop: 6,
+          marginTop: 4,
           marginLeft: 0,
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: 9,
+          lineHeight: "14px",
           color: theme.palette.text.subtitle,
         },
       },
@@ -145,14 +145,14 @@ export function textField(theme) {
         input: {
           backgroundColor: "transparent",
           color: theme.palette.text.primary,
-          padding: "6px 12px",
+          padding: "4px 8px",
           "::placeholder": {
             color: color.placeholder,
             opacity: 1,
           },
         },
         inputSizeSmall: {
-          padding: "4px 10px",
+          padding: "2px 8px",
         },
         // A multi-line box adds none of MUI's own padding, so its text keeps the
         // input padding above and starts where a single-line field's does.
@@ -213,11 +213,11 @@ export function textField(theme) {
           "&&&": {
             position: "relative",
             transform: "none",
-            marginBottom: 6,
+            marginBottom: 4,
             padding: 0,
             maxWidth: "100%",
-            fontSize: 12,
-            lineHeight: "18px",
+            fontSize: 10,
+            lineHeight: "15px",
             fontWeight: 500,
             color: theme.palette.text.primary,
           },
