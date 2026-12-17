@@ -1,0 +1,159 @@
+package trajectory
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+// Use only an isolated disposable DB. Never flush a DB or change server config.
+func budgetDB(t *testing.T) (*redis.Client, context.Context) {
+	t.Helper()
+	addr := os.Getenv("SEEN_BUDGET_TEST_REDIS")
+	if addr == "" {
+		t.Skip("SEEN_BUDGET_TEST_REDIS (disposable loopback Redis) not set")
+	}
+	if !strings.HasPrefix(addr, "127.0.0.1:") {
+		t.Fatal("loopback required")
+	}
+	r := redis.NewClient(&redis.Options{Addr: addr, DB: 12})
+	ctx := context.Background()
+	n, err := r.DBSize(ctx).Result()
+	if err != nil || n != 0 {
+		t.Fatalf("need empty test DB 12: size %d err %v", n, err)
+	}
+	t.Cleanup(func() {
+		keys, e := r.Keys(ctx, "*").Result()
+		if e == nil && len(keys) > 0 {
+			r.Del(ctx, keys...)
+		}
+		r.Close()
+	})
+	return r, ctx
+}
+func TestBudgetExpiredBatch(t *testing.T) {
+	r, ctx := budgetDB(t)
+	s := NewSeenStoreWithOptions(r, SeenOptions{RedisMaxFraction: -1})
+	s.Commit(ctx, []Item{{ProjectID: "p", ScopeID: "s", ItemHash: "a"}, {ProjectID: "p", ScopeID: "s", ItemHash: "b"}}, SeenStamp{At: time.Unix(100, 0)})
+	if ks := r.Keys(ctx, seenKeyPrefix+"*").Val(); len(ks) != 0 {
+		t.Fatalf("expired multi-field batch recreated %v (TTL %v)", ks, r.TTL(ctx, ks[0]).Val())
+	}
+}
+func TestBudgetAttribution(t *testing.T) {
+	r, ctx := budgetDB(t)
+	const capBytes = 64 << 10
+	opts := SeenOptions{RedisMaxBytes: capBytes, RedisMaxFraction: -1}
+	a := NewSeenStoreWithOptions(r, opts)
+	b := NewSeenStoreWithOptions(r, opts)
+	item := func(i int) Item { return Item{ProjectID: "p", ScopeID: "s", ItemHash: fmt.Sprintf("%032x", i)} }
+	count := func() int64 {
+		var n int64
+		for _, k := range r.Keys(ctx, seenKeyPrefix+"*").Val() {
+			n += r.HLen(ctx, k).Val()
+		}
+		return n
+	}
+	a.MarkCommitted(ctx, []Item{item(0)})
+	before := count()
+	// Return the data plane to the identical empty state; start with identical
+	// empty store state and change only unrelated occupancy before replay.
+	for _, key := range r.Keys(ctx, seenKeyPrefix+"*").Val() {
+		if err := r.Del(ctx, key).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Del(ctx, seenBudgetKey, seenBudgetWitness, SeenEpochKey).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Set(ctx, "unrelated", strings.Repeat("x", 2<<20), 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	b.MarkCommitted(ctx, []Item{item(0)})
+	if before != 1 || count() != before {
+		t.Fatalf("below store cap, before/after unrelated occupancy: %d/%d admitted", before, count())
+	}
+	var wg sync.WaitGroup
+	for j, s := range []*SeenStore{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var batch []Item
+			for i := 0; i < 1024; i++ {
+				batch = append(batch, item(2+1024*j+i))
+			}
+			s.MarkCommitted(ctx, batch)
+		}()
+	}
+	wg.Wait()
+	n := count()
+	if n <= 2 || n >= 2050 || a.Stats().BudgetSkips+b.Stats().BudgetSkips == 0 {
+		t.Fatalf("own growth not limited: n=%d", n)
+	}
+	var measured int64
+	for _, k := range r.Keys(ctx, "traj:*").Val() {
+		measured += r.MemoryUsage(ctx, k, 0).Val()
+	}
+	if measured > capBytes {
+		t.Fatalf("attributable MEMORY USAGE %d exceeds %d", measured, capBytes)
+	}
+	reserved, err := r.Get(ctx, seenBudgetWitness).Int64()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("admitted %d entries; field+key reservations=%d attributable MEMORY USAGE=%d cap=%d", n, reserved, measured, capBytes)
+}
+
+func TestBudgetLifetime(t *testing.T) {
+	env := newSeenV2Env(t)
+	ctx := context.Background()
+	opts := SeenOptions{RedisMaxBytes: 1 << 20, RedisMaxFraction: -1}
+	items := seenV2Items(seenV2Pid)
+	s := env.store(opts)
+	s.MarkCommitted(ctx, items)
+	reserved := func() int64 {
+		n, err := env.rdb.Get(ctx, seenBudgetWitness).Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	original := reserved()
+	if original == 0 || len(env.seenKeys()) != 2 {
+		t.Fatal("not admitted")
+	}
+	env.store(opts).MarkCommitted(ctx, items)
+	if reserved() != original {
+		t.Fatal("new collector double-reserved retry")
+	}
+	if _, err := s.EraseProject(ctx, seenV2Pid); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.seenKeys()) != 0 || reserved() != original {
+		t.Fatal("erase did not leave only conservative anonymous reservations")
+	}
+	s.MarkCommitted(ctx, items)
+	if reserved() != 2*original {
+		t.Fatal("recreation must reserve before writing")
+	}
+	env.advance(6 * 24 * time.Hour)
+	s.MarkCommitted(ctx, items)
+	if reserved() != original {
+		t.Fatalf("expired reservation not reclaimed: %d vs %d", reserved(), original)
+	}
+	env.mr.Del(seenBudgetKey)
+	s.MarkCommitted(ctx, seenV2Items(seenV2Pid2))
+	if len(env.seenKeys()) != 2 || s.RedisErrors() == 0 {
+		t.Fatal("incomplete ledger must deny shared writes")
+	}
+	env.mr.Del(seenBudgetWitness)
+	s.MarkCommitted(ctx, seenV2Items(seenV2Pid2))
+	if len(env.seenKeys()) != 2 {
+		t.Fatal("lost ledger and witness with surviving epoch must not bootstrap")
+	}
+}
