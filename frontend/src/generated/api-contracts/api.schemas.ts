@@ -11745,6 +11745,105 @@ export interface DatasetStarResponseApi {
   result: DatasetStarResultApi;
 }
 
+export type TaskResultApiRow = { [key: string]: string };
+
+export type TaskResultApiLanesItem = { [key: string]: string };
+
+export interface TaskResultApi {
+  row: TaskResultApiRow;
+  lanes: TaskResultApiLanesItem[];
+}
+
+export interface TaskResponseApi {
+  status: boolean;
+  result: TaskResultApi;
+}
+
+export type ReviewResultApiVerdictsItem = { [key: string]: string };
+
+export type ReviewResultApiNotesItem = { [key: string]: string };
+
+export type ReviewResultApiProgress = { [key: string]: number };
+
+export type ReviewResultApiRows = { [key: string]: { [key: string]: string } };
+
+export interface ReviewResultApi {
+  viewed: boolean;
+  flagged: boolean;
+  verdicts: ReviewResultApiVerdictsItem[];
+  notes: ReviewResultApiNotesItem[];
+  progress: ReviewResultApiProgress;
+  rows: ReviewResultApiRows;
+}
+
+export interface ReviewResponseApi {
+  status: boolean;
+  result: ReviewResultApi;
+}
+
+export type VerdictApiChoice =
+  (typeof VerdictApiChoice)[keyof typeof VerdictApiChoice];
+
+export const VerdictApiChoice = {
+  left: "left",
+  right: "right",
+  tie: "tie",
+  both_bad: "both_bad",
+} as const;
+
+export interface VerdictApi {
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  left_run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  right_run_id?: string;
+  choice?: VerdictApiChoice;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  reason?: string;
+  blind?: boolean;
+}
+
+export interface ReviewNoteApi {
+  /**
+   * @minLength 1
+   * @maxLength 8000
+   */
+  text: string;
+  /**
+   * @minLength 1
+   * @maxLength 263
+   */
+  run_id?: string;
+  /** @minimum 1 */
+  step_n?: number;
+}
+
+export interface ReviewWriteApi {
+  row_id: string;
+  /**
+   * @minItems 1
+   * @maxItems 8
+   */
+  run_ids: string[];
+  viewed?: boolean;
+  flagged?: boolean;
+  verdict?: VerdictApi;
+  note?: ReviewNoteApi;
+  /**
+   * @minLength 1
+   * @maxLength 41
+   */
+  undo?: string;
+}
+
 export interface DeleteEvalTemplateApi {
   eval_template_id: string;
 }
@@ -17872,6 +17971,41 @@ export interface UserResponseSchemaApi {
   schema?: UserResponseSchemaApiSchema;
   readonly organization?: string;
   schema_type?: UserResponseSchemaApiSchemaType;
+}
+
+export type MatchResultApiTargetsItem = { [key: string]: string };
+
+export type MatchResultApiOptions = { [key: string]: string };
+
+export type MatchResultApiA = { [key: string]: string };
+
+export type MatchResultApiB = { [key: string]: string };
+
+export type MatchResultApiMetricsItem = { [key: string]: string };
+
+export type MatchResultApiRowsItem = { [key: string]: string };
+
+export interface MatchResultApi {
+  targets?: MatchResultApiTargetsItem[];
+  options?: MatchResultApiOptions;
+  /** @minLength 1 */
+  match_by?: string;
+  a?: MatchResultApiA;
+  b?: MatchResultApiB;
+  matched?: number;
+  only_a?: number;
+  only_b?: number;
+  duplicates_a?: number;
+  duplicates_b?: number;
+  no_key_a?: number;
+  no_key_b?: number;
+  metrics?: MatchResultApiMetricsItem[];
+  rows?: MatchResultApiRowsItem[];
+}
+
+export interface MatchResponseApi {
+  status: boolean;
+  result: MatchResultApi;
 }
 
 export interface RunPromptForRowsRequestApi {
@@ -71193,6 +71327,29 @@ export type ModelHubDatasetsRowsActivityListParams = {
   cursor?: string;
 };
 
+export type DatasetTaskCompareParams = {
+  row: string;
+  /**
+   * @minLength 1
+   * @maxLength 2111
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 2167
+   */
+  trials?: string;
+};
+
+export type DatasetTaskReviewReadParams = {
+  row: string;
+  /**
+   * @minLength 1
+   * @maxLength 2111
+   */
+  runs: string;
+};
+
 export type ModelHubDevelopsGetDatasetsListParams = {
   search_text?: string;
   /**
@@ -72099,6 +72256,19 @@ export type ModelHubResponseSchemaList200 = {
   next?: string;
   previous?: string;
   results: UserResponseSchemaApi[];
+};
+
+export type ResultsMatchParams = {
+  /**
+   * @minLength 1
+   * @maxLength 73
+   */
+  runs: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  match_by?: string;
 };
 
 export type ModelHubScoresListParams = {

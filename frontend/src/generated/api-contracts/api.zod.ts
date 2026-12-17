@@ -24037,6 +24037,126 @@ export const ModelHubDatasetsStarDeleteResponse = zod.object({
   }),
 });
 
+export const DatasetTaskCompareParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetTaskCompareQueryRunsMax = 2111;
+
+export const datasetTaskCompareQueryTrialsMax = 2167;
+
+export const DatasetTaskCompareQueryParams = zod.object({
+  row: zod.guid(),
+  runs: zod.string().min(1).max(datasetTaskCompareQueryRunsMax),
+  trials: zod.string().min(1).max(datasetTaskCompareQueryTrialsMax).optional(),
+});
+
+export const DatasetTaskCompareResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    row: zod.record(zod.string(), zod.string()),
+    lanes: zod.array(zod.record(zod.string(), zod.string())),
+  }),
+});
+
+export const DatasetTaskReviewReadParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetTaskReviewReadQueryRunsMax = 2111;
+
+export const DatasetTaskReviewReadQueryParams = zod.object({
+  row: zod.guid(),
+  runs: zod.string().min(1).max(datasetTaskReviewReadQueryRunsMax),
+});
+
+export const DatasetTaskReviewReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    viewed: zod.boolean(),
+    flagged: zod.boolean(),
+    verdicts: zod.array(zod.record(zod.string(), zod.string())),
+    notes: zod.array(zod.record(zod.string(), zod.string())),
+    progress: zod.record(zod.string(), zod.number()),
+    rows: zod.record(zod.string(), zod.record(zod.string(), zod.string())),
+  }),
+});
+
+export const DatasetTaskReviewWriteParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetTaskReviewWriteBodyRunIdsItemMax = 263;
+
+export const datasetTaskReviewWriteBodyRunIdsMax = 8;
+
+export const datasetTaskReviewWriteBodyVerdictLeftRunIdMax = 263;
+
+export const datasetTaskReviewWriteBodyVerdictRightRunIdMax = 263;
+
+export const datasetTaskReviewWriteBodyVerdictReasonMax = 4000;
+
+export const datasetTaskReviewWriteBodyNoteTextMax = 8000;
+
+export const datasetTaskReviewWriteBodyNoteRunIdMax = 263;
+
+export const datasetTaskReviewWriteBodyUndoMax = 41;
+
+export const DatasetTaskReviewWriteBody = zod.object({
+  row_id: zod.guid(),
+  run_ids: zod
+    .array(zod.string().min(1).max(datasetTaskReviewWriteBodyRunIdsItemMax))
+    .min(1)
+    .max(datasetTaskReviewWriteBodyRunIdsMax),
+  viewed: zod.boolean().optional(),
+  flagged: zod.boolean().optional(),
+  verdict: zod
+    .object({
+      left_run_id: zod
+        .string()
+        .min(1)
+        .max(datasetTaskReviewWriteBodyVerdictLeftRunIdMax)
+        .optional(),
+      right_run_id: zod
+        .string()
+        .min(1)
+        .max(datasetTaskReviewWriteBodyVerdictRightRunIdMax)
+        .optional(),
+      choice: zod.enum(["left", "right", "tie", "both_bad"]).optional(),
+      reason: zod
+        .string()
+        .min(1)
+        .max(datasetTaskReviewWriteBodyVerdictReasonMax)
+        .optional(),
+      blind: zod.boolean().optional(),
+    })
+    .optional(),
+  note: zod
+    .object({
+      text: zod.string().min(1).max(datasetTaskReviewWriteBodyNoteTextMax),
+      run_id: zod
+        .string()
+        .min(1)
+        .max(datasetTaskReviewWriteBodyNoteRunIdMax)
+        .optional(),
+      step_n: zod.number().min(1).optional(),
+    })
+    .optional(),
+  undo: zod.string().min(1).max(datasetTaskReviewWriteBodyUndoMax).optional(),
+});
+
+export const DatasetTaskReviewWriteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    viewed: zod.boolean(),
+    flagged: zod.boolean(),
+    verdicts: zod.array(zod.record(zod.string(), zod.string())),
+    notes: zod.array(zod.record(zod.string(), zod.string())),
+    progress: zod.record(zod.string(), zod.number()),
+    rows: zod.record(zod.string(), zod.record(zod.string(), zod.string())),
+  }),
+});
+
 export const ModelHubDeleteEvalTemplateCreateBody = zod.object({
   eval_template_id: zod.guid(),
 });
@@ -35155,6 +35275,35 @@ export const ModelHubResponseSchemaPartialUpdateResponse = zod.object({
 
 export const ModelHubResponseSchemaDeleteParams = zod.object({
   id: zod.string(),
+});
+
+export const resultsMatchQueryRunsMax = 73;
+
+export const resultsMatchQueryMatchByMax = 255;
+
+export const ResultsMatchQueryParams = zod.object({
+  runs: zod.string().min(1).max(resultsMatchQueryRunsMax),
+  match_by: zod.string().min(1).max(resultsMatchQueryMatchByMax).optional(),
+});
+
+export const ResultsMatchResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    targets: zod.array(zod.record(zod.string(), zod.string())).optional(),
+    options: zod.record(zod.string(), zod.string()).optional(),
+    match_by: zod.string().min(1).optional(),
+    a: zod.record(zod.string(), zod.string()).optional(),
+    b: zod.record(zod.string(), zod.string()).optional(),
+    matched: zod.number().optional(),
+    only_a: zod.number().optional(),
+    only_b: zod.number().optional(),
+    duplicates_a: zod.number().optional(),
+    duplicates_b: zod.number().optional(),
+    no_key_a: zod.number().optional(),
+    no_key_b: zod.number().optional(),
+    metrics: zod.array(zod.record(zod.string(), zod.string())).optional(),
+    rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
 });
 
 export const modelHubRunPromptForRowsCreateBodyRowIdsDefault = [];

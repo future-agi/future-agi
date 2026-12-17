@@ -17334,6 +17334,142 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/task-compare/": {
+      get: {
+        operationId: "dataset_task_compare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2111,
+            },
+          },
+          trials: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2167,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/TaskResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/task-compare/review/": {
+      get: {
+        operationId: "dataset_task_review_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          row: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2111,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "dataset_task_review_write",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ReviewWrite",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ReviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/delete-eval-template/": {
       post: {
         operationId: "model-hub_delete-eval-template_create",
@@ -27715,6 +27851,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/results/match/": {
+      get: {
+        operationId: "results_match",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 73,
+            },
+          },
+          match_by: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 255,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MatchResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -116703,6 +116888,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MatchResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MatchResult",
+        },
+      },
+    },
     MemberListResponse: {
       required: ["status", "result"],
       type: "object",
@@ -124379,6 +124577,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ReviewLabelCommentRequest",
           },
           default: [],
+        },
+      },
+    },
+    ReviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ReviewResult",
+        },
+      },
+    },
+    ReviewWrite: {
+      required: ["row_id", "run_ids"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        run_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 263,
+            minLength: 1,
+          },
+          maxItems: 8,
+          minItems: 1,
+        },
+        viewed: {
+          title: "Viewed",
+          type: "boolean",
+        },
+        flagged: {
+          title: "Flagged",
+          type: "boolean",
+        },
+        verdict: {
+          $ref: "#/definitions/Verdict",
+        },
+        note: {
+          $ref: "#/definitions/ReviewNote",
+        },
+        undo: {
+          title: "Undo",
+          type: "string",
+          maxLength: 41,
+          minLength: 1,
         },
       },
     },
@@ -136412,6 +136664,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           readOnly: true,
+        },
+      },
+    },
+    TaskResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/TaskResult",
         },
       },
     },
@@ -175899,6 +176164,99 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    MatchResult: {
+      type: "object",
+      properties: {
+        targets: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        options: {
+          title: "Options",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        match_by: {
+          title: "Match by",
+          type: "string",
+          minLength: 1,
+        },
+        a: {
+          title: "A",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        b: {
+          title: "B",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        matched: {
+          title: "Matched",
+          type: "integer",
+        },
+        only_a: {
+          title: "Only a",
+          type: "integer",
+        },
+        only_b: {
+          title: "Only b",
+          type: "integer",
+        },
+        duplicates_a: {
+          title: "Duplicates a",
+          type: "integer",
+        },
+        duplicates_b: {
+          title: "Duplicates b",
+          type: "integer",
+        },
+        no_key_a: {
+          title: "No key a",
+          type: "integer",
+        },
+        no_key_b: {
+          title: "No key b",
+          type: "integer",
+        },
+        metrics: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
     MemberListResult: {
       required: ["results", "total", "page", "limit"],
       type: "object",
@@ -180790,6 +181148,113 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    ReviewResult: {
+      required: ["viewed", "flagged", "verdicts", "notes", "progress", "rows"],
+      type: "object",
+      properties: {
+        viewed: {
+          title: "Viewed",
+          type: "boolean",
+        },
+        flagged: {
+          title: "Flagged",
+          type: "boolean",
+        },
+        verdicts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        notes: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        progress: {
+          title: "Progress",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        rows: {
+          title: "Rows",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    ReviewNote: {
+      required: ["text"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+          maxLength: 8000,
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        step_n: {
+          title: "Step n",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    Verdict: {
+      type: "object",
+      properties: {
+        left_run_id: {
+          title: "Left run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        right_run_id: {
+          title: "Right run id",
+          type: "string",
+          maxLength: 263,
+          minLength: 1,
+        },
+        choice: {
+          title: "Choice",
+          type: "string",
+          enum: ["left", "right", "tie", "both_bad"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        blind: {
+          title: "Blind",
+          type: "boolean",
+        },
+      },
     },
     RlAccessLock: {
       required: [
@@ -195707,6 +196172,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         data: {
           $ref: "#/definitions/SyntheticDatasetUpdateData",
+        },
+      },
+    },
+    TaskResult: {
+      required: ["row", "lanes"],
+      type: "object",
+      properties: {
+        row: {
+          title: "Row",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        lanes: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
         },
       },
     },
