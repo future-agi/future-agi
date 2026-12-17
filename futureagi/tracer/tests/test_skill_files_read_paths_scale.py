@@ -1530,8 +1530,7 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
     errors = []
     seen = {position: [] for position in range(CONCURRENT_READERS)}
     barriers = [
-        threading.Barrier(CONCURRENT_READERS + 1)
-        for _ in range(CONCURRENT_BATCHES)
+        threading.Barrier(CONCURRENT_READERS + 1) for _ in range(CONCURRENT_BATCHES)
     ]
 
     def abort_barriers():
