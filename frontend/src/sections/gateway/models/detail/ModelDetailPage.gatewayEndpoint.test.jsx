@@ -164,7 +164,7 @@ function renderDetail(url = "/dashboard/gateway/models/openai/gpt-4o") {
   return renderModelsAt(url, <ModelDetailPage />);
 }
 
-async function readOverviewSnippets() {
+async function readApiQuickstartSnippets() {
   const quickstart = await screen.findByTestId("model-quickstart-code");
   const codeByTab = {};
   for (const key of ["python", "typescript", "curl", "cli"]) {
@@ -251,19 +251,30 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
     expect(location.pathname).toBe("/dashboard/gateway/models/gpt-4o");
   });
 
-  it("resolves loopback console to http://localhost:8090/v1 across Overview, Try it, and API tabs without hardcoded gateway.futureagi.com", async () => {
+  it("shows model name and ID once on Overview and keeps QuickstartCodeCard on the API tab only", async () => {
     renderDetail();
 
-    const { quickstart, codeByTab } = await readOverviewSnippets();
-    for (const [key, code] of Object.entries(codeByTab)) {
-      if (key !== "cli") {
-        expect(code, key).toContain(LOOPBACK_URL);
-      }
-      expect(code, key).toContain("sk-agentcc-");
-      expect(code, key).not.toContain("YOUR_GATEWAY_URL");
-      expect(code, key).not.toContain("gateway.futureagi.com");
-    }
-    expect(quickstart.textContent).not.toContain("YOUR_GATEWAY_URL");
+    const heading = await screen.findByRole("heading", { level: 1, name: "GPT-4o" });
+    expect(heading).toBeInTheDocument();
+    expect(screen.getAllByText("GPT-4o")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Copy model ID" })).toHaveLength(1);
+
+    const hero = screen.getByTestId("model-overview-hero");
+    expect(within(hero).queryByRole("button", { name: "Copy model ID" })).toBeNull();
+    expect(within(hero).queryByText("openai/gpt-4o")).toBeNull();
+    expect(screen.queryByTestId("model-quickstart-code")).toBeNull();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Try it" }));
+    expect(screen.queryByTestId("model-quickstart-code")).toBeNull();
+
+    await userEvent.click(screen.getByRole("tab", { name: "API" }));
+    expect(await screen.findByTestId("model-quickstart-code")).toBeInTheDocument();
+  });
+
+  it("resolves loopback console to http://localhost:8090/v1 across Try it and API tabs without hardcoded gateway.futureagi.com", async () => {
+    renderDetail();
+    await screen.findByTestId("model-overview-hero");
+    expect(screen.queryByTestId("model-quickstart-code")).toBeNull();
 
     const { dialog, codeByTab: modalCodes } = await readModalSnippets();
     for (const [label, code] of Object.entries(modalCodes)) {
@@ -284,23 +295,27 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
     expect(headersCode).toContain(LOOPBACK_URL);
     expect(headersCode).toContain("sk-agentcc-");
     expect(screen.getByRole("button", { name: "Copy base URL" })).toBeInTheDocument();
+
+    const { quickstart, codeByTab } = await readApiQuickstartSnippets();
+    for (const [key, code] of Object.entries(codeByTab)) {
+      if (key !== "cli") {
+        expect(code, key).toContain(LOOPBACK_URL);
+      }
+      expect(code, key).toContain("sk-agentcc-");
+      expect(code, key).not.toContain("YOUR_GATEWAY_URL");
+      expect(code, key).not.toContain("gateway.futureagi.com");
+    }
+    expect(quickstart.textContent).not.toContain("YOUR_GATEWAY_URL");
     expect(document.body.textContent).not.toContain("gateway.futureagi.com");
   });
 
-  it("passes configured public gateway URL through on Overview, Try it, and API tabs", async () => {
+  it("passes configured public gateway URL through on Try it and API tabs", async () => {
     gatewayState.hosted = true;
     gatewayState.deploymentModeConfirmed = true;
     gatewayState.baseUrl = `${PUBLIC_URL}/`;
     renderDetail();
-
-    const { codeByTab } = await readOverviewSnippets();
-    for (const [key, code] of Object.entries(codeByTab)) {
-      if (key !== "cli") {
-        expect(code, key).toContain(PUBLIC_URL);
-      }
-      expect(code, key).toContain("sk-agentcc-");
-      expect(code, key).not.toContain("gateway.futureagi.com");
-    }
+    await screen.findByTestId("model-overview-hero");
+    expect(screen.queryByTestId("model-quickstart-code")).toBeNull();
 
     const { dialog, codeByTab: modalCodes } = await readModalSnippets();
     for (const [label, code] of Object.entries(modalCodes)) {
@@ -315,6 +330,15 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
       expect(code, label).toContain("sk-agentcc-");
     }
     expect(headersCode).toContain(PUBLIC_URL);
+
+    const { codeByTab } = await readApiQuickstartSnippets();
+    for (const [key, code] of Object.entries(codeByTab)) {
+      if (key !== "cli") {
+        expect(code, key).toContain(PUBLIC_URL);
+      }
+      expect(code, key).toContain("sk-agentcc-");
+      expect(code, key).not.toContain("gateway.futureagi.com");
+    }
     expect(document.body.textContent).not.toContain("gateway.futureagi.com");
   });
 
@@ -340,18 +364,8 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
       gatewayState.deploymentModeConfirmed = deploymentModeConfirmed;
       gatewayState.baseUrl = baseUrl;
       renderDetail();
-
-      const { codeByTab } = await readOverviewSnippets();
-      for (const [key, code] of Object.entries(codeByTab)) {
-        if (key !== "cli") {
-          expect(code, key).toContain(PLACEHOLDER_URL);
-        }
-        expect(code, key).toContain("sk-agentcc-");
-        expect(code, key).not.toContain("gateway.futureagi.com");
-      }
-      const overviewNote = screen.getByTestId("quickstart-endpoint-note");
-      expect(overviewNote).toHaveTextContent("AGENTCC_GATEWAY_PUBLIC_URL");
-      expect(overviewNote).toHaveTextContent(expectedReported);
+      await screen.findByTestId("model-overview-hero");
+      expect(screen.queryByTestId("model-quickstart-code")).toBeNull();
 
       const { dialog, codeByTab: modalCodes } = await readModalSnippets();
       for (const [label, code] of Object.entries(modalCodes)) {
@@ -371,6 +385,18 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
       const apiNote = screen.getByTestId("model-api-endpoint-note");
       expect(apiNote).toHaveTextContent("AGENTCC_GATEWAY_PUBLIC_URL");
       expect(apiNote).toHaveTextContent(expectedReported);
+
+      const { codeByTab } = await readApiQuickstartSnippets();
+      for (const [key, code] of Object.entries(codeByTab)) {
+        if (key !== "cli") {
+          expect(code, key).toContain(PLACEHOLDER_URL);
+        }
+        expect(code, key).toContain("sk-agentcc-");
+        expect(code, key).not.toContain("gateway.futureagi.com");
+      }
+      const quickstartNote = screen.getByTestId("quickstart-endpoint-note");
+      expect(quickstartNote).toHaveTextContent("AGENTCC_GATEWAY_PUBLIC_URL");
+      expect(quickstartNote).toHaveTextContent(expectedReported);
       expect(document.body.textContent).not.toContain("gateway.futureagi.com");
     },
   );
