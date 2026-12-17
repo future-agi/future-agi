@@ -23,7 +23,7 @@ import AppLogo from "../components/AppLogo";
 import { APP_LOGOS } from "../app-logos.generated";
 
 describe("connector dead-host and readiness rules", () => {
-  it("flags verified NXDOMAIN/NODATA MCP hosts and sunset-only REST origins as unreachable, never available or verified", () => {
+  it("flags verified NXDOMAIN/NODATA MCP hosts and dead-listed REST origins as unreachable, never available or verified", () => {
     const dustProvider = {
       id: "vendor-mcp",
       kind: "vendor_mcp",
@@ -39,18 +39,19 @@ describe("connector dead-host and readiness rules", () => {
       url_template: "https://mcp.bizzabo.com/mcp",
       credential: { mode: "shared", kind: "api_key", label: "Bizzabo API key" },
     };
-    // The unreachable set is generated from the connector catalog: hosts used
-    // only by sunset providers. A managed REST provider is served from the
+    // The unreachable set is generated from the probed dead-host list
+    // (agentcc-gateway/catalog/connectors/dead-hosts.json), minus hosts an
+    // active provider still serves. A managed REST provider is served from the
     // templated connectors host, so its dead upstream shows in the tool origin.
     const restManagedDead = {
       id: "managed",
       kind: "rest_openapi",
       tier: "listed",
-      url_template: "https://{connectorsHost}/bamboohr/mcp",
+      url_template: "https://{connectorsHost}/acumatica/mcp",
       tools: [
         {
           name: "list_employees",
-          inputSchema: { "x-origin": "https://api.bamboohr.com" },
+          inputSchema: { "x-origin": "https://api.acumatica.com" },
         },
       ],
       credential: {
@@ -315,6 +316,8 @@ describe("connector dead-host and readiness rules", () => {
       verified: 0,
       listed: 3,
       inlineTools: 1,
+      uniqueApps: 3,
+      connectionMethods: 1,
     });
   });
 });
