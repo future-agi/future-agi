@@ -1326,7 +1326,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_author_additions_captures_spend_journal_on_success_and_failure(
-    monkeypatch, writer_exit
+    monkeypatch, settings, organization, writer_exit
 ):
     from unittest.mock import Mock
 
@@ -1375,8 +1375,12 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    # The writer's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-test",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     spend_out: dict[str, object] = {}
 
@@ -1402,7 +1406,9 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
 
 
 @pytest.mark.django_db
-def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
+def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(
+    monkeypatch, settings, organization
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1433,8 +1439,11 @@ def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch
         lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash"},
     )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     owner = SimpleNamespace(
-        pk="writer-pre-exec", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="writer-pre-exec",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     pre_exec_spend: dict[str, object] = {}
 

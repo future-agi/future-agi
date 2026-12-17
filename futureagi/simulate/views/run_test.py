@@ -44,6 +44,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Column, Row
 from model_hub.models.evals_metric import EvalTemplate
@@ -3486,10 +3487,9 @@ class TestExecutionDetailView(APIView):
             except NotFound:
                 # Invalid page (e.g. page 2 when only 1 page exists) — return early
                 total_count = call_executions.count()
-                try:
-                    page_size = int(request.query_params.get("limit", 30))
-                except (ValueError, TypeError):
-                    page_size = 30
+                page_size = clamp_page_size(
+                    request.query_params.get("limit"), default=30
+                )
                 total_pages = (
                     math.ceil(total_count / page_size)
                     if total_count > 0 and page_size > 0
@@ -6191,6 +6191,9 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 
 MAX_EXECUTION_IDS = 100
+# Summary rows are small, and the runs filter index reads them 500 at a time
+# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
@@ -6211,6 +6214,7 @@ def _execution_summaries(request, run_test, status_filter: str) -> Response:
     if status_filter:
         executions = executions.filter(status=status_filter)
     paginator = ExtendedPageNumberPagination()
+    paginator.max_page_size = EXECUTION_SUMMARY_MAX_PAGE_SIZE
     page = paginator.paginate_queryset(executions, request)
     page_list = list(page or [])
     labels = run_version_labels([e.id for e in page_list])
@@ -8885,6 +8889,7 @@ class TestExecutionRerunView(APIView):
         Returns:
             tuple: (successful_rerun_ids: list[str], failed_reruns: list[dict])
         """
+        from simulate.models.chat_simulator import SDKPromptChatSend
         from simulate.models.test_execution import CallTranscript
 
         if rerun_type != "call_and_eval":
@@ -8931,6 +8936,9 @@ class TestExecutionRerunView(APIView):
             with transaction.atomic():
                 if call_ids_to_delete_transcripts:
                     CallTranscript.objects.filter(
+                        call_execution_id__in=call_ids_to_delete_transcripts
+                    ).delete()
+                    SDKPromptChatSend.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
                     # The earlier attempt's log: hidden, not removed.

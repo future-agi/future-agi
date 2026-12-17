@@ -42,6 +42,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
@@ -174,6 +175,15 @@ class GetKeysView(APIView):
                         raise
             if not org_api_key.enabled:
                 return self._gm.forbidden_response("System API key is disabled.")
+            if not org_api_key.secret_key:
+                logger.error(
+                    "org_system_api_key_unreadable",
+                    organization_id=str(user_organization.id),
+                    key_id=str(org_api_key.id),
+                )
+                return self._gm.internal_server_error_response(
+                    "Failed to retrieve API keys"
+                )
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})
@@ -244,6 +254,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 return self._gm.bad_request(
                     "page_number must be >= 0 and page_size must be >= 1."
                 )
+            page_size = clamp_page_size(page_size, default=20)
 
             # Sorting parameters from frontend
             sort_field = request.query_params.get("sort_field", "created_at")
@@ -294,7 +305,10 @@ class SecretKeyAPIViewSet(ViewSet):
                     "id": key.id,
                     "key_name": key.name,
                     "api_key": mask_key(key.api_key),
-                    "secret_key": mask_key(key.secret_key),
+                    "secret_key": (
+                        key.secret_key_hint
+                        or (mask_key(key.secret_key) if key.secret_key else "****")
+                    ),
                     "created_by": getattr(key.user or key.minted_by, "name", None),
                     "created_at": key.created_at,
                     "enabled": key.enabled,
@@ -561,6 +575,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 )
             except Exception:
                 logger.debug("deployment_telemetry_api_key_event_failed", exc_info=True)
+            if not org_key.secret_key:
+                return self._gm.internal_server_error_response(
+                    get_error_message("UNABLE_TO_GENERATE_KEY")
+                )
             response = {
                 "key_id": org_key.id,
                 "key_name": org_key.name,

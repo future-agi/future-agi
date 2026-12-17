@@ -496,7 +496,7 @@ jobs:
       release-image-scan-enforce: false
       environment: production-auto
       build-args: |
-        TORCH_BACKEND=cu124
+        TORCH_BACKEND=cu126
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}

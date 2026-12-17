@@ -181,9 +181,11 @@ const LeftSection = ({
         } catch (err) {
           setIsGenerateVisible(false);
           setStreamedText("");
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
           throw err;
         }
         if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
@@ -195,6 +197,10 @@ const LeftSection = ({
           });
           throw err;
         }
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
 
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
@@ -202,10 +208,6 @@ const LeftSection = ({
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection

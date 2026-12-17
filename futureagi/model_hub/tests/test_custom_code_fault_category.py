@@ -76,13 +76,24 @@ USER_JS_CODE = (
 def _load_executor_server():
     falcon = types.ModuleType("falcon")
     falcon.App = lambda: mock.Mock()
-    with mock.patch.dict(sys.modules, {"falcon": falcon}):
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", EXECUTOR_SERVER.parent / "egress_guard.py"
+    )
+    assert guard_spec is not None and guard_spec.loader is not None
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    with mock.patch.dict(sys.modules, {"falcon": falcon, "egress_guard": guard}):
         spec = importlib.util.spec_from_file_location(
             "code_executor_fault_category_server", EXECUTOR_SERVER
         )
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+    module._prepare_network = lambda: None
+    module._network_command = lambda argv: argv
+    module.FALLBACK_ALLOWED = True
+    module.EVAL_UID = os.getuid()
     return module
 
 
@@ -552,6 +563,7 @@ def test_local_fallback_python_classifies_script_skip_bad_return_and_valid_falsy
 ):
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
 
     # Runtime exception -> confirmed script fault.
@@ -607,6 +619,7 @@ def test_local_fallback_javascript_honours_status_pipe_and_nonzero_exit(
 ):
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
     monkeypatch.setattr(
         sandbox.os.path, "isfile", lambda path: path == "/usr/local/bin/node"
@@ -894,6 +907,7 @@ def test_confirmed_user_script_fault_on_fallback_path_logs_warning_and_persists(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
     monkeypatch.setattr(
         urllib.request,
@@ -1074,6 +1088,7 @@ def test_nonzero_exit_with_parseable_stdout_on_fallback_stays_error(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
 
@@ -1140,6 +1155,7 @@ def test_valid_false_and_zero_user_code_evals_succeed_end_to_end(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
     monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
 
