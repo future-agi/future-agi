@@ -26,8 +26,8 @@ UPDATE_SAFETY = {
         "the (custom_model, effective_from) unique constraint makes a rerun a "
         "no-op. Reverse is a no-op."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/12513#discussion_r4968767876",
     "large_volume_rehearsal": True,
 }
 
