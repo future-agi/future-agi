@@ -25,9 +25,10 @@ vi.mock("notistack", async (importOriginal) => {
 });
 
 vi.mock("src/api/simulate-environments/namedSuites", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("src/api/simulate-environments/namedSuites")
-  >();
+  const actual =
+    await importOriginal<
+      typeof import("src/api/simulate-environments/namedSuites")
+    >();
   return {
     ...actual,
     useCreateNamedSuite: () => ({
@@ -99,7 +100,7 @@ describe("BulkSuitePopover", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "The same scenarios, not copies — they stay in any other suite too.",
+        "The same scenarios, not copies. They stay in any other suite too.",
       ),
     ).toBeInTheDocument();
 
@@ -124,9 +125,7 @@ describe("BulkSuitePopover", () => {
         "fi sim scenarios suite add 'Bob'\\''s $100 `gate`' --env 'env-42' 'scn-1' 'scn 2'",
       ),
     );
-    expect(
-      screen.getByRole("button", { name: "Copied" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -195,7 +194,9 @@ describe("BulkSuitePopover", () => {
 
     rerender(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <BulkSuitePopover
           envId="env-42"

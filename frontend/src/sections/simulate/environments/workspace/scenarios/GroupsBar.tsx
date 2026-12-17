@@ -62,7 +62,7 @@ function formatCreateHelperText(
     const noun = filteredCount === 1 ? "scenario" : "scenarios";
     return `Saves the ${filteredCount} ${noun} your filter shows, as they are now. Scenarios that match later don't join by themselves.`;
   }
-  return "Starts empty — select scenarios and choose Organise → Add to suite, or filter the list first.";
+  return "Starts empty. Select scenarios and choose Organise → Add to suite, or filter the list first.";
 }
 
 export default function GroupsBar({
@@ -83,7 +83,7 @@ export default function GroupsBar({
 
   const activeSuite =
     activeSuiteId !== null
-      ? (suites.find((suite) => suite.id === activeSuiteId) ?? null)
+      ? suites.find((suite) => suite.id === activeSuiteId) ?? null
       : null;
   const activeBehindKeys = activeSuite ? behindLatestKeysOf(activeSuite) : [];
 
@@ -278,7 +278,10 @@ export default function GroupsBar({
           onKeyDown={handleInputKeyDown}
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
-          {formatCreateHelperText(selectedCount, activeSuite ? 0 : filteredCount)}
+          {formatCreateHelperText(
+            selectedCount,
+            activeSuite ? 0 : filteredCount,
+          )}
         </Typography>
         <Stack
           direction="row"
@@ -286,11 +289,7 @@ export default function GroupsBar({
           spacing={1}
           sx={{ mt: 1.25 }}
         >
-          <Button
-            size="small"
-            color="inherit"
-            onClick={handleClosePopover}
-          >
+          <Button size="small" color="inherit" onClick={handleClosePopover}>
             Cancel
           </Button>
           <Button

@@ -284,7 +284,7 @@ export default function BulkSuitePopover({
       </Typography>
 
       <Typography sx={{ typography: "s2", color: "text.secondary", mt: 1 }}>
-        The same scenarios, not copies — they stay in any other suite too.
+        The same scenarios, not copies. They stay in any other suite too.
       </Typography>
 
       <Box sx={{ mt: 1.5 }}>

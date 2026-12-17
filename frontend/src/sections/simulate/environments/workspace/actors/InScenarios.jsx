@@ -44,7 +44,13 @@ export default function InScenarios({ name, names, then }) {
   return (
     <>
       {C.lead(name)}
-      <Tooltip arrow title={list} slotProps={{ tooltip: { sx: TIP } }}>
+      <Tooltip
+        arrow
+        title={list}
+        // A heading and a list: the hover card's panel surface, not the inverse plain tooltip.
+        classes={{ tooltip: "ds-hovercard" }}
+        slotProps={{ tooltip: { sx: TIP } }}
+      >
         <Box
           component="span"
           tabIndex={0}
