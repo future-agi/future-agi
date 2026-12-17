@@ -312,7 +312,11 @@ def _org_catalog_servers_by_app(
                 if discovered and isinstance(refreshed_at, str) and refreshed_at:
                     last_discovered_at = refreshed_at
                 status = "healthy" if enabled else "disabled"
-            elif raw_healthy is False or raw_error:
+            elif raw_error:
+                # Only a reported error means unreachable. The gateway also
+                # serves healthy=false with no error for a server it has not
+                # connected yet, and for every per_user server until a member
+                # uses it; those stay "configured" and count as connected.
                 healthy = False
                 reachable = False
                 discovered = False

@@ -1,6 +1,8 @@
+import os
 import uuid
 
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+import structlog
+from cryptography.fernet import InvalidToken, MultiFernet
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.core.validators import MinValueValidator, URLValidator
@@ -8,31 +10,71 @@ from django.db import models, router, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from integrations.services.credentials import (
+    EncryptionKeyNotConfigured,
+    _build_fernet_list,
+    _is_explicit_local_or_test,
+    _parse_key_entries,
+    _read_optional_setting_or_env,
+)
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
 from tracer.validators import validate_slack_webhook_url
+
+logger = structlog.get_logger(__name__)
 
 ENCRYPTED_DELIVERY_PREFIX = "enc:v1:"
 
 
 def _delivery_fernet() -> MultiFernet | None:
-    keys: list[str] = []
-    for raw in (
-        getattr(settings, "INTEGRATION_ENCRYPTION_KEYS", "") or "",
-        getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or "",
-        getattr(settings, "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", "") or "",
+    """Resolve delivery webhook Fernets following CredentialManager key precedence."""
+    multi_keys = _parse_key_entries(
+        _read_optional_setting_or_env("INTEGRATION_ENCRYPTION_KEYS")
+    )
+    prev_keys = _parse_key_entries(
+        _read_optional_setting_or_env("INTEGRATION_ENCRYPTION_PREVIOUS_KEYS")
+    )
+    if multi_keys:
+        primary_keys = multi_keys
+        from_single_setting = False
+    else:
+        primary_keys = _parse_key_entries(
+            getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "")
+        )
+        from_single_setting = True
+
+    if (
+        from_single_setting
+        and getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", False)
+        and not getattr(settings, "TESTING", False)
+        and not _is_explicit_local_or_test()
     ):
-        for item in str(raw).split(","):
-            token = item.strip()
-            if token and token not in keys:
-                keys.append(token)
-    if not keys:
+        raise EncryptionKeyNotConfigured(
+            "Refusing to encrypt delivery credentials with an ephemeral "
+            "INTEGRATION_ENCRYPTION_KEY outside explicit local/test mode."
+        )
+
+    ordered: list[bytes] = []
+    seen: set[bytes] = set()
+    for key_bytes in (*primary_keys, *prev_keys):
+        if key_bytes not in seen:
+            seen.add(key_bytes)
+            ordered.append(key_bytes)
+    if not ordered:
         return None
-    return MultiFernet([Fernet(k.encode("utf-8")) for k in keys])
+    result = _build_fernet_list(ordered)
+    if isinstance(result, int):
+        raise EncryptionKeyNotConfigured(
+            "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key "
+            "(32 url-safe base64-encoded bytes)."
+        ) from None
+    return MultiFernet(result)
 
 
 def encrypt_delivery_value(value: str) -> str:
     if not value or value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    if _is_ephemeral_delivery_key():
         return value
     fernet = _delivery_fernet()
     if fernet is None:
@@ -78,8 +120,6 @@ def mask_delivery_credential(value: str | None) -> str | None:
 
 
 def _is_ephemeral_delivery_key() -> bool:
-    import os
-
     explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
     if explicit is not None:
         return bool(explicit)
@@ -92,7 +132,7 @@ def _is_ephemeral_delivery_key() -> bool:
     )
     has_persistent_key = bool(
         os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
-        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+        or _read_optional_setting_or_env("INTEGRATION_ENCRYPTION_KEYS")
     )
     return env_type == "local" and not has_persistent_key
 
@@ -105,13 +145,17 @@ def backfill_encrypted_monitor_webhooks(
     """Idempotently encrypt plaintext monitor delivery credentials in bounded batches.
 
     Covers Slack webhook URLs, generic webhook URLs, PagerDuty routing keys,
-    and Dynatrace API tokens. Preserves existing ``enc:v1:`` ciphertext
-    byte-for-byte and skips empty or NULL columns. Never encrypts with an
-    ephemeral per-process local key so unconfigured local installations remain
-    readable across restarts.
+    and Dynatrace API tokens. Filters plaintext candidates directly in SQL,
+    locks each batch with ``FOR UPDATE`` (``SKIP LOCKED`` when supported),
+    preserves existing ``enc:v1:`` ciphertext byte-for-byte, and skips empty
+    or NULL columns. Never encrypts with an ephemeral per-process local key
+    so unconfigured local installations remain readable across restarts.
     """
     from django.db import DEFAULT_DB_ALIAS, connections, transaction
+    from psycopg import sql
 
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
     if _is_ephemeral_delivery_key() or _delivery_fernet() is None:
         return 0
 
@@ -132,56 +176,82 @@ def backfill_encrypted_monitor_webhooks(
     if not columns:
         return 0
 
-    col_list = ", ".join(columns)
+    tbl_ident = sql.Identifier(table_name)
+    pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
+    col_idents = sql.SQL(", ").join(sql.Identifier(c) for c in columns)
     prefix_like = f"{ENCRYPTED_DELIVERY_PREFIX}%"
-    plaintext_predicates = " OR ".join(
-        f"({col} IS NOT NULL AND {col} <> '' AND {col} NOT LIKE %s)" for col in columns
+    plaintext_pred = sql.SQL(" OR ").join(
+        sql.SQL("({col} IS NOT NULL AND {col} <> '' AND {col} NOT LIKE %s)").format(
+            col=sql.Identifier(c)
+        )
+        for c in columns
     )
+    lock_sql = sql.SQL("")
+    if conn.features.has_select_for_update:
+        lock_sql = (
+            sql.SQL(" FOR UPDATE SKIP LOCKED")
+            if conn.features.has_select_for_update_skip_locked
+            else sql.SQL(" FOR UPDATE")
+        )
 
     updated = 0
     last_id: uuid.UUID | None = None
     while True:
-        params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
-        where_sql = f"({plaintext_predicates})"
-        if last_id is not None:
-            where_sql = f"id > %s AND {where_sql}"
-            params = [last_id, *params]
-        params.append(batch_size)
-
-        with conn.cursor() as cursor:
-            cursor.execute(
-                f"SELECT id, {col_list} FROM {table_name} "  # noqa: S608
-                f"WHERE {where_sql} ORDER BY id LIMIT %s",
-                params,
-            )
-            rows = cursor.fetchall()
-
-        if not rows:
-            break
-
         with transaction.atomic(using=db_alias):
+            where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
+            params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
+            if last_id is not None:
+                where_sql = sql.SQL("{pk} > %s AND ({pred})").format(
+                    pk=pk_ident, pred=plaintext_pred
+                )
+                params = [last_id, *params]
+            params.append(batch_size)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL(
+                        "SELECT {pk}, {cols} FROM {tbl} "
+                        "WHERE {where} ORDER BY {pk} LIMIT %s{lock}"
+                    ).format(
+                        pk=pk_ident,
+                        cols=col_idents,
+                        tbl=tbl_ident,
+                        where=where_sql,
+                        lock=lock_sql,
+                    ),
+                    params,
+                )
+                rows = cursor.fetchall()
+            if not rows:
+                break
             with conn.cursor() as cursor:
                 for row in rows:
                     pk = row[0]
                     last_id = pk
-                    set_clauses: list[str] = []
+                    assignments: list[sql.Composable] = []
                     update_params: list[str | uuid.UUID] = []
-                    for column, raw_value in zip(columns, row[1:], strict=True):
+                    for col_name, raw_value in zip(columns, row[1:], strict=True):
                         if raw_value and not str(raw_value).startswith(
                             ENCRYPTED_DELIVERY_PREFIX
                         ):
                             encrypted = encrypt_delivery_value(str(raw_value))
                             if encrypted != raw_value:
-                                set_clauses.append(f"{column} = %s")
+                                assignments.append(
+                                    sql.SQL("{col} = %s").format(
+                                        col=sql.Identifier(col_name)
+                                    )
+                                )
                                 update_params.append(encrypted)
-                    if set_clauses:
+                    if assignments:
                         update_params.append(pk)
                         cursor.execute(
-                            f"UPDATE {table_name} SET {', '.join(set_clauses)} WHERE id = %s",
+                            sql.SQL("UPDATE {tbl} SET {sets} WHERE {pk} = %s").format(
+                                tbl=tbl_ident,
+                                sets=sql.SQL(", ").join(assignments),
+                                pk=pk_ident,
+                            ),
                             update_params,
                         )
                         updated += 1
-
         if len(rows) < batch_size:
             break
 
@@ -198,17 +268,25 @@ def decrypt_delivery_value(value: str) -> str:
     try:
         return fernet.decrypt(token.encode("utf-8")).decode("utf-8")
     except InvalidToken:
+        logger.warning("encrypted_delivery_field_decrypt_failed")
         return value
 
 
 class EncryptedDeliverySecretField(models.TextField):
-    """Stores opaque monitor delivery secrets encrypted at rest with ``enc:v1:`` Fernet ciphertext."""
+    """Stores opaque monitor delivery secrets encrypted at rest with ``enc:v1:`` Fernet ciphertext.
 
-    def get_prep_value(self, value):
-        prepared = super().get_prep_value(value)
-        if prepared is None or prepared == "":
-            return prepared
-        return encrypt_delivery_value(str(prepared))
+    Every ORM write (``save``, ``create``, ``QuerySet.update``, ``bulk_create``,
+    ``bulk_update``) encrypts plaintext values, while query lookups remain
+    plaintext so prefix and empty/null filters work as expected.
+    """
+
+    def get_db_prep_value(self, value, connection, prepared=False):
+        prepared_value = super().get_db_prep_value(value, connection, prepared)
+        if prepared_value is None or prepared_value == "":
+            return prepared_value
+        if not prepared:
+            return encrypt_delivery_value(str(prepared_value))
+        return prepared_value
 
     def from_db_value(self, value, expression, connection):
         if value is None or value == "":
@@ -422,9 +500,14 @@ class UserAlertMonitor(BaseModel):
         models.JSONField(default=dict), default=list, blank=True, null=True
     )
 
+    @staticmethod
+    def _is_encrypted_ciphertext(value) -> bool:
+        return isinstance(value, str) and value.startswith(ENCRYPTED_DELIVERY_PREFIX)
+
     def clean(self):
         super().clean()
-        validate_slack_webhook_url(self.slack_webhook_url)
+        if not self._is_encrypted_ciphertext(self.slack_webhook_url):
+            validate_slack_webhook_url(self.slack_webhook_url)
 
     def save(
         self, force_insert=False, force_update=False, using=None, update_fields=None
@@ -443,10 +526,7 @@ class UserAlertMonitor(BaseModel):
         if not written:
             return super().save(**kwargs)
         if self._state.adding:
-            if not (
-                isinstance(self.slack_webhook_url, str)
-                and self.slack_webhook_url.startswith(ENCRYPTED_DELIVERY_PREFIX)
-            ):
+            if not self._is_encrypted_ciphertext(self.slack_webhook_url):
                 validate_slack_webhook_url(self.slack_webhook_url)
             return super().save(**kwargs)
 
@@ -462,7 +542,8 @@ class UserAlertMonitor(BaseModel):
                 .first()
             )
             if previous is None:
-                validate_slack_webhook_url(self.slack_webhook_url)
+                if not self._is_encrypted_ciphertext(self.slack_webhook_url):
+                    validate_slack_webhook_url(self.slack_webhook_url)
             else:
                 # Deferred fields and attributes omitted from a partial save
                 # keep the database value, not an unsaved value on the instance.
@@ -476,7 +557,13 @@ class UserAlertMonitor(BaseModel):
                 )
                 url = current["slack_webhook_url"]
                 if reactivating or url != previous.slack_webhook_url:
-                    validate_slack_webhook_url(url)
+                    # Undecryptable enc:v1: ciphertext kept from a retired/missing
+                    # key cannot be plaintext-validated without the retired key.
+                    if not (
+                        self._is_encrypted_ciphertext(url)
+                        and url == previous.slack_webhook_url
+                    ):
+                        validate_slack_webhook_url(url)
             return super().save(**kwargs)
 
     def __str__(self):

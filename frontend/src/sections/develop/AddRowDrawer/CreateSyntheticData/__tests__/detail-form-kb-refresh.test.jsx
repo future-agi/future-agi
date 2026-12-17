@@ -180,6 +180,18 @@ describe("W44 knowledge base picker after creating one in another tab", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("asks only for knowledge bases that finished indexing", async () => {
+    renderDetailForm();
+    await screen.findByPlaceholderText(PICKER);
+
+    expect(axios.get).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        params: expect.objectContaining({ status: true }),
+      }),
+    );
+  });
+
   it("names an empty list plainly", async () => {
     renderDetailForm();
     await openPicker();
