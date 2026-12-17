@@ -99,6 +99,7 @@ import type {
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
   AgentBuildPreflightResponseApi,
+  AgentChangelogItemApi,
   AgentCodeChangesResponseApi,
   AgentCodeCompareResponseApi,
   AgentCodeFileResponseApi,
@@ -182,6 +183,7 @@ import type {
   AgentVersionCreateRequestApi,
   AgentVersionCreateResponseApi,
   AgentVersionDetailResponseApi,
+  AgentVersionDiffResponseApi,
   AgentVersionListResponseApi,
   AgentVersionProductionResponseApi,
   AgentVersionRestoreResponseApi,
@@ -734,6 +736,10 @@ import type {
   GatewayHealthResponseApi,
   GatewayListResponseApi,
   GatewayMCPGuardrailsUpdateRequestApi,
+  GatewayMCPPromptGetRequestApi,
+  GatewayMCPPromptGetResponseApi,
+  GatewayMCPResourceReadRequestApi,
+  GatewayMCPResourceReadResponseApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
   GatewayMCPServerUpdateResponseApi,
@@ -1719,6 +1725,8 @@ import type {
   SimulateAgentDefinitionsVersionsCodeComparePatchesListParams,
   SimulateAgentDefinitionsVersionsCodeFileListParams,
   SimulateAgentDefinitionsVersionsCompatibilityListParams,
+  SimulateAgentDefinitionsVersionsDiffListParams,
+  SimulateAgentDefinitionsVersionsDiffReadParams,
   SimulateAgentScanLogsParams,
   SimulateAgentVersionPreflightLogsParams,
   SimulateAgentsConnectedListParams,
@@ -16160,6 +16168,59 @@ export const agentccGatewaysMcpPrompts = async (
   );
 };
 
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse200 = {
+  data: GatewayMCPPromptGetResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess =
+  agentccGatewaysMcpPromptsGetMcpPromptResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseError = (
+  | agentccGatewaysMcpPromptsGetMcpPromptResponse400
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse =
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseError;
+
+export const getAgentccGatewaysMcpPromptsGetMcpPromptUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/mcp-prompts/get/`;
+};
+
+/**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpPromptsGetMcpPrompt = async (
+  id: string,
+  gatewayMCPPromptGetRequestApi: GatewayMCPPromptGetRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpPromptsGetMcpPromptResponse> => {
+  return apiMutator<agentccGatewaysMcpPromptsGetMcpPromptResponse>(
+    getAgentccGatewaysMcpPromptsGetMcpPromptUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPPromptGetRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysMcpResourcesResponse200 = {
   data: AgentccListResultResponseApi;
   status: 200;
@@ -16200,6 +16261,61 @@ export const agentccGatewaysMcpResources = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse200 = {
+  data: GatewayMCPResourceReadResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess =
+  agentccGatewaysMcpResourcesReadMcpResourceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseError = (
+  | agentccGatewaysMcpResourcesReadMcpResourceResponse400
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse =
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseError;
+
+export const getAgentccGatewaysMcpResourcesReadMcpResourceUrl = (
+  id: string,
+) => {
+  return `/agentcc/gateways/${id}/mcp-resources/read/`;
+};
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpResourcesReadMcpResource = async (
+  id: string,
+  gatewayMCPResourceReadRequestApi: GatewayMCPResourceReadRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpResourcesReadMcpResourceResponse> => {
+  return apiMutator<agentccGatewaysMcpResourcesReadMcpResourceResponse>(
+    getAgentccGatewaysMcpResourcesReadMcpResourceUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPResourceReadRequestApi),
     },
   );
 };
@@ -87704,6 +87820,64 @@ export const simulateAgentDefinitionsVersionsChangeCreate = async (
   );
 };
 
+export type simulateAgentDefinitionsVersionsChangelogListResponse200 = {
+  data: AgentChangelogItemApi[];
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponseSuccess =
+  simulateAgentDefinitionsVersionsChangelogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsChangelogListResponseError = (
+  | simulateAgentDefinitionsVersionsChangelogListResponse404
+  | simulateAgentDefinitionsVersionsChangelogListResponse500
+  | simulateAgentDefinitionsVersionsChangelogListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse =
+  | simulateAgentDefinitionsVersionsChangelogListResponseSuccess
+  | simulateAgentDefinitionsVersionsChangelogListResponseError;
+
+export const getSimulateAgentDefinitionsVersionsChangelogListUrl = (
+  agentId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/versions/changelog/`;
+};
+
+/**
+ * Get the full chronological release changelog with change summaries across all versions.
+ */
+export const simulateAgentDefinitionsVersionsChangelogList = async (
+  agentId: string,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsChangelogListResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsChangelogListResponse>(
+    getSimulateAgentDefinitionsVersionsChangelogListUrl(agentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateAgentDefinitionsVersionsCreateCreateResponse201 = {
   data: AgentVersionCreateResponseApi;
   status: 201;
@@ -87779,6 +87953,88 @@ export const simulateAgentDefinitionsVersionsCreateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentVersionCreateRequestApi),
+    },
+  );
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse200 = {
+  data: AgentVersionDiffResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponseSuccess =
+  simulateAgentDefinitionsVersionsDiffListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsDiffListResponseError = (
+  | simulateAgentDefinitionsVersionsDiffListResponse400
+  | simulateAgentDefinitionsVersionsDiffListResponse404
+  | simulateAgentDefinitionsVersionsDiffListResponse500
+  | simulateAgentDefinitionsVersionsDiffListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse =
+  | simulateAgentDefinitionsVersionsDiffListResponseSuccess
+  | simulateAgentDefinitionsVersionsDiffListResponseError;
+
+export const getSimulateAgentDefinitionsVersionsDiffListUrl = (
+  agentId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/agent-definitions/${agentId}/versions/diff/?${stringifiedParams}`
+    : `/simulate/agent-definitions/${agentId}/versions/diff/`;
+};
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const simulateAgentDefinitionsVersionsDiffList = async (
+  agentId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffListParams,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsDiffListResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsDiffListResponse>(
+    getSimulateAgentDefinitionsVersionsDiffListUrl(agentId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -88611,6 +88867,97 @@ export const simulateAgentDefinitionsVersionsDeleteDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse200 = {
+  data: AgentVersionDiffResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponseSuccess =
+  simulateAgentDefinitionsVersionsDiffReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsDiffReadResponseError = (
+  | simulateAgentDefinitionsVersionsDiffReadResponse400
+  | simulateAgentDefinitionsVersionsDiffReadResponse404
+  | simulateAgentDefinitionsVersionsDiffReadResponse500
+  | simulateAgentDefinitionsVersionsDiffReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse =
+  | simulateAgentDefinitionsVersionsDiffReadResponseSuccess
+  | simulateAgentDefinitionsVersionsDiffReadResponseError;
+
+export const getSimulateAgentDefinitionsVersionsDiffReadUrl = (
+  agentId: string,
+  versionId: string,
+  targetVersionId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/agent-definitions/${agentId}/versions/${versionId}/diff/${targetVersionId}/?${stringifiedParams}`
+    : `/simulate/agent-definitions/${agentId}/versions/${versionId}/diff/${targetVersionId}/`;
+};
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const simulateAgentDefinitionsVersionsDiffRead = async (
+  agentId: string,
+  versionId: string,
+  targetVersionId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffReadParams,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsDiffReadResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsDiffReadResponse>(
+    getSimulateAgentDefinitionsVersionsDiffReadUrl(
+      agentId,
+      versionId,
+      targetVersionId,
+      params,
+    ),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
