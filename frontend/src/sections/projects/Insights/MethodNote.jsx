@@ -3,7 +3,9 @@ import PropTypes from "prop-types";
 import { Box, Button, Collapse, IconButton, Typography } from "@mui/material";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { creditCount } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import { checksText } from "./insightsFindings";
 import {
   formatCost,
   formatCount,
@@ -43,7 +45,7 @@ function costRow(cost) {
   return ["Cost", null];
 }
 
-function rowsFor(run, config) {
+function rowsFor(run, config, { checks = false } = {}) {
   const settings = run.settings || {};
   const result = run.result || {};
   const models = run.models_used || {};
@@ -91,6 +93,8 @@ function rowsFor(run, config) {
         ? "Sorted into the report's saved categories"
         : `Discovered in this run${result.clustering?.k ? ` from ${result.clustering.k} groups` : ""}`,
     ],
+    // How the findings held up when checked: "3 findings verified · 0 dropped".
+    ["Checks", checks ? checksText(result.summary, result.engine) : null],
     ["Lens", lensFor(lens).title],
     ["Question", settings.question || config?.question],
     ["What the agent does", settings.agent_description],
@@ -120,7 +124,8 @@ function rowsFor(run, config) {
 
 /** "How this report was made": the run's settings, sample and models. */
 export default function MethodNote({ run, config, open, onToggle }) {
-  const rows = rowsFor(run, config);
+  const { inHub } = useInsightsHub();
+  const rows = rowsFor(run, config, { checks: inHub });
   return (
     <Box
       id="insights-method"

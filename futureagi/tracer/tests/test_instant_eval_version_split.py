@@ -121,6 +121,7 @@ BASE_ROW_COLUMNS = [
     "duration_ms",
     "error",
     "excerpt",
+    "excerpt_unavailable",
     "trace_id",
 ]
 
