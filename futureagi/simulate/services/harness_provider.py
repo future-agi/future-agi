@@ -936,12 +936,12 @@ def call_usage_response(
             id=job_id, organization_id=run_test.organization_id
         ).first()
     try:
-        if run_test is None:
-            harness_usage.require_harness_call_usage(job)
-        else:
+        if run_test is not None:
             harness_usage.require_native_call_usage(
                 run_test, test_execution, job=job, action=action
             )
+        elif job is not None:
+            harness_usage.require_harness_call_usage(job)
     except Exception as exc:
         response = _usage_limit_response(exc)
         if response is None:
