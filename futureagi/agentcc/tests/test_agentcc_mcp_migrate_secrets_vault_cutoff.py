@@ -11,8 +11,8 @@ from agentcc.management.commands import agentcc_mcp_migrate_secrets as cmd
 
 class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
     def test_vault_migration_points_to_agentcc_mcp_credential(self):
-        self.assertEqual(cmd.VAULT_MIGRATION, ("prism", "0041_agentcc_mcp_credential"))
-        self.assertIn(("prism", "0041_agentcc_mcp_credential"), cmd.VAULT_MIGRATIONS)
+        self.assertEqual(cmd.VAULT_MIGRATION, ("prism", "0042_agentcc_mcp_credential"))
+        self.assertIn(("prism", "0042_agentcc_mcp_credential"), cmd.VAULT_MIGRATIONS)
 
     def test_cutoff_resolves_vault_migration_applied_timestamp(self):
         ts = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
@@ -21,7 +21,7 @@ class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
         with patch.object(cmd.MigrationRecorder.Migration, "objects", mgr):
             self.assertEqual(cmd._cutoff(None), ts)
         mgr.filter.assert_called_once_with(
-            app="prism", name="0041_agentcc_mcp_credential"
+            app="prism", name="0042_agentcc_mcp_credential"
         )
 
     def test_cutoff_falls_back_to_legacy_vault_migration_and_errors_when_absent(self):
@@ -38,7 +38,7 @@ class AgentccMcpMigrateSecretsVaultCutoffTests(unittest.TestCase):
         mgr_empty.filter.return_value.values_list.return_value.first.return_value = None
         with patch.object(cmd.MigrationRecorder.Migration, "objects", mgr_empty):
             with self.assertRaisesRegex(
-                CommandError, "prism.0041_agentcc_mcp_credential is not applied"
+                CommandError, "prism.0042_agentcc_mcp_credential is not applied"
             ):
                 cmd._cutoff(None)
 

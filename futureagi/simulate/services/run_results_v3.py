@@ -16,7 +16,12 @@ from django.db import connections, router
 from django.utils import timezone
 
 from model_hub.models.develop_dataset import Cell
-from simulate.constants.hosted_harness import SCENARIO_FAILURE_CODES
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    SCENARIO_FAILURE_CODES,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     CallExecution,
     HostedHarnessExecution,
@@ -568,16 +573,21 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    ideal_outcome = (
-        row_data.get("outcome")
-        or sources.scenario_dimensions.get("outcome")
-        or row_dimensions.get("outcome")
-    )
-    situation = (
-        row_data.get("situation")
-        or sources.scenario_dimensions.get("situation")
-        or row_dimensions.get("situation")
-    )
+    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
+    if detached_template:
+        ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
+        situation = row_data.get("situation")
+    else:
+        ideal_outcome = (
+            row_data.get("outcome")
+            or sources.scenario_dimensions.get("outcome")
+            or row_dimensions.get("outcome")
+        )
+        situation = (
+            row_data.get("situation")
+            or sources.scenario_dimensions.get("situation")
+            or row_dimensions.get("situation")
+        )
     return {
         "scenario": call.scenario.name,
         "scenario_details": str(situation) if situation else None,
@@ -1048,6 +1058,8 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     if not isinstance(failure, Mapping):
         return None
     code = failure.get("code")
+    if code == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
         return _FIXED_FAILURE_REASONS[code]
     if code not in _READER_FAILURES:

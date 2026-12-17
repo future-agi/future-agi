@@ -493,6 +493,51 @@ def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):
     assert metrics["avg_turn_count"] == 2
 
 
+def test_egress_blocked_receipt_preserves_blocked_hosts_and_surfaces_outcome_reason(
+    receipt_channel,
+):
+    from simulate.services.run_results_v3 import build_call_rows
+
+    job, capability, body = receipt_channel
+    body["status"] = "errored"
+    body["failure"] = {
+        "domain": "agent",
+        "stage": "running",
+        "code": "egress_blocked",
+        "message": "Agent call to api.stripe.com was blocked (not in allowed egress hosts).",
+        "details": {"blocked_hosts": ["api.stripe.com", "invalid host"]},
+    }
+    body["digest"] = canonical_digest(body)
+    serializer = HarnessResultReceiptSerializer(data=body)
+    serializer.is_valid(raise_exception=True)
+
+    receipt, created = ingest_result_receipt(
+        capability.attempt,
+        serializer.validated_data,
+        digest_body=body,
+        replay_usage=False,
+    )
+
+    assert created
+    assert receipt.body["failure"]["details"] == {"blocked_hosts": ["api.stripe.com"]}
+    call = CallExecution.objects.get(
+        id=job.scenario_registrations.get().call_execution_id
+    )
+    assert "api.stripe.com" in call.error_message
+    assert (
+        "Additional egress domains (security.allowed_egress_domains)"
+        in call.error_message
+    )
+    assert "allowed egress hosts" not in call.error_message
+    assert "invalid host" not in call.error_message
+
+    rows, _ = build_call_rows(call.test_execution, calls=[call])
+    assert len(rows) == 1
+    assert rows[0]["failure_domain"] == "agent"
+    assert rows[0]["failure_code"] == "egress_blocked"
+    assert rows[0]["outcome_reason"] == call.error_message
+
+
 # Delivered at these epoch seconds: the agent answers the first turn in 1.5s, the second in 0.5s.
 _TIMED_CHAT = [
     {"role": "user", "content": "Where is my order?", "at": 1767323046.0},

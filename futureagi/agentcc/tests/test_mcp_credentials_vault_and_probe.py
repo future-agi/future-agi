@@ -2,7 +2,7 @@
 
 import uuid
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -15,8 +15,8 @@ from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models import AgentccMCPCredential, AgentccOrgConfig
+from agentcc.services import config_push, org_config_secrets
 from agentcc.services import mcp_credentials as vault
-from agentcc.services import org_config_secrets
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
 from agentcc.services.gateway_admin import mcp_probe as gateway_probe
 from agentcc.services.gateway_client import GatewayClientError
@@ -509,3 +509,128 @@ def test_clear_mcp_secrets_and_migrate_secrets_command():
         timezone.now().isoformat(),
         stdout=StringIO(),
     )
+
+
+def test_config_push_assembles_vault_secrets_and_preserves_unmigrated_inline_auth():
+    org, _, _, client = _make_org_and_client()
+    legacy_auth = {"type": "bearer", "token": "legacy-inline-token"}
+    other_inline_auth = {"type": "bearer", "token": "keep-inline-token"}
+    _seed_mcp_config(
+        org,
+        servers={
+            "srv": {"url": "https://mcp.example/sse", "auth": legacy_auth},
+            "other": {"url": "https://other.example/sse", "auth": other_inline_auth},
+        },
+    )
+
+    pushed: list[tuple[str, dict]] = []
+    fake_gw = MagicMock()
+    fake_gw.set_org_config.side_effect = lambda oid, payload: pushed.append(
+        (str(oid), payload)
+    )
+
+    with patch("agentcc.services.config_push.get_gateway_client", return_value=fake_gw):
+        resp = client.post(
+            CREDENTIALS_URL,
+            {
+                "server_id": "srv",
+                "kind": "api_key",
+                "value": "sk-vault-live-1234",
+                "header_name": "X-API-Key",
+            },
+            format="json",
+        )
+        assert resp.status_code == 201
+        body = resp.json()["result"]
+        assert body["gateway_synced"] is True
+        cred_id = body["id"]
+
+        assert len(pushed) == 1
+        pushed_oid, pushed_payload = pushed[-1]
+        assert pushed_oid == str(org.pk)
+        srv_pushed = pushed_payload["mcp"]["servers"]["srv"]
+        assert "auth" not in srv_pushed
+        assert srv_pushed["credential"]["credential_id"] == cred_id
+        assert srv_pushed["credential"]["state"] == "active"
+        assert srv_pushed["credential"]["secret"] == {
+            "type": "api_key",
+            "header": "X-API-Key",
+            "value": "sk-vault-live-1234",
+        }
+        # An unmigrated server keeps its inline auth intact in the pushed payload.
+        assert pushed_payload["mcp"]["servers"]["other"]["auth"] == other_inline_auth
+
+        # Stored active config stays secret-free.
+        active_cfg = AgentccOrgConfig.no_workspace_objects.get(
+            organization=org, is_active=True
+        )
+        assert "secret" not in active_cfg.mcp["servers"]["srv"]["credential"]
+        assert "sk-vault-live-1234" not in str(active_cfg.mcp)
+
+        # Managed tool credentials also assemble into managed_tools.credentials.
+        fagi_resp = client.post(
+            CREDENTIALS_URL,
+            {
+                "server_id": "fagi.exa",
+                "kind": "api_key",
+                "value": "exa-secret-9999",
+                "header_name": "Authorization",
+            },
+            format="json",
+        )
+        assert fagi_resp.status_code == 201
+        assert fagi_resp.json()["result"]["gateway_synced"] is True
+        fagi_pushed = pushed[-1][1]["mcp"]["managed_tools"]["credentials"]["fagi.exa"]
+        assert fagi_pushed["state"] == "active"
+        assert fagi_pushed["secret"] == {
+            "type": "api_key",
+            "header": "Authorization",
+            "value": "exa-secret-9999",
+        }
+
+        # Revoking removes the secret from the next pushed payload.
+        rev = client.delete(f"{CREDENTIALS_URL}{cred_id}/")
+        assert rev.status_code == 200
+        srv_revoked = pushed[-1][1]["mcp"]["servers"]["srv"]["credential"]
+        assert srv_revoked["state"] == "revoked"
+        assert "secret" not in srv_revoked
+
+        # Direct _build_payload on a migrated legacy server carries the secret too.
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True
+        ).update(is_active=False)
+        _seed_mcp_config(
+            org,
+            servers={
+                "migrated": {
+                    "url": "https://mig.example/mcp",
+                    "auth": {"type": "bearer", "token": encrypt_token("mig-secret-77")},
+                }
+            },
+            version=active_cfg.version + 10,
+        )
+        call_command(
+            "agentcc_mcp_migrate_secrets",
+            "--apply",
+            "--servers-before",
+            timezone.now().isoformat(),
+            stdout=StringIO(),
+        )
+        mig_pushed = pushed[-1][1]["mcp"]["servers"]["migrated"]
+        assert "auth" not in mig_pushed
+        assert mig_pushed["credential"]["state"] == "active"
+        assert mig_pushed["credential"]["secret"] == {
+            "type": "bearer",
+            "header": "Authorization",
+            "value": "mig-secret-77",
+        }
+        # Stored active config after migrate stays secret-free; direct _build_payload matches.
+        mig_active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=org, is_active=True
+        )
+        assert "secret" not in mig_active.mcp["servers"]["migrated"]["credential"]
+        rebuilt = config_push._build_payload(str(org.pk), mig_active)
+        assert (
+            rebuilt["mcp"]["servers"]["migrated"]["credential"]["secret"]["value"]
+            == "mig-secret-77"
+        )
