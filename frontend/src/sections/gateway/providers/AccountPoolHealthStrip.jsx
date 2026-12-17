@@ -270,6 +270,7 @@ export default function AccountPoolHealthStrip({ health, models }) {
                 </Box>
                 <Chip
                   size="small"
+                  variant="outlined"
                   label={`${Math.round(m.headroom_pct ?? 100)}%`}
                   sx={{ fontVariantNumeric: "tabular-nums" }}
                 />
