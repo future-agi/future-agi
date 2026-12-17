@@ -106,6 +106,12 @@ jobs:
         working-directory: agentcc-gateway
         run: go mod download
 
+      - name: Run govulncheck
+        working-directory: agentcc-gateway
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
       # The duplicate-app and REST spec hygiene checks run here, not in the
       # runtime loader, so a catalog finding never stops the gateway loading
       # its catalog. The committed catalog still holds known findings; the
