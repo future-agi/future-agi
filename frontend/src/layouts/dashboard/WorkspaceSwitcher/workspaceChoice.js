@@ -11,7 +11,7 @@ export async function requestWorkspaceChoice(id, oldId, landing, signal) {
   const response = await axios.post(
     endpoints.workspaces.switch,
     { old_workspace_id: oldId, new_workspace_id: id },
-    { signal },
+    { signal, headers: { "X-Workspace-Id": id } },
   );
   const workspace = response?.data?.workspace;
   return {
