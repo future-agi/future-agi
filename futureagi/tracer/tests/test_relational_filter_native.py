@@ -28,6 +28,10 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 from tracer.tests.test_span_physical_identity_latest import (
     PROJECT,
     START,
@@ -62,6 +66,9 @@ def offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
+    # SQL compiles as with the trajectory store off, without a schema probe.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        yield
 
 
 def identity(name):
