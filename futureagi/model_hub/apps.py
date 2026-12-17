@@ -39,6 +39,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
@@ -51,6 +53,8 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        "migrate_simulate_credit_caps",
+        "sync_billing_config",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",

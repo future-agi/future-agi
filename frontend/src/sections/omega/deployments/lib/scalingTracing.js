@@ -118,12 +118,15 @@ export function readScaleContract(deployment) {
 
 export function normalizeScaling(raw = {}) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const minInput = src.minReplicas !== undefined ? src.minReplicas : src.min;
-  const maxInput = src.maxReplicas !== undefined ? src.maxReplicas : src.max;
-  const minReplicas = Math.max(0, toInt(minInput, DEFAULT_SCALING.minReplicas));
+  // EE's deployment detail sends `scale: {min, max, generation}`; the FA form
+  // state uses `{minReplicas, maxReplicas}`. Accept both.
+  const minReplicas = Math.max(
+    0,
+    toInt(src.minReplicas ?? src.min, DEFAULT_SCALING.minReplicas),
+  );
   const maxReplicas = Math.max(
     Math.max(1, minReplicas),
-    toInt(maxInput, DEFAULT_SCALING.maxReplicas),
+    toInt(src.maxReplicas ?? src.max, DEFAULT_SCALING.maxReplicas),
   );
   const concurrencyPerReplica = Math.min(
     100,
@@ -133,11 +136,16 @@ export function normalizeScaling(raw = {}) {
     3600,
     Math.max(30, toInt(src.idleScaleToZeroSeconds, DEFAULT_SCALING.idleScaleToZeroSeconds)),
   );
+  const generation = Number.isSafeInteger(src.generation)
+    ? src.generation
+    : undefined;
   return {
     minReplicas,
     maxReplicas,
     concurrencyPerReplica,
     idleScaleToZeroSeconds,
+    // Carried so Save sends the generation the limits were read at.
+    ...(generation !== undefined ? { generation } : {}),
   };
 }
 
