@@ -38,15 +38,20 @@ class EvalVersionImpactQuerySerializer(serializers.Serializer):
 
 class EvalVersionImpactChangeSerializer(serializers.Serializer):
     field = serializers.CharField()
-    label = serializers.CharField()
+    label_text = serializers.CharField()
     from_value = serializers.CharField(allow_null=True, allow_blank=True)
     to_value = serializers.CharField(allow_null=True, allow_blank=True)
 
     def get_fields(self):
+        # "label", "from" and "to" clash with Field.label or Python keywords,
+        # so they are declared under other names and published in this order.
         fields = super().get_fields()
-        fields["from"] = fields.pop("from_value")
-        fields["to"] = fields.pop("to_value")
-        return fields
+        return {
+            "field": fields["field"],
+            "label": fields["label_text"],
+            "from": fields["from_value"],
+            "to": fields["to_value"],
+        }
 
 
 class EvalVersionImpactModelSerializer(serializers.Serializer):

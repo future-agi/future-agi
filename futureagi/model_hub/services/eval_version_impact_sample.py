@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 MAX_PREVIEW_SAMPLE_SIZE = 20
@@ -66,7 +66,7 @@ def _normalize_outcome(raw: Any) -> dict[str, Any]:
 
 def evaluate_impact_sample(
     *,
-    plan: Sequence[tuple[str, int]],
+    plan: Collection[tuple[str, int]],
     items: Mapping[tuple[str, int], Any],
     example_ids: Sequence[str],
     bindings: Mapping[str, Mapping[str, Any]],

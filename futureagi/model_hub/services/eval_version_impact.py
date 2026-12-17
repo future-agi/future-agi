@@ -3,6 +3,7 @@
 import json
 import re
 from copy import deepcopy
+from typing import Any
 from uuid import UUID
 
 from django.db.models import Q
@@ -102,6 +103,7 @@ def _changes(before, after):
 
 
 def _target_version(template, selector, organization, workspace):
+    lookup: dict[str, Any]
     if re.fullmatch(r"[vV]?[1-9][0-9]{0,8}", selector):
         lookup = {"version_number": int(selector.lstrip("vV"))}
     else:
