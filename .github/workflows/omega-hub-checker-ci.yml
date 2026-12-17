@@ -1,0 +1,76 @@
+name: Omega Hub Checker CI
+
+# The checker's tests, its Docker sandbox tests included, against a real runner
+# image. CI is set on every runner, so test/sandbox.test.mjs requires the image:
+# a missing image, or one without this judge, fails the suite instead of
+# skipping the network-off and judge proofs. The image is built by
+# runner/build.sh from public future-agi/omega at OMEGA_COMMIT, without
+# Chromium (no fixture drives a browser). Hosted runners have no gVisor, so the
+# daemon's runtime here is runc; bin/start.sh still requires runsc in every
+# deploy shape.
+on:
+  pull_request:
+    paths:
+      - "services/omega-hub-checker/**"
+      - ".github/workflows/omega-hub-checker-ci.yml"
+  push:
+    branches: [main, dev]
+    paths:
+      - "services/omega-hub-checker/**"
+      - ".github/workflows/omega-hub-checker-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    omega-hub-checker-ci-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  test:
+    name: Checker tests (sandbox required)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      # The Omega commit the runner image is built from (public future-agi/omega).
+      OMEGA_COMMIT: d8dd4cddd8a92ed767fd02936e15e9471156807a
+      DOCKER_CONTEXT: default
+      OMEGA_HUB_REQUIRE_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Export the pinned Omega tree
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/omega-src"
+          curl -fsSL --retry 3 "https://codeload.github.com/future-agi/omega/tar.gz/${OMEGA_COMMIT}" \
+            | tar -xz -C "$RUNNER_TEMP/omega-src" --strip-components=1
+          test -f "$RUNNER_TEMP/omega-src/pnpm-workspace.yaml"
+
+      - name: Build the runner image
+        working-directory: services/omega-hub-checker
+        env:
+          WITH_CHROMIUM: "0"
+        run: |
+          set -euo pipefail
+          export OMEGA_HUB_RUNNER_BUILT="$RUNNER_TEMP/runner.built"
+          runner/build.sh "$RUNNER_TEMP/omega-src" "$OMEGA_COMMIT"
+          echo "OMEGA_HUB_RUNNER_IMAGE=$(cut -d' ' -f1 "$OMEGA_HUB_RUNNER_BUILT")" >> "$GITHUB_ENV"
+
+      - name: Run the checker tests
+        working-directory: services/omega-hub-checker
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm test
