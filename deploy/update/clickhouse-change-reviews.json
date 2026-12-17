@@ -696,7 +696,7 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "116ba5edcd428a984057aa0b0ef06de8d53f1da25ddb1da858382664274f8c7a",
+      "before_sha256": "1f59ef14518fb058b150942ef8014d304f212e4bb0b6b408cca9d5fead83aace",
       "after_sha256": "be6ff2dfc399be84ad20796c9ad3a7f6d91d455db3256ddc05010427aea7e8a6",
       "declaration": {
         "schema_version": 1,
