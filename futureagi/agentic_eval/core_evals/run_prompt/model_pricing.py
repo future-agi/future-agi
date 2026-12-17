@@ -1,3 +1,4 @@
+import math
 import re
 from functools import lru_cache
 from typing import Any
@@ -528,6 +529,26 @@ _PRICING_MODELS = [
         "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
     },
 ]
+
+
+def _has_numeric_pricing(pricing: dict) -> bool:
+    """Return True if the pricing dict contains at least one finite numeric rate.
+
+    Some catalog entries carry placeholder pricing that is present for display
+    but not priceable (for example ``{"details": "Varies by deployment..."}``,
+    ``{"per_1M_tokens": "pay-per-token"}``, or ``{"per_image": "N/A"}``).
+    ``calculate_total_cost`` treats dicts without a numeric rate as unpriced so
+    they route through fallback/unknown pricing instead of silently reporting
+    verified ``available_models`` $0.
+
+    ``bool`` is excluded because ``isinstance(True, int)`` is True.
+    """
+    return any(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        for value in pricing.values()
+    )
 
 
 @lru_cache(maxsize=512)
