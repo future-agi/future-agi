@@ -21,15 +21,38 @@ export const ENFORCED_SECTION_LABELS = Object.freeze({
 export function sectionEnforcement(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
   if (notEnforcedReason(gatewayConfigQuery, section)) return "not_enforced";
-  if (
-    section === "cache" &&
-    gatewayConfigQuery?.data?.cache?.enabled === false
-  ) {
-    return "not_enforced";
+  const data = gatewayConfigQuery?.data;
+  // The gateway's own cache report (the node's flag, as Django passes it on
+  // under `gateway`, or its org_sections_enforced) is the answer for the cache
+  // section: an org config with caching off does not mark a cache the gateway
+  // runs as off.
+  if (section === "cache") {
+    const on = gatewayCacheEnabled(gatewayConfigQuery);
+    if (on !== undefined) return on ? "enforced" : "not_enforced";
+    // No gateway report at all: an org cache saved off reads as off.
+    if (data?.cache?.enabled === false) {
+      return "not_enforced";
+    }
   }
-  const reported = gatewayConfigQuery?.data?.org_sections_enforced;
+  const reported =
+    data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced;
   if (!Array.isArray(reported)) return "unknown";
   return reported.includes(section) ? "enforced" : "not_enforced";
+}
+
+// Whether the gateway's own response cache is on, from the gateway's report
+// only, never from the org's cache.enabled: true, false, or undefined when it
+// gives none. Django's config action nests that report under `gateway`
+// (cache_enabled, from the gateway's org_sections_enforced).
+export function gatewayCacheEnabled(gatewayConfigQuery) {
+  if (notEnforcedReason(gatewayConfigQuery, "cache")) return false;
+  const data = gatewayConfigQuery?.data;
+  if (typeof data?.gateway?.cache_enabled === "boolean") {
+    return data.gateway.cache_enabled;
+  }
+  const reported =
+    data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced;
+  return Array.isArray(reported) ? reported.includes("cache") : undefined;
 }
 
 // Why enforcement is unknown: "read_failed" when the config read failed and
@@ -39,7 +62,9 @@ export function sectionEnforcement(gatewayConfigQuery, section) {
 // kept from an earlier read still counts after a failed refresh.
 export function enforcementUnknownCause(gatewayConfigQuery) {
   const data = gatewayConfigQuery?.data;
-  const listed = Array.isArray(data?.org_sections_enforced);
+  const listed = Array.isArray(
+    data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced,
+  );
   const failed =
     gatewayConfigQuery?.isError || data?.gateway?.config_read === "failed";
   if (failed && !listed) return "read_failed";
@@ -50,7 +75,9 @@ export function enforcementUnknownCause(gatewayConfigQuery) {
 // gives none.
 export function notEnforcedReason(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
-  const reasons = gatewayConfigQuery?.data?.org_sections_not_enforced;
+  const data = gatewayConfigQuery?.data;
+  const reasons =
+    data?.org_sections_not_enforced ?? data?.gateway?.org_sections_not_enforced;
   const reason =
     reasons && typeof reasons === "object" ? reasons[section] : null;
   return typeof reason === "string" && reason ? reason : null;

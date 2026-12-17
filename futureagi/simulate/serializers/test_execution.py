@@ -1236,6 +1236,31 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         if isinstance(obj, dict) and "count" in obj:
             return {}
 
+        # Reconciled external calls must never leak unrelated template row cells.
+        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+            row_data = call_metadata.get("row_data")
+            if not isinstance(row_data, dict):
+                return {}
+            scenario_data = {}
+            for raw_key, value in row_data.items():
+                if raw_key == "outcome" and "ideal_outcome" in row_data:
+                    continue
+                col_name = canonical_scenario_column_name(str(raw_key))
+                if col_name == "persona":
+                    data_type = "persona"
+                elif isinstance(value, (dict, list)):
+                    data_type = "json"
+                else:
+                    data_type = "text"
+                scenario_data[col_name] = {
+                    "value": value,
+                    "visible": True,
+                    "dataset_column_id": None,
+                    "column_name": col_name,
+                    "data_type": data_type,
+                }
+            return scenario_data
+
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these
         # columns for the reran row. obj.row_id survives the reset.

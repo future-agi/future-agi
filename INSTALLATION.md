@@ -30,6 +30,7 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
   - [Installing a branch from source](#installing-a-branch-from-source)
   - [Switching between Standalone and Distributed](#switching-between-standalone-and-distributed)
 - [Optional feature extras](#optional-feature-extras)
+  - [Omega gateway and Console (optional)](#omega-gateway-and-console-optional)
 - [Configuration](#configuration)
   - [Secrets that must be changed](#secrets-that-must-be-changed)
   - [The Django admin](#the-django-admin)
@@ -38,8 +39,10 @@ If you just want to try it on your laptop, jump to [Quick start](#quick-start).
 - [Services and what they do](#services-and-what-they-do)
 - [Sandboxes on Omega EE (optional)](#sandboxes-on-omega-ee-optional)
 - [Configuring LLM providers](#configuring-llm-providers)
+- [Provision the dedicated deployments engine (optional)](#provision-the-dedicated-deployments-engine-optional)
 - [Email](#email)
 - [Upgrading](#upgrading)
+  - [Upgrading to this release](#upgrading-to-this-release)
   - [Automatic updates (opt-in)](#automatic-updates-opt-in)
 - [Backups](#backups)
 - [Troubleshooting](#troubleshooting)
@@ -413,6 +416,22 @@ docker compose exec app cat /sys/fs/cgroup/memory.events   # also postgres, clic
 
 Thanks to @ShauryaaSharma, who proposed per-service limits in #2616.
 
+#### The app container's user
+
+Every program in the `app` container (API, Temporal, Redis, object storage,
+nginx, collector, gateway) runs as uid 10001 (`futureagi`), with no Linux
+capabilities. `docker-compose.yml` starts the container as root with a few
+capabilities only so its entrypoint can hand `/data` to that uid (an install
+upgraded from a release that ran as root); it then drops to 10001 for good,
+under `no-new-privileges`. Files you bind-mount into it must be readable by
+uid 10001: the `GOOGLE_APPLICATION_CREDENTIALS` key file and a custom
+`AGENTCC_CONFIG_PATH`. If one is not, the app stops at start with
+`[start] /etc/futureagi/secrets/... is not readable by uid 10001`; make the
+host file readable to it (`chmod 0644`, or `sudo chown 10001` with mode
+`0600`). Run maintenance commands as that user too:
+`docker compose exec --user 10001 app ...` (`docker compose run --rm app ...`
+drops to it on its own).
+
 #### Code evals and the sandbox
 
 Custom code evals and built-in code-backed evals run user-written Python or
@@ -776,6 +795,16 @@ The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
 `TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
 publish as `futureagi/serving:<version>-gpu`.
 
+### Omega gateway and Console (optional)
+
+The Omega Console is served to Future AGI at `/omega/console/?embed=1` on the
+UI's origin. Nothing serves that path by default: it answers 404 JSON. To
+serve the Console with a self-hosted install, follow
+[deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
+and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
+overlay, the Console build from Omega EE, and the check that
+`/omega/console/?embed=1` answers 200).
+
 ---
 
 ## Configuration
@@ -871,16 +900,21 @@ and moving on. Use the command for your deployment each time:
 
 - **Root `.env` installs:** Set both tokens in the repository-root `.env` and
   run `docker compose up -d` with the install's existing Compose file selection.
-- **Production overlay:** Set `AGENTCC_ADMIN_TOKEN` in `deploy/.env.production`.
-  Set `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the protected repository-root `.env`,
-  the container environment file for both `backend` and `agentcc-gateway`.
-  The overlay passes the current token from `--env-file`, not the previous one.
-  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in the root `.env`;
-  do not delete the entry. Run the production command from the repository root
+- **Production overlay:** Set both `AGENTCC_ADMIN_TOKEN` and
+  `AGENTCC_ADMIN_TOKEN_PREVIOUS` in `deploy/.env.production`, the `--env-file`
+  that the production Compose helper reads. The helper passes both tokens to
+  `backend` and `agentcc-gateway`. It reads only a file its owner alone can
+  open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
+  open, run `chmod 600 deploy/.env.production`.
+  At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
+  do not delete the entry. An overlap started with the previous token in the
+  repository-root `.env` must move it into `deploy/.env.production` before
+  upgrading: the helper's backend env file overrides the root `.env` and sets
+  the previous token empty. Run the production command from the repository root
   at every step:
 
   ```bash
-  docker compose --env-file deploy/.env.production \
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
     up -d --no-build --wait --wait-timeout 1200
   ```
@@ -1028,25 +1062,36 @@ violations show in the browser console.
 
 A self-hosted install sends **deployment telemetry** to Future AGI, on by
 default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule. It never
-sends traces, prompts, completions, datasets or any other content. To opt
-out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
-set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
-the setting send nothing, no registration included; running containers keep
-their settings until they are recreated with the same files and environment,
-and a value set in your shell or a compose override can still turn it back on,
-which the installer reports. The installer shows what telemetry sends before
-it asks for the first account's email.
+administrator accounts, and then sends usage counts on a schedule and
+content-free journey events, such as sign-ins, API key creation and one per
+request made with a sign-in, an API key, or an agent or MCP client header
+(including the route template, method, status, duration, auth method, a
+pseudonymous actor id, and organization and workspace ids). Recording an
+event starts a best-effort send; events not yet sent are retried every 60
+seconds by default. It never sends traces, prompts, completions, datasets or
+any other content. To opt out, install with `./bin/install --no-telemetry`
+(Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
+`.env` and run `docker compose up -d` (Helm: `config.telemetry=false`).
+Containers that read the setting send nothing, no registration included;
+running containers keep their settings until they are recreated with the same
+files and environment, and a value set in your shell or a compose override can
+still turn it back on, which the installer reports. The telemetry opt-outs do
+not cover licensing: using a managed model (Turing, Falcon AI or Protect)
+sends the instance id and version, plus a hash of the license key when one is
+set, for license activation, and an install with an Enterprise license key
+sends a daily license heartbeat with its instance id, license id, version,
+deployment type and usage counts unless
+`FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. The installer shows what
+telemetry sends before it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, how the opt-out works, how to see what your install
-sent, and every other outbound connection, with what an install that allows
-no outbound traffic must also set.
+and schedule (nothing is sent when telemetry is off), how the opt-out works,
+how to see what your install sent, and every other outbound connection, with
+what an install that allows no outbound traffic must also set.
 
 ---
 
@@ -1117,9 +1162,18 @@ organization can create a sandbox only when both of these are on:
    ```bash
    docker compose exec app python manage.py omega_rollout grant-operator \
      --email <operator@example.com> --by <superuser@example.com> --reason "<why>"
+   docker compose exec app python manage.py omega_rollout resolve-org \
+     --email <owner@example.com>
    docker compose exec app python manage.py omega_rollout allow sandboxes \
      --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "<why>"
    ```
+
+   `resolve-org` prints the organization UUIDs the owner is an active member
+   of, so `<org-uuid>` never comes from a display name (names are not unique)
+   and no `manage.py shell` is needed, also under `ENV_TYPE=production` with
+   `NO_STARTUP_DB_MUTATIONS=true`. The operator needs no `--staff` account:
+   `grant-operator` gives only `operate_rollout`, while `--staff` would also
+   open Django admin and support login.
 
    `allow` defaults to `--cohort partner`, which admits nothing until the
    product reaches stage `S1`; `--cohort staff` admits from `S0`.
@@ -1141,6 +1195,13 @@ organization can create a sandbox only when both of these are on:
      key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 
 `futureagi/omega_rollout/readiness.py` states the same rule.
+
+For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
+
+| Variable                  | Set it to                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
 
 ---
 
@@ -1291,6 +1352,59 @@ Helm, set `agentccGateway.allowPrivateProviderURLs=true`.
 
 ---
 
+## Provision the dedicated deployments engine (optional)
+
+When Omega EE (a separate deployment, not in this repository) runs embedded in
+Future AGI (host assertions enabled), it treats itself as a hosted control plane
+and does not run project deployments on its own Docker engine. Until a dedicated
+deployment engine is configured, Deployments calls answer
+`503 deployments_unavailable`. For single-host evaluation, see the
+[self-hosting installation guide](https://docs.futureagi.com/docs/self-hosting/installation#provision-the-dedicated-deployments-engine-optional),
+which also covers the local-engine opt-in (`OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`),
+loading the serve runtime image into the engine, and admitting Deployments for
+the organization.
+
+> **Preview security boundary:** Self-hosted Deployments is a preview. Run it
+> only on a dedicated deploy-engine host you own, not shared with other
+> workloads or tenants. Until a separate control daemon ships, the Omega EE
+> server and its deploy engine are root-equivalent on that engine host. Each
+> deployment's outbound network is isolated in its own network namespace by
+> default.
+
+### Steps to provision the dedicated engine
+
+1. **Provision a dedicated Docker engine host** separate from the Future AGI
+   control-plane host and expose its Docker daemon over mutual TLS (for
+   example on TCP port `2376`) with dedicated CA, server, and client
+   certificates.
+2. **Reserve a host port range** on the dedicated engine host for deployed
+   containers and allow inbound TLS traffic only from the Omega EE server.
+3. **Configure Omega EE's environment** with:
+   - `OMEGA_WORKSPACE_DEPLOY_ENGINE_ADDRESS`: hostname or IP address of the
+     dedicated deployment engine host as reachable by Omega EE.
+   - `OMEGA_WORKSPACE_DEPLOY_PORT_RANGE`: port range allocated on the
+     dedicated engine host (matching the ports allowed through the engine
+     host's firewall).
+   - `DOCKER_HOST`: TLS endpoint of the dedicated engine daemon (for example
+     `tcp://<engine-host>:2376`).
+   - `DOCKER_TLS_VERIFY=1`: requires TLS verification against your CA.
+   - `DOCKER_CERT_PATH`: directory mounted into Omega EE containing `ca.pem`,
+     `cert.pem`, and `key.pem`.
+4. **Mount the certificate directory and restart Omega EE** so it reloads the
+   environment variables and connects to the dedicated engine over TLS.
+
+### Permissions and troubleshooting
+
+- Workspace **owners** and **admins** see a link to this guide under the
+  `deployments_unavailable` state, and the exact steps once Omega EE includes
+  `reason: dedicated_engine_required` in that answer. Other members are asked to
+  contact a workspace owner or admin.
+- Verify from the Omega EE container/host that `DOCKER_CERT_PATH` is readable
+  and `DOCKER_HOST` is reachable over TLS if `deployments_unavailable` persists
+  after restarting Omega EE.
+
+---
+
 ## Email
 
 Email is optional: you can create accounts from the command line
@@ -1413,7 +1527,9 @@ The first update pins the version keys of an install that left them empty;
 keep upgrading it with `./bin/update`. See
 [`deploy/update/README.md`](deploy/update/README.md) for the backup hook,
 production installs (a two-step update around the release's initialization
-jobs), rollback and exit codes.
+jobs), rollback and exit codes. A rollback puts back the previous versions,
+not the previous data: to go back to a release before v1.60, see
+[Upgrading to this release](#upgrading-to-this-release).
 
 > **Upgrading from a release where `docker-compose.yml` was the Distributed
 > stack.** The root `docker-compose.yml` is now Standalone, and the old
@@ -1520,8 +1636,58 @@ gateway starts; after that, while the API is still not up, such a key gets
 `401` instead. Clients that retry on `503` ride out a
 restart; only while the container itself is stopped do connections fail. To
 roll back, set the bumped variable(s) to the previous tag and re-run the same
-two commands. To pin an exact image digest, use a `docker-compose.override.yml`,
+two commands (once this release has run, a tag before v1.60 also needs a
+restore from backup: see [Upgrading to this release](#upgrading-to-this-release)).
+To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
+
+### Upgrading to this release
+
+This release adds the trajectory item store to the ClickHouse schema and keeps
+it off. If you change no setting, the upgrade does the following:
+
+- **Schema.** The native ClickHouse bootstrap adds an empty `trajectory_items`
+  table and six columns to `spans` (`input_item_hashes`, `output_item_hashes`,
+  `tool_def_hashes`, `item_scope_id`, `payload_encoding`, `payload_envelope`).
+  Every column has a constant default, so this changes metadata only: no part
+  of `spans` is rewritten, no mutation is queued, and it takes about a second
+  at any table size. Existing spans read as before.
+- **Who applies it.** Standalone, Distributed (Compose) and Helm (in the
+  pre-upgrade bootstrap Job) apply it automatically when this release starts.
+  The production Compose overlay only inspects: its
+  `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
+  pending and boot waits until you apply it once by hand with
+  `--phase native --apply`. See "Upgrading an existing install: the trajectory
+  store columns" in
+  [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
+- **Your own ClickHouse.** With an external ClickHouse, the user the bootstrap
+  connects as needs CREATE on the database and ALTER on `spans` (at least
+  `CREATE TABLE` and `ALTER ADD COLUMN`), for example
+  `GRANT CREATE TABLE ON <database>.* TO <user>` and
+  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the
+  bootstrap stops with an error and the new release does not start.
+- **Nothing uses the store.** Readers stay off while
+  `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
+  `backend.trajectoryStore.readMode` empty, its default; remove a
+  `readMode: auto` your values file copied from an earlier chart). No span
+  points into
+  `trajectory_items`, and nothing reads or writes its rows.
+- **Deduplication cannot be turned on.** The collector refuses to start when
+  `FI_TRAJECTORY_DEDUP_MODE` is anything other than `off`, when
+  `FI_TRAJECTORY_DEDUP_PROJECTS` (or the collector config's canary project
+  list) names a project, or when `FI_COMPACT_SPAN_ATTRS` or
+  `FI_BILL_DEDUPED_BYTES` is set to a true value (`true`, `1`, `yes` or
+  `on`); a false value is accepted for both. Leave them unset.
+- **Rolling back.** v1.60 and later releases accept `spans` with all six
+  columns and ignore `trajectory_items`, so you can roll back to them as
+  usual. Releases before v1.60 do not support the new columns (their schema
+  check refuses them): going back to one of them needs the backup taken
+  before the upgrade restored (see [Backups](#backups)); changing the version
+  keys, `./bin/update rollback` or `helm rollback` alone is not enough. Every
+  earlier release refuses
+  a partial set of the six columns, so if the upgrade was interrupted, let
+  this release's bootstrap finish (on the production overlay, run the same
+  `--apply` again until nothing is pending) before you roll back.
 
 ### Automatic updates (opt-in)
 
@@ -1662,6 +1828,117 @@ copies. See ClickHouse's
 Distributed's MinIO can be mirrored to any S3 endpoint with `mc mirror`. In
 Standalone the stored files live in the `app-data` volume; back that volume up
 alongside Postgres.
+
+### Trajectory item store: backup, restore and retention
+
+In this release the store is never in use: the `trajectory_items` table is
+empty, no span points into it, and the collector refuses to start with
+`FI_TRAJECTORY_DEDUP_MODE` other than `off` (see
+[Upgrading to this release](#upgrading-to-this-release)). Back the table up
+with the rest of ClickHouse as usual. The procedure below applies from the
+release that lets you turn deduplication on.
+
+When the trajectory item store is in use (ClickHouse schema `040` applied and
+the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
+pointers into the `trajectory_items` table instead of its full input and
+output. The two tables must be backed up and restored together, and the
+collectors' Redis "seen" sets must be cleared after a restore.
+
+Back up and restore:
+
+1. Stop the collectors.
+2. Back up `spans` first, then `trajectory_items`
+   (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
+   the items backup holds everything the spans backup points at.
+3. Restore both tables.
+4. Run `trajectory_seen_reset` as a one-off operator process, like the
+   harness backfill above:
+   `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
+   (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
+   It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
+   collector reuses an item the restore removed. It prints counts only. Seen
+   sets are a cache: the reset removes no stored item, and collectors write
+   each active item once more.
+5. Start the collectors.
+6. Run `python manage.py trajectory_audit --since <backup time>` and expect
+   `"violations": 0`.
+7. Re-apply span soft deletes made after the backup time.
+
+Standalone needs no step 4 on its own: its Redis keeps nothing on disk and the
+updater restores only with the app container stopped, so the collector starts
+with an empty seen store. Distributed runs Redis with `appendonly yes` and
+needs the reset.
+
+Retention. Trajectory items are never deleted. Deleting a trace, session or
+project soft-deletes its spans: the rows stay in `spans` with
+`is_deleted = 1` and can be restored, so the items they point at stay in
+`trajectory_items` too. Readers reach items only through spans that are not
+deleted. No scheduled job or management command removes or rewrites rows of
+`trajectory_items`, so its storage grows with the content collectors store.
+
+Reference audit. `python manage.py trajectory_audit [--since <ISO time>]` is
+report-only: it sends SELECT statements only, opens no Redis connection and
+changes no data. It samples recent spans that use item pointers (the last two
+days by default) and prints counts of referenced items that are missing
+(dangling pointers) or whose newest copy is older than the collector's
+72-hour reuse bound allows. It exits non-zero when it finds either. On
+replicated ClickHouse it reads every replica, through `FI_TRAJECTORY_CH_CLUSTER`
+or the one single-shard cluster whose hosts match the replicas, and it refuses
+on a topology it cannot read that way.
+
+Project audit. `python manage.py trajectory_audit --project <project uuid>
+[--max-spans N]` audits the full history of one project instead of a sample.
+It reads every day of `start_time` that holds a span of the project, newest
+first, with the same missing and over-age checks, and counts the project's
+span, item and trace rows on every replica (every stored row version counts).
+Every statement is a SELECT that filters on the project and runs with
+`readonly = 2` and `log_queries = 0` under statement time, memory and read
+limits, and the whole run stops after one hour. It never reads Postgres, so it
+also works for a project whose Postgres row is gone; it opens no Redis
+connection and writes no file. `--max-spans N` (default 20,000,000) is the
+number of span rows it reads before it stops as `partial`. `--since` cannot be
+combined with `--project`. The audit only reads: there is no deletion mode, no
+`--execute` option, and nothing in the command removes, rewrites or masks a
+row. A production run reads one customer's project, so treat it as a gated
+read: get the approval your process requires for reading customer data before
+you start it.
+
+It prints one JSON line of counts. The project id, scope ids, item hashes and
+ClickHouse error text never appear in the output, and the ClickHouse driver's
+loggers stay at WARNING while it runs. The keys:
+
+- `mode` (`project`), `status`, `complete` (`true` when every day was read)
+  and `elapsed_s`, plus `reason` when the status is `refused` or `error`.
+- `replicas`, `windows_total` and `windows_read` (days of `start_time`).
+- `span_rows_max_replica`, `span_rows_min_replica`,
+  `items_v1_rows_max_replica` and `deleted_rows_max_replica`: the project's
+  span rows per replica.
+- `reference_keys`, `missing`, `stale` and `violations` (`missing` plus
+  `stale`).
+- `missing_unsettled`: referenced items not found whose every reference that
+  day comes from a span created less than 15 minutes before the run started.
+  Their items may still be replicating, as readers also assume, so they are
+  not violations. Run the audit again later to check them.
+- `item_rows_max_replica`, `item_keys` and `trace_rows_max_replica` (`null`
+  when there is no `traces` table).
+
+An `absent` result prints only `mode` and `status`, and a `refused` result
+adds `reason`.
+
+Exit codes: 0 for `ok` (every day read and no violation, whatever
+`missing_unsettled` is) or `absent` (the item store is not installed); 1 for
+`violations` (also when the run stopped early: see `complete`); 2 for
+`refused` (a topology it cannot read, or invalid arguments such as a value
+that is not a UUID); 3 for `partial` (`--max-spans`, the per-day key limit or
+the one-hour budget was reached first, with no violation found); 4 for `error`
+(a ClickHouse error or limit, given only as a reason code).
+
+Replaying collector dead-letter spans. If the collector could not insert a
+span batch it writes it to its dead-letter file; the items those spans point
+at were stored already and are never deleted, so the file can be replayed
+into `spans` at any time. After the replay, run
+`python manage.py trajectory_audit --since <failure time>` and expect
+`"violations": 0`.
 
 ---
 

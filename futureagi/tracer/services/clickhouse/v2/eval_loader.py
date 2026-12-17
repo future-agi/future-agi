@@ -60,6 +60,23 @@ class EvalTelemetryReadError(RuntimeError):
     """A transient failure to read authoritative eval telemetry from CH."""
 
 
+class SpanContentUnavailable(RuntimeError):
+    """The span's full input or output is not in the trajectory store (a
+    missing item, a checksum mismatch or the hydration kill switch). Only a
+    preview is left, and an eval never scores a preview: the eval records an
+    error. Not retried; a fresh span whose items are not yet visible is
+    ``TrajectoryHydrationUnavailable`` instead, which is
+    ``EvalTelemetryReadError`` (retried)."""
+
+    def __init__(self, span_id: str, sides: list[str]):
+        self.span_id = span_id
+        self.sides = sides
+        super().__init__(
+            f"Span {span_id} full {'/'.join(sides)} content is unavailable; "
+            "the stored preview is not evaluated."
+        )
+
+
 # Per-execution override of the read source. The new eval engine sets this to
 # "clickhouse" for the duration of one entry's run (see run_entry); the legacy
 # cron path never sets it, so it stays on the settings/env default ("postgres")
@@ -240,9 +257,20 @@ def filter_observation_spans_by_trace(
     ``include_heavy=True`` reads every span of the trace with its heavy
     columns in one pass (``heavy_span_ids`` is then not needed): for a read
     path that must see every attribute of every span before it serves any.
+
+    A forced read raises ``EvalTelemetryReadError`` for any ClickHouse
+    failure. With the ClickHouse source set globally (not forced), a failure
+    falls back to Postgres in the same project, except a trajectory refusal
+    (``TrajectoryHydrationUnavailable`` or ``TrajectoryContentUnavailable``),
+    which is raised unchanged: Postgres holds no collector-written spans, so
+    the fallback would return the trace with spans missing.
     """
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
     # Refused before any read: a trace id can name another project's spans,
     # and the fallback below must not turn a missing scope into a retry or a
@@ -279,10 +307,16 @@ def filter_observation_spans_by_trace(
                 ch_rows = [heavy_map.get(r.id, r) for r in ch_rows]
     except Exception as e:  # noqa: BLE001
         forced_clickhouse = _forced_clickhouse()
+        # A trajectory refusal is never answered from Postgres, which holds no
+        # collector-written spans: the trace would be evaluated with spans
+        # missing, or with none at all.
+        trajectory_refusal = isinstance(
+            e, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        )
         logger.warning(
             (
                 "eval_span_filter_ch_failed"
-                if forced_clickhouse
+                if forced_clickhouse or trajectory_refusal
                 else "eval_span_filter_ch_fallback_to_pg"
             ),
             trace_id=trace_id,
@@ -293,6 +327,8 @@ def filter_observation_spans_by_trace(
             raise EvalTelemetryReadError(
                 "Evaluation trace spans could not be loaded from ClickHouse."
             ) from e
+        if trajectory_refusal:
+            raise
         # The same trace id can name another project's spans.
         return list(
             ObservationSpan.objects.filter(
@@ -329,11 +365,28 @@ def _ch_span_metadata(raw) -> dict | None:
 
 
 def _construct_from_chspan(ch_row) -> ObservationSpan:
-    """Shared body of the hybrid-construct logic."""
+    """Shared body of the hybrid-construct logic.
+
+    Raises ``SpanContentUnavailable`` for a span whose full content could not
+    be read: its input/output (and any promoted attribute) would be a preview.
+    """
     import json as _j
 
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import _ch_span_attributes
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        content_unavailable_sides,
+    )
+
+    unavailable = content_unavailable_sides(ch_row)
+    if unavailable:
+        logger.warning(
+            "eval_span_content_unavailable",
+            span_id=str(ch_row.id),
+            project_id=str(ch_row.project_id),
+            sides=unavailable,
+        )
+        raise SpanContentUnavailable(str(ch_row.id), unavailable)
 
     obj = ObservationSpan(
         id=ch_row.id,

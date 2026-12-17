@@ -57,6 +57,7 @@ from accounts.views.signup import (
 )
 from accounts.views.sos import SosRedeemView
 from accounts.views.two_factor_views import (
+    OrgTwoFactorAffectedKeysView,
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
     RecoveryCodesView,
@@ -429,6 +430,11 @@ org_2fa_urls = [
         "organization/2fa-policy/",
         OrgTwoFactorPolicyView.as_view(),
         name="org_2fa_policy",
+    ),
+    path(
+        "organization/2fa-policy/affected-keys/",
+        OrgTwoFactorAffectedKeysView.as_view(),
+        name="org_2fa_affected_keys",
     ),
 ]
 
