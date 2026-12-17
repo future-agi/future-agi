@@ -8,7 +8,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.utils.base_model import BaseModel
 from tfc.utils.ssrf_guard import SsrfBlocked
-from tfc.utils.ssrf_httpx import check_outbound_url
+from tracer.utils.external_eval_destination import validate_langfuse_host
 
 
 class PlatformChoices(models.TextChoices):
@@ -178,7 +178,7 @@ class ExternalEvalConfig(BaseModel):
             if self.platform == PlatformChoices.LANGFUSE:
                 host = self.credentials.get("langfuse_host")
                 try:
-                    check_outbound_url(host, allow_unresolvable=True)
+                    validate_langfuse_host(host, allow_unresolvable=True)
                 except SsrfBlocked as exc:
                     raise ValidationError({"credentials": str(exc)}) from None
 
