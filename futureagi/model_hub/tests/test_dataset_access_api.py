@@ -335,12 +335,9 @@ def test_unauthenticated_requests_are_refused(dataset, workspace):
     client = APIClient()
     assert client.get(access_url(dataset)).status_code in (401, 403)
     assert client.get(policy_url(workspace)).status_code in (401, 403)
-    assert (
-        client.put(
-            policy_url(workspace), {"public_links": True}, format="json"
-        ).status_code
-        in (401, 403)
-    )
+    assert client.put(
+        policy_url(workspace), {"public_links": True}, format="json"
+    ).status_code in (401, 403)
 
 
 def test_viewer_cannot_manage_but_can_request_download(
@@ -715,12 +712,16 @@ def test_viewer_requests_through_real_bearer_authentication(
             clear_workspace_context()
 
     first = send("post", {"request": "download"})
-    assert first.status_code == 201
+    assert first.status_code == 201, first.data
     again = send("post", {"request": "download"})
     assert again.status_code == 200
     assert again.data == first.data
     assert len(record(dataset).requests) == 1
-    assert send("put", {"workspace_level": "none"}).status_code == 403
+    # The workspace write check still refuses a viewer's PUT.
+    refused = send("put", {"workspace_level": "none"})
+    assert refused.status_code == 403
+    assert refused.data["detail"] == "Write access denied to this workspace"
+    assert record(dataset).workspace_level == "edit_run"
     assert send("post", {"request": "download"}, uuid.uuid4()).status_code == 403
 
 
@@ -738,10 +739,14 @@ def test_mutations_audit_and_notify_once_after_commit(
     assert put_access(auth_client, dataset, workspace_level="view").status_code == 200
     auth_client.force_authenticate(user=member)
     with django_capture_on_commit_callbacks(execute=True):
-        first = auth_client.post(access_url(dataset), {"request": "edit"}, format="json")
+        first = auth_client.post(
+            access_url(dataset), {"request": "edit"}, format="json"
+        )
         assert first.status_code == 201
         assert deliver.call_count == 0
-        again = auth_client.post(access_url(dataset), {"request": "edit"}, format="json")
+        again = auth_client.post(
+            access_url(dataset), {"request": "edit"}, format="json"
+        )
         assert again.status_code == 200
     assert deliver.call_count == 1
     assert deliver.call_args.args[3] == [user.email]

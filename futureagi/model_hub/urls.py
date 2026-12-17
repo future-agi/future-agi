@@ -20,7 +20,10 @@ from model_hub.views.custom_model import (
 )
 from model_hub.views.dataset_audit import DatasetAuditView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
-from model_hub.views.dataset_share import DatasetAccessView, WorkspaceSharingPolicyView
+from model_hub.views.dataset_share import (
+    DatasetAccessView,
+    WorkspaceSharingPolicyView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData

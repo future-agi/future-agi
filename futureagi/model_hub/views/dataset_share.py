@@ -119,6 +119,16 @@ class DatasetAccessView(SharingView):
         return Response(result, status=status)
 
 
+def _asks_for_access(request):
+    # The workspace write check (accounts/authentication.py) skips only this
+    # POST: a viewer may ask for access. The sharing service still limits what
+    # a viewer may ask for; PUT keeps the write check.
+    return request.method == "POST"
+
+
+DatasetAccessView.post._workspace_write_exempt_when = _asks_for_access  # type: ignore[attr-defined]
+
+
 class WorkspaceSharingPolicyView(SharingView):
     @validated_request(
         responses={200: SharingPolicyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
