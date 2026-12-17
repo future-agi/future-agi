@@ -69,10 +69,11 @@ func TestWriterTokenFileAuthAndRotation(t *testing.T) {
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
 	if len(gotPasswords) != 2 || gotUsers[0] != "collector" || gotPasswords[0] != "token-v1" || gotPasswords[1] != "token-v2" {
+		mu.Unlock()
 		t.Fatalf("basic auth seen = users=%v passwords=%v, want collector + [token-v1 token-v2]", gotUsers, gotPasswords)
 	}
+	mu.Unlock()
 
 	// Empty username in token mode sends Authorization: Bearer <token>.
 	wBearer, err := New(Config{
@@ -87,8 +88,11 @@ func TestWriterTokenFileAuthAndRotation(t *testing.T) {
 	if status, err := wBearer.doRequest(context.Background(), srv.URL, []byte("{}\n")); err != nil || status != http.StatusOK {
 		t.Fatalf("bearer doRequest = (%d, %v), want (200, nil)", status, err)
 	}
-	if gotAuthHeaders[len(gotAuthHeaders)-1] != "Bearer token-v2" {
-		t.Fatalf("bearer header = %q, want %q", gotAuthHeaders[len(gotAuthHeaders)-1], "Bearer token-v2")
+	mu.Lock()
+	lastAuthHeader := gotAuthHeaders[len(gotAuthHeaders)-1]
+	mu.Unlock()
+	if lastAuthHeader != "Bearer token-v2" {
+		t.Fatalf("bearer header = %q, want %q", lastAuthHeader, "Bearer token-v2")
 	}
 
 	// Missing token file returns error without leaking any secret.
