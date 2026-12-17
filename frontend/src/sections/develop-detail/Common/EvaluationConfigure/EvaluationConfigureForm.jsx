@@ -491,6 +491,34 @@ const EvaluationConfigureFormChild = ({
     flexDirection: "column",
   };
 
+  const handleSaveOnly = () => {
+    if (module === "prompt") {
+      handleSubmit(onSaveEval(false))();
+      return;
+    }
+    if (module === "observe" && onFormSave) {
+      handleSubmit((formData) => {
+        const { description, ...formRest } = formData;
+        onFormSave({
+          ...formRest,
+          config: {
+            ...formData.config,
+            ...configDescriptionField(
+              description,
+              persistEmptyDescription || Boolean(description),
+            ),
+          },
+          selectedEval,
+          run: false,
+        });
+      })();
+      return;
+    }
+    editMode
+      ? handleSubmit(onEditEval(false))()
+      : handleSubmit(onAddEval(false))();
+  };
+
   return (
     <form
       style={{
@@ -813,42 +841,27 @@ const EvaluationConfigureFormChild = ({
             </LoadingButton>
           )}
           <ShowComponent condition={!experimentEval}>
-            <LoadingButton
-              fullWidth
-              // size="small"
-              variant={hideSaveAndRun ? "contained" : "outlined"}
-              color="primary"
-              onClick={() => {
-                if (module === "prompt") {
-                  handleSubmit(onSaveEval(false))();
-                  return;
-                }
-                if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) => {
-                    const { description, ...formRest } = formData;
-                    onFormSave({
-                      ...formRest,
-                      config: {
-                        ...formData.config,
-                        ...configDescriptionField(
-                          description,
-                          persistEmptyDescription || Boolean(description),
-                        ),
-                      },
-                      selectedEval,
-                      run: false,
-                    });
-                  })();
-                  return;
-                }
-                editMode
-                  ? handleSubmit(onEditEval(false))()
-                  : handleSubmit(onAddEval(false))();
-              }}
-              loading={addingEvalLoading || loadingStates?.saveLoading}
-            >
-              Save
-            </LoadingButton>
+            {hideSaveAndRun ? (
+              <LoadingButton
+                fullWidth
+                variant="contained"
+                color="primary"
+                onClick={handleSaveOnly}
+                loading={addingEvalLoading || loadingStates?.saveLoading}
+              >
+                Save
+              </LoadingButton>
+            ) : (
+              <LoadingButton
+                fullWidth
+                variant="outlined"
+                color="primary"
+                onClick={handleSaveOnly}
+                loading={addingEvalLoading || loadingStates?.saveLoading}
+              >
+                Save
+              </LoadingButton>
+            )}
           </ShowComponent>
           <ShowComponent condition={!hideSaveAndRun}>
             <LoadingButton

@@ -3,12 +3,12 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   Link,
   Stack,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useForm, useFormState, useWatch } from "react-hook-form";
@@ -48,7 +48,6 @@ import { useSearchParams } from "react-router-dom";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useExperimentDerivedVariables } from "../../../api/experiment/use-experiment-derived-variables";
 import { useGetExperimentJSONSchema } from "../../../api/experiment/use-get-exp-jsonschema";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 const getDefaultValue = () => {
   return {
     columnId: null,
@@ -700,11 +699,10 @@ const RunExperiment = ({
     onClose();
     hasSubmittedSuccessfullyRef.current = false;
   };
-  const covered = useDrawerCovered(openRunExperiment);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={openRunExperiment}
         onClose={handleClose}
         PaperProps={{
@@ -712,9 +710,7 @@ const RunExperiment = ({
             height: "100vh",
             position: "fixed",
             zIndex: 2,
-            borderRadius: "8px",
             overflow: "visible",
-            width: "640px",
             p: 0,
             backgroundColor: "transparent",
           },
@@ -726,7 +722,6 @@ const RunExperiment = ({
         }}
         sx={{
           zIndex: 1099,
-          ...coveredDrawerSx(covered),
         }}
       >
         {openRunExperiment ? (
@@ -764,7 +759,7 @@ const RunExperiment = ({
             />
           )
         ) : null}
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={
