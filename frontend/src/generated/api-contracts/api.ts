@@ -218,6 +218,7 @@ import type {
   AgentccBlocklistApi,
   AgentccBlocklistsList200,
   AgentccBlocklistsListParams,
+  AgentccCapsDailyListParams,
   AgentccConnectorsCatalogListParams,
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
@@ -394,6 +395,7 @@ import type {
   CallWorkersPendingApi,
   CallWorkersResponseApi,
   CancelTestExecutionResponseApi,
+  CapDailyResponseApi,
   CapabilitiesResponseApi,
   CellErrorLocalizerResponseApi,
   CellUpdateApi,
@@ -15564,6 +15566,97 @@ export const agentccBlocklistsRemoveWords = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccBlocklistApi),
+    },
+  );
+};
+
+export type agentccCapsDailyListResponse200 = {
+  data: CapDailyResponseApi;
+  status: 200;
+};
+
+export type agentccCapsDailyListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccCapsDailyListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccCapsDailyListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccCapsDailyListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccCapsDailyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 503>;
+};
+
+export type agentccCapsDailyListResponseSuccess =
+  agentccCapsDailyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccCapsDailyListResponseError = (
+  | agentccCapsDailyListResponse400
+  | agentccCapsDailyListResponse403
+  | agentccCapsDailyListResponse404
+  | agentccCapsDailyListResponse503
+  | agentccCapsDailyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccCapsDailyListResponse =
+  | agentccCapsDailyListResponseSuccess
+  | agentccCapsDailyListResponseError;
+
+export const getAgentccCapsDailyListUrl = (
+  params?: AgentccCapsDailyListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/caps/daily/?${stringifiedParams}`
+    : `/agentcc/caps/daily/`;
+};
+
+/**
+ * GET /agentcc/caps/daily/?day=YYYY-MM-DD
+
+A signed-in user reads their own organization; the gateway admin token
+names the organization with ``organization_id``. A gateway that cannot
+answer returns 503 ``cap_state_unavailable``, never zeros.
+ * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
+ */
+export const agentccCapsDailyList = async (
+  params?: AgentccCapsDailyListParams,
+  options?: RequestInit,
+): Promise<agentccCapsDailyListResponse> => {
+  return apiMutator<agentccCapsDailyListResponse>(
+    getAgentccCapsDailyListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
