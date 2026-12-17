@@ -25,16 +25,17 @@ import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
 import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 import {
+  gatewayCacheEnabled,
   notEnforcedReason,
   sectionEnforcement,
 } from "../settings/sectionEnforcement";
 
-// Whether this gateway runs response caching for orgs, from its own
-// org_sections_enforced (contract K2), never from anything else: null when it
+// Whether this gateway runs response caching for orgs, from its own report
+// (gatewayCacheEnabled), never from the org's cache.enabled: null when it
 // does (nothing to say).
-function cacheEnforcementText(enforced) {
-  if (!Array.isArray(enforced)) return "Enforcement unknown";
-  if (enforced.includes("cache")) return null;
+function cacheEnforcementText(gatewayCacheOn) {
+  if (gatewayCacheOn === undefined) return "Enforcement unknown";
+  if (gatewayCacheOn) return null;
   return "Off on this gateway: saved, not applied (response caching is off on this gateway)";
 }
 
@@ -58,7 +59,9 @@ const CacheOffState = ({ config }) => {
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
     <Stack spacing={2}>
-      <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
+      <GatewayCacheSetupNotice
+        gatewayCacheEnabled={gatewayCacheEnabled({ data: config })}
+      />
       <GatewayEmptyState
       icon="cache"
       title="Response caching is off"
@@ -79,7 +82,8 @@ CacheOffState.propTypes = {
 
 const ActiveCacheStatusView = ({ config, gatewayId }) => {
   const { canEdit } = useGatewayAdmin();
-  const enforcementText = cacheEnforcementText(config?.org_sections_enforced);
+  const gatewayCacheOn = gatewayCacheEnabled({ data: config });
+  const enforcementText = cacheEnforcementText(gatewayCacheOn);
   const cache = config?.cache;
   const [editorOpen, setEditorOpen] = useState(false);
 
@@ -159,6 +163,7 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
 
   return (
     <Stack spacing={2}>
+      <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheOn} />
       {/* Cache config + configure button */}
       <Section
         variant="panel"

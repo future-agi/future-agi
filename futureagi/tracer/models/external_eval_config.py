@@ -188,7 +188,11 @@ class ExternalEvalConfig(BaseModel):
             field in update_fields for field in ("platform", "credentials")
         ):
             self.full_clean()
-        if isinstance(self.credentials, dict) and self.credentials:
+        if (
+            (update_fields is None or "credentials" in update_fields)
+            and isinstance(self.credentials, dict)
+            and self.credentials
+        ):
             self.credentials = self.encrypt_credentials(self.credentials)
         super().save(*args, **kwargs)
 

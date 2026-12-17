@@ -296,6 +296,8 @@ export function getV2FeatureGroups() {
         { label: "Knowledge Bases", allPlans: true },
         { label: "Review Workflow", allPlans: true },
         { label: "Optimization", allPlans: true },
+        { label: "Monitors & alerts", allPlans: true },
+        { label: "Project RBAC", allPlans: true },
         { label: "OAuth SSO", allPlans: true },
       ],
     },

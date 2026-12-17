@@ -54,7 +54,13 @@ import {
 } from "./channel-token/serve.mjs";
 import { createLifecycle } from "./lifecycle.mjs";
 import { createSpanExporter } from "./otlp.mjs";
-import { createMemoryStore, createRateLimiter, rateLimitDescriptor } from "./ratelimit.mjs";
+import {
+  createApiKeyDigestLimiter,
+  createMemoryStore,
+  createRateLimiter,
+  hashApiKeyCredential,
+  rateLimitDescriptor,
+} from "./ratelimit.mjs";
 import { createRedisStore } from "./ratelimit-redis.mjs";
 import { decideIdentity, decidePreflight, decideRoute } from "./routes.mjs";
 import {
@@ -122,14 +128,14 @@ const EXPOSED_HEADERS =
 // and assertion, split over several header lines, pass 16 KiB, Node's default).
 const SERVER_OPTIONS = Object.freeze({ maxHeaderSize: 32 * 1024 });
 // Liveness and readiness: the gateway's own paths, outside the route manifest.
-// API-key identity cache, used only to rate-limit a key before its exchange (OME-1989): the
+// API-key identity cache, used only to rate-limit a key before its exchange: the
 // exchange stays authoritative for admission, so an entry only decides whether a cached key may
 // spend (or be refused) a token without paying the exchange. Every successful exchange refreshes
 // it. An entry outlives a short idle gap on purpose: the key's (user, workspace) buckets may be
 // spent by that person's other keys or sessions meanwhile, and a key back from a pause is then
 // refused before its exchange too. Stale claims never admit a call (the exchange still runs for
 // every call the limiter lets through, and a token taken for an identity the exchange no longer
-// returns is refunded); the size bound evicts the least recently exchanged key first.
+// returns is refunded); the size bound evicts the least recently used key first.
 const API_KEY_IDENTITY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const API_KEY_IDENTITY_CACHE_MAX = 4096;
 
@@ -151,16 +157,18 @@ function getCachedApiKeyIdentity(cache, key, now = Date.now()) {
     cache.delete(key);
     return null;
   }
+  cache.delete(key);
+  cache.set(key, entry);
   return entry;
 }
 
 function setCachedApiKeyIdentity(cache, key, claims, now = Date.now()) {
   if (!cache || !claims?.sub || !claims?.org_id || !claims?.workspace_id) return;
+  cache.delete(key);
   if (cache.size >= API_KEY_IDENTITY_CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
   }
-  cache.delete(key);
   cache.set(key, {
     sub: claims.sub,
     orgId: claims.org_id,
@@ -287,6 +295,8 @@ export function createGateway({
   config = loadConfig(),
   fetchImpl = globalThis.fetch,
   rateLimiter,
+  apiKeyPreExchangeLimiter = createApiKeyDigestLimiter(),
+  apiKeyIdentityCache = new Map(),
   exporter,
   log = defaultLog,
   manifest,
@@ -346,13 +356,13 @@ export function createGateway({
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
   const proxyWarningState = { warned: false };
-  const apiKeyIdentityCache = new Map();
   // One exchange per cold key at a time: concurrent first calls wait for it, then go
   // through the cached pre-limit instead of each paying an exchange.
   const apiKeyIdentityInflight = new Map();
   const deps = {
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
+    apiKeyPreExchangeLimiter,
     config,
     fetchImpl,
     limiter,
@@ -466,6 +476,7 @@ async function handle(
     proxyWarningState,
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
+    apiKeyPreExchangeLimiter,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -908,6 +919,8 @@ async function handle(
   if (isConsole && presented.kind !== "assertion")
     return respond(401, { error: "omega_assertion_required" });
 
+  const limitDescriptor = (cls) =>
+    limiter.descriptor?.(cls) ?? rateLimitDescriptor(cls);
   let preLimitedIdentity = null;
   // A token taken on cached claims is given back when the verified claims refuse the call or
   // speak for another identity, so a refused call never spends one.
@@ -967,7 +980,7 @@ async function handle(
         error: "omega_rate_limited",
         reason: "rate_limited",
         rateClass,
-        limit: rateLimitDescriptor(rateClass),
+        limit: limitDescriptor(rateClass),
         plan: typeof claims.plan === "string" && claims.plan ? claims.plan : "default",
         retryAfterSeconds: limit.retryAfterSeconds,
       };
@@ -1038,6 +1051,8 @@ async function handle(
           error: "omega_rate_limited",
           reason: "rate_limited",
           rateClass: "exchange-attempt",
+          limit: limitDescriptor("exchange-attempt"),
+          plan: "default",
           retryAfterSeconds: preLimit.retryAfterSeconds,
         };
       }
@@ -1071,6 +1086,23 @@ async function handle(
   let apiKeyDigest = null;
   let finishColdExchange = null;
   if (presented.kind === "api-key") {
+    const credentialDigest = hashApiKeyCredential(
+      presented.apiKey,
+      presented.secretKey,
+    );
+    const preExchangeDigestLimit =
+      apiKeyPreExchangeLimiter?.take(credentialDigest);
+    if (preExchangeDigestLimit && !preExchangeDigestLimit.allowed) {
+      return refuse({
+        status: 429,
+        error: "omega_rate_limited",
+        reason: "rate_limited",
+        rateClass: "api-key-exchange",
+        limit: preExchangeDigestLimit.limit,
+        plan: preExchangeDigestLimit.plan || "default",
+        retryAfterSeconds: preExchangeDigestLimit.retryAfterSeconds,
+      });
+    }
     apiKeyDigest = apiKeyCacheKey(presented, request);
     let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
     if (!cached && apiKeyIdentityInflight) {
@@ -1122,7 +1154,7 @@ async function handle(
           error: "omega_rate_limited",
           reason: "rate_limited",
           rateClass,
-          limit: rateLimitDescriptor(rateClass),
+          limit: limitDescriptor(rateClass),
           plan: cached.plan || "default",
           retryAfterSeconds: preRouteLimit.retryAfterSeconds,
         });

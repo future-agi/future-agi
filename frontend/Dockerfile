@@ -38,6 +38,11 @@ ARG VITE_HOST_API=http://localhost:8000
 ARG VITE_ENVIRONMENT=production
 ARG VITE_SKILL_TRACES=off
 ARG VITE_INSIGHTS_HUB=off
+ARG VITE_TOPICS_TAB=off
+ARG VITE_TOPICS_EXPLORE=off
+ARG VITE_TOPICS_LIVE=off
+ARG VITE_TOPICS_CLOSE_LOOP=off
+ARG VITE_WHY_EXPLAINER=off
 # Skills UI flags, each off unless an image build or the container env turns it on.
 ARG VITE_SKILL_CONFLICT_COMPARE=off
 ARG VITE_SKILL_LINK_TOOLS=off
@@ -104,16 +109,23 @@ COPY security-headers.conf /etc/nginx/security-headers.conf
 COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 COPY --chmod=755 frontend-healthcheck.sh /usr/local/bin/frontend-healthcheck
 
-EXPOSE 80
-EXPOSE 443
+# nginx, master and workers, runs as the unprivileged `nginx` user (uid 101):
+# it listens on 8080 (and 8443 for HTTPS), the pid file goes to /tmp (which
+# the entrypoint needs writable anyway), and the entrypoint rewrites
+# config.js, so that file and nginx's cache directory are its own. Group 0
+# may write them too, for a runtime that assigns an arbitrary uid with gid 0
+# (OpenShift).
+RUN sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && chown nginx:0 /usr/share/nginx/html/config.js \
+    && chmod 0664 /usr/share/nginx/html/config.js \
+    && chown -R nginx:0 /var/cache/nginx \
+    && chmod -R g+rwX /var/cache/nginx
 
-# The nginx master runs as root to bind :80 (docker-compose.distributed.yml
-# publishes 3000:80) and to write config.js at start; its workers, which
-# serve every request, run as the unprivileged `nginx` user (nginx.conf
-# `user nginx;`). https://docs.futureagi.com/docs/self-hosting/images#users
-# lists this exception.
-# hadolint ignore=DL3002
-USER root
+EXPOSE 8080
+EXPOSE 8443
+
+# Numeric, so a runtime can tell it is not root (Kubernetes runAsNonRoot).
+USER 101:101
 # nginx: SIGQUIT finishes the requests in flight, SIGTERM drops them.
 STOPSIGNAL SIGQUIT
 # Probes the HTTP listener, or the HTTPS one when HTTP is off
@@ -129,7 +141,7 @@ ARG VERSION=dev
 ARG REVISION=unknown
 ARG CREATED=""
 LABEL org.opencontainers.image.title="Future AGI frontend" \
-      org.opencontainers.image.description="Future AGI web UI: the React single-page app served by nginx on :80." \
+      org.opencontainers.image.description="Future AGI web UI: the React single-page app served by nginx on :8080." \
       org.opencontainers.image.source="https://github.com/future-agi/future-agi" \
       org.opencontainers.image.url="https://futureagi.com" \
       org.opencontainers.image.documentation="https://docs.futureagi.com/docs/self-hosting/images" \

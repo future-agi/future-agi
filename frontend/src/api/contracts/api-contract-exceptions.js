@@ -42,14 +42,6 @@ const GATEWAY_CONSOLE_MODELS = gatewayException(
   "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
 
-const ACCOUNTS_STEP_UP = Object.freeze({
-  group: "accounts",
-  status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-  reason:
-    "Agent workspace step-up re-auth (password and passkey) endpoints; backend PR pending.",
-  next: NEXT_WORKSPACE_API_STEP,
-});
-
 const modelHubException = (reason) =>
   Object.freeze({
     group: "model-hub",
@@ -68,19 +60,23 @@ const MODEL_HUB_EVALS = modelHubException(
   "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
 );
 const MODEL_HUB_ENDPOINTS = modelHubException(
-  "Run source endpoint test route not yet in backend Swagger.",
+  "Run source endpoint test and MCP tool run routes not yet in backend Swagger.",
 );
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
+  "/accounts/organization/audit-logs/": Object.freeze({
+    group: "accounts",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Organization audit log reader; the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to OrganizationAuditLogListAPIView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
-  "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
-  "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
   "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
@@ -140,4 +136,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
   "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/list-tools/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/call/": MODEL_HUB_ENDPOINTS,
 });

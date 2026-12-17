@@ -150,15 +150,17 @@ must atomically replace status.json (0644); never write secrets or private state
 here. Empty directories intentionally remain reporting-unavailable.
 
 After host registration agrees with the source/slot, explicitly choose an overlay.
-The following commands only validate configuration; they do NOT recreate anything.
-Use the same ordered -f arguments for any separately approved recreation:
+Run these commands from the selected checkout. They only validate configuration;
+they do NOT recreate anything.
+For any separately approved recreation, keep the full command prefix, including
+the production Compose helper, selected env file and ordered -f arguments:
 
 Standalone:
   docker compose -f docker-compose.yml -f deploy/docker-compose.host-status.standalone.yml config --quiet
 Distributed:
   docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
 Production (exactly these three ordered files, never ambient COMPOSE_FILE):
-  docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
   ./bin/update --production schedule init --docker-context NAME --status-overlay
   ./bin/update --production reporting init --directory /absolute/dedicated/public-parent
 
@@ -404,7 +406,7 @@ fi
 
 # ---------------- telemetry and unsafe settings ----------------
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if (( NO_TELEMETRY == 1 )); then
   # set_env_var says why it refused, naming only the key.
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true \
@@ -492,7 +494,15 @@ telemetry_notice() {
     say "  When the first account is created, this install registers with ${host}:"
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
-    say "  sends usage counts every ${hours} h; never traces, prompts or other content."
+    say "  sends usage counts every ${hours} h and content-free journey events, such as"
+    say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    say "  key, or an agent or MCP client header (including route template, method,"
+    say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if [[ -n "${DO_NOT_TRACK:-}${FUTURE_AGI_ANALYTICS:-}" ]]; then
+      say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    fi
     say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     say "  With telemetry off, this install sends nothing, no registration included."
   fi
@@ -862,6 +872,15 @@ if compose_state_render "$render_compose_file"; then
     fi
     if [[ "$COMPOSE_STATE" != off ]]; then
       warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      exported_telemetry_vars=()
+      for telemetry_var in FUTURE_AGI_TELEMETRY_DISABLED DO_NOT_TRACK FUTURE_AGI_ANALYTICS; do
+        if _env_exported "$telemetry_var"; then
+          exported_telemetry_vars+=("$telemetry_var")
+        fi
+      done
+      if (( ${#exported_telemetry_vars[@]} > 0 )); then
+        warn "  Exported in your shell: ${exported_telemetry_vars[*]}. Clear with: unset ${exported_telemetry_vars[*]}"
+      fi
     fi
   fi
 elif (( WIPE_VOLS == 1 )); then
@@ -909,6 +928,9 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
   telemetry_notice
+  if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
+    telemetry_containers_notice "$project_name"
+  fi
   step "Done (--no-up)"
   (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
   say "  .env is ready. Bring up the stack with:"
@@ -1861,8 +1883,15 @@ if [[ -n "$USER_EMAIL" ]]; then
   telemetry_timeout=$(compose_env_value FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS 2)
   # The password goes on stdin, never on a command line: in Standalone this
   # runs in the app container, where eval code can read /proc/*/cmdline.
+  # There `docker compose exec` starts as root; the image's entrypoint runs
+  # the command as uid 10001 instead, the user of every other process there,
+  # so nothing it writes is root's.
+  as_app_user=()
+  if [[ "$APP_SVC" == app ]]; then
+    as_app_user=(/opt/futureagi/bin/start)
+  fi
   if cu_out=$(printf '%s\n' "$USER_PASS" | $DC exec -T -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=${telemetry_timeout}" \
-                "$APP_SVC" python manage.py create_user \
+                "$APP_SVC" ${as_app_user[@]+"${as_app_user[@]}"} python manage.py create_user \
                 --email "$USER_EMAIL" --name "$USER_NAME" 2>&1); then
     cu_rc=0
   else

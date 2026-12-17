@@ -375,6 +375,7 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
 
     from model_hub.services.knowledge_base_scope import (
         KnowledgeBaseUnavailable,
+        knowledge_base_has_indexed_content,
         resolve_scoped_knowledge_base,
     )
 
@@ -389,7 +390,33 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
     )
+    if not knowledge_base_has_indexed_content(kb):
+        raise KnowledgeBaseUnavailable()
     return str(kb.pk)
+
+
+class SyntheticDataUsageLimitExceeded(ValueError):
+    """The organization has no synthetic-data usage left."""
+
+
+SYNTHETIC_USAGE_LIMIT_MESSAGE = (
+    "Usage limit reached for synthetic data generation. "
+    "Upgrade your plan or try again later."
+)
+SYNTHETIC_GENERIC_FAILURE_MESSAGE = (
+    "Synthetic data generation failed. Please try again or contact support."
+)
+
+
+def synthetic_failure_reason(error: Exception) -> str:
+    """Fixed, user-facing text for a failed synthetic dataset run.
+
+    Raw exception text can carry provider, agent or database internals, so
+    only known user-actionable failures get a specific message.
+    """
+    if isinstance(error, SyntheticDataUsageLimitExceeded):
+        return SYNTHETIC_USAGE_LIMIT_MESSAGE
+    return SYNTHETIC_GENERIC_FAILURE_MESSAGE
 
 
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
@@ -428,7 +455,9 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise ValueError(_usage_check.reason or "Usage limit exceeded")
+                raise SyntheticDataUsageLimitExceeded(
+                    _usage_check.reason or "Usage limit exceeded"
+                )
 
         dataset = Dataset.objects.get(id=dataset_id)
         agent = SyntheticDataAgent(
@@ -437,6 +466,9 @@ def create_synthetic_dataset(
             organization_id=organization.id,
             workspace_id=dataset.workspace_id,
         )
+        dataset.status = StatusType.RUNNING.value
+        dataset.failure_reason = None
+        dataset.save()
         payload = {
             "requirements": {
                 "Dataset Name": validated_data["dataset"]["name"],
@@ -570,6 +602,7 @@ def create_synthetic_dataset(
                 "synthetic_generation_error": None,
             }
         )
+        dataset.status = StatusType.COMPLETED.value
         dataset.save()
 
         if creating_synthetic_dataset:
@@ -671,6 +704,9 @@ def create_synthetic_dataset(
             cfg["synthetic_generation_status"] = "failed"
             cfg["synthetic_generation_error"] = user_error[:1000]
             dataset.dataset_config = cfg
+            # Fixed user-facing text: raw exception text can carry provider,
+            # agent or database internals.
+            dataset.failure_reason = synthetic_failure_reason(e)
             dataset.save()
             Column.objects.filter(
                 dataset=dataset, status=StatusType.RUNNING.value, deleted=False

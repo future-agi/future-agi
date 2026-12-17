@@ -237,6 +237,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
+from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -268,6 +269,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_for_column,
     rename_derived_variables_in_run_prompter,
 )
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -305,6 +307,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -1015,26 +1018,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -3749,6 +3743,7 @@ class GetDatasetTableView(APIView):
                 "synthetic_dataset": (
                     True if dataset.synthetic_dataset_config else False
                 ),
+                "failure_reason": dataset.failure_reason or None,
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
@@ -8979,8 +8974,6 @@ class GetEvalStructureView(APIView):
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
 
-        from model_hub.utils.eval_list import instance_description_from_config
-
         eval_data = {
             "id": str(eval.id),
             "template_id": str(template.id),
@@ -9367,9 +9360,18 @@ class DeleteTemplateEvalsView(APIView):
                     "Only organization Admins and Owners may delete organization-level evaluation templates"
                 )
 
-            eval_template.deleted = True
-            eval_template.deleted_at = timezone.now()
-            eval_template.save(update_fields=["deleted", "deleted_at"])
+            with transaction.atomic():
+                eval_template.deleted = True
+                eval_template.deleted_at = timezone.now()
+                eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=_request_organization(request),
+                    route="dataset-template-delete",
+                    related_ids={"dataset_id": dataset.id},
+                )
             return self._gm.success_response("Eval deleted successfully")
 
         except Http404:
@@ -9550,6 +9552,17 @@ class EditAndRunUserEvalView(APIView):
                                 )
                     new_template.config = new_config
                     new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="dataset-edit-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": eval_metric.dataset_id,
+                        },
+                    )
                     # Assign the full object (not just _id) so the FK cache
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
@@ -10022,7 +10035,19 @@ class AddUserEvalView(CreateAPIView):
                                     value
                                 )
                     new_template.config = new_config
-                    new_template.save()
+                    with transaction.atomic():
+                        new_template.save()
+                        audit_eval_template_change(
+                            request,
+                            new_template,
+                            eval_template_audit.CREATED,
+                            organization=new_template.organization,
+                            route="dataset-add-save-as-template",
+                            related_ids={
+                                "source_template_id": template.id,
+                                "dataset_id": dataset.id,
+                            },
+                        )
                     template_id = new_template.id
                 except ValidationError as e:
                     return self._gm.bad_request(", ".join(e.messages))
@@ -15663,26 +15688,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(
@@ -16800,7 +16816,19 @@ class AddCompareExperimentEvalView(APIView):
                             new_config["function_params_schema"][key]["default"] = value
 
                 new_template.config = new_config
-                new_template.save()
+                with transaction.atomic():
+                    new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="compare-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": dataset_id,
+                        },
+                    )
                 template_id = new_template.id
                 selected_template = new_template
 
@@ -17101,8 +17129,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:

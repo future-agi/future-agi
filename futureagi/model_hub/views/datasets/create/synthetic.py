@@ -26,6 +26,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
+    knowledge_base_has_indexed_content,
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import (
@@ -101,9 +102,13 @@ def _knowledge_base_refusal(gm, request, validated_data):
     if not kb_id:
         return None
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 
@@ -266,6 +271,8 @@ class CreateSyntheticDataset(APIView):
                         config_data["kb_id"] = str(config_data["kb_id"])
 
                     dataset.synthetic_dataset_config = config_data
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                     column_order = []
