@@ -32,7 +32,6 @@ export const deploymentRoutes = {
   logs: (id) => `${ROOT}/${segment(id)}/logs`,
   revisions: (id) => `${ROOT}/${segment(id)}/revisions`,
   invoke: (id) => `${ROOT}/${segment(id)}/invoke`,
-  rollbackLive: (id) => `${ROOT}/${segment(id)}/rollback`,
   token: (id) => `${ROOT}/${segment(id)}/access-token`,
   rollback: (id, revision) => {
     if (!Number.isSafeInteger(revision) || revision < 1)
@@ -54,19 +53,6 @@ export const deploymentRoutes = {
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
   tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
 };
-
-function ensureIdempotencyKey(idempotencyKey) {
-  if (typeof idempotencyKey === "string" && idempotencyKey.trim()) {
-    return idempotencyKey.trim();
-  }
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 /**
  * The workspace vault (EE `omega-workspace-credentials/v1`). Admins write,
@@ -210,45 +196,31 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
-    redeployLive: (id, payload = {}) =>
-      omegaJson(deploymentRoutes.redeploy(id), {
-        method: "POST",
-        json: payload,
-      }).then((body) => body?.deployment || body),
-    rollbackLive: (
+    updateScaling: (
       id,
-      revision,
-      reason,
-      { expectedRevision, idempotencyKey } = {},
+      { min, max, expectedGeneration } = {},
+      { idempotencyKey } = {},
     ) => {
-      const parsedRev =
-        typeof revision === "number"
-          ? revision
-          : Number.parseInt(String(revision).replace(/^[^0-9]*/, ""), 10);
-      if (Number.isSafeInteger(parsedRev) && parsedRev >= 1) {
-        return omegaJson(deploymentRoutes.rollback(id, parsedRev), {
-          method: "POST",
-          json: {
-            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-            ...(reason ? { reason } : {}),
-          },
-          headers: keyed(ensureIdempotencyKey(idempotencyKey)),
-        }).then((body) => body?.deployment || body);
+      if (
+        !Number.isSafeInteger(min) ||
+        min < 0 ||
+        !Number.isSafeInteger(max) ||
+        max < 1 ||
+        max < min
+      ) {
+        throw new TypeError(
+          "Scaling bounds require non-negative integer min and max >= max(1, min).",
+        );
       }
-      // POST {D}/rollback is not an admitted route: refuse instead of calling
-      // it when the revision has no numeric id.
-      return Promise.reject(
-        new Error(
-          `Cannot roll back: revision "${String(revision)}" has no revision number.`,
-        ),
-      );
-    },
-    updateScaling: (id, scaling, { idempotencyKey } = {}) =>
-      omegaJson(deploymentRoutes.scaling(id), {
+      if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+        throw new TypeError("expectedGeneration must be a non-negative integer.");
+      }
+      return omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
-        json: scaling,
-        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
-      }).then((body) => body?.deployment || body),
+        json: { min, max, expectedGeneration },
+        headers: keyed(idempotencyKey),
+      }).then((body) => body?.deployment || body);
+    },
     updateTracing: (id, tracing) =>
       omegaJson(deploymentRoutes.tracing(id), {
         method: "PATCH",
@@ -257,14 +229,16 @@ export function createDeploymentsApi({
     rollback: (
       id,
       revision,
-      { expectedRevision, reason },
-      { idempotencyKey },
-    ) =>
-      omegaJson(deploymentRoutes.rollback(id, revision), {
+      { expectedRevision, reason } = {},
+      { idempotencyKey } = {},
+    ) => {
+      const text = typeof reason === "string" ? reason.trim() : "";
+      return omegaJson(deploymentRoutes.rollback(id, revision), {
         method: "POST",
-        json: reason ? { expectedRevision, reason } : { expectedRevision },
+        json: text ? { expectedRevision, reason: text } : { expectedRevision },
         headers: keyed(idempotencyKey),
-      }),
+      });
+    },
     /** -> detail (status "stopped", `stopped` {at, by, reason}) */
     stop: (id, { reason } = {}, { idempotencyKey }) =>
       omegaJson(deploymentRoutes.stop(id), {
