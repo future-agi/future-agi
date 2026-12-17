@@ -148638,6 +148638,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["service"],
+        },
         display_name: {
           title: "Display name",
           type: "string",
@@ -148679,6 +148684,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         oss_baseline: {
           title: "Oss baseline",
           type: "boolean",
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
         },
       },
     },

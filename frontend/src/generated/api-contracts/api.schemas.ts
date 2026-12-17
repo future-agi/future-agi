@@ -4606,6 +4606,13 @@ export const CapabilitiesResponseApiLicenseState = {
   trial_expired: "trial_expired",
 } as const;
 
+export type CapabilityFeatureApiKind =
+  (typeof CapabilityFeatureApiKind)[keyof typeof CapabilityFeatureApiKind];
+
+export const CapabilityFeatureApiKind = {
+  service: "service",
+} as const;
+
 export type CapabilityFeatureApiReasonCode =
   (typeof CapabilityFeatureApiReasonCode)[keyof typeof CapabilityFeatureApiReasonCode];
 
@@ -4630,12 +4637,15 @@ export const CapabilityFeatureApiReasonCode = {
 } as const;
 
 export interface CapabilityFeatureApi {
+  kind?: CapabilityFeatureApiKind;
   /** @minLength 1 */
   display_name: string;
   allowed: boolean;
   reason_code: CapabilityFeatureApiReasonCode;
   requires_network: boolean;
   oss_baseline: boolean;
+  /** @minLength 1 */
+  reason?: string;
 }
 
 export type CapabilitiesResponseApiFeatures = {

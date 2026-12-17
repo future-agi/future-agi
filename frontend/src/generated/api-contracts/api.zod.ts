@@ -10456,6 +10456,7 @@ export const ApiCapabilitiesListResponse = zod.object({
   features: zod.record(
     zod.string(),
     zod.object({
+      kind: zod.enum(["service"]).optional(),
       display_name: zod.string().min(1),
       allowed: zod.boolean(),
       reason_code: zod.enum([
@@ -10479,6 +10480,7 @@ export const ApiCapabilitiesListResponse = zod.object({
       ]),
       requires_network: zod.boolean(),
       oss_baseline: zod.boolean(),
+      reason: zod.string().min(1).optional(),
     }),
   ),
   metrics_enabled: zod
