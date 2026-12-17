@@ -85,7 +85,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
   "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
   "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
-  "/agentcc/console-models/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
@@ -116,7 +115,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/discovery/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/virtual-bundles/": GATEWAY_CONNECTORS,
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/mcp/runs/{run_id}/guard/": GATEWAY_MCP,
   "/agentcc/mcp/runs/{run_id}/stop/": GATEWAY_MCP,
@@ -131,12 +129,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
   "/agentcc/provider-credentials/{id}/test/": GATEWAY_PROVIDER_CREDENTIAL_TEST,
-  "/tracer/dataset/preview_sources/": Object.freeze({
-    group: "tracer",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Dataset source preview route not yet in backend Swagger.",
-    next: NEXT_WORKSPACE_API_STEP,
-  }),
   "/model-hub/experiments/v2/{experiment_id}/run-control/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
