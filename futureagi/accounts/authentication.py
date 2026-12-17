@@ -184,6 +184,14 @@ WORKSPACE_WRITE_EXEMPT_PATHS = (
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
 NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
+# Codes the web app reads to recover a tab whose scope was taken away while it
+# was open: ``workspace_unavailable`` moves the tab to a workspace the user can
+# still use, and ``no_active_organization`` opens the organization-removed
+# screen (frontend/src/utils/axios.js).
+NO_ACTIVE_ORGANIZATION_CODE = "no_active_organization"
+WORKSPACE_UNAVAILABLE_CODE = "workspace_unavailable"
+WORKSPACE_ACCESS_DENIED = "Access denied to this workspace"
+WORKSPACE_STARTUP_READ_PATH = "/accounts/user-info/"
 ORGANIZATION_MEMBERSHIP_DENIED = "You're not a member of this organization."
 NO_ORGANIZATION_WRITE_PATHS = (
     "/accounts/organizations/create/",
@@ -630,7 +638,9 @@ class APIKeyAuthentication(BaseAuthentication):
                     path=request.path,
                     method=request.method,
                 )
-                raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
+                raise PermissionDenied(
+                    NO_ORGANIZATION_WRITE_DENIED, code=NO_ACTIVE_ORGANIZATION_CODE
+                )
             self._refuse_selection_without_organization(request)
             self._bind_request_scope(
                 request,
@@ -689,7 +699,7 @@ class APIKeyAuthentication(BaseAuthentication):
             and workspace
             and not self._user_has_workspace_access(user, workspace)
         ):
-            raise PermissionDenied("Access denied to this workspace")
+            raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
 
         # A marked request reads only the routes on NO_WORKSPACE_ALLOWED_URL_NAMES
         # and writes only the routes on NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
@@ -895,13 +905,30 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace is None:
             raise selection_denied(request, "workspace")
         if not self._user_has_workspace_access(user, workspace):
-            if getattr(
-                request, "auth_scope", None
-            ) is not None or self._is_seatless_sub_admin(user, organization):
-                raise selection_denied(request, "workspace")
-            # A live workspace with no membership is not a stale tab selection.
-            raise PermissionDenied("Access denied to this workspace")
+            raise self._unseated_workspace_refusal(request, user, organization)
         return workspace
+
+    def _unseated_workspace_refusal(self, request, user, organization):
+        """The 403 for a live workspace, named by ``request``, in which ``user``
+        holds no seat.
+
+        A browser session gets ``workspace_unavailable``: its seat was most
+        likely removed while the tab was open, and the web app moves the tab to
+        a workspace the user can still use. The start-up read (user-info) keeps
+        the answers the web app's start-up handles, and API keys keep theirs.
+        """
+        if getattr(request, "auth_scope", None) is not None:
+            return selection_denied(request, "workspace")
+        if getattr(request, "org_api_key", None) is None and not (
+            request.path.startswith(WORKSPACE_STARTUP_READ_PATH)
+        ):
+            return PermissionDenied(
+                WORKSPACE_ACCESS_DENIED, code=WORKSPACE_UNAVAILABLE_CODE
+            )
+        if self._is_seatless_sub_admin(user, organization):
+            return selection_denied(request, "workspace")
+        # A live workspace with no membership is not a stale tab selection.
+        return PermissionDenied(WORKSPACE_ACCESS_DENIED)
 
     @staticmethod
     def _is_seatless_sub_admin(user, organization) -> bool:
@@ -964,7 +991,7 @@ class APIKeyAuthentication(BaseAuthentication):
         )
         if workspace is not None:
             if workspace.organization_id != organization.pk:
-                raise PermissionDenied("Access denied to this workspace")
+                raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
             grants = WorkspaceMembership.no_workspace_objects.filter(
                 Q(organization_membership=OuterRef("pk"))
                 | Q(organization_membership__isnull=True),
@@ -994,7 +1021,7 @@ class APIKeyAuthentication(BaseAuthentication):
         # The queryset annotation above; None means no grant row.
         grant_writable = getattr(membership, "grant_writable", None)
         if org_level < Level.ADMIN and grant_writable is None:
-            raise PermissionDenied("Access denied to this workspace")
+            raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
         can_write = org_level in (Level.ADMIN, Level.OWNER) or bool(grant_writable)
         return org_level, can_write
 
