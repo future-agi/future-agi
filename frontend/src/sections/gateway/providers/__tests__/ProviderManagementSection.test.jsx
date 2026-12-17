@@ -277,7 +277,10 @@ describe("Providers page", () => {
 
   it.each([
     { cache: { enabled: false } },
-    { cache: { enabled: false }, org_sections_enforced: ["cache"] },
+    {
+      cache: { enabled: true },
+      gateway: { status: "healthy", cache_enabled: false, org_sections_enforced: [] },
+    },
     {
       org_sections_enforced: ["cache"],
       org_sections_not_enforced: { cache: "disabled by node" },
@@ -300,6 +303,27 @@ describe("Providers page", () => {
       expect(screen.queryByRole("button", { name: "Enable cache" })).toBeNull();
     },
   );
+
+  // Django's config: the org's own cache (off by default) at the top level,
+  // the gateway's report under `gateway`. An operator who turned the gateway
+  // cache on is never told the gateway runs no cache.
+  it("shows the cache as running when the gateway reports it on and the org cache is off", () => {
+    state.config = {
+      ...CONFIG,
+      cache: { enabled: false },
+      gateway: { status: "healthy", cache_enabled: true, org_sections_enforced: ["cache"] },
+    };
+    renderPage("/dashboard/gateway/providers/cache");
+    expect(
+      screen.queryByRole("heading", { name: "Response caching is off" }),
+    ).toBeNull();
+    expect(screen.queryByText(/does not run a response cache/)).toBeNull();
+    expect(screen.queryByText(/off on this gateway/)).toBeNull();
+    expect(screen.queryByTestId("gateway-cache-setup-notice")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Configure cache" }),
+    ).toBeInTheDocument();
+  });
 
   it("offers Cache when the node reports it enforced", () => {
     state.config = { ...CONFIG, org_sections_enforced: ["cache"] };

@@ -103,6 +103,7 @@ show_help() {
     echo "  -v            Verbose output"
     echo "  -k <pattern>  Run tests matching pattern"
     echo "  -n <N>        Run on N pytest-xdist workers (--dist worksteal unless --dist is given)"
+    echo "                (16 was fastest for the full suite on a 32-core machine)"
     echo "  --no-services Skip starting services"
     echo ""
     echo "Examples:"
