@@ -2040,8 +2040,6 @@ def _mint_ephemeral_sandbox_key(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    organization_id: Any = None,
-    user_id: Any = None,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
@@ -2066,8 +2064,6 @@ def _mint_ephemeral_sandbox_key(
         run_id=str(run_id),
         models=models,
         ttl_seconds=ttl_seconds,
-        organization_id=organization_id,
-        user_id=user_id,
     )
     if ephemeral is None:
         return simulator_env, None
@@ -2083,8 +2079,6 @@ def _with_ephemeral_sandbox_key(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    organization_id: Any = None,
-    user_id: Any = None,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
@@ -2092,8 +2086,6 @@ def _with_ephemeral_sandbox_key(
         run_id=run_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
-        organization_id=organization_id,
-        user_id=user_id,
     )
     return updated
 
@@ -2103,8 +2095,6 @@ def _platform_simulator_material(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    organization_id: Any = None,
-    user_id: Any = None,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2174,8 +2164,6 @@ def _platform_simulator_material(
                 *extra_models,
             ],
             ttl_seconds=ttl_seconds,
-            organization_id=organization_id,
-            user_id=user_id,
         )
         if ephemeral is not None:
             agentcc_key = ephemeral.api_key
@@ -6690,7 +6678,6 @@ class HostedHarnessGateway:
             _platform_simulator_material(),
             run_id=authoring_key_run_id,
             ttl_seconds=ttl_seconds,
-            organization_id=getattr(job, "organization_id", None),
         )
 
         allowed_domains = _authoring_egress_domains(
@@ -7978,7 +7965,6 @@ class HostedHarnessGateway:
                 run_id=ephemeral_key_run_id,
                 ttl_seconds=ttl_seconds,
                 extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-                organization_id=getattr(job, "organization_id", None),
             )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
@@ -9379,7 +9365,6 @@ class HostedHarnessGateway:
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
             ),
-            organization_id=getattr(job, "organization_id", None),
         )
         capability = issue_conversation_capability(
             conversation,
@@ -10040,7 +10025,6 @@ class HostedHarnessGateway:
                 simulator_env,
                 run_id=chat_key_run_id,
                 ttl_seconds=ttl_seconds,
-                organization_id=getattr(job, "organization_id", None),
             )
             with slot_lease_heartbeat(
                 chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS

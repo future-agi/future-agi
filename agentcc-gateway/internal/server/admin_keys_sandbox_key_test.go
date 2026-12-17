@@ -19,11 +19,10 @@ const pythonISOFormat = "2006-01-02T15:04:05.000000-07:00"
 
 // sandboxKeyCreateBody is the create request Simulate sends for one sandbox
 // run (futureagi/simulate/services/sandbox_ephemeral_key.py): a models-scoped
-// key with an expiry and its spend cap (a grant budget) in metadata. A key
-// minted for a run's org (bound) also names that org_id and a user_id and is
-// billed platform_funded; one minted with no org names none of them.
+// key with an expiry and its spend cap (a grant budget) in metadata, and no
+// org_id or user_id.
 // It returns the body and the expiry it carries.
-func sandboxKeyCreateBody(t *testing.T, bound bool) (string, time.Time) {
+func sandboxKeyCreateBody(t *testing.T) (string, time.Time) {
 	t.Helper()
 	expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 	expiresAt := expiry.Format(pythonISOFormat)
@@ -36,11 +35,6 @@ func sandboxKeyCreateBody(t *testing.T, bound bool) (string, time.Time) {
 		"max_spend_usd":    "25.00",
 		"budget_limit_usd": "25.00",
 		"budget_period":    "grant",
-	}
-	if bound {
-		metadata["org_id"] = "org-synthetic-1"
-		metadata["user_id"] = "user-synthetic-1"
-		metadata["billing"] = "platform_funded"
 	}
 	body, err := json.Marshal(map[string]any{
 		"name":       "sandbox-attempt-synthetic-1",
@@ -56,28 +50,24 @@ func sandboxKeyCreateBody(t *testing.T, bound bool) (string, time.Time) {
 }
 
 // A gateway that loads its keys from the control plane creates only keys that
-// name a person: a sandbox key bound to its run's org and user is created, and
-// one minted with no org is answered 400 person_required (Simulate then
-// launches with its shared harness key, the default
-// AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=false). A standalone gateway creates
-// either, with the expiry it was sent.
+// name a person, so the sandbox key is answered 400 person_required and Simulate
+// launches with its shared harness key (the default
+// AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=false). A standalone gateway creates it,
+// with the expiry it was sent.
 func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		controlPlane bool
-		bound        bool
 		wantStatus   int
 		wantCode     string
 	}{
 		{name: "standalone", controlPlane: false, wantStatus: http.StatusCreated},
-		{name: "standalone bound", controlPlane: false, bound: true, wantStatus: http.StatusCreated},
-		{name: "control-plane bound", controlPlane: true, bound: true, wantStatus: http.StatusCreated},
-		{name: "control-plane unbound", controlPlane: true, wantStatus: http.StatusBadRequest, wantCode: "person_required"},
+		{name: "control-plane", controlPlane: true, wantStatus: http.StatusBadRequest, wantCode: "person_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ks := auth.NewKeyStore(config.AuthConfig{Enabled: true}, tc.controlPlane)
 			h := NewKeyHandlers(ks, "synthetic-admin-fixture")
-			body, expiry := sandboxKeyCreateBody(t, tc.bound)
+			body, expiry := sandboxKeyCreateBody(t)
 			req := httptest.NewRequest(http.MethodPost, "/-/keys", strings.NewReader(body))
 			setAdminAuth(req, "synthetic-admin-fixture")
 			w := httptest.NewRecorder()
@@ -115,7 +105,7 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 // The sandbox key's metadata parses as a valid grant budget of its spend cap,
 // and GET /-/keys/{id} reports that budget.
 func TestSandboxKeyCarriesItsSpendCapAsAGrantBudget(t *testing.T) {
-	body, _ := sandboxKeyCreateBody(t, true)
+	body, _ := sandboxKeyCreateBody(t)
 	var sent struct {
 		Metadata map[string]string `json:"metadata"`
 	}
