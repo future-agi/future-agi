@@ -41,8 +41,8 @@ const CustomSortChip = ({
         <Iconify
           icon={
             parsed.dir === "desc"
-              ? "material-symbols:arrow-downward-rounded"
-              : "material-symbols:arrow-upward-rounded"
+              ? "solar:arrow-down-linear"
+              : "solar:arrow-up-linear"
           }
           width={14}
         />
@@ -50,8 +50,6 @@ const CustomSortChip = ({
       label={compact ? customSortShortLabel(parsed, def, runs) : label}
       onDelete={onClear}
       sx={{
-        height: 24,
-        borderRadius: 0.5,
         typography: "s2",
         flexShrink: 0,
         ...(tight

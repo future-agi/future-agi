@@ -1,6 +1,7 @@
 """Regression tests for recording and reporting rate-limited MCP tool calls."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 
@@ -12,13 +13,15 @@ from mcp_server.models.usage import MCPUsageRecord
 
 
 def test_stdio_rate_limited_call_recorded_and_reported_separately(
-    auth_client, user, organization, workspace
+    auth_client, user, organization, workspace, django_capture_on_commit_callbacks
 ):
     """Admitting one stdio call and throttling the next records one execution
     and one rate-limited attempt without charging quota or distorting metrics."""
     rate_limit_effects = [None, RateLimitExceededError(retry_after=60)]
     mock_emit = MagicMock()
 
+    # The usage event is emitted once the call's row commits: run the commit
+    # callbacks while emit is still patched (the innermost context exits first).
     with (
         patch(
             "mcp_server.views.transport.check_rate_limit",
@@ -29,6 +32,7 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
             return_value={"user": user.email},
         ) as mock_exec,
         patch("ee.usage.services.emitter.emit", mock_emit),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         resp1 = auth_client.post(
             "/mcp/internal/tool-call/",
@@ -155,3 +159,51 @@ async def test_streamable_http_rate_limited_call_recorded_and_reported(
         assert timeline.data["result"][0]["rate_limited_count"] == 1
 
     await sync_to_async(_assert_records_and_analytics)()
+
+
+def test_stdio_rate_limited_call_without_session_does_not_allocate_session(
+    auth_client, organization
+):
+    """A rate-limited stdio call without an existing session allocates no row."""
+    with (
+        patch(
+            "mcp_server.views.transport.check_rate_limit",
+            side_effect=RateLimitExceededError(retry_after=60),
+        ),
+        patch("mcp_server.views.transport.executor.execute_sync") as mock_exec,
+    ):
+        resp = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "whoami", "params": {}},
+            format="json",
+        )
+
+    assert resp.status_code == 429
+    assert resp["Retry-After"] == "60"
+    assert mock_exec.call_count == 0
+    assert MCPSession.objects.filter(organization=organization).count() == 0
+    assert MCPUsageRecord.objects.filter(organization=organization).count() == 0
+
+
+def test_stdio_rate_limited_call_with_unknown_session_does_not_allocate_session(
+    auth_client, organization
+):
+    """A rate-limited stdio call naming an unknown session allocates no row."""
+    with (
+        patch(
+            "mcp_server.views.transport.check_rate_limit",
+            side_effect=RateLimitExceededError(retry_after=60),
+        ),
+        patch("mcp_server.views.transport.executor.execute_sync") as mock_exec,
+    ):
+        resp = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "whoami", "params": {}, "session_id": str(uuid4())},
+            format="json",
+        )
+
+    assert resp.status_code == 429
+    assert resp["Retry-After"] == "60"
+    assert mock_exec.call_count == 0
+    assert MCPSession.objects.filter(organization=organization).count() == 0
+    assert MCPUsageRecord.objects.filter(organization=organization).count() == 0
