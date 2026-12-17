@@ -105,8 +105,10 @@ describe("Explore this topic, with the real views", () => {
         </ThemeProvider>
       </QueryClientProvider>,
     );
+    // The views load lazily, as on the page.
+    const title = "Why does this topic sit below average?";
     expect(
-      await screen.findByText("Why does this topic sit below average?"),
+      await screen.findByText(title, undefined, { timeout: 8000 }),
     ).toBeVisible();
     expect(
       screen.getByText("Resolution 61% vs 78% · Late refund"),

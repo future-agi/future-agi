@@ -150,7 +150,9 @@ function BarRow({ label, value, max, text, tip, worse, muted, onOpen }) {
           {body}
         </ButtonBase>
       ) : (
-        <Box sx={layout} data-bar={look}>{body}</Box>
+        <Box sx={layout} data-bar={look}>
+          {body}
+        </Box>
       )}
     </Tooltip>
   );
