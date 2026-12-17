@@ -139321,6 +139321,142 @@
                 }
             }
         },
+        "StepUpPasskeyVerifyRequest": {
+            "required": [
+                "credential",
+                "session_id"
+            ],
+            "type": "object",
+            "properties": {
+                "credential": {
+                    "title": "Credential",
+                    "type": "object"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
+        "StepUpResponse": {
+            "required": [
+                "stepped_up_until"
+            ],
+            "type": "object",
+            "properties": {
+                "stepped_up_until": {
+                    "title": "Stepped up until",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "StepUpErrorResponse": {
+            "required": [
+                "error",
+                "error_code"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "enum": [
+                        "step_up_invalid",
+                        "step_up_unavailable",
+                        "step_up_rate_limited"
+                    ]
+                }
+            }
+        },
+        "StepUpPasswordRequest": {
+            "required": [
+                "password"
+            ],
+            "type": "object",
+            "properties": {
+                "password": {
+                    "title": "Password",
+                    "type": "string",
+                    "maxLength": 1024
+                }
+            }
+        },
+        "StepUpSSOStartResponse": {
+            "required": [
+                "url",
+                "expires_in"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expires_in": {
+                    "title": "Expires in",
+                    "type": "integer"
+                }
+            }
+        },
+        "StepUpMethods": {
+            "required": [
+                "password",
+                "passkey",
+                "sso"
+            ],
+            "type": "object",
+            "properties": {
+                "password": {
+                    "title": "Password",
+                    "type": "boolean"
+                },
+                "passkey": {
+                    "title": "Passkey",
+                    "type": "boolean"
+                },
+                "sso": {
+                    "title": "Sso",
+                    "type": "boolean"
+                }
+            }
+        },
+        "StepUpStatusResponse": {
+            "required": [
+                "stepped_up",
+                "stepped_up_until",
+                "window_seconds",
+                "methods"
+            ],
+            "type": "object",
+            "properties": {
+                "stepped_up": {
+                    "title": "Stepped up",
+                    "type": "boolean"
+                },
+                "stepped_up_until": {
+                    "title": "Stepped up until",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "window_seconds": {
+                    "title": "Window seconds",
+                    "type": "integer"
+                },
+                "methods": {
+                    "$ref": "#/definitions/StepUpMethods"
+                }
+            }
+        },
         "AccountOrganizationDetail": {
             "required": [
                 "id",
@@ -149710,7 +149846,8 @@
                         "workspace_member.removed",
                         "workspace_member.role_updated",
                         "waitlist.granted",
-                        "waitlist.rejected"
+                        "waitlist.rejected",
+                        "step_up.verified"
                     ],
                     "readOnly": true
                 },
@@ -314937,142 +315074,6 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
-                }
-            }
-        },
-        "StepUpPasskeyVerifyRequest": {
-            "required": [
-                "credential",
-                "session_id"
-            ],
-            "type": "object",
-            "properties": {
-                "credential": {
-                    "title": "Credential",
-                    "type": "object"
-                },
-                "session_id": {
-                    "title": "Session id",
-                    "type": "string",
-                    "maxLength": 64,
-                    "minLength": 1
-                }
-            }
-        },
-        "StepUpResponse": {
-            "required": [
-                "stepped_up_until"
-            ],
-            "type": "object",
-            "properties": {
-                "stepped_up_until": {
-                    "title": "Stepped up until",
-                    "type": "string",
-                    "format": "date-time"
-                }
-            }
-        },
-        "StepUpErrorResponse": {
-            "required": [
-                "error",
-                "error_code"
-            ],
-            "type": "object",
-            "properties": {
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "error_code": {
-                    "title": "Error code",
-                    "type": "string",
-                    "enum": [
-                        "step_up_invalid",
-                        "step_up_unavailable",
-                        "step_up_rate_limited"
-                    ]
-                }
-            }
-        },
-        "StepUpPasswordRequest": {
-            "required": [
-                "password"
-            ],
-            "type": "object",
-            "properties": {
-                "password": {
-                    "title": "Password",
-                    "type": "string",
-                    "maxLength": 1024
-                }
-            }
-        },
-        "StepUpSSOStartResponse": {
-            "required": [
-                "url",
-                "expires_in"
-            ],
-            "type": "object",
-            "properties": {
-                "url": {
-                    "title": "Url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "expires_in": {
-                    "title": "Expires in",
-                    "type": "integer"
-                }
-            }
-        },
-        "StepUpMethods": {
-            "required": [
-                "password",
-                "passkey",
-                "sso"
-            ],
-            "type": "object",
-            "properties": {
-                "password": {
-                    "title": "Password",
-                    "type": "boolean"
-                },
-                "passkey": {
-                    "title": "Passkey",
-                    "type": "boolean"
-                },
-                "sso": {
-                    "title": "Sso",
-                    "type": "boolean"
-                }
-            }
-        },
-        "StepUpStatusResponse": {
-            "required": [
-                "stepped_up",
-                "stepped_up_until",
-                "window_seconds",
-                "methods"
-            ],
-            "type": "object",
-            "properties": {
-                "stepped_up": {
-                    "title": "Stepped up",
-                    "type": "boolean"
-                },
-                "stepped_up_until": {
-                    "title": "Stepped up until",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "window_seconds": {
-                    "title": "Window seconds",
-                    "type": "integer"
-                },
-                "methods": {
-                    "$ref": "#/definitions/StepUpMethods"
                 }
             }
         }

@@ -5076,6 +5076,7 @@ export const AuditLogApiAction = {
   workspace_memberrole_updated: "workspace_member.role_updated",
   waitlistgranted: "waitlist.granted",
   waitlistrejected: "waitlist.rejected",
+  step_upverified: "step_up.verified",
 } as const;
 
 export type AuditLogApiScope =

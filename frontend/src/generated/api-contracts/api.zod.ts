@@ -11522,6 +11522,7 @@ export const ApiAuditLogsListResponse = zod.object({
           "workspace_member.role_updated",
           "waitlist.granted",
           "waitlist.rejected",
+          "step_up.verified",
         ])
         .optional(),
       scope: zod.enum(["organization", "workspace"]).optional(),
