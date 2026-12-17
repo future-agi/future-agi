@@ -8,6 +8,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Collapse from "@mui/material/Collapse";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import { useAuthContext } from "src/auth/hooks";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
 
 const ConnectorSettingsPage = lazy(
@@ -19,7 +20,24 @@ const LEGACY_FALCON_CONNECTORS_QUERY_KEY = [
   "legacy-falcon-connectors",
 ];
 
-export default function LegacyFalconConnectorsBridge() {
+const LEGACY_CONNECTOR_ALLOWED_ROLES = [
+  "Owner",
+  "Admin",
+  "Member",
+  "workspace_admin",
+  "workspace_member",
+];
+
+function canManageLegacyConnectors(auth) {
+  const orgRole = auth?.user?.organization_role;
+  const workspaceRole = auth?.role;
+  return Boolean(
+    (orgRole && LEGACY_CONNECTOR_ALLOWED_ROLES.includes(orgRole)) ||
+      (workspaceRole && LEGACY_CONNECTOR_ALLOWED_ROLES.includes(workspaceRole)),
+  );
+}
+
+function LegacyFalconConnectorsBridgeContent() {
   const [expanded, setExpanded] = useState(false);
 
   const { data } = useQuery({
@@ -116,4 +134,14 @@ export default function LegacyFalconConnectorsBridge() {
       </Collapse>
     </Box>
   );
+}
+
+export default function LegacyFalconConnectorsBridge() {
+  const auth = useAuthContext();
+
+  if (!canManageLegacyConnectors(auth)) {
+    return null;
+  }
+
+  return <LegacyFalconConnectorsBridgeContent />;
 }

@@ -41,19 +41,41 @@ describe("Connectors navigation destination", () => {
     expect(chatSnippet).toContain("paths.dashboard.gateway.connectors");
   });
 
-  it("redirects legacy settings connector paths to Gateway Connectors", () => {
+  it("redirects legacy settings connector paths to Gateway Connectors behind the former RoleProtection gate", () => {
     const dashboardPath = path.resolve(
       CURRENT_DIR,
       "../sections/dashboard.jsx",
     );
     const source = fs.readFileSync(dashboardPath, "utf8");
-    const idx = source.indexOf('path: "falcon-ai-connectors"');
-    expect(idx).toBeGreaterThan(-1);
-    const snippet = source.slice(idx, idx + 320);
-    expect(snippet).toContain("<LegacyConnectorsRedirect />");
+    const falconIdx = source.indexOf('path: "falcon-ai-connectors"');
+    const connectorsIdx = source.indexOf('path: "connectors"', falconIdx);
+    expect(falconIdx).toBeGreaterThan(-1);
+    expect(connectorsIdx).toBeGreaterThan(falconIdx);
+
+    const endIdx = source.indexOf("];", connectorsIdx);
+    expect(endIdx).toBeGreaterThan(connectorsIdx);
+
+    const falconRouteSnippet = source.slice(falconIdx, connectorsIdx);
+    const connectorsRouteSnippet = source.slice(connectorsIdx, endIdx);
+
     expect(source).toContain("function LegacyConnectorsRedirect()");
     expect(source).toContain("pathname: paths.dashboard.gateway.connectors");
-    expect(snippet).toContain('path: "connectors"');
-    expect(snippet).not.toContain("FalconAIConnectorsPage");
+
+    for (const routeSnippet of [falconRouteSnippet, connectorsRouteSnippet]) {
+      expect(routeSnippet).toContain("<RoleProtection");
+      expect(routeSnippet).toContain("<LegacyConnectorsRedirect />");
+      expect(routeSnippet).not.toContain("FalconAIConnectorsPage");
+      for (const role of [
+        '"Owner"',
+        '"Admin"',
+        '"Member"',
+        '"workspace_admin"',
+        '"workspace_member"',
+      ]) {
+        expect(routeSnippet).toContain(role);
+      }
+      expect(routeSnippet).not.toContain('"Viewer"');
+      expect(routeSnippet).not.toContain('"workspace_viewer"');
+    }
   });
 });

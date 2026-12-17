@@ -1038,11 +1038,35 @@ export const dashboardRoutes = (
     // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <LegacyConnectorsRedirect />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
-      element: <LegacyConnectorsRedirect />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
   ];
 
