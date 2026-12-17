@@ -193,11 +193,8 @@ describe("splitNotes", () => {
 
 describe("scopeLine", () => {
   it("reads the filtered sessions and how many filters", () => {
-    const line = scopeLine(
-      { ...breakdown, sessions_total: 12400 },
-      2,
-      { one: "session", many: "sessions" },
-    );
+    const units = { one: "session", many: "sessions" };
+    const line = scopeLine({ ...breakdown, sessions_total: 12400 }, 2, units);
     expect(`${line.count}${line.text}`).toBe("12,400 sessions · 2 filters");
     expect(line.tip).toMatch(/inside the filter/);
   });

@@ -459,9 +459,7 @@ describe("PropertyPicker for Split by", () => {
     expect(row).toHaveAttribute("role", "option");
     expect(row.querySelector(".MuiChip-root")).toBeNull();
     typeSearch("lat");
-    expect(
-      screen.getByLabelText("Property search result count"),
-    ).toBeVisible();
+    expect(screen.getByLabelText("Property search result count")).toBeVisible();
   });
 
   it("marks the current split", () => {
