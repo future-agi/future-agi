@@ -765,7 +765,7 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
 ]);
 
 export const CONNECTORS_RUNTIME_DOCS_URL =
-  "https://docs.futureagi.com/gateway/connectors#connectors-runtime";
+  "https://docs.futureagi.com/docs/command-center/features/connectors";
 
 export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
@@ -849,7 +849,7 @@ export function heldBadgeLabel(app) {
   if (isRestRuntimeUnconfigured(app)) {
     return "Requires connectors runtime";
   }
-  return "Not available yet";
+  return "Not available in this release";
 }
 
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
