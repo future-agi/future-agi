@@ -4174,7 +4174,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       {/* Opened from a topic: "Topic is <name> ×", its count and the way
           back to the topic page. */}
       {!isUserMode && selectedTab === "trace" && (
-        <TopicFilterBar list="traces" />
+        <TopicFilterBar list="traces" filtered={!isSimulatorProject} />
       )}
       {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
       {!filterChipsSaved && !showCompare && (

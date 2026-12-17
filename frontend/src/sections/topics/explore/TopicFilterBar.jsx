@@ -28,16 +28,19 @@ import { readTopicFilter, withoutTopicFilter } from "./topicSessionsLink";
 
 // The bar only reads the router once the address carries a topic, so the
 // lists draw as before everywhere else.
-export default function TopicFilterBar({ list = "sessions" }) {
+export default function TopicFilterBar({ list = "sessions", filtered = true }) {
   if (!readTopicFilter(globalThis.location?.search)) return null;
-  return <Bar list={list} />;
+  return <Bar list={list} filtered={filtered} />;
 }
 TopicFilterBar.propTypes = {
   // Which list this sits over: "sessions" or "traces".
   list: PropTypes.oneOf(["sessions", "traces"]),
+  // False where the list can't be narrowed to a topic (a voice project's
+  // calls): the bar says so instead of naming a filter.
+  filtered: PropTypes.bool,
 };
 
-function Bar({ list }) {
+function Bar({ list, filtered }) {
   const location = useLocation();
   const navigate = useNavigate();
   const meta = useTopicFilterMeta((state) => state[list]);
@@ -62,16 +65,22 @@ function Bar({ list }) {
   return (
     <Stack gap={1} sx={{ px: 2, pb: 1 }} data-testid="topic-filter-bar">
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Chip
-          size="small"
-          color="primary"
-          variant="outlined"
-          icon={<Iconify icon="solar:hashtag-square-linear" width={14} />}
-          label={`Topic is ${name}`}
-          onDelete={clear}
-          sx={{ maxWidth: 360 }}
-        />
-        {meta && Number.isFinite(meta.matched) && !meta.sorting && (
+        {filtered ? (
+          <Chip
+            size="small"
+            color="primary"
+            variant="outlined"
+            icon={<Iconify icon="solar:hashtag-square-linear" width={14} />}
+            label={`Topic is ${name}`}
+            onDelete={clear}
+            sx={{ maxWidth: 360 }}
+          />
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            {`This list shows every ${units.replace(/s$/, "")}: it can't be narrowed to ${name} yet.`}
+          </Typography>
+        )}
+        {filtered && meta && Number.isFinite(meta.matched) && !meta.sorting && (
           <Tooltip title={shareTip || ""} arrow describeChild>
             <Typography
               variant="s1"
@@ -109,7 +118,7 @@ function Bar({ list }) {
           </Button>
         )}
       </Stack>
-      {meta?.sorting && (
+      {filtered && meta?.sorting && (
         <Stack gap={0.75} data-testid="topic-filter-sorting">
           <LinearProgress aria-label={`Sorting into ${name}`} />
           <Stack direction="row" alignItems="center" gap={1}>
@@ -125,4 +134,7 @@ function Bar({ list }) {
     </Stack>
   );
 }
-Bar.propTypes = { list: PropTypes.string.isRequired };
+Bar.propTypes = {
+  list: PropTypes.string.isRequired,
+  filtered: PropTypes.bool,
+};

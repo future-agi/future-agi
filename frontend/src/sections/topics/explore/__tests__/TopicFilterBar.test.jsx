@@ -111,6 +111,24 @@ describe("the topic filter over Sessions", () => {
     expect(screen.getByTestId("where").textContent).toBe("?tab=sessions");
   });
 
+  it("says so where the list can't be narrowed to the topic", () => {
+    window.history.pushState({}, "", link);
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[link]}>
+          <TopicFilterBar list="traces" filtered={false} />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText(
+        "This list shows every trace: it can't be narrowed to Refund status yet.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Topic is Refund status")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to topic" })).toBeVisible();
+  });
+
   it("draws nothing on a list not opened from a topic", () => {
     mount("/dashboard/observe/p1/sessions?tab=sessions");
     expect(screen.queryByTestId("topic-filter-bar")).toBeNull();
