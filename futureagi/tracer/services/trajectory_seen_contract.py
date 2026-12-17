@@ -1,0 +1,117 @@
+"""Redis keys and reuse-age constants shared with fi-collector's seen store.
+
+The collector (fi-collector/pkg/trajectory/seen.go) decides whether a span may
+point at an item that is already stored instead of writing it again. Code in
+this repo depends on two parts of that contract:
+
+- How long a stored copy may be reused (``MAX_REUSE_AGE_CAP``). The reference
+  audit (``trajectory_audit``) reports a span whose newest referenced copy is
+  older than this window plus ``IN_FLIGHT_MARGIN`` as stale.
+- Where the seen sets live and ``traj:epoch``, a token every collector reads,
+  so a restore can make every pod forget what it has seen (in Redis and in its
+  local LRU) and clear every seen set (``trajectory_seen_reset``).
+
+The bounded seen store (seen store v2, fi-collector/pkg/trajectory/seen.go)
+writes ``traj:seen:v2:<pid>:<epoch>:<scope>:<gen>`` keys and reads
+``traj:epoch``. A collector without it writes the legacy layout
+``traj:seen:<pid>:<scope>``. Both layouts are under ``traj:seen:``. Keep this
+module and the Go constants in step; ``test_reuse_cap_matches_collector_constant``
+compares them whenever the Go seen store v2 is present.
+
+Nothing here touches ClickHouse, and trajectory items are never deleted (see
+``tracer.services.clickhouse.v2.trajectory_lifecycle``).
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from datetime import timedelta
+
+# Largest reuse age the collector accepts (Go: trajectory.SeenMaxReuseAge).
+MAX_REUSE_AGE_CAP = timedelta(hours=48)
+# Allowance for a request that read the seen store and wrote its span later.
+IN_FLIGHT_MARGIN = timedelta(hours=24)
+# The reuse bound the reference audit checks: a span's newest referenced copy
+# must have been persisted within this margin before the span.
+GC_MARGIN = MAX_REUSE_AGE_CAP + IN_FLIGHT_MARGIN
+
+EPOCH_KEY = "traj:epoch"
+SEEN_KEY_PREFIX = "traj:seen:"
+SEEN_V2_KEY_PREFIX = "traj:seen:v2:"
+ALL_SEEN_KEYS_PATTERN = SEEN_KEY_PREFIX + "*"
+
+SCAN_COUNT = 1000
+UNLINK_BATCH = 500
+
+
+def scan_unlink(client, patterns: Iterable[str]) -> int:
+    """UNLINK every key matching ``patterns`` with SCAN, never KEYS.
+
+    Returns the number of keys removed. Keys are removed in batches so one call
+    never blocks Redis for long.
+    """
+    removed = 0
+    for pattern in patterns:
+        batch: list = []
+        for key in client.scan_iter(match=pattern, count=SCAN_COUNT):
+            batch.append(key)
+            if len(batch) >= UNLINK_BATCH:
+                removed += int(client.unlink(*batch) or 0)
+                batch = []
+        if batch:
+            removed += int(client.unlink(*batch) or 0)
+    return removed
+
+
+def reset_seen_store(client) -> tuple[str, int]:
+    """Start a new seen-store epoch, then remove every seen set.
+
+    The epoch is set first: a collector that reads it stops reusing anything it
+    saw before, so a key written between the two steps is never trusted. Returns
+    the new epoch token and the number of keys removed. Seen sets are a cache
+    of what is stored; removing them makes collectors write items again and
+    removes no stored item.
+    """
+    epoch = uuid.uuid4().hex
+    client.set(EPOCH_KEY, epoch)
+    return epoch, scan_unlink(client, (ALL_SEEN_KEYS_PATTERN,))
+
+
+def open_seen_redis():
+    """A client on the Redis the collector uses.
+
+    The host comes from ``REDIS_URL``. The database is always
+    ``FI_TRAJECTORY_SEEN_REDIS_DB`` (0, the collector's ``FI_AUTH_REDIS_ADDR``
+    database), whatever database ``REDIS_URL`` names: the post-restore reset
+    must act on the collector's keyspace.
+    """
+    import redis
+    from django.conf import settings
+
+    client = redis.Redis.from_url(
+        settings.REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=5,
+        socket_timeout=30,
+    )
+    # from_url lets the URL's database win over a db= argument, so set it on
+    # the pool before any connection is made.
+    client.connection_pool.connection_kwargs["db"] = int(
+        getattr(settings, "FI_TRAJECTORY_SEEN_REDIS_DB", 0)
+    )
+    return client
+
+
+__all__ = [
+    "ALL_SEEN_KEYS_PATTERN",
+    "EPOCH_KEY",
+    "GC_MARGIN",
+    "IN_FLIGHT_MARGIN",
+    "MAX_REUSE_AGE_CAP",
+    "SEEN_KEY_PREFIX",
+    "SEEN_V2_KEY_PREFIX",
+    "open_seen_redis",
+    "reset_seen_store",
+    "scan_unlink",
+]
