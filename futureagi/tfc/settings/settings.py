@@ -1540,9 +1540,23 @@ AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
 # Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
 AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
 AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
-AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
-    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
-)
+# Monthly Epoch spend per org in $1.00 credits (-1 = unlimited). Set it with
+# AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG. The older AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG
+# was in $0.01 credits; when only it is set, it is read in those units (1500 = $15),
+# rounded down to whole credits with at least 1 for a positive cap.
+if os.getenv("AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG", "").strip():
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+        os.environ["AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG"]
+    )
+else:
+    _legacy_epoch_spend_cents = int(
+        os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+    )
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = (
+        _legacy_epoch_spend_cents
+        if _legacy_epoch_spend_cents <= 0
+        else max(1, _legacy_epoch_spend_cents // 100)
+    )
 AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
 # Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
 # times out in queue). When positive, a fix whose time limit plus

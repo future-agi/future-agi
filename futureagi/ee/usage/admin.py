@@ -681,6 +681,27 @@ class UsageSummaryAdmin(admin.ModelAdmin):
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            for fname in ("retention_days", "pending_days", "pending_effective_at"):
+                if fname not in fields:
+                    fields.append(fname)
+        return tuple(fields)
+
+    def has_add_permission(self, request):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_add_permission(request)
+
 
 @admin.register(UsageEventLog)
 class UsageEventLogAdmin(admin.ModelAdmin):
@@ -1616,3 +1637,30 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
     )
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_delete_permission(request, obj=obj)
