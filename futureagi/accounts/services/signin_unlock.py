@@ -77,7 +77,7 @@ def is_account_signin_blocked(email: str) -> bool:
         return True
     attempts = cache.get(attempts_key)
     try:
-        return int(attempts) >= account_failure_limit()
+        return bool(int(attempts) >= account_failure_limit())
     except (TypeError, ValueError):
         return False
 
