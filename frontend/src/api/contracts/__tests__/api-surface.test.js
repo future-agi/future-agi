@@ -117,7 +117,6 @@ describe("api surface contract", () => {
       "/accounts/omega/session-exchange/",
       "/model-hub/dataset-folders/",
       "/model-hub/dataset-folders/move-datasets/",
-      "/model-hub/datasets/{dataset_id}/classification/",
       "/model-hub/datasets/{dataset_id}/result-reviews/",
       "/model-hub/datasets/{dataset_id}/schema/",
       "/model-hub/datasets/{dataset_id}/trace-runs/",

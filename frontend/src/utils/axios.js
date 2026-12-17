@@ -1555,6 +1555,38 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/results/", {
           dataset_id: datasetId,
         }),
+      // GET R5 analysis (Summary tab)
+      analysis: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
+          dataset_id: datasetId,
+        }),
+    },
+    w5: {
+      // GET · PUT a dataset's custom result columns
+      resultColumns: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/", {
+          dataset_id: datasetId,
+        }),
+      // GET the custom columns' values over a results view
+      resultColumnValues: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/values/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's run metrics (formulas); GET ?runs= values
+      derivedMetrics: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/derived-metrics/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's classification setup; GET ?runs= metrics
+      classification: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/classification/", {
+          dataset_id: datasetId,
+        }),
+      // GET options / one result · POST run best of N
+      bestOf: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/best-of/", {
+          dataset_id: datasetId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
