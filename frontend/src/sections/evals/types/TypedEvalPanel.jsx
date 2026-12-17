@@ -25,7 +25,7 @@ export default function TypedEvalPanel({
     >
       <Stack data-testid="typed-eval-panel" gap={1.5}>
         <Stack direction="row" alignItems="center" gap={1}>
-          <Typography typography="s1" fontWeight={700} noWrap>
+          <Typography typography="s1" fontWeight={600} noWrap>
             {evalData?.name ?? "Evaluation"}
           </Typography>
           <Typography typography="s3" color="text.secondary">
@@ -33,7 +33,7 @@ export default function TypedEvalPanel({
           </Typography>
           <Box sx={{ flex: 1 }} />
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="mingcute:close-line" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         {open ? (

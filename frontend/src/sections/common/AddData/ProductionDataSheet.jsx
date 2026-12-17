@@ -67,7 +67,7 @@ function SheetFrame({ busy, onClose, children }) {
           onClick={() => onClose(true)}
           sx={{ color: "text.primary" }}
         >
-          <Iconify icon="mingcute:close-line" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </Stack>
       <Stack
