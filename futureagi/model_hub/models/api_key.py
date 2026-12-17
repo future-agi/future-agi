@@ -1,5 +1,6 @@
 import base64
 import uuid
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -48,6 +49,16 @@ def mask_key(key):
     else:
         # For other types, return as-is
         return key
+
+
+# Server-written model discovery keys kept in ``ApiKey.config_json`` next to
+# any JSON credentials. They are never credentials: ``actual_json``
+# leaves them out, and only ``record_discovered_models`` writes them.
+DISCOVERED_MODELS_KEY = "models_list"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+DISCOVERY_CONFIG_KEYS = frozenset(
+    {DISCOVERED_MODELS_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+)
 
 
 class ApiKey(BaseModel):
@@ -107,11 +118,6 @@ class ApiKey(BaseModel):
     def decrypt_key(self):
         if not self.key:
             return None
-        if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(self.key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(self.key)
@@ -124,8 +130,6 @@ class ApiKey(BaseModel):
     def is_encrypted_key(self, key):
         if not key:
             return False
-        if isinstance(key, str) and key.startswith("enc::"):
-            return True
         try:
             decoded = base64.b64decode(key, validate=True)
         except Exception:
@@ -138,7 +142,36 @@ class ApiKey(BaseModel):
 
     @property
     def actual_json(self):
-        return self._actual_json
+        """The saved JSON credentials, without the server-written model
+        discovery keys (``DISCOVERY_CONFIG_KEYS``), which are not credentials."""
+        # decrypt_json can hand back a non-dict for a malformed row.
+        cfg: Any = self._actual_json
+        if not isinstance(cfg, dict):
+            return cfg
+        return {k: v for k, v in cfg.items() if k not in DISCOVERY_CONFIG_KEYS}
+
+    @property
+    def discovered_models(self):
+        """``(model_ids, authoritative)`` the server last discovered with this key."""
+        cfg = self._actual_json if isinstance(self._actual_json, dict) else {}
+        models_list = cfg.get(DISCOVERED_MODELS_KEY)
+        if not isinstance(models_list, list):
+            return [], False
+        return models_list, bool(cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False))
+
+    def record_discovered_models(self, model_ids, authoritative=True):
+        """Store a successful, non-empty provider listing as this key's
+        authoritative catalog. Written with a single-column update so the key
+        itself, its scope and its auth state are left as they are."""
+        merged = {
+            **(self._actual_json if isinstance(self._actual_json, dict) else {}),
+            DISCOVERED_MODELS_KEY: list(model_ids),
+            MODELS_CATALOG_AUTHORITATIVE_KEY: bool(authoritative),
+        }
+        encrypted = self.encrypt_json(merged)
+        type(self)._base_manager.filter(pk=self.pk).update(config_json=encrypted)
+        self.config_json = encrypted
+        self._actual_json = merged
 
     @property
     def masked_actual_key(self):
@@ -197,11 +230,6 @@ class ApiKey(BaseModel):
     def get_decrypted_json_key(self, json_key):
         if not json_key:
             return None
-        if isinstance(json_key, str) and json_key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(json_key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(json_key)
@@ -233,11 +261,6 @@ class ApiKey(BaseModel):
             # Recursively decrypt nested lists
             return [self._decrypt_value(item) for item in value]
         elif isinstance(value, str):
-            if value.startswith("enc::"):
-                from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-                status, clear = key_at_rest.read(value)
-                return clear if status == key_at_rest.CIPHERTEXT else None
             decrypted_value = self.get_decrypted_json_key(value)
             return decrypted_value if decrypted_value is not None else value
         else:
@@ -324,11 +347,6 @@ class SecretModel(BaseModel):
     def decrypt_key(self):
         if not self.key:
             return None
-        if isinstance(self.key, str) and self.key.startswith("enc::"):
-            from model_hub.services import key_at_rest  # type: ignore[attr-defined]
-
-            status, clear = key_at_rest.read(self.key)
-            return clear if status == key_at_rest.CIPHERTEXT else None
         try:
             # Decode the stored value
             decoded = base64.b64decode(self.key)
@@ -349,8 +367,6 @@ class SecretModel(BaseModel):
     def is_encrypted_key(self, key):
         if not key:
             return False
-        if isinstance(key, str) and key.startswith("enc::"):
-            return True
         try:
             decoded = base64.b64decode(key, validate=True)
         except Exception:

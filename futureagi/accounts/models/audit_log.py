@@ -45,13 +45,12 @@ class AuditAction:
     EXPORT_REQUESTED = "export.requested"
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
-    DATASET_VERSION_SAVED = "dataset.version_saved"
-    DATASET_LABEL_MOVED = "dataset.label_moved"
     # Read by the dataset audit history (model_hub/services/dataset_audit.py).
     # Not in CHOICES, so no migration: `action` has no database constraint.
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
     DATASET_ROWS_DELETED = "dataset.rows_deleted"
     EXPERIMENT_RUN_STARTED = "experiment.run_started"
-    ANNOTATION_QUEUE_HARD_DELETE = "annotation_queue.hard_delete"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
