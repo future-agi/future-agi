@@ -18,8 +18,12 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -733,3 +737,44 @@ def test_300_trace_chdb_end_to_end_environment_and_release_queries():
     assert {str(r["breakdown_value"]): int(str(r["value"])) for r in replay_rows} == {
         "v2.2.0": 60
     }
+
+
+def test_fresh_interpreter_imports_without_circular_import_error():
+    """Importing v2 filters or bulk_selection first must not trigger an import cycle."""
+    backend_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["DJANGO_SETTINGS_MODULE"] = "tfc.settings.test"
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{backend_root}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else str(backend_root)
+    )
+
+    for target_module in (
+        "tracer.services.clickhouse.v2.query_builders.filters",
+        "model_hub.services.bulk_selection",
+        "tracer.services.clickhouse.query_builders.dashboard",
+    ):
+        script = (
+            "import django; django.setup(); "
+            f"import {target_module}; "
+            "from tracer.services.clickhouse.v2.query_builders import env_release_sql, filters; "
+            "assert filters.ENVIRONMENT_READ_SQL == env_release_sql.ENVIRONMENT_READ_SQL; "
+            "assert filters.RELEASE_READ_SQL == env_release_sql.RELEASE_READ_SQL; "
+            "assert filters.ENVIRONMENT_FROM_ATTRS_SQL == env_release_sql.ENVIRONMENT_FROM_ATTRS_SQL; "
+            "assert filters.RELEASE_FROM_ATTRS_SQL == env_release_sql.RELEASE_FROM_ATTRS_SQL"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=str(backend_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        assert proc.returncode == 0, (
+            f"Fresh-interpreter import of {target_module} failed "
+            f"(exit={proc.returncode}):\n{proc.stderr}"
+        )

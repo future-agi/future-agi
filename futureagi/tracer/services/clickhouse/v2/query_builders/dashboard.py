@@ -37,7 +37,11 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     compile_span_attribute_row_predicate,
     compile_span_filter_plans,
 )
-from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
+from tracer.services.clickhouse.v2.adapter import (
+    _ENVIRONMENT_ATTR_KEYS,
+    _RELEASE_ATTR_KEYS,
+    CH_INSERT_COLUMNS,
+)
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     _append_v2_settings,
@@ -98,17 +102,8 @@ _EXACT_REPLAY_CANDIDATE_CTE = "dashboard_filter_candidate_identities"
 # compile against it — so it is packed on demand, never by default.
 _EXACT_REPLAY_OVERFLOW_COLUMN = "attributes_extra"
 _EXACT_REPLAY_OVERFLOW_TOKEN = "span_attributes_raw"
-_EXACT_REPLAY_ENVIRONMENT_ATTR_KEYS = (
-    "langfuse.environment",
-    "deployment.environment.name",
-    "deployment.environment",
-    "environment",
-)
-_EXACT_REPLAY_RELEASE_ATTR_KEYS = (
-    "langfuse.release",
-    "release",
-    "service.version",
-)
+_EXACT_REPLAY_ENVIRONMENT_ATTR_KEYS = _ENVIRONMENT_ATTR_KEYS
+_EXACT_REPLAY_RELEASE_ATTR_KEYS = _RELEASE_ATTR_KEYS
 _EXACT_REPLAY_UNPACKED_COLUMNS = frozenset(
     {
         "status_message",

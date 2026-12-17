@@ -72,7 +72,7 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     resolved_id_expr,
 )
-from tracer.services.clickhouse.v2.query_builders.filters import (
+from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
     ENVIRONMENT_READ_SQL,
     RELEASE_READ_SQL,
 )
