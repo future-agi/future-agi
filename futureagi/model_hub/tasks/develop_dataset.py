@@ -3,6 +3,7 @@ import json
 import random
 import time
 import traceback
+from uuid import UUID
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
@@ -392,7 +393,9 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     return str(kb.pk)
 
 
-def _is_superseded_synthetic_request(dataset_id, request_uuid) -> bool:
+def _is_superseded_synthetic_request(
+    dataset_id: UUID | str, request_uuid: str | None
+) -> bool:
     """Return True when a newer request has replaced ``request_uuid``."""
     if not request_uuid:
         return False
@@ -404,7 +407,9 @@ def _is_superseded_synthetic_request(dataset_id, request_uuid) -> bool:
     return bool(latest_uuid and latest_uuid != request_uuid)
 
 
-def clear_synthetic_generation_error(dataset_id, request_uuid=None) -> None:
+def clear_synthetic_generation_error(
+    dataset_id: UUID | str, request_uuid: str | None = None
+) -> None:
     """Clear stale synthetic generation failure state while ``request_uuid`` is current."""
     with transaction.atomic():
         dataset = (
@@ -703,29 +708,34 @@ def create_synthetic_dataset(
                 )
         try:
             with transaction.atomic():
-                dataset = (
+                failed_dataset = (
                     Dataset.no_workspace_objects.select_for_update(of=("self",))
                     .filter(id=dataset_id)
                     .first()
                 )
-                if dataset is not None and not _is_superseded_synthetic_request(
-                    dataset_id, request_uuid
-                ):
-                    dataset.status = StatusType.FAILED.value
+                is_superseded = not isinstance(
+                    e, KnowledgeBaseUnavailable
+                ) and _is_superseded_synthetic_request(dataset_id, request_uuid)
+                if failed_dataset is not None and not is_superseded:
+                    failed_dataset.status = StatusType.FAILED.value
                     cfg = (
-                        dict(dataset.dataset_config)
-                        if isinstance(dataset.dataset_config, dict)
+                        dict(failed_dataset.dataset_config)
+                        if isinstance(failed_dataset.dataset_config, dict)
                         else {}
                     )
                     cfg["synthetic_generation_status"] = "failed"
                     cfg["synthetic_generation_error"] = user_error[:1000]
-                    dataset.dataset_config = cfg
-                    dataset.save()
+                    failed_dataset.dataset_config = cfg
+                    failed_dataset.save()
                     Column.no_workspace_objects.filter(
-                        dataset=dataset, status=StatusType.RUNNING.value, deleted=False
+                        dataset=failed_dataset,
+                        status=StatusType.RUNNING.value,
+                        deleted=False,
                     ).update(status=StatusType.FAILED.value)
                     Cell.no_workspace_objects.filter(
-                        dataset=dataset, status=CellStatus.RUNNING.value, deleted=False
+                        dataset=failed_dataset,
+                        status=CellStatus.RUNNING.value,
+                        deleted=False,
                     ).update(
                         status=CellStatus.ERROR.value,
                         value_infos={"reason": user_error[:1000]},
