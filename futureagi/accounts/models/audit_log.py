@@ -58,6 +58,11 @@ class AuditAction:
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
 
+    # User eval template changes (model_hub/services/eval_template_audit.py).
+    EVAL_TEMPLATE_CREATED = "eval_template.created"
+    EVAL_TEMPLATE_UPDATED = "eval_template.updated"
+    EVAL_TEMPLATE_DELETED = "eval_template.deleted"
+
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
     ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"
