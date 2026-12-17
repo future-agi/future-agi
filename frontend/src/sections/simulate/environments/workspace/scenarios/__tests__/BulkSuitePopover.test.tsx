@@ -150,6 +150,10 @@ describe("BulkSuitePopover", () => {
     );
 
     const input = screen.getByPlaceholderText("Refund release gate");
+    // The existing suites show as soon as the dialog opens, before any typing.
+    expect(
+      await screen.findByRole("option", { name: "Smoke" }),
+    ).toBeInTheDocument();
     await user.type(input, "Sm");
     await user.keyboard("{ArrowDown}{Enter}");
 

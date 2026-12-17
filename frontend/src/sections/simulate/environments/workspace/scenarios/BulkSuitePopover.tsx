@@ -290,6 +290,8 @@ export default function BulkSuitePopover({
       <Box sx={{ mt: 1.5 }}>
         <Autocomplete
           freeSolo
+          // The field takes focus on open, so the existing suites show at once.
+          openOnFocus
           size="small"
           loading={loading}
           disabled={busy}
