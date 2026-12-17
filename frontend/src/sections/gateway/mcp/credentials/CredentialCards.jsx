@@ -39,7 +39,7 @@ function sortRows(rows, sort) {
 function CardActions({ data, context }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
-  const oauth = data.kind === "oauth";
+  const oauth = data.kind === "oauth" && context.connectorsAvailable !== false;
   const rotatable =
     !oauth &&
     data.status === "active" &&

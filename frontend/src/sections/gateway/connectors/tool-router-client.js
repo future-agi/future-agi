@@ -451,6 +451,7 @@ export function buildVirtualMcpBundlePlan({
       dynamicConnectorCount += 1;
     }
   }
+  const hasSelectedConnectors = uniqueConnectors.length > 0;
   const hasDynamicTools = dynamicConnectorCount > 0;
   const liveDiscoveredTokens = !hasDynamicTools
     ? totalTools * APPROX_TOKENS_PER_TOOL
@@ -460,15 +461,18 @@ export function buildVirtualMcpBundlePlan({
       ? Number(fullCatalogTokensOverride)
       : Math.max(index.totalCatalogTokens, liveDiscoveredTokens);
   const exposedTools = mode === "router" ? 3 : totalTools;
-  const exposedToolsKnown = mode === "router" || !hasDynamicTools;
-  const directToolsLabel =
-    totalTools > 0 && hasDynamicTools
+  const exposedToolsKnown =
+    hasSelectedConnectors && (mode === "router" || !hasDynamicTools);
+  const directToolsLabel = !hasSelectedConnectors
+    ? "Direct tools (select connectors)"
+    : totalTools > 0 && hasDynamicTools
       ? `Direct tools (${totalTools}+ schemas, plus runtime-discovered)`
       : hasDynamicTools
         ? "Direct tools (discovered at runtime)"
         : `Direct tools (${totalTools} ${totalTools === 1 ? "schema" : "schemas"})`;
-  const exposedToolsLabel =
-    mode === "router"
+  const exposedToolsLabel = !hasSelectedConnectors
+    ? "Select connectors"
+    : mode === "router"
       ? "3 router meta-tools"
       : totalTools > 0 && hasDynamicTools
         ? `${totalTools}+ schemas (plus runtime-discovered)`
@@ -476,13 +480,14 @@ export function buildVirtualMcpBundlePlan({
           ? "Discovered at runtime"
           : `${totalTools} ${totalTools === 1 ? "schema" : "schemas"}`;
   const tokenSavingsKnown =
-    (mode === "router" || !hasDynamicTools) && fullCatalogTokens > 0;
-  const exposedTokens =
-    mode === "router"
+    hasSelectedConnectors &&
+    (mode === "router" || !hasDynamicTools) &&
+    fullCatalogTokens > 0;
+  const exposedTokens = !tokenSavingsKnown
+    ? null
+    : mode === "router"
       ? ROUTER_META_TOOLS_TOKENS
-      : !hasDynamicTools
-        ? exposedTools * APPROX_TOKENS_PER_TOOL
-        : null;
+      : exposedTools * APPROX_TOKENS_PER_TOOL;
   const tokenSavingsPct = !tokenSavingsKnown
     ? null
     : Number(

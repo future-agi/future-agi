@@ -207,7 +207,10 @@ describe("an added sign-in app this deployment cannot connect", () => {
       within(confirm)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual([`Any gateway sign-ins people made for ${SLATE_NAME}.`]);
+    ).toEqual([
+      `Any gateway sign-ins people made for ${SLATE_NAME}.`,
+      `${SLATE} — impact could not be confirmed`,
+    ]);
     expect(confirm).toHaveTextContent(
       "Agents may still have access until the gateway confirms the change.",
     );

@@ -25,8 +25,11 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       };
       const reason = heldReason(appWithCode);
       expect(reason.toLowerCase()).toContain("connectors runtime");
-      expect(reason.toLowerCase()).not.toContain("local setup on your own machine");
+      expect(reason.toLowerCase()).not.toContain(
+        "local setup on your own machine",
+      );
       expect(reason).not.toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
+      expect(heldBadgeLabel(appWithCode)).toBe("Requires connectors runtime");
       expect(heldBadgeLabel(appWithCode)).not.toMatch(
         /not available in this release/i,
       );
@@ -41,7 +44,9 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       };
       const cardReason = heldReason(appCardWithoutCode);
       expect(cardReason.toLowerCase()).toContain("connectors runtime");
-      expect(cardReason.toLowerCase()).not.toContain("local setup on your own machine");
+      expect(cardReason.toLowerCase()).not.toContain(
+        "local setup on your own machine",
+      );
 
       // Owner / Admin sees setup step + docs link
       const adminStep = heldNextStep(appWithCode, [], { canManage: true });
@@ -68,6 +73,7 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       servers: [],
     };
     expect(heldReason(app).toLowerCase()).toContain("connectors runtime");
+    expect(heldReason(app)).not.toContain("AGENTCC_CONNECTORS_RUNTIME_URL");
     expect(heldReason(app).toLowerCase()).not.toContain("local setup");
     expect(heldNextStep(app, [], { canManage: true })?.docsUrl).toBe(
       CONNECTORS_RUNTIME_DOCS_URL,
@@ -88,6 +94,7 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       servers: [],
     };
     expect(heldReason(localApp)).toContain("local setup on your own machine");
+    expect(heldBadgeLabel(localApp)).toBe("Not available in this release");
 
     const stdioApp = {
       id: "stdio-tool",
@@ -99,5 +106,6 @@ describe("heldReason and heldNextStep for connectors runtime", () => {
       servers: [],
     };
     expect(heldReason(stdioApp)).toContain("local setup on your own machine");
+    expect(heldBadgeLabel(stdioApp)).toBe("Not available in this release");
   });
 });
