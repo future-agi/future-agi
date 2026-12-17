@@ -26,7 +26,7 @@ const UI_READY = 60_000;
 
 type EnvironmentsPage = { count: number; results: { id: string; status: string; last_run: unknown }[] };
 type AgentDetail = { id: string; environment_count: number };
-type JobRow = { id: string; run_test_id: string | null; agent_version_id: string; current_stage: string; completed: boolean };
+type JobRow = { id: string; name: string; run_test_id: string | null; agent_version_id: string; current_stage: string; completed: boolean };
 
 test(
   'AGENT-E2E-021: an agent whose only environment waits for approval is not marked Done in simulation, and Next steps sends the person to review it',
@@ -60,26 +60,29 @@ test(
     // UI_READY, the Overview step and the tab 2 x UI_READY.
     test.setTimeout(420_000);
     const name = `e2e-agent21-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const environmentName = `${name}-env`;
     const review = seedDesignReview({ organizationId: actor.organizationId, workspaceId: actor.workspaceId, name });
     const owner = giveEnvironmentToAgent({
       organizationId: actor.organizationId,
       environmentId: review.environmentId,
       agentVersionId: review.agentVersionId,
+      environmentName,
     });
     await testInfo.attach('seeded', {
       contentType: 'application/json',
-      body: JSON.stringify({ ...review, ...owner, organizationId: actor.organizationId, workspaceId: actor.workspaceId }, null, 2),
+      body: JSON.stringify({ ...review, ...owner, environmentName, organizationId: actor.organizationId, workspaceId: actor.workspaceId }, null, 2),
     });
 
     await test.step('storage: the environment is the agent\'s, waits for approval and never ran', async () => {
       const rows = await probe.pg<JobRow>(
-        `SELECT id::text, run_test_id::text, agent_version_id::text, current_stage, state = 'completed' AS completed
+        `SELECT id::text, name, run_test_id::text, agent_version_id::text, current_stage, state = 'completed' AS completed
            FROM simulate_hosted_harness_job WHERE id = $1::uuid AND organization_id = $2::uuid`,
         [review.environmentId, actor.organizationId],
       );
       await testInfo.attach('job', { contentType: 'application/json', body: JSON.stringify(rows, null, 2) });
       expect(rows).toEqual([{
         id: review.environmentId,
+        name: environmentName,
         run_test_id: null,
         agent_version_id: review.agentVersionId,
         current_stage: AWAITING_APPROVAL,
