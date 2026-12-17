@@ -43,6 +43,7 @@ import { providerLabel } from "../utils/providerLabel";
 // renders nothing when the log carries none of its metadata.
 
 /** Whether the auto block renders, and so carries the policy rows. */
+// eslint-disable-next-line react-refresh/only-export-components -- routing predicate used by drawer callers.
 export const isAutoRouted = (log) => Boolean(asText(log.metadata?.auto_model));
 
 // ---------------------------------------------------------------------------
@@ -228,7 +229,7 @@ function RankedTable({ ranked, chosen }) {
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography
                       variant="body2"
-                      sx={{ fontFamily: GATEWAY_MONO, fontSize: "0.8rem" }}
+                      sx={{ fontFamily: GATEWAY_MONO, fontSize: 13 }}
                     >
                       {asText(r.model) || "—"}
                     </Typography>

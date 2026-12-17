@@ -715,3 +715,17 @@ class DatasetColumnRunsStatusResultSerializer(serializers.Serializer):
 class DatasetColumnRunsStatusResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = DatasetColumnRunsStatusResultSerializer()
+
+
+class DatasetStarRequestSerializer(_StrictSerializer):
+    pass
+
+
+class DatasetStarResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    starred = serializers.BooleanField()
+
+
+class DatasetStarResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetStarResultSerializer()

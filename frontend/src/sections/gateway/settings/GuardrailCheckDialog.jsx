@@ -307,7 +307,13 @@ const GuardrailCheckDialog = ({
     // Selected policies use lossless config editors; org/provider editors keep
     // their existing field contract without the selected-only strict validation.
     if (providerMeta?.fields && !editPolicyKeyword && !editPolicyBuiltin) {
-      const cfg = { ...(initialData?.config || {}) };
+      const existingConfig =
+        initialData?.config &&
+        typeof initialData.config === "object" &&
+        !Array.isArray(initialData.config)
+          ? { ...initialData.config }
+          : {};
+      const cfg = { ...existingConfig };
       providerMeta.fields.forEach(({ key, type }) => {
         const val = providerFields[key];
         if (
@@ -339,6 +345,8 @@ const GuardrailCheckDialog = ({
           } else {
             delete cfg[key];
           }
+        } else if (key === "remediation" && (!val || val === "none")) {
+          delete cfg.remediation;
         } else if (val !== undefined && val !== "") {
           cfg[key] = typeof val === "string" ? val.trim() : val;
         } else {
@@ -358,7 +366,13 @@ const GuardrailCheckDialog = ({
         }
       }
       setFieldErrors({});
-      if (Object.keys(cfg).length > 0) {
+      // An emptied config is sent as {} so the caller's
+      // `data.config ?? existing.config` does not restore removed keys
+      // (e.g. remediation set back to None).
+      if (
+        Object.keys(cfg).length > 0 ||
+        Object.keys(existingConfig).length > 0
+      ) {
         data.config = cfg;
       }
     }
@@ -420,12 +434,17 @@ const GuardrailCheckDialog = ({
             required={required}
             fullWidth
             size="small"
+            helperText={helperText}
           >
-            {(options || []).map((opt) => (
-              <MenuItem key={opt} value={opt}>
-                {opt}
-              </MenuItem>
-            ))}
+            {(options || []).map((opt) => {
+              const optValue = typeof opt === "object" ? opt.value : opt;
+              const optLabel = typeof opt === "object" ? opt.label : opt;
+              return (
+                <MenuItem key={optValue} value={optValue}>
+                  {optLabel}
+                </MenuItem>
+              );
+            })}
           </TextField>
         );
 
@@ -484,6 +503,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={labelMap[v] || v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))
@@ -523,6 +543,7 @@ const GuardrailCheckDialog = ({
                   key={v}
                   label={v}
                   size="small"
+                  variant="outlined"
                   {...getTagProps({ index: i })}
                 />
               ))

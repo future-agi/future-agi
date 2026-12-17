@@ -98,11 +98,19 @@ it.each([[], {}])(
   },
 );
 
+// A checks map shadows every rule. A checks list shadows a rule of one of its
+// own names; a rule of another name runs beside the list (config_push
+// combines them) and is kept (rulesBesideChecksList.test.js).
 it.each(["list", "map"])(
   "removing the last %s check cannot reactivate shadowed rules",
   (shape) => {
     const saved = {
-      rules: [{ name: "keyword-blocklist", enabled: true }],
+      rules: [
+        {
+          name: shape === "list" ? "mcp-security" : "keyword-blocklist",
+          enabled: true,
+        },
+      ],
       checks:
         shape === "list" ? [clone(KEEP)] : { "mcp-security": clone(KEEP) },
     };

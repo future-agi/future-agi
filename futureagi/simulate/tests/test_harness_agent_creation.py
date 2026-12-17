@@ -56,6 +56,7 @@ from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
 from simulate.services.harness_held_builds import HOLD_STAGE
 from simulate.services.harness_provider import (
     _environment_agent_maker,
+    _unowned_named_version_refusal,
     _unstored_agent_refusal,
     serialize_job,
 )
@@ -829,6 +830,31 @@ class TestRequestedAgent:
         assert PlatformSecretResolver().resolve(job) == {"VAPI_API_KEY": "val-vapi-1"}
         kept = ProviderCredentials.objects.get(agent_version=theirs)
         assert kept.get_api_key() == "val-vapi-old"
+
+    @pytest.mark.parametrize("adaptation", [None, {"mode": "run"}])
+    def test_an_adaptation_of_an_agent_never_connected_is_left_to_the_adaptation(
+        self, user, workspace, adaptation
+    ):
+        older, theirs = self._older(user, workspace)
+        payload = _vapi()
+        payload["metadata"] = {
+            "agent_definition_id": str(older.id),
+            "agent_version_id": str(theirs.id),
+        }
+        if adaptation:
+            payload["metadata"]["adaptation"] = adaptation
+
+        refusal = _unowned_named_version_refusal(
+            user.organization.id, workspace, payload
+        )
+
+        # Adaptations are left to their own checks, as the unstored-agent refusal
+        # leaves them; the ownership refusal is for plain builds only.
+        if adaptation:
+            assert refusal is None
+        else:
+            assert refusal is not None
+            assert refusal.details["reason"] == "unowned"
 
     @pytest.mark.parametrize("named", ["not_uuid", "unknown", "deleted", "another"])
     def test_an_unreadable_version_of_an_agent_never_connected_is_not_readable(
