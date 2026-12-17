@@ -26,10 +26,11 @@ Covers every store sharing this key set across installed apps:
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
-- ``enc::``-prefixed ``EncryptedTokenField`` columns, which decrypt on ORM read
-  and so are read and rewritten at the SQL level:
-  - ``simulate.AgentDefinition.api_key``
-  - any other installed ``EncryptedTokenField`` column
+- ``enc::``-prefixed auto-decrypting token/secret columns (read and rewritten
+  at the SQL level because ``from_db_value`` decrypts on ORM read):
+  - ``simulate.AgentDefinition.api_key`` (``EncryptedTokenField``)
+  - ``accounts.OrgApiKey.secret_key`` (``SealedSecretKeyField``)
+  - any other installed ``EncryptedTokenField`` or ``SealedSecretKeyField`` column
 - ``enc::``-prefixed secrets stored inside ``JSONField`` trees:
   - ``model_hub.ApiKey.config_json`` and ``model_hub.CustomAIModel.key_config``
 - ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
@@ -58,6 +59,8 @@ from django.apps import apps
 from django.db import connections, models, router, transaction
 from psycopg import sql
 
+from accounts.models.user import OrgApiKey
+from accounts.services.org_api_key_secret import SealedSecretKeyField
 from agentcc.models.account_pool import (
     AgentccAccountPoolOAuthConfig,
     AgentccAccountPoolRecord,
@@ -146,11 +149,13 @@ DELIVERY_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     ),
 )
 
-# Auto-decrypting EncryptedTokenField columns (``enc::`` CredentialManager
-# tokens). Like DELIVERY_COLUMNS they are read and updated at the SQL level:
-# from_db_value returns plaintext, so an ORM read would hide the ciphertext.
+# Auto-decrypting EncryptedTokenField / SealedSecretKeyField columns
+# (``enc::`` CredentialManager tokens). Like DELIVERY_COLUMNS they are read and
+# updated at the SQL level: from_db_value decrypts on load and would hide rows
+# encrypted under a retired key.
 TOKEN_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentDefinition, ("api_key",)),
+    (OrgApiKey, ("secret_key",)),
 )
 
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
@@ -238,7 +243,12 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
                     field, (models.BinaryField, models.TextField, models.CharField)
                 )
                 and not isinstance(
-                    field, (EncryptedDeliverySecretField, EncryptedTokenField)
+                    field,
+                    (
+                        EncryptedDeliverySecretField,
+                        EncryptedTokenField,
+                        SealedSecretKeyField,
+                    ),
                 )
                 and field.name.startswith("encrypted_")
                 and field.name not in seen.get(installed_model, ())
@@ -250,7 +260,7 @@ def discover_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]
 
 def _discover_field_columns(
     static: tuple[tuple[type[models.Model], tuple[str, ...]], ...],
-    field_class: type[models.Field],
+    field_class: type[models.Field] | tuple[type[models.Field], ...],
 ) -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
     """Return ``static`` plus any other installed column of ``field_class``."""
     seen: dict[type[models.Model], list[str]] = {}
@@ -289,9 +299,16 @@ def discover_delivery_columns() -> tuple[
     return _discover_field_columns(DELIVERY_COLUMNS, EncryptedDeliverySecretField)
 
 
+_DEFAULT_TOKEN_COLUMNS = TOKEN_COLUMNS
+
+
 def discover_token_columns() -> tuple[tuple[type[models.Model], tuple[str, ...]], ...]:
-    """Return ``TOKEN_COLUMNS`` plus any other installed EncryptedTokenField columns."""
-    return _discover_field_columns(TOKEN_COLUMNS, EncryptedTokenField)
+    """Return ``TOKEN_COLUMNS`` plus any installed EncryptedTokenField/SealedSecretKeyField columns."""
+    if TOKEN_COLUMNS != _DEFAULT_TOKEN_COLUMNS:
+        return TOKEN_COLUMNS
+    return _discover_field_columns(
+        TOKEN_COLUMNS, (EncryptedTokenField, SealedSecretKeyField)
+    )
 
 
 def _use_default_extra_targets(columns) -> bool:

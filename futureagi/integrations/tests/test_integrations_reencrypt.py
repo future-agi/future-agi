@@ -570,11 +570,13 @@ class TestIntegrationsReencryptLifecycle:
             (UserAlertMonitor, "dynatrace_api_token"),
         } <= delivery_registered
 
+        from accounts.models.user import OrgApiKey
+        from accounts.services.org_api_key_secret import SealedSecretKeyField
         from simulate.models.agent_definition import AgentDefinition
         from simulate.models.fields import EncryptedTokenField
 
-        # EncryptedTokenField decrypts on ORM read, so its columns must go
-        # through the raw SQL TOKEN_COLUMNS path, never the ORM COLUMNS path.
+        # EncryptedTokenField and SealedSecretKeyField decrypt on ORM read, so
+        # their columns go through the raw SQL TOKEN_COLUMNS path, never COLUMNS.
         token_registered = {
             (model, col) for model, cols in reencrypt.TOKEN_COLUMNS for col in cols
         }
@@ -584,18 +586,19 @@ class TestIntegrationsReencryptLifecycle:
             for col in cols
         }
         assert (AgentDefinition, "api_key") in token_registered
+        assert (OrgApiKey, "secret_key") in token_registered
         missing_token = []
         for model in apps.get_models():
             if model._meta.abstract or model._meta.proxy:
                 continue
             for field in model._meta.local_fields:
-                if isinstance(field, EncryptedTokenField):
+                if isinstance(field, (EncryptedTokenField, SealedSecretKeyField)):
                     if (model, field.name) not in token_registered:
                         missing_token.append(f"{model._meta.label}.{field.name}")
                     assert (model, field.name) in token_discovered
                     assert (model, field.name) not in discovered
         assert missing_token == [], (
-            f"EncryptedTokenField columns missing from reencrypt.TOKEN_COLUMNS: {missing_token}"
+            f"Token/sealed columns missing from reencrypt.TOKEN_COLUMNS: {missing_token}"
         )
 
         json_registered = {
@@ -1433,6 +1436,44 @@ def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(set
         "deep": [{"token": "sk-rot-cm-list-dict"}],
         "enabled": True,
     }
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_org_api_key_secret_key(settings):
+    """End-to-end PG rotation for accounts.OrgApiKey.secret_key (enc::) with old key retired."""
+    from accounts.models.organization import Organization
+    from accounts.models.user import OrgApiKey
+    from accounts.services.org_api_key_secret import ENCRYPTED_SECRET_PREFIX
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptOrgKey-{uuid.uuid4().hex[:8]}")
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    api_key = OrgApiKey.no_workspace_objects.create(
+        name="rotate-org-api-key",
+        organization=org,
+        type="system",
+    )
+    plaintext = api_key.secret_key
+    assert plaintext and not plaintext.startswith(ENCRYPTED_SECRET_PREFIX)
+
+    # Rotate with [key_b, key_a]
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["accounts_orgapikey.secret_key"] >= 1
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 1
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Retire key_a completely: secret_key must decrypt cleanly under key_b alone
+    _configure_keys(settings, "keys_list", key_b)
+    api_key.refresh_from_db()
+    assert api_key.secret_key == plaintext
 
 
 @pytest.mark.django_db

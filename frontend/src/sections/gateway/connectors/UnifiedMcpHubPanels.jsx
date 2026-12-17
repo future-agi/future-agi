@@ -13,6 +13,12 @@ import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import MCPStatusBanner, { mcpVerdict } from "../mcp/MCPStatusBanner";
+import RuntimeNotice from "../mcp/runtimeNotice";
+import {
+  isHostedClosed,
+  isHostedDeployment,
+  useOptionalGatewayContext,
+} from "../mcp/hooks/hostedAvailability";
 import TurnOffMCPDialog from "../mcp/TurnOffMCPDialog";
 import { MCPClientsBlockedNotice } from "../mcp/clients/MCPClientsAccessNotice";
 import { isClientOAuthStatusKnown } from "../mcp/clients/clientStatus";
@@ -215,6 +221,7 @@ export default function UnifiedMcpHubPanels({
   const [siemOpen, setSiemOpen] = useState(false);
   const bannerTitleId = useId();
   const { canEdit } = useGatewayAdmin();
+  const gwCtx = useOptionalGatewayContext();
   const statusRead = useMCPStatus(gatewayId, { refetchOnMount: "always" });
   const {
     data: mcpStatus,
@@ -230,7 +237,25 @@ export default function UnifiedMcpHubPanels({
     meta: { errorHandled: true },
   });
   const mcpConfig = config ? config.mcp || {} : undefined;
-  const verdict = mcpVerdict({ status: mcpStatus, isError: statusError, mcpConfig });
+  const hostedDeployment = isHostedDeployment({
+    status: mcpStatus,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
+  const verdict = mcpVerdict({
+    status: mcpStatus,
+    isError: statusError,
+    mcpConfig,
+    hosted: hostedDeployment,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
   const {
     canTurnOff,
     isPending: togglePending,
@@ -318,7 +343,7 @@ export default function UnifiedMcpHubPanels({
               {verdict.label && (
                 <GatewayStatusChip tone={verdict.tone} label={verdict.label} />
               )}
-              {canTurnOff && (
+              {canTurnOff && !hostedClosed && (
                 <Button
                   variant="outlined"
                   onClick={openTurnOff}
@@ -344,18 +369,24 @@ export default function UnifiedMcpHubPanels({
 
         {activeSub === "overview" && (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
-            <OverviewTab {...tabProps} />
-            <Divider />
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-              <Typography
-                variant="subtitle1"
-                color="text.primary"
-                sx={{ fontWeight: 600 }}
-              >
-                Connect MCP Clients
-              </Typography>
-              <ConnectTab {...tabProps} />
-            </Box>
+            {hostedClosed ? (
+              <RuntimeNotice hosted status={mcpStatus} />
+            ) : (
+              <>
+                <OverviewTab {...tabProps} />
+                <Divider />
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+                  <Typography
+                    variant="subtitle1"
+                    color="text.primary"
+                    sx={{ fontWeight: 600 }}
+                  >
+                    Connect MCP Clients
+                  </Typography>
+                  <ConnectTab {...tabProps} />
+                </Box>
+              </>
+            )}
           </Box>
         )}
         {activeSub === "servers" && <ServersTab {...tabProps} />}
