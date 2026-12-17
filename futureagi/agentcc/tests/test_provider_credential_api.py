@@ -5062,3 +5062,87 @@ def test_fetch_models_live_discovery_keeps_write_permission_and_support_refusal(
     assert IsAuthenticated in perm_types
     assert IsOrganizationMemberOrAbove in perm_types
     assert RefusesSupportSession in perm_types
+
+
+def test_fetch_models_inline_api_key_without_provider_name_skips_saved_lookup():
+    """Inline api_key live discovery runs cleanly with cred=None (no UnboundLocalError)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    with (
+        patch.object(
+            view,
+            "get_queryset",
+            side_effect=AssertionError(
+                "inline api_key without provider_name must not query saved creds"
+            ),
+        ),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError(
+                "decrypt must not run without a saved credential"
+            ),
+        ),
+        patch.object(
+            view,
+            "_fetch_models_from_provider",
+            return_value=["gpt-4o"],
+        ) as mock_fetch,
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o"]
+    mock_fetch.assert_called_once()
+
+
+def test_fetch_models_string_false_saved_models_only_is_not_treated_as_true():
+    """Only boolean True opts into saved_models_only read mode in both permission and action."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={
+            "api_key": "sk-inline-test",
+            "base_url": "https://api.openai.com/v1",
+            "api_format": "openai",
+            "saved_models_only": "false",
+        },
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
+
+    with patch.object(
+        view,
+        "_fetch_models_from_provider",
+        return_value=["gpt-4o-mini"],
+    ) as mock_fetch:
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o-mini"]
+    mock_fetch.assert_called_once()

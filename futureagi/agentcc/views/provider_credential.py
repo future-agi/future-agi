@@ -505,17 +505,20 @@ class AgentccProviderCredentialViewSet(
             throttles = [*throttles, ProviderTestOrgThrottle()]
         return throttles
 
-    def _is_saved_models_only_fetch(self) -> bool:
-        if self.action != "fetch_models":
-            return False
-        request = getattr(self, "request", None)
+    @staticmethod
+    def _request_saved_models_only(request) -> bool:
         if request is None:
             return False
         try:
             data = request.data
         except Exception:  # noqa: BLE001 - malformed body is handled in the action
             return False
-        return isinstance(data, Mapping) and bool(data.get("saved_models_only"))
+        return isinstance(data, Mapping) and data.get("saved_models_only") is True
+
+    def _is_saved_models_only_fetch(self) -> bool:
+        if self.action != "fetch_models":
+            return False
+        return self._request_saved_models_only(getattr(self, "request", None))
 
     def get_permissions(self):
         # Reading stored models (saved_models_only=True) makes no outbound call
@@ -907,7 +910,7 @@ class AgentccProviderCredentialViewSet(
             if cred:
                 saved_models = list(cred.models_list or [])
 
-        if request.data.get("saved_models_only"):
+        if self._request_saved_models_only(request):
             if cred is None:
                 msg = (
                     f"No saved credential found for provider '{provider_name}'."
