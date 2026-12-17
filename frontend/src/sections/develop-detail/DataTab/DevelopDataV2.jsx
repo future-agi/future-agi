@@ -264,7 +264,6 @@ const CustomRowOverlay = ({
   setOpenSummaryDrawer,
   gridApiRef,
   updateProcessingSyntheticData,
-  failureReason,
 }) => {
   const { dataset } = useParams();
   const { data: tableData } = useQuery(
@@ -306,7 +305,6 @@ const CustomRowOverlay = ({
         gridApiRef,
         isSyntheticDataset: getResultIsSyntheticDataset(result),
         updateProcessingSyntheticData,
-        failureReason,
       })}
     </Box>
   );
@@ -318,7 +316,6 @@ CustomRowOverlay.propTypes = {
   setOpenSummaryDrawer: PropTypes.func,
   gridApiRef: PropTypes.object,
   updateProcessingSyntheticData: PropTypes.func,
-  failureReason: PropTypes.string,
 };
 
 /**
@@ -349,7 +346,6 @@ export const getDataSource = (
   overlayTimeoutRef,
   versioned = false,
   onReadError = () => {},
-  setFailureReason = () => {},
 ) => {
   let active = true;
   let gridApi;
@@ -400,8 +396,6 @@ export const getDataSource = (
           search,
           { enabled: true, staleTime: 5 * 1000, pageSize: DATASET_ROWS_LIMIT },
         );
-        // If this page is already in the cache and has not been marked
-        // changed, reuse it instantly; otherwise fetch it from the server.
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
           cachedState?.data !== undefined && !cachedState.isInvalidated;
@@ -455,31 +449,6 @@ export const getDataSource = (
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }
-
-        // If the backend recorded a failure reason, flip the UI into the
-        // failed state and store the reason so DatasetLoader can display it.
-        if (data?.data?.result?.failure_reason) {
-          setFailedToGenerateData(true);
-          setFailureReason(data.data.result.failure_reason);
-          // The rows themselves are valid (HTTP 200), so the success() below
-          // clears the loading overlay and the failure screen would never be
-          // visible. Re-show it once the load settles so the reason persists —
-          // mirrors the fetch-error path below.
-          if (overlayTimeoutRef.current) {
-            clearTimeout(overlayTimeoutRef.current);
-            overlayTimeoutRef.current = null;
-          }
-          overlayTimeoutRef.current = setTimeout(() => {
-            params.api.showLoadingOverlay();
-          }, 100);
-        } else if (isSynthetic && !syntheticFailed) {
-          // Dataset is synthetic, not failed, and the backend has no failure
-          // reason — clear any stale failure state so the overlay shows the
-          // correct status (default-synthetic or regenerating-synthetic).
-          setFailedToGenerateData(false);
-          setFailureReason(null);
-        }
-
         updateRefreshing(
           !syntheticFailed &&
             (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
@@ -1078,8 +1047,6 @@ const DevelopDataV2 = ({
     setFailedToGenerateData,
     syntheticGenerationError,
     setSyntheticGenerationError,
-    failureReason,
-    setFailureReason,
   } = useEditSyntheticDataStore();
 
   // Grid Options
@@ -1132,7 +1099,6 @@ const DevelopDataV2 = ({
       overlayTimeoutRef,
       versioned,
       setReadFailure,
-      setFailureReason,
     );
     gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
   }, [
@@ -1140,7 +1106,6 @@ const DevelopDataV2 = ({
     datasetId,
     queryClient,
     setFailedToGenerateData,
-    setFailureReason,
     updateRefreshing,
     updateProcessingSyntheticData,
     versioned,
@@ -1157,7 +1122,6 @@ const DevelopDataV2 = ({
         overlayTimeoutRef,
         versioned,
         setReadFailure,
-        setFailureReason,
       );
       params.api.setGridOption("serverSideDatasource", dataSource);
       params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
@@ -1168,7 +1132,6 @@ const DevelopDataV2 = ({
       datasetId,
       queryClient,
       setFailedToGenerateData,
-      setFailureReason,
       updateRefreshing,
       updateProcessingSyntheticData,
       versioned,
@@ -2345,7 +2308,6 @@ const DevelopDataV2 = ({
                       failedToGenerateData,
                       syntheticGenerationError,
                       setOpenSummaryDrawer,
-                      failureReason,
                       gridApiRef,
                       updateProcessingSyntheticData,
                     }}
