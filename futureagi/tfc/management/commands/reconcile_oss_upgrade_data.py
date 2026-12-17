@@ -22,6 +22,7 @@ tables, and strictly idempotent across repeated runs.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import uuid
@@ -528,6 +529,82 @@ def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
     return run_backfill(batch_size=BATCH_SIZE, using=using)
 
 
+def reconcile_mcp_usage(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
+    """Idempotently replace raw publish_skill file payloads in legacy MCPUsageRecords with digests."""
+    try:
+        from mcp_server.usage_helpers import scrub_publish_skill_usage_records
+    except ImportError:
+        return {"publish_skill_records_scrubbed": 0}
+    return {
+        "publish_skill_records_scrubbed": scrub_publish_skill_usage_records(using=using)
+    }
+
+
+def _keyset_null_update(qs, field: str, default: Any, *, using: str) -> int:
+    """Update ``field=default`` where ``isnull`` in bounded 500-row keyset chunks."""
+    updated = 0
+    last_pk: Any = None
+    while True:
+        chunk_qs = qs.filter(**{f"{field}__isnull": True})
+        if last_pk is not None:
+            chunk_qs = chunk_qs.filter(pk__gt=last_pk)
+        pks = list(chunk_qs.order_by("pk").values_list("pk", flat=True)[:BATCH_SIZE])
+        if not pks:
+            break
+        with transaction.atomic(using=using):
+            updated += qs.filter(pk__in=pks, **{f"{field}__isnull": True}).update(
+                **{field: default}
+            )
+        last_pk = pks[-1]
+        if len(pks) < BATCH_SIZE:
+            break
+    return updated
+
+
+def reconcile_v2_dataset_experiment_state(
+    using: str = DEFAULT_DB_ALIAS,
+) -> dict[str, int]:
+    """Normalize legacy NULL JSON fields on DatasetVersion / ExperimentRun in bounded batches."""
+    normalized = {
+        "dataset_versions_normalized": 0,
+        "dataset_version_items_normalized": 0,
+        "experiment_runs_normalized": 0,
+    }
+    try:
+        dv_mod = importlib.import_module("model_hub.models.dataset_versions")
+        DatasetVersion = getattr(dv_mod, "DatasetVersion", None)
+        DatasetVersionItem = getattr(dv_mod, "DatasetVersionItem", None)
+    except ImportError:
+        DatasetVersion = None
+        DatasetVersionItem = None
+    if DatasetVersion is not None:
+        normalized["dataset_versions_normalized"] = _keyset_null_update(
+            DatasetVersion._base_manager.using(using),
+            "metadata",
+            {},
+            using=using,
+        )
+    if DatasetVersionItem is not None:
+        mgr = DatasetVersionItem._base_manager.using(using)
+        normalized["dataset_version_items_normalized"] = _keyset_null_update(
+            mgr, "input", {}, using=using
+        ) + _keyset_null_update(mgr, "metadata", {}, using=using)
+
+    try:
+        exp_mod = importlib.import_module("model_hub.models.experiments")
+        ExperimentRun = getattr(exp_mod, "ExperimentRun", None)
+    except ImportError:
+        ExperimentRun = None
+    if ExperimentRun is not None:
+        mgr = ExperimentRun._base_manager.using(using)
+        normalized["experiment_runs_normalized"] = (
+            _keyset_null_update(mgr, "metadata", {}, using=using)
+            + _keyset_null_update(mgr, "model_config", {}, using=using)
+            + _keyset_null_update(mgr, "evaluator_versions", [], using=using)
+        )
+    return normalized
+
+
 def reconcile_all(
     *,
     phase: str | None = None,
@@ -540,6 +617,9 @@ def reconcile_all(
     if effective_phase in ("all", "expand"):
         summary["datasets"] = reconcile_datasets(using=using)
         summary["experiments"] = reconcile_experiments(using=using)
+        summary["dataset_experiment_v2"] = reconcile_v2_dataset_experiment_state(
+            using=using
+        )
         summary["evals"] = reconcile_evals(using=using)
         summary["prompts"] = reconcile_prompts(using=using)
 
@@ -547,6 +627,7 @@ def reconcile_all(
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
+        summary["mcp_usage"] = reconcile_mcp_usage(using=using)
 
     return summary
 
