@@ -516,15 +516,39 @@ class CacheConfig(GatewayAdminContractModel):
     edge: EdgeCacheConfig | None = None
 
 
+class RateLimitBucket(GatewayAdminContractModel):
+    rpm: Annotated[int, Field(ge=0)] | None = None
+    tpm: Annotated[int, Field(ge=0)] | None = None
+    rps: Annotated[int, Field(ge=0)] | None = None
+    max_concurrent: Annotated[int, Field(ge=0)] | None = Field(None, validation_alias=AliasChoices('max_concurrent', 'maxConcurrent'))
+
+
+class RateLimitDefaults(GatewayAdminContractModel):
+    team: RateLimitBucket | None = None
+    key: RateLimitBucket | None = None
+    user: RateLimitBucket | None = None
+    model: RateLimitBucket | None = None
+    provider: RateLimitBucket | None = None
+
+
 class RateLimitConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     global_rpm: int | None = Field(None, validation_alias=AliasChoices('global_rpm', 'globalRpm', 'globalRPM'))
     global_tpm: int | None = Field(None, validation_alias=AliasChoices('global_tpm', 'globalTpm', 'globalTPM'))
+    global_rps: Annotated[int, Field(ge=0)] | None = Field(None, validation_alias=AliasChoices('global_rps', 'globalRps', 'globalRPS'))
+    global_max_concurrent: Annotated[int, Field(ge=0)] | None = Field(None, validation_alias=AliasChoices('global_max_concurrent', 'globalMaxConcurrent'))
+    default_output_tokens: Annotated[int, Field(ge=0)] | None = Field(None, validation_alias=AliasChoices('default_output_tokens', 'defaultOutputTokens'))
     per_key_rpm: int | None = Field(None, validation_alias=AliasChoices('per_key_rpm', 'perKeyRpm', 'perKeyRPM'))
     per_key_tpm: int | None = Field(None, validation_alias=AliasChoices('per_key_tpm', 'perKeyTpm', 'perKeyTPM'))
     per_model_rpm: int | None = Field(None, validation_alias=AliasChoices('per_model_rpm', 'perModelRpm', 'perModelRPM'))
     per_user_rpm: int | None = Field(None, validation_alias=AliasChoices('per_user_rpm', 'perUserRpm', 'perUserRPM'))
     per_key_max_parallel: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('per_key_max_parallel', 'perKeyMaxParallel'))
+    defaults: RateLimitDefaults | None = None
+    teams: dict[str, RateLimitBucket] | None = None
+    keys: dict[str, RateLimitBucket] | None = None
+    users: dict[str, RateLimitBucket] | None = None
+    models: dict[str, RateLimitBucket] | None = None
+    providers: dict[str, RateLimitBucket] | None = None
 
 
 class BudgetLevelConfig(GatewayAdminContractModel):
