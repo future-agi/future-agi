@@ -971,7 +971,7 @@ def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
 
 def enrich_guest_from_failure_dict(
     guest: GuestFailureRecord | None,
-    failure: Mapping[str, Any] | None,
+    failure: Mapping[str, Any] | None = None,
 ) -> GuestFailureRecord | None:
     """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
     when ``guest`` has no already-mapped reason or v1 cause, unless the record
@@ -1288,7 +1288,7 @@ def render_code_sentence(
 
 def _format_public_failure(
     *,
-    failure: Mapping[str, Any],
+    failure: Mapping[str, Any] | None = None,
     attribution: Attribution,
     code: str,
     fields: Mapping[str, Any] | None,
