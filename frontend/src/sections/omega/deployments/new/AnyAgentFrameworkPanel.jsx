@@ -91,7 +91,7 @@ export function detectFromInput(text) {
 /**
  * Universal "Deploy ANY AI Agent" Preflight Panel:
  * - Zero-config repo/manifest auto-detection with evidence banner
- * - Equal-weight monochrome 13-framework grid
+ * - Equal-weight monochrome framework grid
  * - Full-stack stateful production add-ons (Managed Memory, Postgres/PgBouncer, Redis, Object Storage,
  *   traceAI OTLP, Eval-Gated Canary, AI Gateway 0% BYOK cap, Virtual MCP, Warm Sandbox Pool)
  * - Concrete Production Tier Limits comparison table
@@ -163,7 +163,7 @@ export default function AnyAgentFrameworkPanel({
               Deploy any AI agent
             </Typography>
             <Typography typography="s2" color="text.secondary">
-              Zero-config auto-detection for 13 frameworks with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
+              Zero-config auto-detection for the frameworks below with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
             </Typography>
           </Box>
           {cliReleased && (
@@ -241,10 +241,10 @@ export default function AnyAgentFrameworkPanel({
         )}
       </Box>
 
-      {/* Equal-weight monochrome 13-framework grid */}
+      {/* Equal-weight monochrome framework grid */}
       <Box sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider" }}>
         <Typography typography="s2" fontWeight={600} sx={{ mb: 1.25 }}>
-          Supported runtimes & frameworks (13)
+          Supported runtimes & frameworks ({FRAMEWORKS.length})
         </Typography>
         <Box
           sx={{
