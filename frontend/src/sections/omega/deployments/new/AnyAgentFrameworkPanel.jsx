@@ -8,6 +8,8 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+
 const FRAMEWORKS = [
   { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"] },
   { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
@@ -24,12 +26,39 @@ const FRAMEWORKS = [
   { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"] },
 ];
 
-export const TIER_ROWS = [
-  { tier: "Developer", runMax: "1 hr", conc: "20", replicas: "0→2", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
-  { tier: "Team", runMax: "8 hr", conc: "100", replicas: "0→10", pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" },
-  { tier: "Business", runMax: "24 hr", conc: "1,000", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
-  { tier: "Enterprise", runMax: "Unlimited", conc: "10,000+", replicas: "2→unlimited", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
-];
+const TIER_INFRA_ROWS = Object.freeze({
+  developer: Object.freeze({ pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" }),
+  team: Object.freeze({ pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" }),
+  business: Object.freeze({ pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" }),
+  enterprise: Object.freeze({ pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" }),
+});
+
+const TIER_ORDER = ["developer", "team", "business", "enterprise"];
+
+function formatTierRunMax(hours) {
+  return hours === "unlimited" ? "Unlimited" : `${hours} hr`;
+}
+
+function formatTierConcurrency(count, tierKey) {
+  const formatted = Number(count).toLocaleString("en-US");
+  return tierKey === "enterprise" ? `${formatted}+` : formatted;
+}
+
+export const TIER_ROWS = Object.freeze(
+  TIER_ORDER.map((key) => {
+    const limits = DEPLOYMENT_TIER_LIMITS[key];
+    const infra = TIER_INFRA_ROWS[key];
+    return Object.freeze({
+      tier: limits.label,
+      runMax: formatTierRunMax(limits.maxRunDurationHours),
+      conc: formatTierConcurrency(limits.maxConcurrentRuns, key),
+      replicas: `${limits.minReplicas}→${limits.maxReplicas}`,
+      pg: infra.pg,
+      redis: infra.redis,
+      ha: infra.ha,
+    });
+  }),
+);
 
 const PLATFORM_CAPABILITIES = [
   { id: "managedMemory", label: "Managed Memory (OMEGA_MEMORY_URL)", note: "Plan / post-deploy" },
