@@ -4497,6 +4497,175 @@ export interface MCPRegistryDeleteResponseApi {
   result: MCPRegistryDeleteResultApi;
 }
 
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionApiReason =
+  (typeof MCPRevisionApiReason)[keyof typeof MCPRevisionApiReason];
+
+export const MCPRevisionApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionApiStatus =
+  (typeof MCPRevisionApiStatus)[keyof typeof MCPRevisionApiStatus];
+
+export const MCPRevisionApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiAfter = { [key: string]: unknown };
+
+export interface MCPRevisionDiffApi {
+  /** @minLength 1 */
+  field: string;
+  /** Any valid JSON value. */
+  before?: MCPRevisionDiffApiBefore;
+  /** Any valid JSON value. */
+  after?: MCPRevisionDiffApiAfter;
+}
+
+export type MCPRevisionApiDefinition = { [key: string]: string };
+
+export type MCPRevisionApiPreviousDefinition = { [key: string]: string };
+
+export interface MCPRevisionApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionApiReason;
+  status: MCPRevisionApiStatus;
+  definition: MCPRevisionApiDefinition;
+  previous_definition: MCPRevisionApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+}
+
+export type MCPRevisionListResultApiWarningsItem = { [key: string]: string };
+
+export interface MCPRevisionListResultApi {
+  revisions: MCPRevisionApi[];
+  /** Whether the inventory refresh and any saved baseline were confirmed by the gateway. */
+  gateway_synced: boolean;
+  warnings?: MCPRevisionListResultApiWarningsItem[];
+}
+
+export interface MCPRevisionListResponseApi {
+  status: boolean;
+  result: MCPRevisionListResultApi;
+}
+
+export interface MCPRevisionApproveBaselineRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id: string;
+}
+
+export interface MCPRevisionBaselineResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  approved: MCPRevisionApi[];
+  version: number;
+  gateway_synced: boolean;
+}
+
+export interface MCPRevisionBaselineResponseApi {
+  status: boolean;
+  result: MCPRevisionBaselineResultApi;
+}
+
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionDecisionResultApiReason =
+  (typeof MCPRevisionDecisionResultApiReason)[keyof typeof MCPRevisionDecisionResultApiReason];
+
+export const MCPRevisionDecisionResultApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionDecisionResultApiStatus =
+  (typeof MCPRevisionDecisionResultApiStatus)[keyof typeof MCPRevisionDecisionResultApiStatus];
+
+export const MCPRevisionDecisionResultApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+export type MCPRevisionDecisionResultApiDefinition = { [key: string]: string };
+
+export type MCPRevisionDecisionResultApiPreviousDefinition = {
+  [key: string]: string;
+};
+
+export interface MCPRevisionDecisionResultApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionDecisionResultApiReason;
+  status: MCPRevisionDecisionResultApiStatus;
+  definition: MCPRevisionDecisionResultApiDefinition;
+  previous_definition: MCPRevisionDecisionResultApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+  version?: number;
+  gateway_synced?: boolean;
+}
+
+export interface MCPRevisionDecisionResponseApi {
+  status: boolean;
+  result: MCPRevisionDecisionResultApi;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -73535,6 +73704,24 @@ export type AgentccMcpAnalyticsListParams = {
   user_id?: string;
   gateway_id?: string;
 };
+
+export type AgentccMcpRevisionsListParams = {
+  /**
+   * Which revisions to list: pending (the default), approved, rejected, superseded or all.
+   */
+  status?: AgentccMcpRevisionsListStatus;
+};
+
+export type AgentccMcpRevisionsListStatus =
+  (typeof AgentccMcpRevisionsListStatus)[keyof typeof AgentccMcpRevisionsListStatus];
+
+export const AgentccMcpRevisionsListStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+  all: "all",
+} as const;
 
 export type AgentccOrgConfigsListParams = {
   /**

@@ -8656,6 +8656,217 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+export const agentccMcpRevisionsListQueryStatusDefault = `pending`;
+
+export const AgentccMcpRevisionsListQueryParams = zod.object({
+  status: zod
+    .enum(["pending", "approved", "rejected", "superseded", "all"])
+    .default(agentccMcpRevisionsListQueryStatusDefault)
+    .describe(
+      "Which revisions to list: pending (the default), approved, rejected, superseded or all.",
+    ),
+});
+
+export const AgentccMcpRevisionsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revisions: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    gateway_synced: zod
+      .boolean()
+      .describe(
+        "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
+      ),
+    warnings: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+export const agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax = 64;
+
+export const AgentccMcpRevisionsApproveBaselineCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax),
+});
+
+export const AgentccMcpRevisionsApproveBaselineCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    approved: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpRevisionsApproveCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsApproveCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsApproveCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccMcpRevisionsRejectCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsRejectCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
 /**
  * Per-org gateway configuration management. Configs are versioned and immutable.
  */

@@ -12,6 +12,7 @@ from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
+from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -35,6 +36,7 @@ __all__ = [
     "AgentccGuardrailPolicy",
     "AgentccMCPRegistryEntry",
     "AgentccToolCall",
+    "AgentccMCPToolRevision",
     "AgentccBlocklist",
     "AgentccGuardrailFeedback",
     "AgentccSession",

@@ -14348,6 +14348,267 @@
             },
             "parameters": []
         },
+        "/agentcc/mcp/revisions/": {
+            "get": {
+                "operationId": "agentcc_mcp_revisions_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Which revisions to list: pending (the default), approved, rejected, superseded or all.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "approved",
+                            "rejected",
+                            "superseded",
+                            "all"
+                        ],
+                        "default": "pending"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRevisionListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/revisions/approve-baseline/": {
+            "post": {
+                "operationId": "agentcc_mcp_revisions_approve-baseline_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPRevisionApproveBaselineRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRevisionBaselineResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/revisions/{revision_id}/approve/": {
+            "post": {
+                "operationId": "agentcc_mcp_revisions_approve_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRevisionDecisionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "revision_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/revisions/{revision_id}/reject/": {
+            "post": {
+                "operationId": "agentcc_mcp_revisions_reject_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRevisionDecisionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "revision_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/org-configs/": {
             "get": {
                 "operationId": "agentcc_org-configs_list",
@@ -155380,6 +155641,378 @@
                 },
                 "result": {
                     "$ref": "#/definitions/MCPRegistryDeleteResult"
+                }
+            }
+        },
+        "MCPRevisionDiff": {
+            "required": [
+                "field"
+            ],
+            "type": "object",
+            "properties": {
+                "field": {
+                    "title": "Field",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "after": {
+                    "title": "After",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
+        "MCPRevision": {
+            "required": [
+                "id",
+                "server_id",
+                "tool",
+                "revision",
+                "previous_revision",
+                "reason",
+                "status",
+                "definition",
+                "previous_definition",
+                "diff",
+                "first_seen_at",
+                "decided_by",
+                "decided_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "integer"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "The sha256 of the tool's canonical definition.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous_revision": {
+                    "title": "Previous revision",
+                    "description": "The accepted revision this one would replace.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+                    "type": "string",
+                    "enum": [
+                        "changed",
+                        "new"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "superseded"
+                    ]
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "previous_definition": {
+                    "title": "Previous definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPRevisionDiff"
+                    }
+                },
+                "first_seen_at": {
+                    "title": "First seen at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "decided_by": {
+                    "title": "Decided by",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "decided_at": {
+                    "title": "Decided at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPRevisionListResult": {
+            "required": [
+                "revisions",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "revisions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPRevision"
+                    }
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "description": "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
+                    "type": "boolean"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "MCPRevisionListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPRevisionListResult"
+                }
+            }
+        },
+        "MCPRevisionApproveBaselineRequest": {
+            "required": [
+                "server_id"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPRevisionBaselineResult": {
+            "required": [
+                "server_id",
+                "approved",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "approved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPRevision"
+                    }
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPRevisionBaselineResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPRevisionBaselineResult"
+                }
+            }
+        },
+        "MCPRevisionDecisionResult": {
+            "required": [
+                "id",
+                "server_id",
+                "tool",
+                "revision",
+                "previous_revision",
+                "reason",
+                "status",
+                "definition",
+                "previous_definition",
+                "diff",
+                "first_seen_at",
+                "decided_by",
+                "decided_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "integer"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "description": "The sha256 of the tool's canonical definition.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous_revision": {
+                    "title": "Previous revision",
+                    "description": "The accepted revision this one would replace.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+                    "type": "string",
+                    "enum": [
+                        "changed",
+                        "new"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "superseded"
+                    ]
+                },
+                "definition": {
+                    "title": "Definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "previous_definition": {
+                    "title": "Previous definition",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPRevisionDiff"
+                    }
+                },
+                "first_seen_at": {
+                    "title": "First seen at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "decided_by": {
+                    "title": "Decided by",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "decided_at": {
+                    "title": "Decided at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPRevisionDecisionResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPRevisionDecisionResult"
                 }
             }
         },
