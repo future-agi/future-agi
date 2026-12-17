@@ -1047,6 +1047,9 @@ import type {
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
+  JuryDefinitionApi,
+  JuryDefinitionResponseApi,
+  JuryReportResponseApi,
   KillApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
@@ -1195,6 +1198,8 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  ModelHubEvalTemplatesCompositeJuryListParams,
   ModelHubEvalTemplatesDagPathsListParams,
   ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
@@ -44388,6 +44393,264 @@ export const modelHubEvalTemplatesCompositeExecuteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(compositeEvalExecuteRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse200 = {
+  data: JuryReportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryListResponse400
+  | modelHubEvalTemplatesCompositeJuryListResponse403
+  | modelHubEvalTemplatesCompositeJuryListResponse404
+  | modelHubEvalTemplatesCompositeJuryListResponse409
+  | modelHubEvalTemplatesCompositeJuryListResponse500
+  | modelHubEvalTemplatesCompositeJuryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse =
+  | modelHubEvalTemplatesCompositeJuryListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryListResponse>(
+    getModelHubEvalTemplatesCompositeJuryListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/config/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigListResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdate = async (
+  templateId: string,
+  juryDefinitionApi: JuryDefinitionApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(juryDefinitionApi),
     },
   );
 };

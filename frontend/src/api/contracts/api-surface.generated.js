@@ -603,6 +603,11 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/eval-templates/list/": ["post"],
       "/model-hub/eval-templates/{template_id}/composite/": ["get", "patch"],
       "/model-hub/eval-templates/{template_id}/composite/execute/": ["post"],
+      "/model-hub/eval-templates/{template_id}/composite/jury/": ["get"],
+      "/model-hub/eval-templates/{template_id}/composite/jury/config/": [
+        "get",
+        "put",
+      ],
       "/model-hub/eval-templates/{template_id}/dag/": ["get", "patch"],
       "/model-hub/eval-templates/{template_id}/dag/paths/": ["get"],
       "/model-hub/eval-templates/{template_id}/dag/runs/": ["post"],
@@ -2774,6 +2779,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/eval-templates/list/": ["post"],
   "/model-hub/eval-templates/{template_id}/composite/": ["get", "patch"],
   "/model-hub/eval-templates/{template_id}/composite/execute/": ["post"],
+  "/model-hub/eval-templates/{template_id}/composite/jury/": ["get"],
+  "/model-hub/eval-templates/{template_id}/composite/jury/config/": [
+    "get",
+    "put",
+  ],
   "/model-hub/eval-templates/{template_id}/dag/": ["get", "patch"],
   "/model-hub/eval-templates/{template_id}/dag/paths/": ["get"],
   "/model-hub/eval-templates/{template_id}/dag/runs/": ["post"],

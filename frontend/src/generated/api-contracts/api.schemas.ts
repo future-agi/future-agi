@@ -13789,6 +13789,197 @@ export interface CompositeEvalExecuteRequestApi {
   row_context?: CompositeEvalExecuteRequestApiRowContext;
 }
 
+export interface JuryReportRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export type JuryReportSeatApiKind =
+  (typeof JuryReportSeatApiKind)[keyof typeof JuryReportSeatApiKind];
+
+export const JuryReportSeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JuryReportSeatApiLevel =
+  (typeof JuryReportSeatApiLevel)[keyof typeof JuryReportSeatApiLevel];
+
+export const JuryReportSeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JuryReportSeatApiStepKind =
+  (typeof JuryReportSeatApiStepKind)[keyof typeof JuryReportSeatApiStepKind];
+
+export const JuryReportSeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JuryReportSeatApiReduce =
+  (typeof JuryReportSeatApiReduce)[keyof typeof JuryReportSeatApiReduce];
+
+export const JuryReportSeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JuryReportSeatApi {
+  /** @minLength 1 */
+  id: string;
+  kind: JuryReportSeatApiKind;
+  child_id?: string;
+  model?: string;
+  level?: JuryReportSeatApiLevel;
+  step_kind?: JuryReportSeatApiStepKind;
+  reduce?: JuryReportSeatApiReduce;
+  /** @minLength 1 */
+  check_key?: string;
+  weight: number;
+  /** @minLength 1 */
+  child_name: string;
+  score: number;
+  passed: boolean;
+  threshold: number;
+  /** @minLength 1 */
+  status: string;
+  reason: string;
+  error: string;
+  steps: CompositeChildResultApi[];
+}
+
+export type JuryReportApiKind =
+  (typeof JuryReportApiKind)[keyof typeof JuryReportApiKind];
+
+export const JuryReportApiKind = {
+  dataset: "dataset",
+} as const;
+
+export interface JuryDatasetRowApi {
+  row_id: string;
+  row_number: number;
+  evaluation_id: string;
+  seats: JuryReportSeatApi[];
+  complete: boolean;
+  disagreement: boolean;
+  aggregate_score: number;
+}
+
+export interface JurySeatSummaryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  judge_model: string;
+  n: number;
+  pass_rate: number;
+}
+
+export interface JuryPairApi {
+  /** @minLength 1 */
+  a: string;
+  /** @minLength 1 */
+  b: string;
+  n: number;
+  agreement: number;
+  ci: number[];
+  kappa: number;
+  low_sample: boolean;
+}
+
+export interface JuryReportApi {
+  runs: JuryReportRunApi[];
+  run_id?: string;
+  seats?: JuryReportSeatApi[];
+  aggregate_score?: number;
+  aggregate_pass?: boolean;
+  disagreement?: boolean;
+  complete?: boolean;
+  kind?: JuryReportApiKind;
+  dataset_id?: string;
+  experiment_id?: string;
+  version_id?: string;
+  n?: number;
+  rows?: JuryDatasetRowApi[];
+  children?: JurySeatSummaryApi[];
+  pairs?: JuryPairApi[];
+  split_rows?: string[];
+}
+
+export interface JuryReportResponseApi {
+  result: JuryReportApi;
+}
+
+export type JurySeatApiKind =
+  (typeof JurySeatApiKind)[keyof typeof JurySeatApiKind];
+
+export const JurySeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JurySeatApiLevel =
+  (typeof JurySeatApiLevel)[keyof typeof JurySeatApiLevel];
+
+export const JurySeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JurySeatApiStepKind =
+  (typeof JurySeatApiStepKind)[keyof typeof JurySeatApiStepKind];
+
+export const JurySeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JurySeatApiReduce =
+  (typeof JurySeatApiReduce)[keyof typeof JurySeatApiReduce];
+
+export const JurySeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JurySeatApi {
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_-]{1,64}$
+   */
+  id: string;
+  kind: JurySeatApiKind;
+  child_id?: string;
+  /** @maxLength 200 */
+  model?: string;
+  level?: JurySeatApiLevel;
+  step_kind?: JurySeatApiStepKind;
+  reduce?: JurySeatApiReduce;
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_.-]{1,128}$
+   */
+  check_key?: string;
+  /**
+   * @minimum 0.001
+   * @maximum 10
+   */
+  weight?: number;
+}
+
+export interface JuryDefinitionApi {
+  seats: JurySeatApi[];
+}
+
+export interface JuryDefinitionResponseApi {
+  result: JuryDefinitionApi;
+}
+
 export type DagDetailApiDag = { [key: string]: unknown };
 
 export type DagDetailApiMapping = { [key: string]: unknown };
@@ -71194,6 +71385,19 @@ export type ModelHubEvalGroupsList200 = {
 
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
+};
+
+export type ModelHubEvalTemplatesCompositeJuryListParams = {
+  run_id?: string;
+  dataset_id?: string;
+};
+
+export type ModelHubEvalTemplatesCompositeJuryConfigListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  version_id?: string;
 };
 
 export type ModelHubEvalTemplatesDagPathsListParams = {

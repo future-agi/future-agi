@@ -1545,6 +1545,11 @@ export const endpoints = {
         apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
           template_id: templateId,
         }),
+      // A composite's jury report
+      compositeJury: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/composite/jury/", {
+          template_id: templateId,
+        }),
     },
   },
   stripe: {

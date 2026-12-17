@@ -20187,6 +20187,126 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/{template_id}/composite/jury/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryReportResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/composite/jury/config/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_config_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_eval-templates_composite_jury_config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/{template_id}/dag/": {
       get: {
         operationId: "model-hub_eval-templates_dag_list",
@@ -114503,6 +114623,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    JuryDefinition: {
+      required: ["seats"],
+      type: "object",
+      properties: {
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeat",
+          },
+        },
+      },
+    },
+    JuryDefinitionResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+      },
+    },
+    JuryReportResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryReport",
+        },
+      },
+    },
     Kill: {
       required: ["reason"],
       type: "object",
@@ -174028,6 +174178,154 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    JurySeat: {
+      required: ["id", "kind"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_-]{1,64}$",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_.-]{1,128}$",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+          default: 1,
+          maximum: 10,
+          minimum: 0.001,
+        },
+      },
+    },
+    JuryReport: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportRun",
+          },
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+        aggregate_pass: {
+          title: "Aggregate pass",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset"],
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryDatasetRow",
+          },
+        },
+        children: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeatSummary",
+          },
+        },
+        pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryPair",
+          },
+        },
+        split_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+      },
+    },
     EmbeddingModelOption: {
       required: ["value", "label"],
       type: "object",
@@ -213494,6 +213792,242 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/JudgeAgreementSlice",
           },
+        },
+      },
+    },
+    JuryDatasetRow: {
+      required: [
+        "row_id",
+        "row_number",
+        "evaluation_id",
+        "seats",
+        "complete",
+        "disagreement",
+        "aggregate_score",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+        },
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    JuryPair: {
+      required: ["a", "b", "n", "agreement", "ci", "kappa", "low_sample"],
+      type: "object",
+      properties: {
+        a: {
+          title: "A",
+          type: "string",
+          minLength: 1,
+        },
+        b: {
+          title: "B",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        agreement: {
+          title: "Agreement",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        low_sample: {
+          title: "Low sample",
+          type: "boolean",
+        },
+      },
+    },
+    JuryReportRun: {
+      required: ["run_id", "run_label"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    JuryReportSeat: {
+      required: [
+        "id",
+        "kind",
+        "weight",
+        "child_name",
+        "score",
+        "passed",
+        "threshold",
+        "status",
+        "reason",
+        "error",
+        "steps",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+        },
+        child_name: {
+          title: "Child name",
+          type: "string",
+          minLength: 1,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CompositeChildResult",
+          },
+        },
+      },
+    },
+    JurySeatSummary: {
+      required: ["id", "name", "judge_model", "n", "pass_rate"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        judge_model: {
+          title: "Judge model",
+          type: "string",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },

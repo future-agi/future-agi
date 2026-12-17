@@ -608,6 +608,7 @@ class EvalTemplateVersionManager(models.Manager):
         previous_default_version_id=None,
         *,
         make_default: bool = True,
+        restore: bool = False,
     ):
         """
         Create a new version for an eval template.
@@ -621,6 +622,11 @@ class EvalTemplateVersionManager(models.Manager):
         these fields). Pass make_default=False when saving a dataset column's
         own pinned version so the template's active default version is left
         unchanged.
+
+        A composite's version also records its jury and children
+        (``model_hub.services.jury_versions.snapshot_jury``). ``restore=True``
+        marks ``config_snapshot`` as a saved version's snapshot copied by a
+        restore: it is stored as given.
         """
         from django.db import transaction
 
@@ -670,6 +676,9 @@ class EvalTemplateVersionManager(models.Manager):
                     is_default=False
                 )
 
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(eval_template, config_snapshot, restore)
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,

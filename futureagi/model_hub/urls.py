@@ -1446,3 +1446,22 @@ urlpatterns += [
         name="dag-paths",
     ),
 ]
+
+# Composite jury: seats, step levels, checks and the read-only jury report.
+from model_hub.views.composite_jury import (  # noqa: E402
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
+
+urlpatterns += [
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/config/",
+        CompositeJuryConfigView.as_view(),
+        name="composite-jury-config",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/",
+        CompositeJuryReportView.as_view(),
+        name="composite-jury-report",
+    ),
+]

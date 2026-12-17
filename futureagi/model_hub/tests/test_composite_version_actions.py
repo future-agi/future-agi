@@ -388,6 +388,8 @@ class TestCompositeVersionActions:
         comp_id = create_resp.data["result"]["id"]
         v1 = EvalTemplateVersion.objects.get(eval_template_id=comp_id, version_number=1)
         assert v1.config_snapshot == {
+            # An ordinary composite's version records that it has no jury.
+            "jury": None,
             "aggregation_enabled": True,
             "aggregation_function": "weighted_avg",
             "composite_child_axis": "pass_fail",
@@ -414,6 +416,7 @@ class TestCompositeVersionActions:
         assert edit_resp.status_code == 200, edit_resp.data
         v2 = EvalTemplateVersion.objects.get(eval_template_id=comp_id, version_number=2)
         assert v2.config_snapshot == {
+            "jury": None,
             "aggregation_enabled": True,
             "aggregation_function": "weighted_avg",
             "composite_child_axis": "pass_fail",

@@ -27138,6 +27138,327 @@ export const ModelHubEvalTemplatesCompositeExecuteCreateResponse = zod.object({
   }),
 });
 
+export const ModelHubEvalTemplatesCompositeJuryListParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const ModelHubEvalTemplatesCompositeJuryListQueryParams = zod.object({
+  run_id: zod.guid().optional(),
+  dataset_id: zod.guid().optional(),
+});
+
+export const ModelHubEvalTemplatesCompositeJuryListResponse = zod.object({
+  result: zod.object({
+    runs: zod.array(
+      zod.object({
+        run_id: zod.guid(),
+        run_label: zod.string().min(1),
+      }),
+    ),
+    run_id: zod.guid().optional(),
+    seats: zod
+      .array(
+        zod.object({
+          id: zod.string().min(1),
+          kind: zod.enum(["eval", "check"]),
+          child_id: zod.guid().optional(),
+          model: zod.string().optional(),
+          level: zod.enum(["row", "step"]).optional(),
+          step_kind: zod.enum(["llm", "tool"]).optional(),
+          reduce: zod.enum(["all_pass", "mean", "min"]).optional(),
+          check_key: zod.string().min(1).optional(),
+          weight: zod.number(),
+          child_name: zod.string().min(1),
+          score: zod.number(),
+          passed: zod.boolean(),
+          threshold: zod.number(),
+          status: zod.string().min(1),
+          reason: zod.string(),
+          error: zod.string(),
+          steps: zod.array(
+            zod.object({
+              child_id: zod.guid(),
+              child_name: zod.string().min(1),
+              order: zod.number(),
+              score: zod.number().optional(),
+              output: zod.looseObject({}).optional(),
+              reason: zod.string().optional(),
+              output_type: zod.string().optional(),
+              status: zod.string().min(1),
+              error: zod.string().optional(),
+              log_id: zod.string().optional(),
+              weight: zod.number().optional(),
+              error_localizer_result: zod.looseObject({}).optional(),
+            }),
+          ),
+        }),
+      )
+      .optional(),
+    aggregate_score: zod.number().optional(),
+    aggregate_pass: zod.boolean().optional(),
+    disagreement: zod.boolean().optional(),
+    complete: zod.boolean().optional(),
+    kind: zod.enum(["dataset"]).optional(),
+    dataset_id: zod.guid().optional(),
+    experiment_id: zod.guid().optional(),
+    version_id: zod.guid().optional(),
+    n: zod.number().optional(),
+    rows: zod
+      .array(
+        zod.object({
+          row_id: zod.guid(),
+          row_number: zod.number(),
+          evaluation_id: zod.guid(),
+          seats: zod.array(
+            zod.object({
+              id: zod.string().min(1),
+              kind: zod.enum(["eval", "check"]),
+              child_id: zod.guid().optional(),
+              model: zod.string().optional(),
+              level: zod.enum(["row", "step"]).optional(),
+              step_kind: zod.enum(["llm", "tool"]).optional(),
+              reduce: zod.enum(["all_pass", "mean", "min"]).optional(),
+              check_key: zod.string().min(1).optional(),
+              weight: zod.number(),
+              child_name: zod.string().min(1),
+              score: zod.number(),
+              passed: zod.boolean(),
+              threshold: zod.number(),
+              status: zod.string().min(1),
+              reason: zod.string(),
+              error: zod.string(),
+              steps: zod.array(
+                zod.object({
+                  child_id: zod.guid(),
+                  child_name: zod.string().min(1),
+                  order: zod.number(),
+                  score: zod.number().optional(),
+                  output: zod.looseObject({}).optional(),
+                  reason: zod.string().optional(),
+                  output_type: zod.string().optional(),
+                  status: zod.string().min(1),
+                  error: zod.string().optional(),
+                  log_id: zod.string().optional(),
+                  weight: zod.number().optional(),
+                  error_localizer_result: zod.looseObject({}).optional(),
+                }),
+              ),
+            }),
+          ),
+          complete: zod.boolean(),
+          disagreement: zod.boolean(),
+          aggregate_score: zod.number(),
+        }),
+      )
+      .optional(),
+    children: zod
+      .array(
+        zod.object({
+          id: zod.string().min(1),
+          name: zod.string().min(1),
+          judge_model: zod.string(),
+          n: zod.number(),
+          pass_rate: zod.number(),
+        }),
+      )
+      .optional(),
+    pairs: zod
+      .array(
+        zod.object({
+          a: zod.string().min(1),
+          b: zod.string().min(1),
+          n: zod.number(),
+          agreement: zod.number(),
+          ci: zod.array(zod.number()),
+          kappa: zod.number(),
+          low_sample: zod.boolean(),
+        }),
+      )
+      .optional(),
+    split_rows: zod.array(zod.guid()).optional(),
+  }),
+});
+
+export const ModelHubEvalTemplatesCompositeJuryConfigListParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const modelHubEvalTemplatesCompositeJuryConfigListQueryVersionIdMax = 36;
+
+export const ModelHubEvalTemplatesCompositeJuryConfigListQueryParams =
+  zod.object({
+    version_id: zod
+      .string()
+      .min(1)
+      .max(modelHubEvalTemplatesCompositeJuryConfigListQueryVersionIdMax)
+      .optional(),
+  });
+
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemIdRegExp =
+  new RegExp("^[a-zA-Z0-9_-]{1,64}$");
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemModelMax = 200;
+
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemCheckKeyRegExp =
+  new RegExp("^[a-zA-Z0-9_.-]{1,128}$");
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightDefault = 1;
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightMin = 0.001;
+export const modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightMax = 10;
+
+export const ModelHubEvalTemplatesCompositeJuryConfigListResponse = zod.object({
+  result: zod.object({
+    seats: zod.array(
+      zod.object({
+        id: zod
+          .string()
+          .min(1)
+          .regex(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemIdRegExp,
+          ),
+        kind: zod.enum(["eval", "check"]),
+        child_id: zod.guid().optional(),
+        model: zod
+          .string()
+          .max(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemModelMax,
+          )
+          .optional(),
+        level: zod.enum(["row", "step"]).optional(),
+        step_kind: zod.enum(["llm", "tool"]).optional(),
+        reduce: zod.enum(["all_pass", "mean", "min"]).optional(),
+        check_key: zod
+          .string()
+          .min(1)
+          .regex(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemCheckKeyRegExp,
+          )
+          .optional(),
+        weight: zod
+          .number()
+          .min(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightMin,
+          )
+          .max(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightMax,
+          )
+          .default(
+            modelHubEvalTemplatesCompositeJuryConfigListResponseResultSeatsItemWeightDefault,
+          ),
+      }),
+    ),
+  }),
+});
+
+export const ModelHubEvalTemplatesCompositeJuryConfigUpdateParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemIdRegExp =
+  new RegExp("^[a-zA-Z0-9_-]{1,64}$");
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemModelMax = 200;
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemCheckKeyRegExp =
+  new RegExp("^[a-zA-Z0-9_.-]{1,128}$");
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightDefault = 1;
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightMin = 0.001;
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightMax = 10;
+
+export const ModelHubEvalTemplatesCompositeJuryConfigUpdateBody = zod.object({
+  seats: zod.array(
+    zod.object({
+      id: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemIdRegExp,
+        ),
+      kind: zod.enum(["eval", "check"]),
+      child_id: zod.guid().optional(),
+      model: zod
+        .string()
+        .max(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemModelMax,
+        )
+        .optional(),
+      level: zod.enum(["row", "step"]).optional(),
+      step_kind: zod.enum(["llm", "tool"]).optional(),
+      reduce: zod.enum(["all_pass", "mean", "min"]).optional(),
+      check_key: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemCheckKeyRegExp,
+        )
+        .optional(),
+      weight: zod
+        .number()
+        .min(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightMin,
+        )
+        .max(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightMax,
+        )
+        .default(
+          modelHubEvalTemplatesCompositeJuryConfigUpdateBodySeatsItemWeightDefault,
+        ),
+    }),
+  ),
+});
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemIdRegExp =
+  new RegExp("^[a-zA-Z0-9_-]{1,64}$");
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemModelMax = 200;
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemCheckKeyRegExp =
+  new RegExp("^[a-zA-Z0-9_.-]{1,128}$");
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightDefault = 1;
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightMin = 0.001;
+export const modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightMax = 10;
+
+export const ModelHubEvalTemplatesCompositeJuryConfigUpdateResponse =
+  zod.object({
+    result: zod.object({
+      seats: zod.array(
+        zod.object({
+          id: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemIdRegExp,
+            ),
+          kind: zod.enum(["eval", "check"]),
+          child_id: zod.guid().optional(),
+          model: zod
+            .string()
+            .max(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemModelMax,
+            )
+            .optional(),
+          level: zod.enum(["row", "step"]).optional(),
+          step_kind: zod.enum(["llm", "tool"]).optional(),
+          reduce: zod.enum(["all_pass", "mean", "min"]).optional(),
+          check_key: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemCheckKeyRegExp,
+            )
+            .optional(),
+          weight: zod
+            .number()
+            .min(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightMin,
+            )
+            .max(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightMax,
+            )
+            .default(
+              modelHubEvalTemplatesCompositeJuryConfigUpdateResponseResultSeatsItemWeightDefault,
+            ),
+        }),
+      ),
+    }),
+  });
+
 export const ModelHubEvalTemplatesDagListParams = zod.object({
   template_id: zod.string(),
 });

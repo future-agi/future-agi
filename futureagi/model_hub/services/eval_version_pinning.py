@@ -25,6 +25,15 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     """
     from model_hub.models.choices import OwnerChoices
 
+    # Jury definitions are versioned in the composite editor, not on mapping edits.
+    if eval_metric.template.template_type == "composite" and (
+        (eval_metric.template.config or {}).get("jury")
+        or (getattr(eval_metric.pinned_version, "config_snapshot", None) or {}).get(
+            "jury"
+        )
+    ):
+        return None
+
     has_config_changes = bool(
         request_data.get("config")
         or request_data.get("composite_weight_overrides") is not None
@@ -65,10 +74,18 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     current_pinned = eval_metric.pinned_version
     if current_pinned:
         new_snap_json = json.dumps(snap, sort_keys=True, default=str)
+        # create_version stores a composite snapshot with the live jury and
+        # children (snapshot_jury), so an identical edit is compared in that
+        # stored form too; a version saved before juries holds it as built.
+        from model_hub.services.jury_versions import snapshot_jury
+
+        stored_snap_json = json.dumps(
+            snapshot_jury(tpl, snap), sort_keys=True, default=str
+        )
         old_snap_json = json.dumps(
             current_pinned.config_snapshot or {}, sort_keys=True, default=str
         )
-        if new_snap_json == old_snap_json:
+        if old_snap_json in (new_snap_json, stored_snap_json):
             return None
 
     prompt_messages = config_to_prompt_messages(

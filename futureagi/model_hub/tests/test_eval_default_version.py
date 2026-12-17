@@ -237,8 +237,8 @@ def test_every_caller_states_make_default():
             ):
                 calls.append((relative, node.lineno, node))
 
-    assert len(calls) == 16, (
-        f"expected 16 EvalTemplateVersion.objects.create_version calls, "
+    assert len(calls) == 17, (
+        f"expected 17 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
     )
 

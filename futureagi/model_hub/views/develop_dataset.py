@@ -9070,6 +9070,10 @@ class StartEvalsProcess(APIView):
                 data_type = infer_eval_result_column_data_type(
                     user_eval_metric.template
                 )
+                # Precreate the result using the selected jury version.
+                from model_hub.services.jury_versions import jury_result_column_type
+
+                data_type = jury_result_column_type(user_eval_metric, data_type)
 
                 source_id = str(user_eval_metric.id)
                 column = existing_columns.get(str(source_id))
@@ -9397,6 +9401,13 @@ class EditAndRunUserEvalView(APIView):
                 )
                 if not eval_metric:
                     return self._gm.not_found("Eval not found")
+                # Validate jury mappings before any binding writes,
+                # against the dataset the evaluation is on.
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                prepare_jury_binding(
+                    request, eval_metric.dataset, request_data, eval_metric
+                )
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -9873,6 +9884,11 @@ class AddUserEvalView(CreateAPIView):
         if not dataset:
             return self._gm.not_found("Dataset not found")
 
+        # Validate jury mappings before any binding writes.
+        from model_hub.services.jury_binding import prepare_jury_binding
+
+        prepare_jury_binding(request, dataset, request_data)
+
         experiment_id = request_data.get("experiment_id")
         target_experiment = None
         if experiment_id:
@@ -10126,6 +10142,10 @@ class AddUserEvalView(CreateAPIView):
                         id=id1
                     )
                     data_type = infer_eval_result_column_data_type(template)
+                    # Preserve saved aggregation on add-and-run.
+                    from model_hub.services.jury_versions import jury_result_column_type
+
+                    data_type = jury_result_column_type(user_eval_metric, data_type)
 
                     column = Column.objects.create(
                         name=validated_data.get("name"),

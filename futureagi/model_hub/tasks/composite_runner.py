@@ -43,6 +43,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
+    EvalTemplateVersion,
     UserEvalMetric,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
@@ -89,6 +90,8 @@ class CompositeEvaluationRunner:
         self.children: list[CompositeEvalChild] = []
         self.organization = None
         self.workspace = None
+        self.jury_version: EvalTemplateVersion | None = None
+        self.jury_run: Evaluation | None = None
 
         self._load()
 
@@ -115,21 +118,32 @@ class CompositeEvaluationRunner:
         self.workspace = self.dataset.workspace if self.dataset else None
 
         from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.jury_versions import resolve_jury_runtime
+
+        # A jury binding runs its selected saved version (jury, children,
+        # aggregation and threshold); an ordinary composite keeps the live links.
+        self.template, saved_links, self.jury_version = resolve_jury_runtime(
+            self.user_eval_metric, self.organization, self.workspace
+        )
 
         # Avoid joining the version table on unpinned composites when the switch is off.
         build_from_version = build_from_version_enabled()
         child_related = (
             ("child", "pinned_version") if build_from_version else ("child",)
         )
-        self.children = list(
-            CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
-            .select_related(*child_related)
-            .order_by("order")
+        self.children = (
+            saved_links
+            if saved_links is not None
+            else list(
+                CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
+                .select_related(*child_related)
+                .order_by("order")
+            )
         )
         if not self.children:
             raise ValueError(f"Composite template {self.template.id} has no children.")
 
-        if not build_from_version:
+        if not build_from_version and saved_links is None:
             pinned_links = [
                 link for link in self.children if link.pinned_version_id is not None
             ]
@@ -148,6 +162,7 @@ class CompositeEvaluationRunner:
         experiment_dataset=None,
         column: Column | None = None,
         optimize=None,
+        template: EvalTemplate | None = None,
     ) -> dict:
         """Build the result-column config for a composite metric.
 
@@ -159,7 +174,13 @@ class CompositeEvaluationRunner:
         (the cell carries the summary string; individual child values
         live on the child Evaluation rows linked via `parent_evaluation`).
         """
-        template = user_eval_metric.template
+        if template is None:
+            from model_hub.services.jury_versions import resolve_jury_runtime
+
+            # A jury binding's result column follows its saved aggregation.
+            template, _, _ = resolve_jury_runtime(
+                user_eval_metric, dataset.organization, dataset.workspace
+            )
         source = SourceChoices.EVALUATION.value
         source_id = str(user_eval_metric.id)
         name = user_eval_metric.name
@@ -192,6 +213,7 @@ class CompositeEvaluationRunner:
             experiment_dataset=self.experiment_dataset,
             column=self.column,
             optimize=self.optimize,
+            template=self.template,
         )
 
     def _get_or_create_column(self) -> Column:
@@ -254,7 +276,14 @@ class CompositeEvaluationRunner:
             eval_template_name=self.template.name,
         )
 
-        return dict(zip(required_field, mapping_values, strict=False))
+        from model_hub.services.jury_dataset_reports import decode_jury_mapping
+
+        mapping = dict(zip(required_field, mapping_values, strict=False))
+        return (
+            decode_jury_mapping(mapping)
+            if self.template is not None and (self.template.config or {}).get("jury")
+            else mapping
+        )
 
     # ------------------------------------------------------------------
     # Persistence
@@ -385,6 +414,7 @@ class CompositeEvaluationRunner:
             status=StatusChoices.COMPLETED,
             input_data={"row_id": str(row.id)},
             eval_config={
+                **({"jury_run_id": str(self.jury_run.id)} if self.jury_run else {}),
                 "composite": True,
                 "aggregation_enabled": self.template.aggregation_enabled,
                 "aggregation_function": self.template.aggregation_function,
@@ -393,6 +423,11 @@ class CompositeEvaluationRunner:
                 "aggregate_score": outcome.aggregate_score,
                 "aggregate_pass": outcome.aggregate_pass,
                 "summary": outcome.summary,
+                **(
+                    {"jury": outcome.jury_report}
+                    if outcome.jury_report is not None
+                    else {}
+                ),
             },
             reason=outcome.summary or "",
             value=(
@@ -504,6 +539,12 @@ class CompositeEvaluationRunner:
             except Exception:
                 logger.exception("bulk_update_or_create_cells failed — continuing")
 
+            # A jury run gets one header naming the rows it evaluates; each
+            # row's parent evaluation points at it (jury_run_id).
+            from model_hub.services.jury_dataset_reports import begin_run
+
+            self.jury_run = begin_run(self, rows)
+
             weight_overrides = self.user_eval_metric.composite_weight_overrides or None
 
             for row in rows:
@@ -513,6 +554,9 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
+            if self.jury_run:
+                self.jury_run.status = StatusChoices.COMPLETED
+                self.jury_run.save(update_fields=["status"])
             self._set_metric_status(StatusType.COMPLETED.value)
         except Exception as e:
             from model_hub.views.utils.evals import failed_evaluation_reason

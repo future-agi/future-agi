@@ -93,6 +93,8 @@ class CompositeRunOutcome:
     summary: str | None
     error_localizer_results: dict | None
     log_id: str | None = field(default=None)
+    # A jury's per-seat verdicts (model_hub.services.composite_jury).
+    jury_report: dict | None = field(default=None)
 
 
 def resolve_child_weights(
@@ -465,6 +467,46 @@ def execute_composite_children_sync(
     EvalRequest.agent_context_evidence).
     """
     from model_hub.services.eval_template_as_of import is_template_version_copy
+
+    if (parent.config or {}).get("jury"):
+        from model_hub.services.composite_jury import execute_jury
+
+        # A jury runs each seat's child once per step and aggregates the seats.
+        jury_start = time.time()
+        outcome: CompositeRunOutcome = execute_jury(
+            parent=parent,
+            child_links=child_links,
+            mapping=mapping,
+            org=org,
+            workspace=workspace,
+            config=config or {},
+            model=model,
+            input_data_types=input_data_types or {},
+            row_context=row_context,
+            span_context=span_context,
+            trace_context=trace_context,
+            session_context=session_context,
+            call_context=call_context,
+            error_localizer=error_localizer,
+            source=source,
+            agent_context_evidence=agent_context_evidence,
+        )
+        # Each seat's child run is billed by run_eval_func; this zero-cost
+        # record shows the jury run on the composite's usage page.
+        outcome.log_id = _log_composite_usage(
+            parent=parent,
+            org=org,
+            workspace=workspace,
+            model=model,
+            source=source,
+            mapping=mapping,
+            child_results=outcome.child_results,
+            aggregate_score=outcome.aggregate_score,
+            aggregate_pass=outcome.aggregate_pass,
+            summary=outcome.summary,
+            duration=time.time() - jury_start,
+        )
+        return outcome
 
     _start_time = time.time()
     weights = resolve_child_weights(child_links, weight_overrides)
