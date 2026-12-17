@@ -225,9 +225,7 @@ def test_is_harness_managed_read_time_belt():
     harness_pk = uuid.uuid5(
         _HARNESS_EVAL_NAMESPACE, f"{run_test_id}:{template_id}:Task completion"
     )
-    selected_pk = uuid.uuid5(
-        _SELECTED_EVAL_NAMESPACE, f"{run_test_id}:{template_id}"
-    )
+    selected_pk = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test_id}:{template_id}")
 
     unmodified = SimpleNamespace(
         id=harness_pk,

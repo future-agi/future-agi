@@ -62,10 +62,11 @@ def is_harness_managed(eval_config) -> bool:
     eval_template_id = getattr(eval_config, "eval_template_id", None)
     if not (name and config_id and run_test_id and eval_template_id):
         return False
-    return config_id == uuid.uuid5(
+    expected_id = uuid.uuid5(
         _HARNESS_EVAL_NAMESPACE,
         f"{run_test_id}:{eval_template_id}:{name}",
     )
+    return bool(config_id == expected_id)
 
 
 def harness_column_refusal(
