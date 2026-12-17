@@ -918,6 +918,12 @@ const EvaluationDrawerChild = ({
           // hook(F68): retain the selected jury version in the binding contract.
           if (effectiveModule === "workbench")
             juryBindingPayload(payload, evalConfig);
+          // An experiment's add-eval takes no version pin and refuses unknown
+          // fields: a new experiment binding runs its template's current
+          // version, as the classic picker already sends it
+          // (src/launch/experimentExecutionPin.js). Edits keep their pin.
+          if (effectiveModule === "experiment" && !evalConfig?.userEvalId)
+            delete payload.pinned_version_id;
           if (
             evalConfig?.userEvalId &&
             (effectiveModule === "dataset" ||
