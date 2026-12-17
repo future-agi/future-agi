@@ -180228,30 +180228,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    ApiErrorObject: {
-      type: "object",
-      properties: {
-        code: {
-          title: "Code",
-          type: "string",
-          "x-nullable": true,
-        },
-        message: {
-          title: "Message",
-          type: "string",
-          "x-nullable": true,
-        },
-        detail: {
-          title: "Detail",
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            "x-json-value": true,
-            description: "Any valid JSON value.",
-          },
-        },
-      },
-    },
     MCPAnalyticsApiKey: {
       required: [
         "api_key_id",
