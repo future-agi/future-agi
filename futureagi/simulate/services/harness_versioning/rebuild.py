@@ -585,17 +585,13 @@ def close_nudge(
 
 
 def _expire_chat_lease(conversation: HostedHarnessConversation) -> str:
-    """Expire the conversation's own live sandbox lease; its provider ref, if it had one."""
-    lease = _chat_lease(conversation, live=True)
+    """Expire the conversation's own sandbox lease; its provider ref, if it had one."""
+    lease = _chat_lease(conversation)
     if lease is None:
         return ""
-    State = HostedHarnessConversationLease.State
-    updated = HostedHarnessConversationLease.no_workspace_objects.filter(
-        id=lease.id,
-        state__in=(State.ACTIVE, State.STARTING),
-    ).update(state=State.EXPIRED, updated_at=timezone.now())
-    if not updated:
-        return ""
+    HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+        state=HostedHarnessConversationLease.State.EXPIRED, updated_at=timezone.now()
+    )
     ref = str(lease.provider_ref or "")
     return "" if ref.startswith("pending:") else ref
 
