@@ -36,6 +36,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
     rewrite_v1_sql_to_v2,
 )
 from tracer.services.clickhouse.value_recording_gate import (
@@ -106,8 +108,16 @@ _VOICE_SYSTEM_VALUE_EXPRESSIONS = {
     "call_type": rewrite_v1_sql_to_v2(VOICE_CALL_TYPE_FILTER_EXPRESSION),
     "ended_reason": rewrite_v1_sql_to_v2(VOICE_ENDED_REASON_FILTER_EXPRESSION),
 }
+_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS = {
+    "environment": ENVIRONMENT_READ_SQL,
+    "release": RELEASE_READ_SQL,
+}
 SYSTEM_FILTER_VALUE_METRICS = frozenset(
-    {*_SYSTEM_VALUE_SOURCE_COLUMNS, *_VOICE_SYSTEM_VALUE_EXPRESSIONS}
+    {
+        *_SYSTEM_VALUE_SOURCE_COLUMNS,
+        *_VOICE_SYSTEM_VALUE_EXPRESSIONS,
+        *_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS,
+    }
 )
 
 
@@ -302,6 +312,27 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
     return "latest_spans.raw_value", ""
 
 
+def _system_metric_value_source(metric_name: str) -> tuple[str, str, str]:
+    """Return ``(latest_value_cte, value_expression, join)`` for a system metric."""
+
+    voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
+    if voice_expression is not None:
+        return _latest_voice_value_cte(), voice_expression, ""
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return (
+            _latest_span_value_cte(env_rel_expression),
+            "latest_spans.raw_value",
+            "",
+        )
+    try:
+        source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
+    except KeyError as exc:
+        raise ValueError("unsupported system filter-value metric") from exc
+    value_expression, join = _system_value_expression(metric_name)
+    return _latest_span_value_cte(source_column), value_expression, join
+
+
 def system_metric_url_source_spec(
     metric_name: str,
 ) -> tuple[str, str, bool] | None:
@@ -364,6 +395,9 @@ def system_metric_url_source_spec(
             f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
             False,
         )
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return env_rel_expression, f"{env_rel_expression} != ''", False
     source_column = _SYSTEM_VALUE_SOURCE_COLUMNS.get(metric_name)
     if source_column is None:
         return None
@@ -612,23 +646,11 @@ def read_span_system_filter_values(
             f"filter-value limit must be between 1 and {FILTER_VALUE_LEGACY_MAX}"
         )
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     window_start, window_end = _window(lookback_days=lookback_days, now=now)
     project_scope = tuple(dict.fromkeys(str(value) for value in project_ids if value))
     if not project_scope:
         return FilterValueRead((), True, None, window_start, window_end)
-
-    if voice_expression is None:
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        value_expression, join = voice_expression, ""
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "
@@ -1059,16 +1081,7 @@ def read_span_system_filter_value_cursor_page(
         )
 
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
-        value_expression, join = voice_expression, ""
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "

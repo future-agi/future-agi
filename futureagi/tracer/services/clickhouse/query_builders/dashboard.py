@@ -72,6 +72,10 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     resolved_id_expr,
 )
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
+)
 from tracer.services.clickhouse.value_recording_gate import (
     decide_url_values,
     value_holds_a_url,
@@ -246,6 +250,8 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "service_name": ("spans", "service_name"),
     "span_kind": ("spans", "observation_type"),
     "provider": ("spans", "provider"),
+    "environment": ("spans", ENVIRONMENT_READ_SQL),
+    "release": ("spans", RELEASE_READ_SQL),
     "session": ("spans", "trace_session_id"),
     "user": ("spans", "end_user_id"),
     "user_id_type": ("spans", "end_user_id"),  # resolved via dict in column map
@@ -300,6 +306,8 @@ METRIC_UNITS: dict[str, str] = {
     "service_name": "",
     "span_kind": "",
     "provider": "",
+    "environment": "",
+    "release": "",
     "session": "",
     "user": "",
     "user_id_type": "",
@@ -330,6 +338,8 @@ _COUNT_DISTINCT_METRICS = frozenset(
         "service_name",
         "span_kind",
         "provider",
+        "environment",
+        "release",
         "prompt_name",
         "prompt_version",
         "prompt_label",
@@ -1846,7 +1856,11 @@ class DashboardQueryBuilder:
             "end_user_id",
             "user_id_type",
             "prompt_tokens",
+            "resource_attrs",
+            "attrs_string",
             "service_name",
+            "environment",
+            "release",
             "span_attributes_raw",
             "span_attr_bool",
             "span_attr_num",
@@ -3193,6 +3207,18 @@ class DashboardQueryBuilder:
                     expression = f"s.{attribute_map}[%({key_param})s]"
                     is_string_filter = attribute_type not in ("number", "boolean")
 
+                if (
+                    filter_type == "system_metric"
+                    and filter_name.lower() == "environment"
+                    and operation in ("is_set", "is_not_set")
+                ):
+                    span_predicates.append(
+                        f"({expression} != '' AND {expression} != 'default')"
+                        if operation == "is_set"
+                        else f"({expression} = '' OR {expression} = 'default')"
+                    )
+                    continue
+
                 if operation in (
                     "is_set",
                     "is_not_set",
@@ -3893,6 +3919,8 @@ class DashboardQueryBuilder:
         "service_name": "service_name",
         "span_kind": "observation_type",
         "provider": "provider",
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "session": "toString(trace_session_id)",
         "user": (
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -3920,6 +3948,8 @@ class DashboardQueryBuilder:
         "service_name": "service_name",
         "span_kind": "observation_type",
         "provider": "provider",
+        "environment": ENVIRONMENT_READ_SQL,
+        "release": RELEASE_READ_SQL,
         "session": "toString(trace_session_id)",
         "user": "dictGetOrDefault('end_users_dict', 'user_id', end_user_id, toString(end_user_id))",
         "user_id_type": "dictGetOrDefault('end_users_dict', 'user_id_type', end_user_id, '')",
@@ -4376,6 +4406,14 @@ class DashboardQueryBuilder:
                 if f_name == "agent_talk_percentage" and op in ("is_set", "is_not_set"):
                     null_test = "IS NOT NULL" if op == "is_set" else "IS NULL"
                     clauses.append(f"{col} {null_test}")
+                    continue
+
+                if f_name == "environment" and op in ("is_set", "is_not_set"):
+                    clauses.append(
+                        f"({col} != '' AND {col} != 'default')"
+                        if op == "is_set"
+                        else f"({col} = '' OR {col} = 'default')"
+                    )
                     continue
 
                 # No-value operators

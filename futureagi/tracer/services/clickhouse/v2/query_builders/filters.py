@@ -476,6 +476,11 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     def _release_expr(cls) -> str:
         return RELEASE_READ_SQL
 
+    def _normalize_col_type_for_dispatch(self, col_id: str, col_type: str) -> str:
+        if col_id in ("environment", "release") and col_type == self.NORMAL:
+            return self.SYSTEM_METRIC
+        return super()._normalize_col_type_for_dispatch(col_id, col_type)
+
     def _build_system_metric_condition(
         self,
         col_id: str,
