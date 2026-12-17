@@ -22,6 +22,7 @@ _VALID_OUTCOMES = frozenset(
     }
 )
 
+
 class _CounterCache:
     __slots__ = ("provider_id", "counter")
 
