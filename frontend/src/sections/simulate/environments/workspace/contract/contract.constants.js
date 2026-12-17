@@ -178,8 +178,8 @@ export const CONTRACT_EDIT_COPY = {
   removeTitle: (noun, id) => `Remove ${noun} ${id}`,
   explain:
     "This asks the builder to make the change. It lands as a draft that you save as a new environment version, and the scenarios that depend on it are checked again.",
-  removeExplain: (noun, text) =>
-    `This asks the builder to remove the ${noun} "${text}". It lands as a draft that you save as a new environment version, and the scenarios that depend on it are checked again.`,
+  removeExplain: (noun) =>
+    `This asks the builder to remove the ${noun}. It lands as a draft that you save as a new environment version, and the scenarios that depend on it are checked again.`,
   submit: "Ask the builder",
   removeAction: (noun) => `Remove ${noun}`,
   sent: "The builder is updating the contract. The change shows as a draft for you to save.",
