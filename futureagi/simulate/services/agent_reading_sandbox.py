@@ -57,6 +57,7 @@ from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
     _alk_source_overlay,
     _authoring_egress_domains,
+    _hostname_from_url,
     _platform_simulator_material,
     _validate_resolved_egress_domains,
     acquire_source_archive,
@@ -72,7 +73,10 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
-from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+from simulate.services.reading_model_credentials import (
+    revoke as revoke_model_token,
+)
+from simulate.services.reading_model_credentials import sandbox_model_material
 from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -172,25 +176,46 @@ def _provider() -> SandboxRuntimeProvider:
 def _launch_spec(
     provider: SandboxRuntimeProvider,
     labels: dict[str, str],
-    *,
-    run_id: str | None = None,
+    organization_id: Any = None,
 ):
-    if provider.name == "e2b":
-        cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
-    else:
-        cpu_units, memory_mb, disk_gb = 2, 4096, 10
+    """The sandbox's spec, environment, private simulator file and timeout, and the run's
+    model token. The sandbox reaches models only through the platform's endpoint on that
+    token, never with a platform gateway key. The caller revokes the token."""
     timeout = min(
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
-    ttl_seconds = max(600, timeout + 300)
-    effective_run_id = run_id or f"reading-{uuid4().hex[:16]}"
-    simulator_env = _platform_simulator_material(
-        run_id=effective_run_id,
-        ttl_seconds=ttl_seconds,
+    simulator_env, token = sandbox_model_material(
+        _platform_simulator_material(),
+        organization_id=organization_id,
+        run_seconds=timeout,
+        label=",".join(f"{k}={v}" for k, v in sorted(labels.items())) or "reading",
     )
+    try:
+        launch = _reading_launch(provider, labels, simulator_env, timeout)
+    except BaseException:
+        revoke_model_token(token)
+        raise
+    return (*launch, timeout, token)
+
+
+def _reading_launch(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    simulator_env: Mapping[str, str],
+    timeout: int,
+):
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    # The model endpoint is on the platform; a configured domain list may not name it.
+    platform_host = _hostname_from_url(simulator_env["AGENTCC_BASE_URL"])
+    if platform_host:
+        domains.add(platform_host)
     _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+    if provider.name == "e2b":
+        cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
+    else:
+        cpu_units, memory_mb, disk_gb = 2, 4096, 10
+    ttl_seconds = max(600, timeout + 300)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
@@ -219,7 +244,7 @@ def _launch_spec(
             int(getattr(settings, "ALK_HOSTED_READING_MAX_MODEL_CALLS", 60))
         ),
     }
-    return spec, env, material, timeout
+    return spec, env, material
 
 
 _CAPACITY_WAIT_STATE = threading.local()
@@ -275,10 +300,13 @@ def _sandbox(
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
+    *,
+    organization_id: Any = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
-    reading ends with ``reading_stopped``."""
+    reading ends with ``reading_stopped``. The run's model token is revoked on the
+    way out too."""
     import random
     import time
     import uuid as uuid_mod
@@ -307,8 +335,9 @@ def _sandbox(
         raise _reading_stopped()
 
     provider = _provider()
-    key_run_id = f"reading-{uuid4().hex[:16]}"
-    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
+    spec, env, material, timeout, token = _launch_spec(
+        provider, labels, organization_id
+    )
     yield_on_capacity, environment_id, deadline_monotonic = getattr(
         _capacity_wait_locals(), "config", None
     ) or (False, None, None)
@@ -471,7 +500,7 @@ def _sandbox(
                 if absent:
                     release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
-        revoke_ephemeral_sandbox_key(key_run_id)
+        revoke_model_token(token)
 
 
 def _prepared(sandbox, source_archive, job_document, material, files, env):
@@ -776,9 +805,11 @@ def run_reading(
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
     on_progress: Callable[[ReadingProgress], None] | None = None,
+    organization_id: Any = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
-    before the sandbox goes away."""
+    before the sandbox goes away. The sandbox reaches models on a token of its own,
+    bound to ``organization_id``; without one the reading is refused."""
     with _sandbox(
         source_archive,
         job_document,
@@ -786,6 +817,7 @@ def run_reading(
         files,
         on_created,
         still_wanted=still_wanted,
+        organization_id=organization_id,
     ) as (
         sandbox,
         env,
@@ -1289,6 +1321,7 @@ def read_version(
         labels=labels,
         collect=_collect_with_diagnostics,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1594,6 +1627,7 @@ def read_version_contract(
         files=files,
         still_wanted=still_wanted,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1979,6 +2013,7 @@ def scan_source(scan_id: UUID | str) -> None:
             collect=collect,
             on_created=keep_sandbox_id,
             on_progress=diagnostics.on_progress,
+            organization_id=scan.organization_id,
         )
     except Exception:
         if _scan_stopped(scan.id):
