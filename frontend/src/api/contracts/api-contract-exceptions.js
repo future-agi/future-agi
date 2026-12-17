@@ -83,8 +83,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
   "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
-  "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
-  "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
   "/agentcc/mcp/approvals/": GATEWAY_MCP,
   "/agentcc/mcp/approvals/{approval_id}/": GATEWAY_MCP,

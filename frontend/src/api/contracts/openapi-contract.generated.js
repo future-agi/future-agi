@@ -7614,6 +7614,58 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/managed-models/": {
+      get: {
+        operationId: "agentcc_managed-models_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ManagedModelsStatusResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/managed-models/catalog/": {
+      get: {
+        operationId: "agentcc_managed-models_catalog",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ManagedCatalogResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/mcp-registry/": {
       get: {
         operationId: "agentcc_mcp-registry_list",
@@ -116111,6 +116163,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ManagedCatalogResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ManagedCatalogResult",
+        },
+      },
+    },
+    ManagedModelsStatusResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ManagedModelsStatusResult",
+        },
+      },
+    },
     ManagementAPIErrorResponse: {
       type: "object",
       properties: {
@@ -174985,6 +175063,53 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ManagedCatalogResult: {
+      required: ["providers", "models"],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          description:
+            "False when the gateway offers no managed models, as GET /agentcc/managed-models/ reports: providers and models are empty. Absent otherwise.",
+          type: "boolean",
+        },
+        providers: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedCatalogProvider",
+          },
+        },
+        models: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ManagedCatalogModel",
+          },
+        },
+      },
+    },
+    ManagedModelsStatusResult: {
+      required: ["available", "enabled", "balance_usd"],
+      type: "object",
+      properties: {
+        available: {
+          title: "Available",
+          description:
+            "The gateway offers managed models (it has managed providers).",
+          type: "boolean",
+        },
+        enabled: {
+          title: "Enabled",
+          description:
+            "This organization has enabled managed models on its usage balance.",
+          type: "boolean",
+        },
+        balance_usd: {
+          title: "Balance usd",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
     ManualDatasetCreateResult: {
       required: ["message", "dataset_id", "rows_created", "columns_created"],
       type: "object",
@@ -212867,6 +212992,116 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Input schema",
           type: "object",
           readOnly: true,
+        },
+      },
+    },
+    ManagedCatalogModel: {
+      required: ["id", "provider", "vendor"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        created: {
+          title: "Created",
+          type: "integer",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        vendor: {
+          title: "Vendor",
+          type: "string",
+        },
+        context_length: {
+          title: "Context length",
+          type: "integer",
+        },
+        max_output_tokens: {
+          title: "Max output tokens",
+          type: "integer",
+        },
+        input_modalities: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        output_modalities: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        supported_parameters: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        input_per_mtok: {
+          title: "Input per mtok",
+          type: "number",
+        },
+        output_per_mtok: {
+          title: "Output per mtok",
+          type: "number",
+        },
+        cache_read_per_mtok: {
+          title: "Cache read per mtok",
+          type: "number",
+        },
+        billed_input_per_mtok: {
+          title: "Billed input per mtok",
+          type: "number",
+        },
+        billed_output_per_mtok: {
+          title: "Billed output per mtok",
+          type: "number",
+        },
+        dynamic_price: {
+          title: "Dynamic price",
+          type: "boolean",
+        },
+      },
+    },
+    ManagedCatalogProvider: {
+      required: ["provider", "source", "fetched_at", "models"],
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        fetched_at: {
+          title: "Fetched at",
+          type: "string",
+          minLength: 1,
+        },
+        models: {
+          title: "Models",
+          type: "integer",
         },
       },
     },

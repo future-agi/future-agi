@@ -8106,6 +8106,74 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
   applied_projects: zod.looseObject({}).optional(),
 });
 
+/**
+ * Whether managed models are offered, enabled for this org, and its balance.
+ */
+export const AgentccManagedModelsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    available: zod
+      .boolean()
+      .describe(
+        "The gateway offers managed models (it has managed providers).",
+      ),
+    enabled: zod
+      .boolean()
+      .describe(
+        "This organization has enabled managed models on its usage balance.",
+      ),
+    balance_usd: zod.number(),
+  }),
+});
+
+/**
+ * On a gateway that offers no managed models the catalog is
+`available: false`, with no providers or models, as
+GET /agentcc/managed-models/ reports.
+ * @summary Every managed model, with upstream and billed (marked-up) prices.
+ */
+
+export const AgentccManagedModelsCatalogResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    available: zod
+      .boolean()
+      .optional()
+      .describe(
+        "False when the gateway offers no managed models, as GET /agentcc/managed-models/ reports: providers and models are empty. Absent otherwise.",
+      ),
+    providers: zod.array(
+      zod.object({
+        provider: zod.string().min(1),
+        source: zod.string().min(1),
+        fetched_at: zod.string().min(1),
+        models: zod.number(),
+      }),
+    ),
+    models: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().optional(),
+        description: zod.string().optional(),
+        created: zod.number().optional(),
+        provider: zod.string().min(1),
+        vendor: zod.string(),
+        context_length: zod.number().optional(),
+        max_output_tokens: zod.number().optional(),
+        input_modalities: zod.array(zod.string().min(1)).optional(),
+        output_modalities: zod.array(zod.string().min(1)).optional(),
+        supported_parameters: zod.array(zod.string().min(1)).optional(),
+        input_per_mtok: zod.number().optional(),
+        output_per_mtok: zod.number().optional(),
+        cache_read_per_mtok: zod.number().optional(),
+        billed_input_per_mtok: zod.number().optional(),
+        billed_output_per_mtok: zod.number().optional(),
+        dynamic_price: zod.boolean().optional(),
+      }),
+    ),
+  }),
+});
+
 export const agentccMcpRegistryListQueryLimitMax = 200;
 
 export const AgentccMcpRegistryListQueryParams = zod.object({
@@ -11446,7 +11514,9 @@ export const ApiDeploymentInfoListResponse = zod.object({
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 
