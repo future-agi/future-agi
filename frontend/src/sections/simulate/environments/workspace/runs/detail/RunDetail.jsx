@@ -827,7 +827,9 @@ export default function RunDetail({
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+              }
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
@@ -1381,15 +1383,22 @@ export default function RunDetail({
                 onImproveAgent={
                   canOfferEpoch && access.canRun
                     ? ({ scenarioKeys, brief }) => {
-                        const known = new Set(
-                          (fixOptions?.scenarios ?? []).map((one) => one.key),
+                        // Only a case that failed can be a target: a passing one is also a
+                        // must-pass case, and the server refuses a fix whose targets passed.
+                        const fixable = new Set(
+                          (fixOptions?.scenarios ?? [])
+                            .filter((one) => one.failing_sub_goals?.length)
+                            .map((one) => one.key),
                         );
                         const keys = scenarioKeys.filter((key) =>
-                          known.has(key),
+                          fixable.has(key),
                         );
+                        // With none of the finding's cases fixable the form opens on its own
+                        // suggestion, so the finding's brief does not go beside cases it
+                        // does not describe.
                         setFixTargets({
                           keys: keys.length ? keys : undefined,
-                          note: brief || undefined,
+                          note: keys.length ? brief || undefined : undefined,
                         });
                         setFixLaunching(true);
                       }
