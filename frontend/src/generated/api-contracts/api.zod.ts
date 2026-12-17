@@ -6933,6 +6933,46 @@ export const AgentccGatewaysMcpPromptsResponse = zod.object({
 });
 
 /**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const AgentccGatewaysMcpPromptsGetMcpPromptParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax = 512;
+
+export const agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault = {};
+
+export const AgentccGatewaysMcpPromptsGetMcpPromptBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccGatewaysMcpPromptsGetMcpPromptBodyNameMax),
+  arguments: zod
+    .record(zod.string(), zod.string())
+    .default(agentccGatewaysMcpPromptsGetMcpPromptBodyArgumentsDefault),
+});
+
+export const AgentccGatewaysMcpPromptsGetMcpPromptResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    description: zod.string().optional(),
+    messages: zod
+      .array(
+        zod.object({
+          role: zod.string().min(1),
+          content: zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+  }),
+});
+
+/**
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
@@ -6943,6 +6983,39 @@ export const AgentccGatewaysMcpResourcesParams = zod.object({
 export const AgentccGatewaysMcpResourcesResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(zod.looseObject({})),
+});
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const AgentccGatewaysMcpResourcesReadMcpResourceParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax = 2048;
+
+export const AgentccGatewaysMcpResourcesReadMcpResourceBody = zod.object({
+  uri: zod
+    .string()
+    .min(1)
+    .max(agentccGatewaysMcpResourcesReadMcpResourceBodyUriMax),
+});
+
+export const AgentccGatewaysMcpResourcesReadMcpResourceResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    contents: zod
+      .array(
+        zod.object({
+          uri: zod.string().min(1),
+          mimeType: zod.string().optional(),
+          text: zod.string().optional(),
+          blob: zod.string().optional(),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+  }),
 });
 
 /**
@@ -25581,6 +25654,7 @@ export const ModelHubDevelopsGetEvalStructureReadParams = zod.object({
 
 export const ModelHubDevelopsGetEvalStructureReadQueryParams = zod.object({
   eval_type: zod.enum(["preset", "user", "previously_configured"]),
+  experiment_id: zod.guid().optional(),
 });
 
 export const ModelHubDevelopsGetEvalStructureReadResponse = zod.object({
@@ -26894,6 +26968,10 @@ export const ModelHubEvalTemplatesCompositeListResponse = zod.object({
   aggregation_enabled, aggregation_function,
   child_template_ids (replaces the child list),
   child_weights (map of child_id -> weight).
+
+Child pins merge per child: omitting child_pinned_versions, passing null or {},
+or omitting a retained child keeps its live pin; mapping a child to null or ""
+clears its pin; deleted or mismatched retained pins return 400.
  * @summary PATCH — partial update of a composite eval.
  */
 export const ModelHubEvalTemplatesCompositePartialUpdateParams = zod.object({
@@ -31343,6 +31421,7 @@ export const ModelHubKnowledgeBaseListResponse = zod.object({
 });
 
 export const modelHubKnowledgeBaseCreateBodyFilesDefault = [];
+export const modelHubKnowledgeBaseCreateBodyColumnIdsDefault = [];
 
 export const ModelHubKnowledgeBaseCreateBody = zod.object({
   name: zod.string().optional(),
@@ -31350,6 +31429,10 @@ export const ModelHubKnowledgeBaseCreateBody = zod.object({
   files: zod
     .array(zod.guid())
     .default(modelHubKnowledgeBaseCreateBodyFilesDefault),
+  dataset_id: zod.guid().optional(),
+  column_ids: zod
+    .array(zod.guid())
+    .default(modelHubKnowledgeBaseCreateBodyColumnIdsDefault),
 });
 
 export const ModelHubKnowledgeBaseCreateResponse = zod.object({
@@ -31363,6 +31446,7 @@ export const ModelHubKnowledgeBaseCreateResponse = zod.object({
 });
 
 export const modelHubKnowledgeBasePartialUpdateBodyFilesDefault = [];
+export const modelHubKnowledgeBasePartialUpdateBodyColumnIdsDefault = [];
 
 export const ModelHubKnowledgeBasePartialUpdateBody = zod.object({
   name: zod.string().optional(),
@@ -31370,6 +31454,10 @@ export const ModelHubKnowledgeBasePartialUpdateBody = zod.object({
   files: zod
     .array(zod.guid())
     .default(modelHubKnowledgeBasePartialUpdateBodyFilesDefault),
+  dataset_id: zod.guid().optional(),
+  column_ids: zod
+    .array(zod.guid())
+    .default(modelHubKnowledgeBasePartialUpdateBodyColumnIdsDefault),
 });
 
 export const ModelHubKnowledgeBasePartialUpdateResponse = zod.object({
@@ -61001,6 +61089,35 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
 });
 
 /**
+ * Get the full chronological release changelog with change summaries across all versions.
+ */
+export const SimulateAgentDefinitionsVersionsChangelogListParams = zod.object({
+  agent_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsVersionsChangelogListResponseItem =
+  zod.object({
+    id: zod.string().min(1).describe("Version UUID"),
+    version_number: zod.number().describe("Version number"),
+    version_name: zod.string().min(1).describe("Display version name"),
+    status: zod.string().min(1).describe("Version status"),
+    commit_message: zod.string().min(1).describe("Commit message"),
+    release_notes: zod.string().min(1).describe("Release notes"),
+    score: zod.number().describe("Performance score"),
+    pass_rate: zod.number().describe("Test pass rate"),
+    test_count: zod.number().describe("Test count"),
+    changes_summary: zod
+      .array(zod.string().min(1))
+      .describe("Summary of changes from prior version"),
+    created_at: zod.string().min(1).describe("ISO timestamp"),
+    is_active: zod.boolean().describe("True if currently active version"),
+    is_latest: zod.boolean().describe("True if latest version"),
+  });
+export const SimulateAgentDefinitionsVersionsChangelogListResponse = zod.array(
+  SimulateAgentDefinitionsVersionsChangelogListResponseItem,
+);
+
+/**
  * Create a new version of an agent definition.
  */
 export const SimulateAgentDefinitionsVersionsCreateCreateParams = zod.object({
@@ -61086,6 +61203,150 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
       simulateAgentDefinitionsVersionsCreateCreateBodyCommitMessageDefault,
     ),
   observability_enabled: zod.boolean().optional(),
+});
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const SimulateAgentDefinitionsVersionsDiffListParams = zod.object({
+  agent_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsVersionsDiffListQueryParams = zod.object({
+  base_version_id: zod
+    .guid()
+    .optional()
+    .describe("UUID of the baseline version (e.g. prior version)"),
+  target_version_id: zod
+    .guid()
+    .optional()
+    .describe("UUID of the target version to compare against baseline"),
+});
+
+export const SimulateAgentDefinitionsVersionsDiffListResponse = zod.object({
+  base_version: zod
+    .object({
+      id: zod.string().min(1).describe("Version UUID"),
+      version_number: zod.number().describe("Version number"),
+      version_name: zod.string().min(1).describe("Display version name"),
+      status: zod
+        .string()
+        .min(1)
+        .describe("Version status (active, draft, etc.)"),
+      score: zod.number().describe("Overall score"),
+      pass_rate: zod.number().describe("Pass rate percentage"),
+      test_count: zod.number().describe("Number of tests run"),
+      commit_message: zod.string().min(1).describe("Commit message"),
+      created_at: zod.string().min(1).describe("ISO timestamp"),
+    })
+    .describe("Base version metadata"),
+  target_version: zod
+    .object({
+      id: zod.string().min(1).describe("Version UUID"),
+      version_number: zod.number().describe("Version number"),
+      version_name: zod.string().min(1).describe("Display version name"),
+      status: zod
+        .string()
+        .min(1)
+        .describe("Version status (active, draft, etc.)"),
+      score: zod.number().describe("Overall score"),
+      pass_rate: zod.number().describe("Pass rate percentage"),
+      test_count: zod.number().describe("Number of tests run"),
+      commit_message: zod.string().min(1).describe("Commit message"),
+      created_at: zod.string().min(1).describe("ISO timestamp"),
+    })
+    .describe("Base version metadata"),
+  prompt_diff: zod
+    .object({
+      has_changes: zod
+        .boolean()
+        .describe("True if any prompt differences exist"),
+      added_lines: zod.number().describe("Total lines added"),
+      removed_lines: zod.number().describe("Total lines removed"),
+      unified_diff: zod
+        .string()
+        .min(1)
+        .describe("Standard unified diff representation"),
+      chunks: zod
+        .array(
+          zod
+            .object({
+              type: zod
+                .enum(["unchanged", "added", "removed"])
+                .describe("Diff chunk line type"),
+              line: zod.string().min(1).describe("Content of the line"),
+            })
+            .describe("Structured line-by-line diff chunks"),
+        )
+        .describe("Structured line-by-line diff chunks"),
+    })
+    .describe("Prompt text difference"),
+  parameter_diffs: zod
+    .array(
+      zod
+        .object({
+          key: zod.string().min(1).describe("Configuration attribute name"),
+          change_type: zod
+            .enum(["added", "removed", "modified"])
+            .describe("Type of change"),
+          base_value: zod
+            .looseObject({})
+            .optional()
+            .describe("Value in base version"),
+          target_value: zod
+            .looseObject({})
+            .optional()
+            .describe("Value in target version"),
+        })
+        .describe("Configuration parameter changes"),
+    )
+    .describe("Configuration parameter changes"),
+  performance_delta: zod
+    .object({
+      score: zod
+        .object({
+          base: zod.number().describe("Value in base version"),
+          target: zod.number().describe("Value in target version"),
+          delta: zod.number().describe("Difference (target - base)"),
+        })
+        .describe("Overall score comparison"),
+      pass_rate: zod
+        .object({
+          base: zod.number().describe("Value in base version"),
+          target: zod.number().describe("Value in target version"),
+          delta: zod.number().describe("Difference (target - base)"),
+        })
+        .describe("Overall score comparison"),
+      test_count: zod
+        .record(zod.string(), zod.string())
+        .describe("Test count comparison"),
+      template_deltas: zod
+        .array(
+          zod
+            .object({
+              template_id: zod
+                .string()
+                .min(1)
+                .describe("Evaluation template ID"),
+              template_name: zod
+                .string()
+                .min(1)
+                .describe("Evaluation template name"),
+              base_average_score: zod.number().describe("Base average score"),
+              target_average_score: zod
+                .number()
+                .describe("Target average score"),
+              score_delta: zod.number().describe("Score delta"),
+            })
+            .describe("Per-template metric score deltas"),
+        )
+        .optional()
+        .describe("Per-template metric score deltas"),
+    })
+    .describe("Performance metric deltas"),
+  summary: zod
+    .array(zod.string().min(1))
+    .describe("High-level human-readable change bullet points"),
 });
 
 /**
@@ -62108,6 +62369,152 @@ for one release so a caller learns why, and is then removed.
 export const SimulateAgentDefinitionsVersionsDeleteDeleteParams = zod.object({
   agent_id: zod.string(),
   version_id: zod.string(),
+});
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const SimulateAgentDefinitionsVersionsDiffReadParams = zod.object({
+  agent_id: zod.string(),
+  version_id: zod.string(),
+  target_version_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsVersionsDiffReadQueryParams = zod.object({
+  base_version_id: zod
+    .guid()
+    .optional()
+    .describe("UUID of the baseline version (e.g. prior version)"),
+  target_version_id: zod
+    .guid()
+    .optional()
+    .describe("UUID of the target version to compare against baseline"),
+});
+
+export const SimulateAgentDefinitionsVersionsDiffReadResponse = zod.object({
+  base_version: zod
+    .object({
+      id: zod.string().min(1).describe("Version UUID"),
+      version_number: zod.number().describe("Version number"),
+      version_name: zod.string().min(1).describe("Display version name"),
+      status: zod
+        .string()
+        .min(1)
+        .describe("Version status (active, draft, etc.)"),
+      score: zod.number().describe("Overall score"),
+      pass_rate: zod.number().describe("Pass rate percentage"),
+      test_count: zod.number().describe("Number of tests run"),
+      commit_message: zod.string().min(1).describe("Commit message"),
+      created_at: zod.string().min(1).describe("ISO timestamp"),
+    })
+    .describe("Base version metadata"),
+  target_version: zod
+    .object({
+      id: zod.string().min(1).describe("Version UUID"),
+      version_number: zod.number().describe("Version number"),
+      version_name: zod.string().min(1).describe("Display version name"),
+      status: zod
+        .string()
+        .min(1)
+        .describe("Version status (active, draft, etc.)"),
+      score: zod.number().describe("Overall score"),
+      pass_rate: zod.number().describe("Pass rate percentage"),
+      test_count: zod.number().describe("Number of tests run"),
+      commit_message: zod.string().min(1).describe("Commit message"),
+      created_at: zod.string().min(1).describe("ISO timestamp"),
+    })
+    .describe("Base version metadata"),
+  prompt_diff: zod
+    .object({
+      has_changes: zod
+        .boolean()
+        .describe("True if any prompt differences exist"),
+      added_lines: zod.number().describe("Total lines added"),
+      removed_lines: zod.number().describe("Total lines removed"),
+      unified_diff: zod
+        .string()
+        .min(1)
+        .describe("Standard unified diff representation"),
+      chunks: zod
+        .array(
+          zod
+            .object({
+              type: zod
+                .enum(["unchanged", "added", "removed"])
+                .describe("Diff chunk line type"),
+              line: zod.string().min(1).describe("Content of the line"),
+            })
+            .describe("Structured line-by-line diff chunks"),
+        )
+        .describe("Structured line-by-line diff chunks"),
+    })
+    .describe("Prompt text difference"),
+  parameter_diffs: zod
+    .array(
+      zod
+        .object({
+          key: zod.string().min(1).describe("Configuration attribute name"),
+          change_type: zod
+            .enum(["added", "removed", "modified"])
+            .describe("Type of change"),
+          base_value: zod
+            .looseObject({})
+            .optional()
+            .describe("Value in base version"),
+          target_value: zod
+            .looseObject({})
+            .optional()
+            .describe("Value in target version"),
+        })
+        .describe("Configuration parameter changes"),
+    )
+    .describe("Configuration parameter changes"),
+  performance_delta: zod
+    .object({
+      score: zod
+        .object({
+          base: zod.number().describe("Value in base version"),
+          target: zod.number().describe("Value in target version"),
+          delta: zod.number().describe("Difference (target - base)"),
+        })
+        .describe("Overall score comparison"),
+      pass_rate: zod
+        .object({
+          base: zod.number().describe("Value in base version"),
+          target: zod.number().describe("Value in target version"),
+          delta: zod.number().describe("Difference (target - base)"),
+        })
+        .describe("Overall score comparison"),
+      test_count: zod
+        .record(zod.string(), zod.string())
+        .describe("Test count comparison"),
+      template_deltas: zod
+        .array(
+          zod
+            .object({
+              template_id: zod
+                .string()
+                .min(1)
+                .describe("Evaluation template ID"),
+              template_name: zod
+                .string()
+                .min(1)
+                .describe("Evaluation template name"),
+              base_average_score: zod.number().describe("Base average score"),
+              target_average_score: zod
+                .number()
+                .describe("Target average score"),
+              score_delta: zod.number().describe("Score delta"),
+            })
+            .describe("Per-template metric score deltas"),
+        )
+        .optional()
+        .describe("Per-template metric score deltas"),
+    })
+    .describe("Performance metric deltas"),
+  summary: zod
+    .array(zod.string().min(1))
+    .describe("High-level human-readable change bullet points"),
 });
 
 /**

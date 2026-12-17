@@ -553,7 +553,7 @@ const DatasetsSelectRow = ({
             <Share
               open={openShare}
               onClose={() => setOpenShare(false)}
-              body="Share this link to give others access to the selected dataset. Anyone with the link will be able to view the data."
+              body="Share this link with teammates to show them the selected dataset."
             />
             <ConfigureDatasetModal
               open={openConfigure}
