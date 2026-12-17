@@ -197812,6 +197812,37 @@
                 "model_type": {
                     "title": "Model type",
                     "type": "string"
+                },
+                "row_count": {
+                    "title": "Row count",
+                    "type": "integer"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "datasetId": {
+                    "title": "Datasetid",
+                    "description": "Legacy SDK alias",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "modelType": {
+                    "title": "Modeltype",
+                    "description": "Legacy SDK alias",
+                    "type": "string"
                 }
             }
         },

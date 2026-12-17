@@ -29327,6 +29327,16 @@ export const ModelHubDevelopsGetDatasetsNamesListResponse = zod.object({
         dataset_id: zod.guid(),
         name: zod.string().min(1),
         model_type: zod.string().optional(),
+        row_count: zod.number().optional(),
+        kind: zod.string().min(1).optional(),
+        environment: zod
+          .record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          )
+          .optional(),
+        datasetId: zod.guid().optional().describe("Legacy SDK alias"),
+        modelType: zod.string().optional().describe("Legacy SDK alias"),
       }),
     ),
   }),
