@@ -279,9 +279,9 @@ def storage_target_from_recording_url(
     if scheme in {"http", "https"}:
         from tfc.utils.storage_client import extract_object_key
 
-        key = extract_object_key(cleaned, upload_bucket)
-        if key and _is_safe_object_key(key):
-            return upload_bucket, key
+        http_key = extract_object_key(cleaned, upload_bucket)
+        if http_key and _is_safe_object_key(http_key):
+            return upload_bucket, http_key
     return None
 
 
@@ -316,7 +316,7 @@ def delete_managed_recording_object(
     try:
         from minio.error import S3Error
     except ImportError:
-        S3Error = None  # type: ignore[assignment]
+        S3Error = None  # type: ignore[assignment,misc]
 
     from tfc.utils.storage_client import get_storage_client
 
@@ -382,7 +382,9 @@ def purge_expired_simulation_recordings(
             batch = list(call_qs[:batch_size])
             if not batch:
                 break
-            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn, org_id=org_id)
+            res = scrub_expired_recording_urls(
+                batch, delete_object_fn=delete_fn, org_id=org_id
+            )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             call_ids = [row.id for row in batch]
@@ -401,7 +403,9 @@ def purge_expired_simulation_recordings(
             batch = list(snapshot_qs[:batch_size])
             if not batch:
                 break
-            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn, org_id=org_id)
+            res = scrub_expired_recording_urls(
+                batch, delete_object_fn=delete_fn, org_id=org_id
+            )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             if len(batch) < batch_size:

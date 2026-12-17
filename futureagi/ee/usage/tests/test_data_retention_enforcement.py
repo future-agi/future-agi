@@ -237,7 +237,9 @@ def test_delete_managed_recording_object_refuses_foreign_and_unowned_bucket_keys
 
     with (
         patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", bucket),
-        patch("tfc.utils.storage_client.get_storage_client", return_value=storage_client),
+        patch(
+            "tfc.utils.storage_client.get_storage_client", return_value=storage_client
+        ),
     ):
         # Foreign non-recording bucket key (e.g. another org dataset asset)
         assert (
@@ -371,7 +373,9 @@ def test_scrub_expired_recording_urls_enforces_cross_org_key_ownership():
 
     with (
         patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", bucket),
-        patch("tfc.utils.storage_client.get_storage_client", return_value=storage_client),
+        patch(
+            "tfc.utils.storage_client.get_storage_client", return_value=storage_client
+        ),
     ):
         res = dre.scrub_expired_recording_urls(
             [foreign_row, owned_row],
