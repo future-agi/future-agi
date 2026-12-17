@@ -535,7 +535,10 @@ function TopicGrid({
                     />
                   ) : (
                     <>
-                      {live && bars ? (
+                      {live && bars && sorting ? (
+                        // No count until its sorting finishes.
+                        <Box sx={right} data-testid="sorting-count" />
+                      ) : live && bars ? (
                         <Box
                           sx={{ ...right, color: "text.secondary" }}
                           title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
