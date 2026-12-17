@@ -40,14 +40,10 @@ export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
   return (
     apiKeys.find((k) => {
       if (!k) return false;
-      const candidates = [
-        k.id,
-        k.gateway_key_id,
-        k.gatewayKeyId,
-        k.name,
-        k.key_prefix,
-        k.keyPrefix,
-      ]
+      // Only the identities the gateway budget plugin matches: the gateway
+      // key id and the key name. A Django key UUID or key prefix is refused
+      // at save time, so it must not show as a match here either.
+      const candidates = [k.gateway_key_id, k.gatewayKeyId, k.name]
         .filter(Boolean)
         .map((c) => String(c).trim());
       return candidates.includes(token);
