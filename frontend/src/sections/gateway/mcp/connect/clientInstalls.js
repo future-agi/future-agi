@@ -4,7 +4,24 @@ import { mcpEndpoint, SLUG_PATTERN } from "../virtual/virtualServers";
 // key value: clients resolve the environment placeholder on the user's device.
 // Public format references are links, not a claim of installed-client proof.
 const json = (value) => JSON.stringify(value, null, 2);
+export function isPlaceholderGatewayUrl(baseUrl) {
+  if (!baseUrl) return false;
+  try {
+    const parsed = new URL(String(baseUrl).trim());
+    return (
+      parsed.hostname.toLowerCase().replace(/\.$/, "") === "your_gateway_url"
+    );
+  } catch {
+    return /your_gateway_url/i.test(String(baseUrl));
+  }
+}
+
 export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
+  if (isPlaceholderGatewayUrl(baseUrl)) {
+    throw new Error(
+      "The gateway URL is not configured. Set a real gateway address before creating a client install.",
+    );
+  }
   const base = new URL(baseUrl);
   if (
     !["https:", "http:"].includes(base.protocol) ||

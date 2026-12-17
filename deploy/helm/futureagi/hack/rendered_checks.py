@@ -1025,14 +1025,45 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
 
     # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
-    # a writable GATEWAY_POOL_STORE_PATH.
+    # a durable store (shared Redis or a mounted PVC backing GATEWAY_POOL_STORE_PATH).
     pool_keys = []
     for doc in workloads:
         if component(doc) != "agentcc-gateway":
             continue
+        spec = pod_spec(doc)
+        pvc_volumes = {
+            v["name"]
+            for v in spec.get("volumes", [])
+            if v.get("persistentVolumeClaim")
+        }
         for container in containers(doc):
-            if not env_values(container).get("GATEWAY_POOL_STORE_PATH"):
+            ev = env_values(container)
+            pool_path = ev.get("GATEWAY_POOL_STORE_PATH")
+            if not pool_path:
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            has_redis = bool(ev.get("AGENTCC_REDIS_ADDRESS"))
+            mounted_pvc_paths = [
+                m["mountPath"].rstrip("/")
+                for m in container.get("volumeMounts", [])
+                if m.get("name") in pvc_volumes and m.get("mountPath")
+            ]
+            has_pvc_store = bool(
+                pool_path
+                and any(
+                    pool_path == mp or pool_path.startswith(mp + "/")
+                    for mp in mounted_pvc_paths
+                )
+            )
+            if not has_redis and not has_pvc_store and not any(
+                "rediss://" in str(env_values(c).get("REDIS_URL", ""))
+                for w in workloads
+                if component(w) == "backend"
+                for c in containers(w)
+            ):
+                failed.append(
+                    f"{name}: gateway lacks a durable Connected Accounts store "
+                    "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
+                )
             found_key = None
             for entry in container.get("env", []):
                 if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
