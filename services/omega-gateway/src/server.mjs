@@ -31,6 +31,10 @@ import {
   resolveClientIp,
 } from "./client-ip.mjs";
 import {
+  apiKeyAssertionCacheKey,
+  createAssertionCache,
+} from "./assertion-cache.mjs";
+import {
   apiKeyCredential,
   checkPresentedAssertion,
   mintFromCredential,
@@ -295,8 +299,9 @@ export function createGateway({
   config = loadConfig(),
   fetchImpl = globalThis.fetch,
   rateLimiter,
-  apiKeyPreExchangeLimiter = createApiKeyDigestLimiter(),
+  apiKeyPreExchangeLimiter,
   apiKeyIdentityCache = new Map(),
+  apiKeyAssertionCache,
   exporter,
   log = defaultLog,
   manifest,
@@ -356,13 +361,30 @@ export function createGateway({
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
   const proxyWarningState = { warned: false };
-  // One exchange per cold key at a time: concurrent first calls wait for it, then go
-  // through the cached pre-limit instead of each paying an exchange.
+  const preExchangeLimiter =
+    apiKeyPreExchangeLimiter !== undefined
+      ? apiKeyPreExchangeLimiter
+      : createApiKeyDigestLimiter({
+          maxEntries: config.apiKeyDigestLimit?.maxEntries,
+          capacity: config.apiKeyDigestLimit?.capacity,
+          perSecond: config.apiKeyDigestLimit?.perSecond,
+        });
+  const assertionCache =
+    apiKeyAssertionCache !== undefined
+      ? apiKeyAssertionCache
+      : createAssertionCache({
+          maxEntries: config.assertionCache?.maxEntries,
+          ttlMs: config.assertionCache?.ttlMs,
+          refreshSkewMs: config.assertionCache?.refreshSkewMs,
+        });
+  // One exchange per cold key/scope at a time: concurrent first calls coalesce onto the
+  // single in-flight exchange and reuse the cached assertion once admitted.
   const apiKeyIdentityInflight = new Map();
   const deps = {
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
-    apiKeyPreExchangeLimiter,
+    apiKeyPreExchangeLimiter: preExchangeLimiter,
+    apiKeyAssertionCache: assertionCache,
     config,
     fetchImpl,
     limiter,
@@ -434,6 +456,7 @@ export function createGateway({
     console: consoleServer,
     lifecycle,
     rateLimiter: limiter,
+    assertionCache,
     exporter: spans,
     /** The Console route manifest in force: `current()`, `ready` (first load), `refresh()`. */
     routeManifest: manifestSource,
@@ -477,6 +500,7 @@ async function handle(
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
     apiKeyPreExchangeLimiter,
+    apiKeyAssertionCache,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -1084,119 +1108,209 @@ async function handle(
     return product.ok ? null : product;
   };
   let apiKeyDigest = null;
+  let credentialDigest = null;
+  let assertionKey = null;
+  let cachedAssertion = null;
+  let digestLimitTaken = null;
   let finishColdExchange = null;
+  const refundDigestLimit = () => {
+    if (!digestLimitTaken) return;
+    const taken = digestLimitTaken;
+    digestLimitTaken = null;
+    apiKeyPreExchangeLimiter?.refund?.(taken.digest, {
+      rateClass: taken.rateClass,
+      limit: taken.limit,
+    });
+  };
   if (presented.kind === "api-key") {
-    const credentialDigest = hashApiKeyCredential(
+    credentialDigest = hashApiKeyCredential(
       presented.apiKey,
       presented.secretKey,
     );
-    const preExchangeDigestLimit =
-      apiKeyPreExchangeLimiter?.take(credentialDigest);
+    const routeLimit = limitDescriptor(rateClass);
+    const preExchangeDigestLimit = apiKeyPreExchangeLimiter?.take(
+      credentialDigest,
+      { rateClass, limit: routeLimit },
+    );
     if (preExchangeDigestLimit && !preExchangeDigestLimit.allowed) {
       return refuse({
         status: 429,
         error: "omega_rate_limited",
         reason: "rate_limited",
-        rateClass: "api-key-exchange",
-        limit: preExchangeDigestLimit.limit,
+        rateClass: preExchangeDigestLimit.rateClass || rateClass,
+        limit: preExchangeDigestLimit.limit ?? routeLimit,
         plan: preExchangeDigestLimit.plan || "default",
         retryAfterSeconds: preExchangeDigestLimit.retryAfterSeconds,
       });
     }
+    if (preExchangeDigestLimit?.allowed) {
+      digestLimitTaken = {
+        digest: credentialDigest,
+        rateClass,
+        limit: routeLimit,
+      };
+    }
     apiKeyDigest = apiKeyCacheKey(presented, request);
-    let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
-    if (!cached && apiKeyIdentityInflight) {
-      const pending = apiKeyIdentityInflight.get(apiKeyDigest);
+    const assertionCacheEnabled =
+      Boolean(apiKeyAssertionCache) &&
+      (apiKeyAssertionCache.ttlMs === undefined ||
+        apiKeyAssertionCache.ttlMs > 0);
+    assertionKey = assertionCacheEnabled
+      ? apiKeyAssertionCacheKey({
+          apiKeyDigest: credentialDigest,
+          request,
+          scoped: decision.scoped,
+          routeTemplate: decision.route.path,
+          routePath,
+          rateClass,
+          issuer: config.assertionIssuer,
+        })
+      : null;
+    cachedAssertion = assertionKey
+      ? apiKeyAssertionCache.get(assertionKey)
+      : null;
+    const shouldCoalesce =
+      !cachedAssertion &&
+      Boolean(apiKeyIdentityInflight) &&
+      (assertionCacheEnabled ||
+        !getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest));
+    if (shouldCoalesce) {
+      const inflightKey = assertionKey ?? apiKeyDigest;
+      const pending = apiKeyIdentityInflight.get(inflightKey);
       if (pending) {
         await pending;
-        cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
+        if (assertionCacheEnabled) apiKeyAssertionCache?.recordCoalesced?.();
+        cachedAssertion = assertionKey
+          ? apiKeyAssertionCache.get(assertionKey)
+          : null;
       } else {
         let resolveExchange;
+        let finished = false;
         const exchange = new Promise((resolve) => {
           resolveExchange = resolve;
         });
-        apiKeyIdentityInflight.set(apiKeyDigest, exchange);
+        apiKeyIdentityInflight.set(inflightKey, exchange);
         finishColdExchange = () => {
-          if (apiKeyIdentityInflight.get(apiKeyDigest) === exchange)
-            apiKeyIdentityInflight.delete(apiKeyDigest);
+          if (finished) return;
+          finished = true;
+          if (apiKeyIdentityInflight.get(inflightKey) === exchange)
+            apiKeyIdentityInflight.delete(inflightKey);
           resolveExchange();
         };
       }
     }
-    // Pre-limit only a call the cached claims would admit: a session-only verb, a role below
-    // the floor, a scope pivot or a closed product is refused below on the verified claims,
-    // before the limiter, and spends nothing.
-    const cachedAdmits =
-      cached?.claims &&
-      !productWall(cached.claims) &&
-      !decideSessionOnly(decision.route, cached.claims, sessionOnly) &&
-      decideIdentity(decision, cached.claims).allowed;
-    if (cachedAdmits) {
-      const preRouteLimit = await limiter.take(rateClass, {
-        sub: cached.sub,
-        orgId: cached.orgId,
-        workspaceId: cached.workspaceId,
-        ip: derivedIp,
-      });
-      context.rateStore = preRouteLimit.store;
-      if (preRouteLimit.unavailable) {
-        return refuse({
-          status: 503,
-          error: "omega_rate_limit_unavailable",
-          reason: "rate_store_unavailable",
-          rateClass,
-          retryAfterSeconds: preRouteLimit.retryAfterSeconds,
-        });
-      }
-      if (!preRouteLimit.allowed) {
-        return refuse({
-          status: 429,
-          error: "omega_rate_limited",
-          reason: "rate_limited",
-          rateClass,
-          limit: limitDescriptor(rateClass),
-          plan: cached.plan || "default",
-          retryAfterSeconds: preRouteLimit.retryAfterSeconds,
-        });
-      }
-      preLimitedIdentity = cached;
-    }
   }
   let credential;
   try {
-    credential =
-      presented.kind === "assertion"
-        ? checkPresentedAssertion(presented.token, request, config)
-        : await mint();
-    if (apiKeyDigest && credential.token) {
-      setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims);
+    if (presented.kind === "api-key" && !cachedAssertion) {
+      const cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
+      // Pre-limit only a call the cached claims would admit: a session-only verb, a role below
+      // the floor, a scope pivot or a closed product is refused below on the verified claims,
+      // before the limiter, and spends nothing.
+      const cachedAdmits =
+        cached?.claims &&
+        !productWall(cached.claims) &&
+        !decideSessionOnly(decision.route, cached.claims, sessionOnly) &&
+        decideIdentity(decision, cached.claims).allowed;
+      if (cachedAdmits) {
+        const preRouteLimit = await limiter.take(rateClass, {
+          sub: cached.sub,
+          orgId: cached.orgId,
+          workspaceId: cached.workspaceId,
+          ip: derivedIp,
+        });
+        context.rateStore = preRouteLimit.store;
+        if (preRouteLimit.unavailable) {
+          return refuse({
+            status: 503,
+            error: "omega_rate_limit_unavailable",
+            reason: "rate_store_unavailable",
+            rateClass,
+            retryAfterSeconds: preRouteLimit.retryAfterSeconds,
+          });
+        }
+        if (!preRouteLimit.allowed) {
+          return refuse({
+            status: 429,
+            error: "omega_rate_limited",
+            reason: "rate_limited",
+            rateClass,
+            limit: limitDescriptor(rateClass),
+            plan: cached.plan || "default",
+            retryAfterSeconds: preRouteLimit.retryAfterSeconds,
+          });
+        }
+        preLimitedIdentity = cached;
+      }
+    }
+    if (cachedAssertion) {
+      credential = cachedAssertion;
+    } else {
+      credential =
+        presented.kind === "assertion"
+          ? checkPresentedAssertion(presented.token, request, config)
+          : await mint();
+      if (apiKeyDigest && credential.token) {
+        setCachedApiKeyIdentity(
+          apiKeyIdentityCache,
+          apiKeyDigest,
+          credential.claims,
+        );
+        if (credentialDigest) {
+          const plan =
+            typeof credential.claims.plan === "string" && credential.claims.plan
+              ? credential.claims.plan
+              : "default";
+          apiKeyPreExchangeLimiter?.rememberPlan?.(credentialDigest, plan);
+        }
+      }
+    }
+    if (!credential.token) {
+      if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+      if (preLimitedIdentity) {
+        if (credential.status === 401 && apiKeyDigest) {
+          apiKeyIdentityCache?.delete(apiKeyDigest);
+        }
+        refundDigestLimit();
+        await refundPreLimit();
+      }
+      return refuse(credential);
+    }
+    knownClaims = credential.claims;
+    const closed = productWall(credential.claims);
+    if (closed) {
+      if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+      refundDigestLimit();
+      await refundPreLimit();
+      return refuse(closed);
+    }
+    // Approvals, share links, sharing and settings take a person, never a key (session-only.mjs);
+    // refused before the limiter and the body, so a refused verb spends nothing.
+    const humanOnly = decideSessionOnly(
+      decision.route,
+      credential.claims,
+      sessionOnly,
+    );
+    if (humanOnly) {
+      if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+      refundDigestLimit();
+      await refundPreLimit();
+      return refuse(humanOnly);
+    }
+    const refusal = await admit(credential.claims);
+    if (refusal) {
+      if (refusal.status === 403) {
+        if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+        refundDigestLimit();
+      }
+      return refuse(refusal);
+    }
+    if (!cachedAssertion && assertionKey) {
+      apiKeyAssertionCache?.set(assertionKey, credential);
     }
   } finally {
     finishColdExchange?.();
   }
-  if (!credential.token) {
-    await refundPreLimit();
-    return refuse(credential);
-  }
-  knownClaims = credential.claims;
-  const closed = productWall(credential.claims);
-  if (closed) {
-    await refundPreLimit();
-    return refuse(closed);
-  }
-  // Approvals, share links, sharing and settings take a person, never a key (session-only.mjs);
-  // refused before the limiter and the body, so a refused verb spends nothing.
-  const humanOnly = decideSessionOnly(
-    decision.route,
-    credential.claims,
-    sessionOnly,
-  );
-  if (humanOnly) {
-    await refundPreLimit();
-    return refuse(humanOnly);
-  }
-  const refusal = await admit(credential.claims);
-  if (refusal) return refuse(refusal);
   // Proven, admitted to the product and limited like any request; never read or forwarded.
   if (decision.route.hiddenBy !== undefined) return respondHidden();
   const got = await read(credential.claims);
@@ -1225,23 +1339,32 @@ async function handle(
     ) {
       const admitted = credential.claims;
       credential = await mint();
-      if (!credential.token) return refuse(credential);
+      if (!credential.token) {
+        if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+        return refuse(credential);
+      }
       // The new key must speak for the person, tenant and credential the request was admitted
       // with: an issuer answer for another workspace (a re-pinned key, a changed default) is
       // refused, never forwarded (the Future AGI tab's copy for it says to reload). The refusal
       // line names the tenant the request was admitted for.
-      if (!sameIdentity(admitted, credential.claims))
+      if (!sameIdentity(admitted, credential.claims)) {
+        if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
         return refuse({
           status: 403,
           error: "omega_scope_mismatch",
           reason: "scope_mismatch",
           claims: admitted,
         });
+      }
       knownClaims = credential.claims;
       const reclosed = productWall(credential.claims);
-      if (reclosed) return refuse(reclosed);
+      if (reclosed) {
+        if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
+        return refuse(reclosed);
+      }
       const identity = decideIdentity(decision, credential.claims);
-      if (!identity.allowed)
+      if (!identity.allowed) {
+        if (assertionKey) apiKeyAssertionCache?.delete(assertionKey);
         return refuse({
           status: 403,
           error:
@@ -1250,6 +1373,10 @@ async function handle(
               : "omega_scope_mismatch",
           reason: identity.reason,
         });
+      }
+      if (assertionKey) {
+        apiKeyAssertionCache?.set(assertionKey, credential);
+      }
     }
     const body = got.body;
     const result = await forwardToEe({
@@ -1272,6 +1399,12 @@ async function handle(
       headers: base,
       trackStream: lifecycle.trackStream,
     });
+    if (assertionKey && (result.status === 401 || result.status === 403)) {
+      apiKeyAssertionCache?.delete(assertionKey);
+      if (result.status === 401 && apiKeyDigest) {
+        apiKeyIdentityCache?.delete(apiKeyDigest);
+      }
+    }
     if (result.error && !response.headersSent)
       respond(result.status, { error: result.error });
   } finally {

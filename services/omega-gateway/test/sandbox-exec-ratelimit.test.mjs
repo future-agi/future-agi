@@ -264,7 +264,8 @@ test("429 response names rateClass, limit, and plan, and refused API-key calls s
   assert.equal(r1.status, 200);
   const r2 = await call();
   assert.equal(r2.status, 200);
-  assert.equal(gateway.calls.exchange.length, 2);
+  // First call exchanges and caches the short-lived assertion; second admitted call reuses it.
+  assert.equal(gateway.calls.exchange.length, 1);
   assert.equal(gateway.calls.upstream.length, 2);
 
   // Third call hits sandbox-exec 429 BEFORE key exchange is called again.
@@ -287,7 +288,7 @@ test("429 response names rateClass, limit, and plan, and refused API-key calls s
   });
   assert.equal(
     gateway.calls.exchange.length,
-    2,
+    1,
     "refused 429 call must not pay a key exchange",
   );
   assert.equal(gateway.calls.upstream.length, 2);
@@ -350,6 +351,7 @@ test("concurrent first calls on one cold API key pay one key exchange and are th
 });
 
 test("a token taken on cached API-key claims is refunded when the exchange or the fresh claims refuse the call", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const tightLimiter = createRateLimiter({
     store: createMemoryStore(),
     classes: {
@@ -401,6 +403,8 @@ test("a token taken on cached API-key claims is refunded when the exchange or th
 
   // Spends one of the two tokens and caches the key's claims.
   assert.equal((await call()).status, 200);
+  // Expire the short-lived assertion cache while the 24h identity cache remains warm.
+  t.mock.timers.tick(60_000);
   // The cached claims admit the call, so it is pre-limited; the exchange then refuses it.
   next = "revoked";
   assert.equal((await call()).status, 401);
@@ -557,8 +561,8 @@ test("pre-exchange API-key-digest LRU limiter blocks with 429 limit/plan before 
   assert.equal((await call()).status, 200);
   const lookupsAfterAllowed = cacheLookups;
   const exchangesAfterAllowed = gateway.calls.exchange.length;
-  assert.ok(lookupsAfterAllowed >= 2);
-  assert.equal(exchangesAfterAllowed, 2);
+  assert.ok(lookupsAfterAllowed >= 1);
+  assert.equal(exchangesAfterAllowed, 1);
 
   // Third call (even with a different x-workspace-id header) must 429 BEFORE cache lookup and mint().
   const refused = await call(IDENTITY.workspaceId);
@@ -770,4 +774,258 @@ test("in-process mock 20-worker API-key loopback load sustains >= 25 exec/s with
     p50Ms < 500,
     `expected p50 < 500ms in-process loopback, measured ${p50Ms.toFixed(1)}ms`,
   );
+});
+
+test("20-worker cold API-key loopback benchmark with realistic 120ms FA exchange latency deduplicates via singleflight and sustains >= 25 exec/s with p50 < 500ms", async (t) => {
+  const SIMULATED_EXCHANGE_LATENCY_MS = 120;
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    handler: {
+      exchange: async () => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, SIMULATED_EXCHANGE_LATENCY_MS),
+        );
+        return new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    },
+  });
+
+  const workers = 20;
+  const perWorker = 5;
+  const latenciesMs = [];
+  const started = performance.now();
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (let i = 0; i < perWorker; i += 1) {
+        const reqStart = performance.now();
+        const res = await fetch(`${gateway.base}${EXEC_PATH}`, {
+          method: "POST",
+          headers: {
+            "x-api-key": "bench-realistic-api-key",
+            "x-secret-key": "bench-realistic-secret-key",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ command: "echo ok" }),
+        });
+        assert.equal(res.status, 200);
+        await res.arrayBuffer();
+        latenciesMs.push(performance.now() - reqStart);
+      }
+    }),
+  );
+  const elapsedSec = (performance.now() - started) / 1000;
+  latenciesMs.sort((a, b) => a - b);
+  const p50Ms = latenciesMs[Math.floor(latenciesMs.length / 2)];
+  const p95Ms = latenciesMs[Math.floor(latenciesMs.length * 0.95)];
+  const throughput = latenciesMs.length / elapsedSec;
+
+  assert.equal(latenciesMs.length, 100);
+  assert.equal(gateway.calls.upstream.length, 100);
+  assert.equal(
+    gateway.calls.exchange.length,
+    1,
+    `expected singleflight + cache to trigger 1 FA exchange, saw ${gateway.calls.exchange.length}`,
+  );
+  assert.ok(
+    gateway.gateway.assertionCache.stats.hits >= 80,
+    `expected >= 80 assertion cache hits, saw ${gateway.gateway.assertionCache.stats.hits}`,
+  );
+  assert.ok(
+    gateway.gateway.assertionCache.stats.coalesced >= 1,
+    `expected concurrent cold workers to coalesce, saw ${gateway.gateway.assertionCache.stats.coalesced}`,
+  );
+  assert.ok(
+    throughput >= 25,
+    `expected >= 25 exec/s under 120ms FA latency, measured ${throughput.toFixed(1)}/s`,
+  );
+  assert.ok(
+    p50Ms < 500,
+    `expected p50 < 500ms under 120ms FA latency, measured ${p50Ms.toFixed(1)}ms (p95=${p95Ms.toFixed(1)}ms)`,
+  );
+});
+
+test("aligned pre-exchange digest limiter returns 429 with 0 FA exchanges even when identity cache is cold/evicted or non-key headers vary", async (t) => {
+  const backingCache = new Map();
+  let cacheLookups = 0;
+  const spyCache = {
+    get(key) {
+      cacheLookups += 1;
+      return backingCache.get(key);
+    },
+    set: (k, v) => backingCache.set(k, v),
+    delete: (k) => backingCache.delete(k),
+    clear: () => backingCache.clear(),
+    keys: () => backingCache.keys(),
+    get size() {
+      return backingCache.size;
+    },
+  };
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    apiKeyIdentityCache: spyCache,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const call = (extraHeaders = {}) =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "parity-exhaust-key",
+        "x-secret-key": "parity-exhaust-secret",
+        "content-type": "application/json",
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Exhaust the 2-token sandbox-exec limit.
+  assert.equal((await call()).status, 200);
+  assert.equal((await call()).status, 200);
+  const exchangesBeforeExhausted = gateway.calls.exchange.length;
+  assert.equal(exchangesBeforeExhausted, 1);
+
+  // Evict both identity and assertion caches to simulate cold/evicted state.
+  spyCache.clear();
+  gateway.gateway.assertionCache.clear();
+  const lookupsBeforeRefused = cacheLookups;
+
+  // Call 3 (cold/evicted caches) must 429 on sandbox-exec with 0 exchanges and 0 cache lookups.
+  const r3 = await call();
+  assert.equal(r3.status, 429);
+  assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+  const body3 = await r3.json();
+  assert.equal(body3.error, "omega_rate_limited");
+  assert.equal(body3.rateClass, "sandbox-exec");
+  assert.equal(body3.plan, "pro");
+  assert.deepEqual(body3.limit, {
+    scope: "user",
+    perSecond: 0.001,
+    burst: 2,
+  });
+  assert.equal(gateway.calls.exchange.length, exchangesBeforeExhausted);
+  assert.equal(cacheLookups, lookupsBeforeRefused);
+
+  // Call 4 (varying x-workspace-id and x-organization-id headers) must also 429 with 0 exchanges.
+  const r4 = await call({
+    "x-workspace-id": "99999999-9999-4999-8999-999999999999",
+    "x-organization-id": "88888888-8888-4888-8888-888888888888",
+  });
+  assert.equal(r4.status, 429);
+  const body4 = await r4.json();
+  assert.equal(body4.rateClass, "sandbox-exec");
+  assert.equal(body4.plan, "pro");
+  assert.equal(gateway.calls.exchange.length, exchangesBeforeExhausted);
+  assert.equal(cacheLookups, lookupsBeforeRefused);
+  assert.equal(gateway.calls.upstream.length, 2);
+});
+
+test("allowed API key within its sandbox-exec limit is not double-counted across pre-exchange and identity limiters", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const exactLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [
+        { scope: "user", capacity: 50, perSecond: 50 },
+        { scope: "workspace", capacity: 150, perSecond: 150 },
+      ],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: exactLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "no-double-count-key",
+        "x-secret-key": "no-double-count-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Full 50-request burst at t=0 must all succeed (not throttled at 25!).
+  for (let i = 0; i < 50; i += 1) {
+    assert.equal((await call()).status, 200, `call ${i + 1}/50 must succeed`);
+  }
+  assert.equal(gateway.calls.exchange.length, 1);
+
+  // 51st call at t=0 hits 429 with 0 extra exchanges.
+  const over = await call();
+  assert.equal(over.status, 429);
+  assert.equal((await over.json()).rateClass, "sandbox-exec");
+  assert.equal(gateway.calls.exchange.length, 1);
+
+  // After 1 second (50/s refill), another full 50 requests succeed cleanly.
+  t.mock.timers.tick(1_000);
+  for (let i = 0; i < 50; i += 1) {
+    assert.equal(
+      (await call()).status,
+      200,
+      `refilled call ${i + 1}/50 must succeed`,
+    );
+  }
+  assert.equal(gateway.calls.upstream.length, 100);
+  assert.equal(gateway.calls.exchange.length, 1);
 });
