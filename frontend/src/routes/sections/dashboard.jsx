@@ -27,6 +27,7 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
@@ -66,6 +67,9 @@ const ExperimentSummary = lazyWithRetry(
 );
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
+);
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
 );
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
@@ -1572,6 +1576,25 @@ export const dashboardRoutes = (
         {
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
+        },
+        // Keep the deep-link routes ahead of the dataset wildcard. When the
+        // launch surface is off, redirect at the route boundary so the page
+        // never mounts and cannot start Leaderboards queries.
+        {
+          path: "leaderboards",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
+        },
+        {
+          path: "leaderboards/:leaderboardId",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
         },
         {
           path: ":dataset",

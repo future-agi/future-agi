@@ -76,6 +76,7 @@ export const paths = {
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
+    leaderboards: `${ROOTS.DASHBOARD}/develop/leaderboards`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,

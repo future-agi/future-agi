@@ -7,6 +7,7 @@ import {
   useWorkspacesList,
 } from "src/api/workspaces/list";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { SKILLS_NAV_ICON } from "src/sections/skills/components/skillIcons";
 import { agentsSidebarPath } from "src/sections/agent-playground/agentsTabs";
 import { usePathname } from "src/routes/hooks";
@@ -177,6 +178,7 @@ export function useNavData() {
       {
         title: "Dataset",
         path: paths.dashboard.develop,
+        activeExcludes: [paths.dashboard.leaderboards],
         icon: ICONS.develop,
         eventTrigger: () => {
           trackEvent(Events.navigationDatasetClicked, {
@@ -184,6 +186,15 @@ export function useNavData() {
           });
         },
       },
+      ...(isSurfaceShown("exp.leaderboards")
+        ? [
+            {
+              title: "Leaderboards",
+              path: paths.dashboard.leaderboards,
+              icon: <Iconify icon="solar:cup-star-linear" />,
+            },
+          ]
+        : []),
       {
         title: "Prompts",
         path: paths.dashboard.workbench,
