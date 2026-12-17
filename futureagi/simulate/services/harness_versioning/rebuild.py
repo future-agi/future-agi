@@ -1342,9 +1342,7 @@ def on_turn_event(
         elif nudge is not None and kind == "turn_completed":
             end_nudge_turn(conversation_id, nudge.id, sequence, payload)
         elif (
-            nudge is None
-            and kind == "turn_completed"
-            and _is_post_build_check(command)
+            nudge is None and kind == "turn_completed" and _is_post_build_check(command)
         ):
             stop_after_platform_turn(conversation_id)
         elif (
