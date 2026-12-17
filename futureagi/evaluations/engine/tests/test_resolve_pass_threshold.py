@@ -134,3 +134,10 @@ def test_switch_on_runtime_override_wins_over_version_none_threshold():
     runtime_config = {"run_config": {"pass_threshold": 0.3}}
     with override_settings(**{SETTING_NAME: 1}):
         assert resolve_pass_threshold(template, runtime_config, version) == 0.3
+
+
+def test_switch_on_recovers_threshold_from_version_config_snapshot_before_default():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=None, config_snapshot={"pass_threshold": 0.7})
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, version) == 0.7
