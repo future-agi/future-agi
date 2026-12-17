@@ -2,7 +2,11 @@ import React, { lazy, Suspense, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useOutletContext,
+  useSearchParams,
+} from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -11,6 +15,7 @@ import { useInsightsConfigs } from "src/sections/projects/Insights/insightsApi";
 import { useTopicsConfig, errorStatus, unitWords } from "../api/configApi";
 import { isTopicSource } from "../topicsFromInsights";
 import LiveSettings from "./LiveSettings";
+import TopicsSettingsDrawer from "./customize/TopicsSettingsDrawer";
 
 const LiveDashboard = lazy(() => import("./LiveDashboard"));
 const pending = (
@@ -136,6 +141,9 @@ Onboarding.propTypes = {
 // the report-based view (`children`), with a way to set up live Topics.
 export default function LiveBoundary({ projectId, children }) {
   const [settings, setSettings] = useState(false);
+  // Settings' "+ Add grouping" opens the New grouping drawer on the page.
+  const [adding, setAdding] = useState(false);
+  const project = useOutletContext()?.project;
   const [params, setParams] = useSearchParams();
   const canWrite = useCanStartRuns();
   // ?settings=1 (the hub's "Open Settings") opens the settings once for
@@ -215,6 +223,8 @@ export default function LiveBoundary({ projectId, children }) {
             canWrite={canWrite}
             onSettings={() => setSettings(true)}
             onRefresh={config.refetch}
+            addGrouping={adding}
+            onAddGroupingClosed={() => setAdding(false)}
           />
         </Suspense>
       ) : firstUse ? (
@@ -246,7 +256,19 @@ export default function LiveBoundary({ projectId, children }) {
           {children}
         </>
       )}
-      {settings && canWrite && (
+      {settings && canWrite && active && (
+        <TopicsSettingsDrawer
+          projectId={projectId}
+          projectName={project?.name}
+          config={item}
+          onAddGrouping={() => {
+            setSettings(false);
+            setAdding(true);
+          }}
+          onClose={() => setSettings(false)}
+        />
+      )}
+      {settings && canWrite && !active && (
         <LiveSettings
           projectId={projectId}
           config={item}

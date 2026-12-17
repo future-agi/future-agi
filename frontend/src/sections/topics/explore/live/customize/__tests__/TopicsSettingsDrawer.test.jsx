@@ -1,0 +1,260 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({
+  save: vi.fn(),
+  enable: vi.fn(),
+  disable: vi.fn(),
+  pricing: { data: undefined },
+  alerts: { data: { alerts: [] } },
+  create: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+  snack: vi.fn(),
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => h.snack(...args),
+  closeSnackbar: vi.fn(),
+}));
+vi.mock("../../../api/configApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSaveTopicsConfig: () => ({ mutateAsync: h.save }),
+  useEnableTopics: () => ({ mutateAsync: h.enable }),
+  useDisableTopics: () => ({ mutateAsync: h.disable }),
+}));
+vi.mock("../../../api/alertsApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTopicAlerts: () => h.alerts,
+  createTopicAlert: (...args) => h.create(...args),
+  updateTopicAlert: (...args) => h.update(...args),
+  deleteTopicAlert: (...args) => h.remove(...args),
+  refreshAlerts: vi.fn(),
+}));
+vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
+
+import TopicsSettingsDrawer from "../TopicsSettingsDrawer";
+import {
+  alertsText,
+  lensesBody,
+  lensesChanged,
+  savedText,
+  weekCredits,
+  weekUnits,
+} from "../settingsModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const CONFIG = {
+  project_id: "p1",
+  status: "live",
+  unit: "sessions",
+  unit_label: { one: "session", many: "sessions" },
+  reading_mode: "model",
+  reading_model: "fast",
+  coverage_rate: 1,
+  readiness_s: 600,
+  redact_pii: false,
+  naming_language: "",
+  environment: "",
+  lenses: [
+    { id: "want", name: "What users want", enabled: true },
+    { id: "short", name: "Where AI falls short", enabled: true },
+    {
+      id: "plan",
+      name: "Plan",
+      question: "Which plan?",
+      mode: "list",
+      labels: ["Free", "Pro"],
+      enabled: true,
+    },
+    { id: "did", name: "What the AI did", map_only: true, enabled: true },
+  ],
+};
+
+function setup(config = CONFIG, props = {}) {
+  const onClose = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider theme={theme}>
+        <TopicsSettingsDrawer
+          projectId="p1"
+          projectName="support-agent"
+          config={config}
+          onClose={onClose}
+          {...props}
+        />
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+  return { onClose };
+}
+const setSample = (value) =>
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Sample percent" }), {
+    target: { value },
+  });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.pricing = {
+    data: {
+      billed: true,
+      per_1k: { topics: { fast: 2, balanced: 3, thorough: 8 } },
+      week_estimate: { sessions: 10000, credits: 20 },
+      cap: { used: 12 },
+    },
+  };
+  h.alerts = { data: { alerts: [] } };
+  h.save.mockImplementation(async (body) => ({ ...CONFIG, ...body }));
+});
+
+describe("Topics settings", () => {
+  it("leads with the credits a week, and compares the reading models", () => {
+    setup();
+    expect(
+      screen.getByRole("dialog", { name: "Topics settings" }),
+    ).toBeVisible();
+    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^20$/);
+    expect(screen.getByText("credits a week")).toBeVisible();
+    expect(screen.getByText("Credits a week by reading model")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Sample" }));
+    setSample("20");
+    expect(screen.getByTestId("week-credits")).toHaveTextContent(/^4$/);
+  });
+
+  it("saves coverage, language, groupings, privacy and the wait, then says when they apply", async () => {
+    const { onClose } = setup();
+    fireEvent.click(screen.getByRole("radio", { name: "Sample" }));
+    setSample("20");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Plan" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Redact personal data" }),
+    );
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes" }), {
+      target: { value: "15" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(h.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project_id: "p1",
+        coverage_rate: 0.2,
+        readiness_s: 900,
+        redact_pii: true,
+        naming_language: "",
+        lenses: [
+          { id: "want", enabled: true },
+          { id: "short", enabled: true },
+          {
+            id: "plan",
+            name: "Plan",
+            question: "Which plan?",
+            mode: "list",
+            labels: ["Free", "Pro"],
+            enabled: false,
+          },
+        ],
+      }),
+    );
+    expect(h.snack.mock.calls[0][0]).toBe(
+      "Settings saved. New sessions use them within about 15 minutes: 20% of sessions, about 4 credits a week.",
+    );
+  });
+
+  it("keeps at least one grouping on", () => {
+    setup();
+    fireEvent.click(screen.getByRole("checkbox", { name: "What users want" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Where AI falls short" }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Plan" }));
+    expect(screen.getByText("Keep at least one grouping on.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("turns Topics off for the project, and says nothing more is read", async () => {
+    const { onClose } = setup();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Topics for this project" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Turn off Topics" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(h.disable).toHaveBeenCalledWith({ project_id: "p1" });
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.snack.mock.calls[0][0]).toBe(
+      "Topics is off for support-agent. Nothing more is read.",
+    );
+  });
+
+  it("switches the project's alerts on with their thresholds", async () => {
+    setup();
+    fireEvent.change(screen.getByRole("textbox", { name: "Slack webhook" }), {
+      target: { value: "https://hooks.slack.com/services/T/B/x" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Alert when a new topic appears" }),
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Alert on drops" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+    expect(h.create).toHaveBeenCalledWith({
+      project_id: "p1",
+      kind: "new_topic",
+      threshold: 0,
+      slack_webhook_url: "https://hooks.slack.com/services/T/B/x",
+    });
+    expect(h.create).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "measure_drop_points", threshold: 0.1 }),
+    );
+  });
+
+  it("offers Add grouping from the groupings", () => {
+    const onAddGrouping = vi.fn();
+    setup(CONFIG, { onAddGrouping });
+    fireEvent.click(screen.getByRole("button", { name: "+ Add grouping" }));
+    expect(onAddGrouping).toHaveBeenCalled();
+  });
+});
+
+describe("settingsModel", () => {
+  it("prices a week from what was read, scaled to the coverage", () => {
+    const units = weekUnits({ week_estimate: { sessions: 2000 } }, 0.5);
+    expect(units).toBe(4000);
+    expect(weekCredits({ units, rate: 0.25, per1k: 3 })).toBe(3);
+    expect(weekCredits({ units, rate: 1, per1k: 3, basic: true })).toBe(0);
+    expect(weekCredits({ units: null, rate: 1, per1k: 3 })).toBeNull();
+  });
+  it("sends every grouping back, only when one was switched", () => {
+    expect(lensesChanged(CONFIG, { want: true })).toBe(false);
+    expect(lensesChanged(CONFIG, { short: false })).toBe(true);
+    expect(lensesBody(CONFIG, { short: false }).map((l) => l.id)).toEqual([
+      "want",
+      "short",
+      "plan",
+    ]);
+  });
+  it("words the saved settings and where alerts go", () => {
+    expect(savedText({ minutes: 10, rate: 1, many: "calls" })).toBe(
+      "Settings saved. New calls use them within about 10 minutes: all calls.",
+    );
+    const alerts = [
+      { kind: "new_topic", topic_id: null, status: "on", threshold: 0 },
+      {
+        kind: "measure_drop_points",
+        topic_id: null,
+        status: "on",
+        threshold: 0.1,
+      },
+      { kind: "volume_jump", topic_id: "t1", status: "on", threshold: 50 },
+    ];
+    expect(alertsText(alerts, "sessions")).toBe(
+      "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points. They are listed under Observe › Alerts.",
+    );
+    expect(alertsText([], "sessions")).toMatch(/^No Topics alerts are on/);
+  });
+});

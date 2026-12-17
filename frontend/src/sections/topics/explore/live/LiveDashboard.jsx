@@ -80,6 +80,8 @@ import EditTopics from "./customize/EditTopics";
 import TopicHistory from "./customize/TopicHistory";
 import { POSITION_SORT, doneText, sortChoices } from "./customize/editModel";
 import NewGroupingDrawer from "./customize/NewGroupingDrawer";
+import { alertsText } from "./customize/settingsModel";
+import { fetchTopicAlerts } from "../api/alertsApi";
 import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
@@ -433,6 +435,7 @@ function liveMenuItems({
   onReview,
   onEdit,
   onSettings,
+  onAlerts,
   onRefresh,
   onExport,
 }) {
@@ -463,6 +466,13 @@ function liveMenuItems({
       onClick: onSettings,
     },
     {
+      id: "alerts",
+      label: "Alerts",
+      icon: "solar:bell-linear",
+      detail: "Where topic alerts are sent",
+      onClick: onAlerts,
+    },
+    {
       id: "refresh",
       label: "Refresh",
       icon: "solar:refresh-linear",
@@ -491,6 +501,7 @@ PageMenu.propTypes = {
   canWrite: PropTypes.bool,
   onReview: PropTypes.func,
   onEdit: PropTypes.func,
+  onAlerts: PropTypes.func,
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
@@ -564,6 +575,8 @@ function ReadyDashboard({
   canWrite,
   onSettings,
   onRefresh,
+  addGrouping = false,
+  onAddGroupingClosed,
 }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -837,6 +850,32 @@ function ReadyDashboard({
     change({ view: null });
     setSplit(null);
     setEditing(true);
+  };
+  // ⋯ › Alerts: where Topics alerts go, with a way to change them.
+  const showAlerts = async () => {
+    let text;
+    try {
+      const read = await fetchTopicAlerts(projectId);
+      text = alertsText(read?.alerts, counted.many);
+    } catch {
+      text = "Could not read the alerts. Try again.";
+    }
+    const toSettings = (key) => (
+      <Button
+        color="inherit"
+        size="small"
+        onClick={() => {
+          closeSnackbar(key);
+          onSettings();
+        }}
+      >
+        Change in Settings
+      </Button>
+    );
+    enqueueSnackbar(text, {
+      variant: "info",
+      action: canWrite ? toSettings : undefined,
+    });
   };
   const editFromRow = () => {
     startEditing();
@@ -1262,6 +1301,7 @@ function ReadyDashboard({
             }}
             onReview={() => setReview(true)}
             onEdit={lens && !editing ? startEditing : undefined}
+            onAlerts={showAlerts}
             onExport={exportable ? download : undefined}
           />
         </Stack>
@@ -1281,12 +1321,15 @@ function ReadyDashboard({
         <LensSorting lens={lens} empty={Boolean(source) && !topics.length} />
       )}
       {body}
-      {adding && (
+      {(adding || addGrouping) && (
         <NewGroupingDrawer
           projectId={projectId}
           config={config}
           onCreated={(id) => id && chooseGrouping(id)}
-          onClose={() => setAdding(false)}
+          onClose={() => {
+            setAdding(false);
+            onAddGroupingClosed?.();
+          }}
         />
       )}
       {review && (
@@ -1308,6 +1351,9 @@ LiveDashboard.propTypes = {
   canWrite: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
+  // Settings asked for the New grouping drawer.
+  addGrouping: PropTypes.bool,
+  onAddGroupingClosed: PropTypes.func,
 };
 
 ReadyDashboard.propTypes = {

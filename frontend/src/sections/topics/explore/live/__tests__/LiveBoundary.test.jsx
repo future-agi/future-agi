@@ -316,6 +316,7 @@ describe("Live Topics workspace", () => {
       if (path.endsWith("/pricing/"))
         return ok({ billed: false, per_1k: { topics: {} }, cap: {} });
       if (path.endsWith("/edits/")) return ok({ version: 2, edits: [] });
+      if (path.endsWith("/alerts/")) return ok({ alerts: [] });
       throw new Error("Unexpected eager request " + path);
     });
   };
@@ -421,6 +422,7 @@ describe("Live Topics workspace", () => {
       "New topics",
       "Edit topics",
       "Settings",
+      "Alerts",
       "Refresh",
       "Export CSV",
     ]);
@@ -457,8 +459,12 @@ describe("Live Topics workspace", () => {
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
     expect(
-      await screen.findByRole("dialog", { name: "Live Topics" }),
+      await screen.findByRole("dialog", { name: "Topics settings" }),
     ).toBeVisible();
+    expect(screen.getByText("Coverage and cost")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "Redact personal data" }),
+    ).not.toBeChecked();
   });
   it("turns the list into Edit topics from the ⋯ menu, and leaves it on Done", async () => {
     serveLive();
@@ -488,7 +494,12 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     openMenu();
-    expect(menuItems()).toEqual(["New topics", "Refresh", "Export CSV"]);
+    expect(menuItems()).toEqual([
+      "New topics",
+      "Alerts",
+      "Refresh",
+      "Export CSV",
+    ]);
   });
   it("keeps New topics waiting and says Paused while sorting is paused", async () => {
     serveLive({ status: "paused_credits" });
