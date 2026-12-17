@@ -1589,6 +1589,59 @@ def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
     return fallback_trace_id
 
 
+def _native_dispatch(
+    experiment_id,
+    context,
+    *,
+    dataset_id=None,
+    column_id=None,
+    row_id=None,
+    full_plan=False,
+):
+    """Resolve only the admitted native context; no latest-run guessing.
+
+    The persisted execution plan is re-read at every entry. A row entry must be
+    one of that plan's rows; setup and acknowledgement (full_plan) additionally
+    re-derive the plan target from the canonical bound run.
+    """
+    from django.db import transaction
+
+    from model_hub.services.experiment_run_writes import RunWriteError, _digest
+    from model_hub.services.experiment_submit import validate_execution_plan
+    from model_hub.services.native_run_recording import _bound_run
+    from tfc.routers import force_primary
+
+    with force_primary(), transaction.atomic():
+        experiment = ExperimentsTable.no_workspace_objects.select_related(
+            "dataset"
+        ).get(
+            pk=experiment_id,
+            deleted=False,
+        )
+        if not isinstance(context, dict) or not context.get("run_id"):
+            raise RunWriteError("native dispatch context is missing")
+        dataset, run, binding = _bound_run(experiment.dataset, context["run_id"])
+        if (
+            str(binding.snapshot.experiment_id) != str(experiment_id)
+            or str(binding.execution_id) != context.get("execution_id")
+            or str(binding.native_config_id) != context.get("config_id")
+            or (
+                dataset_id is not None
+                and str(binding.snapshot.snapshot_dataset_id) != str(dataset_id)
+            )
+            or (
+                column_id is not None
+                and str(binding.output_column_id) != str(column_id)
+            )
+            or (run.metadata or {}).get("native_dispatch_hash") != _digest(context)
+        ):
+            raise RunWriteError("native dispatch does not match the admitted execution")
+        validate_execution_plan(
+            experiment, context, run, binding, row_id=row_id, full=full_plan
+        )
+        return dataset, run, binding
+
+
 # Standalone functions for Celery tasks
 def _process_row_impl(
     row_id: uuid.UUID,

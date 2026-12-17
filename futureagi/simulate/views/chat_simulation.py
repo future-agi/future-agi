@@ -49,6 +49,7 @@ from simulate.services.chat_sim import (
     lookup_sdk_chat_send,
     send_message_to_chat,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -290,6 +291,7 @@ class RunTestChatExecutionView(APIView):
         responses={
             200: RunTestChatExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -310,6 +312,10 @@ class RunTestChatExecutionView(APIView):
             run_test = get_object_or_404(
                 RunTest, id=run_test_id, organization=user_organization, deleted=False
             )
+            # Each chat here is metered as text, whatever the agent.
+            refusal = call_usage_response(run_test, action="text_call")
+            if refusal is not None:
+                return refusal
 
             scenarios = list(
                 run_test.scenarios.filter(deleted=False).values_list("id", flat=True)

@@ -310,13 +310,15 @@ _HARNESS_ATTRIBUTIONS = frozenset(
 )
 _HARNESS_PUBLIC_CODES = frozenset(
     "agent_crashed_on_start chat_ingress_unsupported compose_unsupported "
-    "credentials_missing credentials_rejected dependency_exited "
-    "dependency_install_failed design_unfinished design_waiting "
-    "egress_blocked entrypoint_ambiguous env_var_missing internal_error "
-    "language_unsupported lockfile_out_of_sync python_extra_missing "
-    "python_version_unsupported question_unanswered secret_in_repo "
-    "source_folder_unusable source_schema_unsupported source_unreachable "
-    "tool_not_bound voice_transport_unsupported".split()
+    "credentials_missing credentials_rejected cua_endpoint_auth_failed "
+    "cua_endpoint_protocol_error cua_endpoint_timeout cua_endpoint_unreachable "
+    "dependency_exited dependency_install_failed design_unfinished "
+    "design_waiting egress_blocked entrypoint_ambiguous env_var_missing "
+    "internal_error language_unsupported lockfile_out_of_sync "
+    "python_extra_missing python_version_unsupported question_unanswered "
+    "secret_in_repo source_folder_unusable source_schema_unsupported "
+    "source_unreachable surface_mismatch tool_not_bound "
+    "voice_transport_unsupported".split()
 )
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _INCIDENT_REF = re.compile(r"HX-[0-9A-HJKMNP-TV-Z]{8}")

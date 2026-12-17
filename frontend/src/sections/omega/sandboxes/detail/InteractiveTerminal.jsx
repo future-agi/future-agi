@@ -87,7 +87,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       "system",
       `Connected to ${sandbox.name} (${sandbox.id}) · /workspace`,
     ),
-    // Caps may still be loading here (PTY is opt-in, OME-1823), so the greeting
+    // Caps may still be loading here (PTY is opt-in), so the greeting
     // names no PTY state; the header shows Connect Live PTY or why it is absent.
     makeLine("system", "Single-command SSE shell ready. Type any shell command below."),
   ]);
@@ -129,7 +129,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   }, []);
 
   const connectPty = useCallback(async () => {
-    // PTY is opt-in (OME-1823): never ask for a channel token the caps reply does not offer.
+    // PTY is opt-in: never ask for a channel token the caps reply does not offer.
     if (!ptyAllowedByCaps) return;
     if (ptyRef.current) {
       ptyRef.current.close();

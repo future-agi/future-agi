@@ -13,6 +13,11 @@ from uuid import UUID
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
+
 pytestmark = pytest.mark.unit
 START = datetime(2026, 8, 1, 12, 15, tzinfo=UTC)
 END = START + timedelta(minutes=30)
@@ -333,7 +338,11 @@ def public_list(route):
             "page_size": 1,
             "page_number": 1 if empty else 0,
         }
-        return route.public(params, method), calls, route.view
+        # The fake answers only the page statements (len(calls) is pinned
+        # below), not the trajectory schema probe: pin the pre-040 state.
+        with pinned_read_state(TrajectoryReadState.NOT_READY):
+            response = route.public(params, method)
+        return response, calls, route.view
 
     return call
 
