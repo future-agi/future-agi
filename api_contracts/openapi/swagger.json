@@ -36304,7 +36304,7 @@
             "patch": {
                 "operationId": "model-hub_eval-templates_composite_partial_update",
                 "summary": "PATCH — partial update of a composite eval.",
-                "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).",
+                "description": "Supported fields (all optional):\n  name, description, tags,\n  aggregation_enabled, aggregation_function,\n  child_template_ids (replaces the child list),\n  child_weights (map of child_id -> weight).\n\nChild pins merge per child: omitting child_pinned_versions, passing null or {},\nor omitting a retained child keeps its live pin; mapping a child to null or \"\"\nclears its pin; deleted or mismatched retained pins return 400.",
                 "parameters": [
                     {
                         "name": "data",
