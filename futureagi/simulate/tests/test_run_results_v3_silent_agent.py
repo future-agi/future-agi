@@ -169,9 +169,9 @@ def _hosted_job(
     return job, attempt
 
 
-def _required_eval_config(run_test, *, name="Policy", required=True):
+def _required_eval_config(run_test, *, name="policy", required=True):
     template = EvalTemplate.objects.create(
-        name=f"{name}-{uuid.uuid4().hex[:6]}",
+        name=f"{name.lower()}-{uuid.uuid4().hex[:6]}",
         organization=run_test.organization,
         workspace=run_test.workspace,
         owner="user",
@@ -476,9 +476,11 @@ class TestCallRowsAndReceiptGrading:
             {
                 "name": "booked",
                 "passed": None,
+                "verdict": "skipped",
+                "subject_kind": "task",
+                "display_name": "booked",
                 "result": "inconclusive",
                 "reason": SILENT_AGENT_SKIP_REASON,
-                "subject_kind": "task",
             }
         ]
 
@@ -524,8 +526,8 @@ class TestCallRowsAndReceiptGrading:
         execution, scenario = run
         meta = {
             "sub_goals": [
-                {"name": "booked", "passed": True},
-                {"name": "blocked", "passed": False, "reason": "Failed"},
+                {"name": "booked", "held": True},
+                {"name": "blocked", "held": False, "reason": "Failed"},
             ],
             HARNESS_VERDICT_WITHHELD_KEY: True,
         }
@@ -967,9 +969,10 @@ class TestRerunAndDownstreamReaders:
 
         assert HARNESS_VERDICT_WITHHELD_KEY not in call.call_metadata
         assert call.call_metadata["custom_keep"] == "yes"
-        attempts = call.call_metadata.get(ATTEMPTS_KEY) or []
+        attempts = call.call_metadata.get(ATTEMPTS_KEY) or {}
         assert len(attempts) == 1
-        assert attempts[0][HARNESS_VERDICT_WITHHELD_KEY] is True
+        (closed_attempt,) = attempts.values()
+        assert closed_attempt[HARNESS_VERDICT_WITHHELD_KEY] is True
 
     def test_eval_only_rerun_preserves_withheld_on_live_row(self, run):
         from django.db import transaction
