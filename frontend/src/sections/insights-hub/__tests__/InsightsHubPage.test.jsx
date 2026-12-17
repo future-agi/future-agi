@@ -16,6 +16,7 @@ import {
   useLocation,
   useOutletContext,
   useParams,
+  useSearchParams,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -154,6 +155,33 @@ function HubReader() {
 function OutletReader() {
   const hub = useOutletContext();
   return <div>{`outlet project: ${hub?.project?.name}`}</div>;
+}
+
+// A stand-in Topics page: applies one filter as the page does, and shows
+// what a switch from another project carried here.
+const PROBE_ROW = {
+  field: "model",
+  fieldType: "string",
+  operator: "in",
+  value: ["x"],
+};
+function CohortProbe() {
+  const { liveCohorts } = useOutletContext();
+  const [, setParams] = useSearchParams();
+  const carried = liveCohorts.peekCarried();
+  const apply = () => setParams({ cohort: liveCohorts.save([PROBE_ROW]) });
+  return (
+    <>
+      <output data-testid="carried">
+        {carried
+          ? `${carried.rows.map((row) => row.field)} from ${carried.from}`
+          : "none"}
+      </output>
+      <button type="button" onClick={apply}>
+        Apply the probe filter
+      </button>
+    </>
+  );
 }
 
 function ReportsReader() {
@@ -625,6 +653,19 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setTopicsTabOverride(null);
+  });
+
+  it("carries the Topics filters to the project picked next, in memory", () => {
+    setTopicsTabOverride(true);
+    render(hubTree("/dashboard/insights/p1/topics", <CohortProbe />));
+    expect(screen.getByTestId("carried")).toHaveTextContent("none");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Apply the probe filter" }),
+    );
+    expect(location()).toMatch(/cohort=/);
+    pickProject("Beta");
+    expect(location()).toBe("/dashboard/insights/p2/topics");
+    expect(screen.getByTestId("carried")).toHaveTextContent("model from p1");
   });
 
   it("adds Topics first and opens it for a link that names no tab", () => {

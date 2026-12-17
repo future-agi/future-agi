@@ -30,7 +30,7 @@ import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
 import { findTopics, sortTopics, topicQuery } from "./topicsSort";
 import { usePreviousReport } from "./compare";
 import { useRunUnits } from "./useRunUnits";
-import { Choice, ScopeFilter } from "./TopicsScope";
+import { Choice, ScopeChips, ScopeFilter } from "./TopicsScope";
 import { exploreData, VIEWS, withinWindow, shortDay } from "./exploreModel";
 import TopicAttention from "./TopicAttention";
 import { ExploreTiles, Results } from "./TopicViews";
@@ -104,6 +104,13 @@ export default function TopicsExplore({
   const why = useWhyInTopics();
   const canWrite = useCanStartRuns();
   const [rows, setRows] = useState(empty);
+  // Where the filter panel shows: the Filter pill, a chip or the chips' "+".
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  // The applied filters as chips read them, in the rows' order.
+  const chipFilters = useMemo(
+    () => rows.map(buildApiFilterFromPanelRow),
+    [rows],
+  );
   const [split, setSplit] = useState("none");
   const [measure, setMeasure] = useState(null);
   const [days, setDays] = useState("all");
@@ -368,6 +375,8 @@ export default function TopicsExplore({
                   projectId={projectId}
                   rows={rows}
                   onApply={setRows}
+                  anchor={filterAnchor}
+                  onAnchor={setFilterAnchor}
                 />
               )}
           </TopicsActionSlot>
@@ -394,6 +403,12 @@ export default function TopicsExplore({
             {!blocked && shown.length > 0 && <MoreMenu onExport={exportData} />}
           </Stack>
         </Stack>
+        <ScopeChips
+          rows={rows}
+          filters={chipFilters}
+          onApply={setRows}
+          onAnchor={setFilterAnchor}
+        />
       </Stack>
       {handoffs.error && (
         <Alert severity="error" onClose={handoffs.reset}>
