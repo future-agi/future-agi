@@ -6069,13 +6069,33 @@ async def test_run_simulate_evaluations_pre_eval_cancel_preserves_restored_and_r
     def cancel_after_r2_restage():
         cancelled = checks.pop(0)
         if cancelled:
-            CallExecution.objects.filter(id=call_execution.id).update(
-                status=CallExecution.CallStatus.ANALYZING,
-                call_metadata={
-                    "eval_only_rerun_id": rerun_2,
-                    "eval_only_prior_status": CallExecution.CallStatus.COMPLETED,
-                },
-            )
+            import threading
+
+            from django.db import connections
+
+            err: list[BaseException] = []
+
+            def _update_in_thread() -> None:
+                try:
+                    CallExecution.objects.filter(id=call_execution.id).update(
+                        status=CallExecution.CallStatus.ANALYZING,
+                        call_metadata={
+                            "eval_only_rerun_id": rerun_2,
+                            "eval_only_prior_status": (
+                                CallExecution.CallStatus.COMPLETED
+                            ),
+                        },
+                    )
+                except BaseException as exc:  # pragma: no cover
+                    err.append(exc)
+                finally:
+                    connections.close_all()
+
+            t = threading.Thread(target=_update_in_thread)
+            t.start()
+            t.join()
+            if err:
+                raise err[0]
         return cancelled
 
     with (
