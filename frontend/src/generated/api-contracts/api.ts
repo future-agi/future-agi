@@ -93469,6 +93469,11 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse400 = {
   status: 400;
 };
 
+export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -93486,7 +93491,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
@@ -93495,6 +93500,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
   };
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseError = (
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse400
+  | simulateApiAlkSimulateRunTestsStartTestExecutionResponse402
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse404
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse409
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse500
@@ -104795,19 +104801,26 @@ export type simulateApiHarnessConversationsRerunResponse202 = {
   status: 202;
 };
 
+export type simulateApiHarnessConversationsRerunResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateApiHarnessConversationsRerunResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202>;
+  status: Exclude<HTTPStatusCodes, 202 | 402>;
 };
 
 export type simulateApiHarnessConversationsRerunResponseSuccess =
   simulateApiHarnessConversationsRerunResponse202 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessConversationsRerunResponseError =
-  simulateApiHarnessConversationsRerunResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessConversationsRerunResponseError = (
+  | simulateApiHarnessConversationsRerunResponse402
+  | simulateApiHarnessConversationsRerunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessConversationsRerunResponse =
   | simulateApiHarnessConversationsRerunResponseSuccess
@@ -109978,6 +109991,11 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulatePromptTemplatesSimulationsExecuteCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulatePromptTemplatesSimulationsExecuteCreateResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -109990,7 +110008,7 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponse500 = {
 
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseSuccess =
@@ -109999,6 +110017,7 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponseSuccess =
   };
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseError = (
   | simulatePromptTemplatesSimulationsExecuteCreateResponse400
+  | simulatePromptTemplatesSimulationsExecuteCreateResponse402
   | simulatePromptTemplatesSimulationsExecuteCreateResponse404
   | simulatePromptTemplatesSimulationsExecuteCreateResponse500
   | simulatePromptTemplatesSimulationsExecuteCreateResponseDefault
@@ -110619,6 +110638,11 @@ export type simulateRunTestsChatExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsChatExecuteCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsChatExecuteCreateResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -110631,7 +110655,7 @@ export type simulateRunTestsChatExecuteCreateResponse500 = {
 
 export type simulateRunTestsChatExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulateRunTestsChatExecuteCreateResponseSuccess =
@@ -110640,6 +110664,7 @@ export type simulateRunTestsChatExecuteCreateResponseSuccess =
   };
 export type simulateRunTestsChatExecuteCreateResponseError = (
   | simulateRunTestsChatExecuteCreateResponse400
+  | simulateRunTestsChatExecuteCreateResponse402
   | simulateRunTestsChatExecuteCreateResponse404
   | simulateRunTestsChatExecuteCreateResponse500
   | simulateRunTestsChatExecuteCreateResponseDefault
@@ -111333,6 +111358,11 @@ export type simulateRunTestsExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsExecuteCreateResponse402 = {
+  data: RunTestErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsExecuteCreateResponse403 = {
   data: ViewerReadOnlyErrorApi;
   status: 403;
@@ -111355,7 +111385,7 @@ export type simulateRunTestsExecuteCreateResponse500 = {
 
 export type simulateRunTestsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 422 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 422 | 500>;
 };
 
 export type simulateRunTestsExecuteCreateResponseSuccess =
@@ -111364,6 +111394,7 @@ export type simulateRunTestsExecuteCreateResponseSuccess =
   };
 export type simulateRunTestsExecuteCreateResponseError = (
   | simulateRunTestsExecuteCreateResponse400
+  | simulateRunTestsExecuteCreateResponse402
   | simulateRunTestsExecuteCreateResponse403
   | simulateRunTestsExecuteCreateResponse404
   | simulateRunTestsExecuteCreateResponse422
@@ -111560,6 +111591,11 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsRerunTestExecutionsCreateResponse402 = {
+  data: ErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsRerunTestExecutionsCreateResponse404 = {
   data: ErrorResponseApi;
   status: 404;
@@ -111572,7 +111608,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse500 = {
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
@@ -111581,6 +111617,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
   };
 export type simulateRunTestsRerunTestExecutionsCreateResponseError = (
   | simulateRunTestsRerunTestExecutionsCreateResponse400
+  | simulateRunTestsRerunTestExecutionsCreateResponse402
   | simulateRunTestsRerunTestExecutionsCreateResponse404
   | simulateRunTestsRerunTestExecutionsCreateResponse500
   | simulateRunTestsRerunTestExecutionsCreateResponseDefault
@@ -113764,6 +113801,11 @@ export type simulateTestExecutionsRerunCallsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateTestExecutionsRerunCallsCreateResponse402 = {
+  data: ErrorResponseApi;
+  status: 402;
+};
+
 export type simulateTestExecutionsRerunCallsCreateResponse403 = {
   data: ViewerReadOnlyErrorApi;
   status: 403;
@@ -113798,7 +113840,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 503
+    200 | 202 | 400 | 402 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -113810,6 +113852,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
 };
 export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
+  | simulateTestExecutionsRerunCallsCreateResponse402
   | simulateTestExecutionsRerunCallsCreateResponse403
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
