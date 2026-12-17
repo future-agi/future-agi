@@ -914,6 +914,17 @@ export const endpoints = {
         dataset_id: datasetId,
       }),
     getDatasetList: () => apiPath("/model-hub/develops/get-datasets-names/"),
+    // Dataset access, the workspace's public-link policy and the audit log
+    // (api/develop/dataset-access.js).
+    datasetAccess: (datasetId) =>
+      apiPath("/model-hub/datasets/{dataset_id}/access/", {
+        dataset_id: datasetId,
+      }),
+    workspaceSharingPolicy: (workspaceId) =>
+      apiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
+        workspace_id: workspaceId,
+      }),
+    auditLog: apiPath("/model-hub/audit/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>

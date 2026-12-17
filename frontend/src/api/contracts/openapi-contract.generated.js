@@ -14415,6 +14415,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/audit/": {
+      get: {
+        operationId: "dataset_audit_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          scope: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+          action: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 2000,
+            },
+          },
+          actor: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 64,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 8192,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAuditResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/cells/{cell_id}/run-error-localizer/": {
       get: {
         operationId: "model-hub_cells_run-error-localizer_list",
@@ -16211,6 +16297,105 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/access/": {
+      get: {
+        operationId: "model-hub_datasets_access_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAccessResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_datasets_access_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetAccessRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessRequestedResponse",
+          },
+          201: {
+            $ref: "#/definitions/AccessRequestedResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_datasets_access_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetAccessUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetAccessResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/add-api-column/": {
       post: {
         operationId: "model-hub_datasets_add-api-column_create",
@@ -16708,6 +16893,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/": {
+      get: {
+        operationId: "model-hub_datasets_rows_activity_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 2048,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RowActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          405: {
             $ref: "#/definitions/ModelHubErrorResponse",
           },
           409: {
@@ -38262,6 +38503,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/UploadFileResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/workspaces/{workspace_id}/sharing-policy/": {
+      get: {
+        operationId: "model-hub_workspaces_sharing-policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SharingPolicyResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_workspaces_sharing-policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/SharingPolicyUpdate",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/SharingPolicyResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -76218,6 +76523,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccessRequestedResponse: {
+      required: ["requested", "request_id"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "boolean",
+        },
+        request_id: {
+          title: "Request id",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     AccountPoolCreateRequest: {
       type: "object",
       properties: {
@@ -91617,6 +91937,115 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetAccessRequest: {
+      required: ["request"],
+      type: "object",
+      properties: {
+        request: {
+          title: "Request",
+          type: "string",
+          enum: ["view", "download", "edit", "run"],
+        },
+      },
+    },
+    DatasetAccessResponse: {
+      required: [
+        "dataset_id",
+        "dataset_name",
+        "workspace",
+        "workspace_level",
+        "levels",
+        "grant_levels",
+        "grants",
+        "requests",
+        "me",
+        "can_manage",
+        "ask",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          "x-nullable": true,
+        },
+        workspace: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        workspace_level: {
+          title: "Workspace level",
+          type: "string",
+          minLength: 1,
+        },
+        levels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareLevel",
+          },
+        },
+        grant_levels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareLevel",
+          },
+        },
+        grants: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareGrant",
+          },
+        },
+        requests: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSharePendingRequest",
+          },
+        },
+        me: {
+          $ref: "#/definitions/DatasetShareMe",
+        },
+        can_manage: {
+          title: "Can manage",
+          type: "boolean",
+        },
+        ask: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetSharePerson",
+          },
+        },
+      },
+    },
+    DatasetAccessUpdate: {
+      type: "object",
+      properties: {
+        workspace_level: {
+          title: "Workspace level",
+          type: "string",
+          enum: ["none", "view", "view_download", "edit", "edit_run"],
+        },
+        grants: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetShareGrantInput",
+          },
+        },
+        dismiss_requests: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 100,
+            minLength: 1,
+          },
+          maxItems: 1000,
+        },
+      },
+    },
     DatasetAddColumnsRequest: {
       required: ["new_columns_data"],
       type: "object",
@@ -91682,6 +92111,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: false,
+    },
+    DatasetAuditResponse: {
+      required: [
+        "coverage",
+        "entries",
+        "next_cursor",
+        "total",
+        "page_size",
+        "scope",
+        "groups",
+        "actors",
+      ],
+      type: "object",
+      properties: {
+        coverage: {
+          $ref: "#/definitions/DatasetAuditCoverage",
+        },
+        entries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditEntry",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+          maximum: 200,
+          minimum: 1,
+        },
+        scope: {
+          $ref: "#/definitions/DatasetAuditScope",
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditGroup",
+          },
+        },
+        actors: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditActor",
+          },
+        },
+      },
     },
     DatasetBehaviorRequest: {
       type: "object",
@@ -124214,6 +124699,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RowActivityResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RowActivityResult",
+        },
+      },
+    },
     RunAnalyticsV3Response: {
       required: [
         "dashboard",
@@ -128339,6 +128837,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    SharingPolicyResponse: {
+      required: [
+        "workspace_id",
+        "workspace_name",
+        "public_links",
+        "max_days",
+        "max_days_limit",
+        "expiry_choices",
+        "default_expiry_days",
+        "can_edit",
+        "updated_by",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_name: {
+          title: "Workspace name",
+          type: "string",
+          minLength: 1,
+        },
+        public_links: {
+          title: "Public links",
+          type: "boolean",
+        },
+        max_days: {
+          title: "Max days",
+          type: "integer",
+        },
+        max_days_limit: {
+          title: "Max days limit",
+          type: "integer",
+        },
+        expiry_choices: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        default_expiry_days: {
+          title: "Default expiry days",
+          type: "integer",
+        },
+        active_links: {
+          title: "Active links",
+          type: "integer",
+        },
+        can_edit: {
+          title: "Can edit",
+          type: "boolean",
+        },
+        updated_by: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    SharingPolicyUpdate: {
+      type: "object",
+      properties: {
+        public_links: {
+          title: "Public links",
+          type: "boolean",
+        },
+        max_days: {
+          title: "Max days",
+          type: "integer",
+          maximum: 30,
+          minimum: 1,
         },
       },
     },
@@ -152880,6 +153459,157 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetShareGrant: {
+      required: ["user", "level", "granted_by", "granted_at"],
+      type: "object",
+      properties: {
+        user: {
+          $ref: "#/definitions/DatasetShareMember",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        granted_by: {
+          $ref: "#/definitions/DatasetSharePerson",
+        },
+        granted_at: {
+          title: "Granted at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    DatasetShareLevel: {
+      required: ["key", "label", "perms"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        perms: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DatasetShareMe: {
+      required: [
+        "user_id",
+        "name",
+        "role",
+        "level",
+        "via",
+        "perms",
+        "requestable",
+      ],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          minLength: 1,
+        },
+        via: {
+          title: "Via",
+          type: "string",
+          minLength: 1,
+        },
+        perms: {
+          $ref: "#/definitions/DatasetSharePermissions",
+        },
+        requestable: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DatasetSharePendingRequest: {
+      required: ["id", "user", "perm", "at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        user: {
+          $ref: "#/definitions/DatasetShareMember",
+        },
+        perm: {
+          title: "Perm",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    DatasetSharePerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetShareGrantInput: {
+      required: ["user_id", "level"],
+      type: "object",
+      properties: {
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["none", "view", "view_download", "edit", "edit_run", "manage"],
+          "x-nullable": true,
+        },
+      },
+    },
     DatasetRowRequest: {
       type: "object",
       properties: {
@@ -152903,6 +153633,166 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: false,
+    },
+    DatasetAuditActor: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetAuditCoverage: {
+      required: ["complete", "unrecorded_actions", "notice"],
+      type: "object",
+      properties: {
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        unrecorded_actions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        notice: {
+          title: "Notice",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DatasetAuditEntry: {
+      required: [
+        "id",
+        "at",
+        "action",
+        "action_label",
+        "actor",
+        "scope",
+        "target",
+        "summary",
+        "changes",
+        "diff",
+        "note",
+        "source",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        action_label: {
+          title: "Action label",
+          type: "string",
+          minLength: 1,
+        },
+        actor: {
+          $ref: "#/definitions/DatasetAuditEntryActor",
+        },
+        scope: {
+          $ref: "#/definitions/DatasetAuditScope",
+        },
+        target: {
+          $ref: "#/definitions/DatasetAuditTarget",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        changes: {
+          title: "Changes",
+          type: "object",
+        },
+        diff: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAuditDiff",
+          },
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["record", "log"],
+        },
+      },
+    },
+    DatasetAuditGroup: {
+      required: ["key", "label", "actions", "count"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        actions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetAuditScope: {
+      required: ["kind", "id", "name"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset", "experiment", "workspace", "organization"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
     },
     DatasetCellValue: {
       type: "object",
@@ -179502,6 +180392,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RowActivityResult: {
+      required: ["events", "next_cursor", "has_more"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RowActivityEvent",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
     AnalyticsExecution: {
       required: ["id", "name", "started_at", "completed_at"],
       type: "object",
@@ -200305,6 +201217,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetShareMember: {
+      required: ["id", "name", "email"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        email: {
+          title: "Email",
+          type: "string",
+          format: "email",
+          "x-nullable": true,
+        },
+      },
+    },
+    DatasetSharePermissions: {
+      required: ["view", "download", "edit", "run", "manage"],
+      type: "object",
+      properties: {
+        view: {
+          title: "View",
+          type: "boolean",
+        },
+        download: {
+          title: "Download",
+          type: "boolean",
+        },
+        edit: {
+          title: "Edit",
+          type: "boolean",
+        },
+        run: {
+          title: "Run",
+          type: "boolean",
+        },
+        manage: {
+          title: "Manage",
+          type: "boolean",
+        },
+      },
+    },
     DatasetRowCellRequest: {
       required: ["column_name"],
       type: "object",
@@ -200323,6 +201283,69 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       additionalProperties: false,
+    },
+    DatasetAuditDiff: {
+      required: ["field", "before", "after"],
+      type: "object",
+      properties: {
+        field: {
+          title: "Field",
+          type: "string",
+          minLength: 1,
+        },
+        before: {
+          title: "Before",
+          type: "string",
+        },
+        after: {
+          title: "After",
+          type: "string",
+        },
+      },
+    },
+    DatasetAuditEntryActor: {
+      required: ["id", "name", "kind"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
+    DatasetAuditTarget: {
+      required: ["kind", "id", "label"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
     },
     DatasetCellMetadata: {
       type: "object",
@@ -213976,6 +214999,114 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/RlUiUnservedScenarioItem",
           },
+        },
+      },
+    },
+    RowActivityEvent: {
+      required: [
+        "id",
+        "type",
+        "subject",
+        "action",
+        "at",
+        "actor_id",
+        "actor",
+        "origin",
+        "cell_id",
+        "column_id",
+        "column",
+        "before",
+        "after",
+        "before_truncated",
+        "after_truncated",
+        "text",
+        "source",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["created", "edit", "deleted", "restored"],
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          enum: ["row", "cell"],
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["create", "edit", "delete", "restore"],
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        actor_id: {
+          title: "Actor id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        actor: {
+          title: "Actor",
+          type: "string",
+          minLength: 1,
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          enum: ["write", "import"],
+        },
+        cell_id: {
+          title: "Cell id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        column: {
+          title: "Column",
+          type: "string",
+          "x-nullable": true,
+        },
+        before: {
+          title: "Before",
+          type: "string",
+          "x-nullable": true,
+        },
+        after: {
+          title: "After",
+          type: "string",
+          "x-nullable": true,
+        },
+        before_truncated: {
+          title: "Before truncated",
+          type: "boolean",
+        },
+        after_truncated: {
+          title: "After truncated",
+          type: "boolean",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          $ref: "#/definitions/RowActivitySource",
         },
       },
     },
@@ -228546,6 +229677,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RowActivitySource: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["upload"],
+        },
+      },
+      "x-nullable": true,
     },
     RunDashboardSegment: {
       required: ["label", "count", "share"],
