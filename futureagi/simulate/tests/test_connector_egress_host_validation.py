@@ -332,3 +332,76 @@ def test_daytona_provider_sends_validated_connector_domains_without_commas_or_st
     sent_entries = params.domain_allow_list.split(",")
     assert sent_entries == list(spec.allowed_domains)
     assert all(entry != "*" for entry in sent_entries)
+
+
+def _gateway_material(url: str, *, with_agentcc_key: bool = True) -> dict[str, str]:
+    """The gateway part of _platform_simulator_material, for a gateway at ``url``."""
+    material = {
+        "ALK_CLAUDE_GATEWAY_URL": url,
+        "ALK_CLAUDE_GATEWAY_API_KEY": "x",
+        "AGENTCC_BASE_URL": url,
+    }
+    if with_agentcc_key:
+        material["AGENTCC_API_KEY"] = "x"
+    return material
+
+
+def _vapi_payload() -> dict:
+    return {
+        "agent": {
+            "connector": "vapi",
+            "mode": "connect_only",
+            "config": {"api_base_url": "https://voice.example.com"},
+        },
+        "security": {"allowed_egress_domains": []},
+    }
+
+
+def test_single_label_platform_gateway_host_is_left_out_of_egress(settings):
+    """A Compose stack's gateway service name cannot be an allow list entry; the launch
+    still validates instead of failing with egress_domain_invalid."""
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+
+    domains = _resolved_egress_domains(
+        _vapi_payload(),
+        {"VAPI_API_KEY": "x"},
+        _gateway_material("http://agentcc-gateway:8080"),
+        None,
+        browser_sites=(),
+    )
+
+    assert "agentcc-gateway" not in domains
+    assert "voice.example.com" in domains
+    _validate_resolved_egress_domains(domains)
+
+
+def test_dns_platform_gateway_host_stays_in_egress(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+
+    domains = _resolved_egress_domains(
+        _vapi_payload(),
+        {"VAPI_API_KEY": "x"},
+        _gateway_material("https://gateway.futureagi.test/v1", with_agentcc_key=False),
+        None,
+        browser_sites=(),
+    )
+
+    assert "gateway.futureagi.test" in domains
+    _validate_resolved_egress_domains(domains)
+
+
+def test_private_platform_gateway_host_is_still_refused(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+
+    domains = _resolved_egress_domains(
+        _vapi_payload(),
+        {"VAPI_API_KEY": "x"},
+        _gateway_material("http://10.0.0.5:8080"),
+        None,
+        browser_sites=(),
+    )
+
+    with pytest.raises(HostedHarnessError) as exc:
+        _validate_resolved_egress_domains(domains)
+
+    assert exc.value.code == "egress_domain_private"

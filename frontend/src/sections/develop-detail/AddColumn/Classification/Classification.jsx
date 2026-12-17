@@ -31,6 +31,7 @@ import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { rerunResultToast } from "../rerunResult";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -59,6 +60,7 @@ export const ClassificationChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
 
   useEffect(() => {
     if (initialData) {
@@ -110,6 +112,7 @@ export const ClassificationChild = ({
     onSuccess: (res) => {
       const toast = rerunResultToast("Classification", res);
       enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },
