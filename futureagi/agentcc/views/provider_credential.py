@@ -90,6 +90,8 @@ _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
 _DEEPGRAM_API_FORMAT = "deepgram"
 _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
+_OPENROUTER_HOST = "openrouter.ai"
+_OPENROUTER_BASE_URL = "https://openrouter.ai/api"
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -319,6 +321,29 @@ def _google_key_rejected(response):
         if isinstance(item, dict) and item.get("reason")
     }
     return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
+
+
+def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
+    """Return True when the credential targets OpenRouter."""
+    if (provider_name or "").strip().lower() == "openrouter":
+        return True
+    host = (urlsplit(base_url).hostname or "").lower() if base_url else ""
+    return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
+
+
+def _openrouter_key_url(base_url: str, api_path_prefix: str | None) -> str:
+    """Build OpenRouter's authenticated /api/v1/key probe URL."""
+    if not base_url:
+        effective_base = _OPENROUTER_BASE_URL
+    else:
+        parsed = urlsplit(base_url)
+        host = (parsed.hostname or "").lower()
+        if host == _OPENROUTER_HOST and not parsed.path.rstrip("/"):
+            effective_base = f"{base_url.rstrip('/')}/api"
+        else:
+            effective_base = base_url
+    prefix = api_path_prefix if api_path_prefix else _DEFAULT_API_PATH_PREFIX
+    return str(_join_api_endpoint(effective_base, prefix, "/key"))
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -1115,14 +1140,22 @@ class AgentccProviderCredentialViewSet(
         if isinstance(api_key, str) and _malformed_key(api_key):
             return self._gm.bad_request(_MALFORMED_SAVED_KEY)
         try:
-            self._fetch_models_from_provider(
-                cred.provider_name,
-                base_url,
-                api_key,
-                api_format,
-                api_path_prefix,
-                refuse_redirects=True,
-            )
+            if _is_openrouter_provider(cred.provider_name, base_url):
+                self._probe_openrouter_key(
+                    base_url,
+                    api_key,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
+            else:
+                self._fetch_models_from_provider(
+                    cred.provider_name,
+                    base_url,
+                    api_key,
+                    api_format,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
             return outcome("connected", "Connected.")
         except InvalidProviderCredentialContext:
             return self._gm.custom_error_response(
@@ -1146,6 +1179,42 @@ class AgentccProviderCredentialViewSet(
             RuntimeError,
         ) as e:
             return outcome(*_provider_test_error_outcome(e))
+
+    def _probe_openrouter_key(
+        self,
+        base_url: str,
+        api_key: str,
+        api_path_prefix: str | None = None,
+        *,
+        refuse_redirects: bool = True,
+    ) -> None:
+        """Verify an OpenRouter key against /api/v1/key instead of public /models."""
+        _validate_header_api_key(api_key)
+        timeout = (3.05, 15)
+        if base_url:
+            allow_private = private_provider_urls_allowed()
+            ensure_public_http_url(
+                base_url,
+                PROVIDER_URL_ERROR,
+                allow_private=allow_private,
+                private_message=PROVIDER_PRIVATE_URL_ERROR,
+            )
+            http_get = build_ssrf_safe_session(
+                _BLOCKED_CONNECTION_ERROR, allow_private=allow_private
+            ).get
+        else:
+            http_get = http_requests.get
+
+        url = _openrouter_key_url(base_url, api_path_prefix)
+        response = http_get(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+            allow_redirects=not refuse_redirects,
+        )
+        if refuse_redirects:
+            _refuse_provider_redirect(response)
+        response.raise_for_status()
 
     def _fetch_models_from_provider(
         self,
