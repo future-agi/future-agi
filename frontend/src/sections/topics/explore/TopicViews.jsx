@@ -169,6 +169,7 @@ function TopicGrid({
   handoffs,
   askDenied,
   limit,
+  highlight = null,
 }) {
   const { measure, splits } = model;
   const split = splits.length > 0;
@@ -356,6 +357,8 @@ function TopicGrid({
             return (
               <Box
                 key={topic.id}
+                data-topic-row={topic.id}
+                data-highlighted={highlight === topic.id ? "true" : undefined}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -365,6 +368,8 @@ function TopicGrid({
                   "&:hover": { bgcolor: "action.hover" },
                   [`&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`]:
                     { opacity: 1 },
+                  // The row of the attention card under the pointer.
+                  ...(highlight === topic.id && { bgcolor: "action.hover" }),
                   // The row whose ⋯ menu is open stays marked while it is.
                   ...(menuFor === topic.id && { bgcolor: "action.selected" }),
                 }}
@@ -551,6 +556,8 @@ TopicGrid.propTypes = {
   handoffs: PropTypes.object.isRequired,
   askDenied: PropTypes.bool,
   limit: PropTypes.number.isRequired,
+  // The topic whose attention card is under the pointer: its row is marked.
+  highlight: PropTypes.string,
 };
 
 export function Results({ lens, releases, ...props }) {

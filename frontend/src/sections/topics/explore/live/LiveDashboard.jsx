@@ -560,6 +560,8 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
+  // The attention card under the pointer: the list marks its topic's row.
+  const [hovered, setHovered] = useState(null);
   const { rows, filters } = selection;
   const setRows = (nextRows) => {
     try {
@@ -965,6 +967,7 @@ function ReadyDashboard({
           measure={model.measure}
           mapClusters={mapClusters}
           selected={view}
+          voice={counted.many === "calls"}
         />
       )}
     </Stack>
@@ -1087,6 +1090,7 @@ function ReadyDashboard({
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               onMore={jump}
               filtered={narrowed}
+              onHover={setHovered}
             />
           ))}
         {breakdown?.note && (
@@ -1109,6 +1113,7 @@ function ReadyDashboard({
           onOpen={(t) => open(t)}
           handoffs={handoffs}
           releases={releases}
+          highlight={hovered}
         />
         {topicQuery(query) && (
           <Typography

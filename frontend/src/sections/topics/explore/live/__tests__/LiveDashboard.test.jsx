@@ -315,6 +315,20 @@ describe("Worth your attention", () => {
     expect(screen.queryByText("Couldn't read what changed.")).toBeNull();
   });
 
+  it("marks the topic's row in the list while its card is under the pointer", async () => {
+    const { container } = setup();
+    await table();
+    const card = (await lead("Refunds dropped")).closest(
+      "[data-card-topic='refunds']",
+    );
+    const row = () => container.querySelector("[data-topic-row='refunds']");
+    expect(row()).not.toHaveAttribute("data-highlighted");
+    fireEvent.mouseEnter(card);
+    expect(row()).toHaveAttribute("data-highlighted", "true");
+    fireEvent.mouseLeave(card);
+    expect(row()).not.toHaveAttribute("data-highlighted");
+  });
+
   it("offers to explain the lead's change when it shows one", async () => {
     setup();
     await lead("Refunds dropped");
@@ -553,7 +567,7 @@ describe("the toolbar and the Explore strip", () => {
   it("colours What moved by the measure's direction", async () => {
     setup();
     await table();
-    const moved = screen.getByTitle("Change in the selected measure");
+    const moved = screen.getByTitle("What moved this week");
     expect(moved.querySelector("rect[data-tone]")).toHaveAttribute(
       "data-tone",
       "worse",
@@ -590,8 +604,7 @@ describe("the toolbar and the Explore strip", () => {
       ),
     ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Explore" })).toBeVisible();
-    const mapTile = () =>
-      screen.getByTitle("Explore conversation similarities");
+    const mapTile = () => screen.getByRole("button", { name: "Open Map" });
     expect(mapTile()).toHaveAttribute("aria-current", "true");
     fireEvent.click(screen.getByRole("button", { name: "Back to topics" }));
     await table();

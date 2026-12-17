@@ -599,6 +599,50 @@ describe("Worth your attention on live Topics", () => {
   });
 });
 
+describe("a side card's action and the row it marks", () => {
+  // A drop sits beside the lead, so its card carries the fix to try.
+  const sideDrop = () =>
+    renderCards({ ranked: [cancel, refund, address], onHover: vi.fn() });
+
+  it("offers Simulate fix on a side card whose fix can be tried", () => {
+    const { onFix, onOpen } = sideDrop();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Simulate fix: Refund status" }),
+    );
+    expect(onFix).toHaveBeenCalledWith(refund);
+    expect(onOpen).not.toHaveBeenCalled();
+    // A card with no fix to try keeps Open topic as its one action.
+    expect(
+      screen.queryByRole("button", {
+        name: "Simulate fix: Change delivery address",
+      }),
+    ).toBeNull();
+  });
+
+  it("offers no fix on a side card when the page cannot write", () => {
+    renderCards({ ranked: [cancel, refund, address], onFix: undefined });
+    expect(
+      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
+    ).toBeNull();
+  });
+
+  it("names the card under the pointer or in focus, and lets go", () => {
+    const onHover = vi.fn();
+    renderCards({ ranked: [cancel, refund, address], onHover });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Refund status",
+    });
+    fireEvent.mouseEnter(card.parentElement);
+    expect(onHover).toHaveBeenLastCalledWith("refund");
+    fireEvent.mouseLeave(card.parentElement);
+    expect(onHover).toHaveBeenLastCalledWith(null);
+    fireEvent.focus(card);
+    expect(onHover).toHaveBeenLastCalledWith("refund");
+    fireEvent.blur(card);
+    expect(onHover).toHaveBeenLastCalledWith(null);
+  });
+});
+
 describe("Worth your attention on a saved report", () => {
   const report = {
     id: "r",
