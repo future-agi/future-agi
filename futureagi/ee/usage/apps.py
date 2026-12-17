@@ -17,6 +17,10 @@ class UsageConfig(AppConfig):
         """
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
 
+        from ee.usage.signals import connect_signals
+
+        connect_signals()
+
         from ee.usage.services.sandbox_job_limit import (
             register_sandbox_job_limit_resolver,
         )
