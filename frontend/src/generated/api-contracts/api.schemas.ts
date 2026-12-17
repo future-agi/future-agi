@@ -3243,6 +3243,8 @@ export const AgentccEmailAlertApiProvider = {
   smtp: "smtp",
 } as const;
 
+export type AgentccEmailAlertApiFilters = { [key: string]: unknown };
+
 export interface AgentccEmailAlertApi {
   readonly id?: string;
   readonly organization?: string;
@@ -3262,6 +3264,7 @@ export interface AgentccEmailAlertApi {
    * @maximum 2147483647
    */
   cooldown_minutes?: number;
+  filters?: AgentccEmailAlertApiFilters;
   readonly last_triggered_at?: string;
   /** @minLength 1 */
   readonly last_error?: string;
@@ -4818,6 +4821,8 @@ export type AgentccWebhookApiEvents = { [key: string]: unknown };
 
 export type AgentccWebhookApiHeaders = { [key: string]: unknown };
 
+export type AgentccWebhookApiFilters = { [key: string]: unknown };
+
 export interface AgentccWebhookApi {
   readonly id?: string;
   readonly organization?: string;
@@ -4837,6 +4842,7 @@ export interface AgentccWebhookApi {
   is_active?: boolean;
   headers?: AgentccWebhookApiHeaders;
   description?: string;
+  filters?: AgentccWebhookApiFilters;
   readonly created_at?: string;
   readonly updated_at?: string;
 }

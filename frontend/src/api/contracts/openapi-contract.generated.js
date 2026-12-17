@@ -83441,6 +83441,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 2147483647,
           minimum: -2147483648,
         },
+        filters: {
+          title: "Filters",
+          type: "object",
+        },
         last_triggered_at: {
           title: "Last triggered at",
           type: "string",
@@ -84603,6 +84607,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         description: {
           title: "Description",
           type: "string",
+        },
+        filters: {
+          title: "Filters",
+          type: "object",
         },
         created_at: {
           title: "Created at",

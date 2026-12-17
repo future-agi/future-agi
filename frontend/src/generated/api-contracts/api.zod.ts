@@ -6335,6 +6335,7 @@ export const AgentccEmailAlertsListResponse = zod.object({
         .min(agentccEmailAlertsListResponseResultsItemCooldownMinutesMin)
         .max(agentccEmailAlertsListResponseResultsItemCooldownMinutesMax)
         .optional(),
+      filters: zod.looseObject({}).optional(),
       last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
       last_error: zod.string().min(1).optional(),
       last_error_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6365,6 +6366,7 @@ export const AgentccEmailAlertsCreateBody = zod.object({
     .min(agentccEmailAlertsCreateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsCreateBodyCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 /**
@@ -6396,6 +6398,7 @@ export const AgentccEmailAlertsReadResponse = zod.object({
     .min(agentccEmailAlertsReadResponseCooldownMinutesMin)
     .max(agentccEmailAlertsReadResponseCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6430,6 +6433,7 @@ export const AgentccEmailAlertsUpdateBody = zod.object({
     .min(agentccEmailAlertsUpdateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsUpdateBodyCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 export const agentccEmailAlertsUpdateResponseNameMax = 255;
@@ -6452,6 +6456,7 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
     .min(agentccEmailAlertsUpdateResponseCooldownMinutesMin)
     .max(agentccEmailAlertsUpdateResponseCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6487,6 +6492,7 @@ export const AgentccEmailAlertsPartialUpdateBody = zod.object({
     .min(agentccEmailAlertsPartialUpdateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsPartialUpdateBodyCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 export const agentccEmailAlertsPartialUpdateResponseNameMax = 255;
@@ -6510,6 +6516,7 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
     .min(agentccEmailAlertsPartialUpdateResponseCooldownMinutesMin)
     .max(agentccEmailAlertsPartialUpdateResponseCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
@@ -6553,6 +6560,7 @@ export const AgentccEmailAlertsTestBody = zod.object({
     .min(agentccEmailAlertsTestBodyCooldownMinutesMin)
     .max(agentccEmailAlertsTestBodyCooldownMinutesMax)
     .optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 /**
@@ -11059,6 +11067,7 @@ export const AgentccWebhooksListResponse = zod.object({
       is_active: zod.boolean().optional(),
       headers: zod.looseObject({}).optional(),
       description: zod.string().optional(),
+      filters: zod.looseObject({}).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -11082,6 +11091,7 @@ export const AgentccWebhooksCreateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 /**
@@ -11107,6 +11117,7 @@ export const AgentccWebhooksReadResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -11132,6 +11143,7 @@ export const AgentccWebhooksUpdateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 export const agentccWebhooksUpdateResponseNameMax = 255;
@@ -11150,6 +11162,7 @@ export const AgentccWebhooksUpdateResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -11178,6 +11191,7 @@ export const AgentccWebhooksPartialUpdateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 export const agentccWebhooksPartialUpdateResponseNameMax = 255;
@@ -11199,6 +11213,7 @@ export const AgentccWebhooksPartialUpdateResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -11231,6 +11246,7 @@ export const AgentccWebhooksTestBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod.looseObject({}).optional(),
 });
 
 /**
