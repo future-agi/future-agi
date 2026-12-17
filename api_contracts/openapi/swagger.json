@@ -230570,7 +230570,8 @@
                     "title": "Stale",
                     "type": "boolean"
                 }
-            }
+            },
+            "x-nullable": true
         },
         "HarnessScenarioQualityReviewResult": {
             "required": [
