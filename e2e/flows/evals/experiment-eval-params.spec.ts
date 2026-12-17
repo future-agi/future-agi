@@ -128,7 +128,7 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
     (r) => new URL(r.url()).pathname === EXPERIMENTS_V2 && r.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await page.getByRole('button', { name: 'Run experiment', exact: true }).click();
+  await page.getByRole('button', { name: /^Run experiment/ }).click();
   const createResp = await createRespPromise;
   expect([200, 201]).toContain(createResp.status());
   const createBody = await createResp.json();
