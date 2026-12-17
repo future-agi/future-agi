@@ -76,8 +76,9 @@ def _ephemeral_keys_enabled() -> bool:
 
 def _ephemeral_keys_required() -> bool:
     # Off by default: a gateway that loads its keys from the control plane
-    # creates only keys that name an org_id and a user_id, and a sandbox key
-    # names neither, so there the launch uses the shared harness key.
+    # creates only keys that name an org_id and a user_id, and a key minted
+    # without an organization names neither, so there the launch uses the
+    # shared harness key.
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
@@ -204,10 +205,15 @@ def issue_ephemeral_sandbox_key(
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
     extra_metadata: Mapping[str, str] | None = None,
+    organization_id: object | None = None,
+    user_id: object | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
     The key stops working at ``expires_at``, even if it is never revoked.
+    With ``organization_id``, the key is bound to that organization and to
+    ``user_id`` (the organization's id when no person is recorded for the
+    run), and is billed ``platform_funded``.
     Returns ``None`` when the key cannot be created and
     ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
     caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
@@ -258,6 +264,16 @@ def issue_ephemeral_sandbox_key(
             val_str = str(v or "").strip()
             if key_str and val_str:
                 metadata[key_str] = val_str
+    if organization_id:
+        # Bound like auth_bridge.create_api_key and the playground key: the
+        # gateway bills a managed call to the key's org_id (credits refuses
+        # one with none: managed_org_required), and a control plane on the 733
+        # snapshot creates only keys that name an org_id and a user_id. The
+        # platform pays for sandbox runs, so the org's managed credit and
+        # gateway budgets are not drawn; the grant budget above still applies.
+        metadata["org_id"] = str(organization_id)
+        metadata["user_id"] = str(user_id or organization_id)
+        metadata["billing"] = "platform_funded"
     try:
         resp = client.create_key(
             name=f"sandbox-{str(run_id)[:40]}",

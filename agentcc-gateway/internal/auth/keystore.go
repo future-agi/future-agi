@@ -805,11 +805,15 @@ func AuthorityMetadataKeys() []string {
 // guardrail playground key. A platform-minted key may also carry its scope
 // and spend budget (scopes, budget_limit_usd, budget_period; see
 // internal/keyscope) and, on a key the platform pays for itself, its billing
-// (billing: platform_funded; see models.PlatformFunded). No platform mint in
-// this build sets them, so Django sends none of them; a mint that does must
-// take them from records no tenant can write and send them on the create and
-// on every sync, since they only narrow a key and the sync rebuilds each key
-// from its payload.
+// (billing: platform_funded; see models.PlatformFunded). A mint that sets them
+// must take them from records no tenant can write and send them on the create
+// and on every sync, since they only narrow a key and the sync rebuilds each
+// key from its payload. The only such mint in this build is Simulate's sandbox
+// key (simulate/services/sandbox_ephemeral_key.py): it sets budget_limit_usd,
+// budget_period and billing from settings no tenant can write, never scopes.
+// The sync clause does not apply to it: the control plane never lists a
+// sandbox key, so the sync never rebuilds it; it is held as minted until it
+// expires or is revoked (APIKey.heldUntilExpiry).
 // The other reserved names never come from the platform (Django drops them
 // before it calls the gateway): access_groups, role and team are authority a
 // config-file key may hold, type, key_type, id, name and owner would stand in
@@ -1218,12 +1222,17 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 }
 
 // pruneExpiredEphemeralLocked removes ephemeral keys (platform-minted
-// sandbox keys, Source "ephemeral") whose expiry has passed. A key sync keeps
-// the unexpired ones: the control plane never lists them. The caller holds
-// ks.mu.
+// sandbox keys, Source "ephemeral") a key sync no longer holds: expired,
+// revoked, or past the new-key grace with an expiry beyond
+// maxHeldEphemeralKeyLife (heldUntilExpiry). A key sync keeps the others: the
+// control plane never lists them. The caller holds ks.mu.
 func (ks *KeyStore) pruneExpiredEphemeralLocked(now time.Time) {
 	for hash, key := range ks.byHash {
-		if key.Source != "ephemeral" || key.ExpiresAt == nil || !now.After(*key.ExpiresAt) {
+		if key.Source != "ephemeral" {
+			continue
+		}
+		inGrace := !key.mintedAt.IsZero() && now.Sub(key.mintedAt) < ks.syncGrace
+		if key.ExpiresAt != nil && !now.After(*key.ExpiresAt) && (key.heldUntilExpiry(now) || inGrace) {
 			continue
 		}
 		delete(ks.byHash, hash)
@@ -1379,9 +1388,6 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 					"grace", ks.syncGrace.String())
 				continue
 			}
-			if key.heldUntilExpiry(fetchedAt) {
-				continue
-			}
 			slog.Warn("key sync: removing a key created here that the control plane never listed",
 				"id", key.ID, "name", key.Name, "age", age.Round(time.Second).String(),
 				"grace", ks.syncGrace.String())
@@ -1512,9 +1518,9 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 }
 
 func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, fetchedAt time.Time) (removed, kept int) {
-	keep := func(key *APIKey) bool { return ks.keptThroughPullLocked(key, p) || key.heldUntilExpiry(fetchedAt) }
+	ks.pruneExpiredEphemeralLocked(fetchedAt)
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" && !keep(key) {
+		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)
 		}
 	}
@@ -1522,7 +1528,7 @@ func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, fetchedAt time.Time)
 		if key.Source != "sync" {
 			continue
 		}
-		if keep(key) {
+		if ks.keptThroughPullLocked(key, p) {
 			kept++
 			continue
 		}

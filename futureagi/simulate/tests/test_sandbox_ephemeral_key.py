@@ -118,6 +118,59 @@ def test_ephemeral_key_expiry_stays_within_gateway_hold_bound(monkeypatch):
     assert expires_at - timezone.now() <= timedelta(hours=24)
 
 
+@pytest.mark.parametrize(
+    ("user_id", "expected_user_id"),
+    [("user-7", "user-7"), (None, "org-7")],
+)
+def test_a_run_key_is_bound_to_its_org_and_user_and_platform_funded(
+    monkeypatch, user_id, expected_user_id
+):
+    # The gateway bills a managed call to the key's org_id (managed_org_required
+    # without one), and a 733 control plane creates only keys naming org_id and
+    # user_id; billing: platform_funded keeps the org's credit out of it.
+    from simulate.services.hosted_harness_gateway import _mint_ephemeral_sandbox_key
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-7", "key": "sk-7"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        env, key_id = _mint_ephemeral_sandbox_key(
+            {"SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini"},
+            run_id="attempt-7",
+            organization_id="org-7",
+            user_id=user_id,
+        )
+
+    assert key_id == "key-7"
+    assert env["AGENTCC_API_KEY"] == "sk-7"
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == "org-7"
+    assert metadata["user_id"] == expected_user_id
+    assert metadata["billing"] == "platform_funded"
+    assert metadata["budget_period"] == "grant"
+
+
+def test_a_key_minted_without_an_org_names_no_org_or_billing(monkeypatch):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-8", "key": "sk-8"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        issue_ephemeral_sandbox_key(run_id="run-8", models=["openai/gpt-4o-mini"])
+
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert not {"org_id", "user_id", "billing"} & set(metadata)
+
+
 def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch):
     monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
     monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
@@ -198,6 +251,8 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
             b"tarbytes",
             {"run_id": "r1"},
             {"futureagi.reading": "test"},
+            organization_id="org-reading-1",
+            user_id="user-reading-1",
         ) as (_sbx, ready_env, _timeout):
             assert ready_env["AGENTCC_API_KEY"] == "sk-reading-ephemeral-value"
             assert (
@@ -207,6 +262,10 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
             fake_client.revoke_key.assert_not_called()
 
     fake_client.revoke_key.assert_called_once_with("key-reading-ephemeral-1")
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == "org-reading-1"
+    assert metadata["user_id"] == "user-reading-1"
+    assert metadata["billing"] == "platform_funded"
 
 
 @pytest.mark.django_db
@@ -239,7 +298,7 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     owner = MagicMock(
         pk="job-writer-99",
         payload={"runtime": {}},
-        organization_id=None,
+        organization_id="org-writer-1",
     )
 
     with (
@@ -280,6 +339,11 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     assert exec_env["AGENTCC_API_KEY"] == "sk-writer-ephemeral-value"
     assert exec_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-writer-ephemeral-value"
     fake_client.revoke_key.assert_called_once_with("key-writer-ephemeral-1")
+    # No person is recorded for a writer run: the key names its organization.
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == "org-writer-1"
+    assert metadata["user_id"] == "org-writer-1"
+    assert metadata["billing"] == "platform_funded"
 
 
 def test_scrub_reading_value_redacts_raw_encoded_variants_and_dict_keys():

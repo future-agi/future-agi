@@ -174,6 +174,8 @@ def _launch_spec(
     labels: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    user_id: Any = None,
 ):
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
@@ -188,6 +190,8 @@ def _launch_spec(
     simulator_env = _platform_simulator_material(
         run_id=effective_run_id,
         ttl_seconds=ttl_seconds,
+        organization_id=organization_id,
+        user_id=user_id,
     )
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
     _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
@@ -275,6 +279,8 @@ def _sandbox(
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
+    organization_id: Any = None,
+    user_id: Any = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
@@ -308,7 +314,13 @@ def _sandbox(
 
     provider = _provider()
     key_run_id = f"reading-{uuid4().hex[:16]}"
-    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
+    spec, env, material, timeout = _launch_spec(
+        provider,
+        labels,
+        run_id=key_run_id,
+        organization_id=organization_id,
+        user_id=user_id,
+    )
     yield_on_capacity, environment_id, deadline_monotonic = getattr(
         _capacity_wait_locals(), "config", None
     ) or (False, None, None)
@@ -776,9 +788,12 @@ def run_reading(
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
     on_progress: Callable[[ReadingProgress], None] | None = None,
+    organization_id: Any = None,
+    user_id: Any = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
-    before the sandbox goes away."""
+    before the sandbox goes away. Its gateway key is bound to ``organization_id``
+    and ``user_id``."""
     with _sandbox(
         source_archive,
         job_document,
@@ -786,6 +801,8 @@ def run_reading(
         files,
         on_created,
         still_wanted=still_wanted,
+        organization_id=organization_id,
+        user_id=user_id,
     ) as (
         sandbox,
         env,
@@ -1289,6 +1306,8 @@ def read_version(
         labels=labels,
         collect=_collect_with_diagnostics,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
+        user_id=runtime.created_by_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1594,6 +1613,8 @@ def read_version_contract(
         files=files,
         still_wanted=still_wanted,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
+        user_id=runtime.created_by_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1979,6 +2000,8 @@ def scan_source(scan_id: UUID | str) -> None:
             collect=collect,
             on_created=keep_sandbox_id,
             on_progress=diagnostics.on_progress,
+            organization_id=scan.organization_id,
+            user_id=scan.created_by_id,
         )
     except Exception:
         if _scan_stopped(scan.id):

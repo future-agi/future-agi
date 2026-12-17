@@ -103,3 +103,29 @@ func TestGetKey_UnbudgetedKeyHasNoBudget(t *testing.T) {
 		t.Fatalf("unbudgeted key reports a budget: %v", budget)
 	}
 }
+
+func TestGetKey_ReportsInvalidBudget(t *testing.T) {
+	for name, body := range map[string]string{
+		"limit not a number": `{"name":"bad-limit","metadata":{"budget_limit_usd":"lots","budget_period":"grant"}}`,
+		"unknown period":     `{"name":"bad-period","metadata":{"budget_limit_usd":"2.50","budget_period":"forever"}}`,
+		"period only":        `{"name":"no-limit","metadata":{"budget_period":"grant"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHandlers("admin-secret")
+			h.SetKeyScopeSpend(ks.NewSpend(nil))
+			id := createKeyFor(t, h, body)
+			budget, ok := getKeyBudget(t, h, id)
+			if !ok {
+				t.Fatal("key with budget entries has no budget in GET /-/keys/{id}")
+			}
+			if budget["state"] != "invalid" {
+				t.Fatalf("budget = %v, want state invalid", budget)
+			}
+			for _, field := range []string{"limit_usd", "spent_usd"} {
+				if _, has := budget[field]; has {
+					t.Fatalf("invalid budget reports %s: %v", field, budget)
+				}
+			}
+		})
+	}
+}
