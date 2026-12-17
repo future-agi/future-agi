@@ -363,12 +363,6 @@ const DevelopDetailView = () => {
   };
 
   if (!isCompareDataset) {
-    if (availability.pending)
-      return (
-        <Box role="status" aria-label="Loading dataset" sx={{ p: 3 }}>
-          <Skeleton height={160} />
-        </Box>
-      );
     if (availability.missing) return <DatasetNotFound />;
     if (availability.error)
       return (

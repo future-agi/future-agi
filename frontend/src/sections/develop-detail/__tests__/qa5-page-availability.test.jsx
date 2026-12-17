@@ -131,7 +131,7 @@ function page() {
     </HelmetProvider>,
   );
 }
-it("never mounts the grid while an unlisted dataset is unresolved, then admits a successful scoped read", async () => {
+it("renders the page shell immediately while availability is pending and keeps the grid once resolved", async () => {
   let finish;
   net.get.mockReturnValue(
     new Promise((resolve) => {
@@ -140,24 +140,24 @@ it("never mounts the grid while an unlisted dataset is unresolved, then admits a
   );
   page();
   await waitFor(() => expect(net.get).toHaveBeenCalled());
-  expect(mount).not.toHaveBeenCalled();
-  expect(screen.getByRole("status", { name: "Loading dataset" })).toBeVisible();
+  expect(screen.queryByRole("status", { name: "Loading dataset" })).toBeNull();
+  expect(screen.getByTestId("mounted-grid")).toBeInTheDocument();
   await act(async () => {
     finish({ data: { result: {} } });
   });
   expect(await screen.findByTestId("mounted-grid")).toBeInTheDocument();
 });
-it("never exposes the grid for a denied unlisted dataset and offers neutral navigation", async () => {
+it("replaces the shell with neutral navigation when an unlisted dataset is denied", async () => {
   net.get.mockRejectedValue({ statusCode: 403 });
   page();
   expect(await screen.findByText("Dataset not found")).toBeVisible();
-  expect(mount).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("mounted-grid")).toBeNull();
   expect(screen.getByRole("link", { name: "Back to Datasets" })).toBeVisible();
   expect(document.body.textContent).not.toMatch(
     /foreign|another organization/i,
   );
 });
-it("retries a failed availability read before admitting the grid", async () => {
+it("retries a failed availability read and restores the grid", async () => {
   net.get
     .mockRejectedValueOnce({ statusCode: 500 })
     .mockResolvedValue({ data: { result: {} } });
@@ -165,7 +165,7 @@ it("retries a failed availability read before admitting the grid", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Could not load dataset",
   );
-  expect(mount).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("mounted-grid")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
   expect(await screen.findByTestId("mounted-grid")).toBeInTheDocument();
   expect(net.get).toHaveBeenCalledTimes(2);
