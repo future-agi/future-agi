@@ -43,9 +43,9 @@ describe("BudgetsConfigTab key budget match indicators", () => {
     // Expand Key budgets section
     fireEvent.click(screen.getByText("Key budgets"));
 
-    expect(
-      screen.getByTestId("budget-key-match-gw_prod_1"),
-    ).toHaveTextContent("matches key Production Key");
+    expect(screen.getByTestId("budget-key-match-gw_prod_1")).toHaveTextContent(
+      "matches key Production Key",
+    );
     expect(
       screen.getByTestId("budget-key-match-Production Key"),
     ).toHaveTextContent("matches key Production Key");

@@ -97,9 +97,10 @@ class TestBudgetKeyValidationAndTimeoutClear:
             form_err = budget_keys_validation_error(organization, form_budgets)
             assert form_err is not None
             assert bad_ident in form_err
-            assert match_budget_keys(organization, form_budgets)[bad_ident][
-                "matched"
-            ] is False
+            assert (
+                match_budget_keys(organization, form_budgets)[bad_ident]["matched"]
+                is False
+            )
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_update_config_allows_null_timeout_ms_to_clear_timeout(
