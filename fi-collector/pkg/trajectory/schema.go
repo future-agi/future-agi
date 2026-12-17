@@ -14,43 +14,83 @@ const ItemsTable = "trajectory_items"
 type ColumnContract struct {
 	Name string
 	Type string
+	// CheckDefault makes DefinitionProblems also compare system.columns
+	// default_kind and default_expression with DefaultKind and
+	// DefaultExpression. It is set for the spans pointer columns only: those
+	// are the columns the backend's read-state probe compares the same way
+	// (trajectory_hydration._exact_040_columns), so the gate and the readers
+	// agree on what an exact 040 schema is.
+	CheckDefault      bool
+	DefaultKind       string
+	DefaultExpression string
+}
+
+// ColumnDefinition is one column as system.columns reports it.
+type ColumnDefinition struct {
+	Type              string
+	DefaultKind       string
+	DefaultExpression string
 }
 
 // SpansPointerColumns are the six pointer columns 040_trajectory_items.sql
 // adds to spans. A span row carrying pointers is only written while every one
-// of them exists with exactly this type.
+// of them exists with exactly this type (and, where the prober reports it,
+// exactly this default).
 var SpansPointerColumns = []ColumnContract{
-	{"input_item_hashes", "Array(String)"},
-	{"output_item_hashes", "Array(String)"},
-	{"tool_def_hashes", "Array(String)"},
-	{"item_scope_id", "String"},
-	{"payload_encoding", "LowCardinality(String)"},
-	{"payload_envelope", "String"},
+	{Name: "input_item_hashes", Type: "Array(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "[]"},
+	{Name: "output_item_hashes", Type: "Array(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "[]"},
+	{Name: "tool_def_hashes", Type: "Array(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "[]"},
+	{Name: "item_scope_id", Type: "String", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "''"},
+	{Name: "payload_encoding", Type: "LowCardinality(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "'inline'"},
+	{Name: "payload_envelope", Type: "String", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "''"},
 }
 
 // ItemsColumns are the columns of trajectory_items, as 040 defines them.
+// Their defaults are not compared (the backend does not compare them either).
 var ItemsColumns = []ColumnContract{
-	{"project_id", "UUID"},
-	{"scope_id", "String"},
-	{"item_hash", "FixedString(32)"},
-	{"item_type", "LowCardinality(String)"},
-	{"role", "LowCardinality(String)"},
-	{"content", "String"},
-	{"persisted_at", "DateTime64(6, 'UTC')"},
+	{Name: "project_id", Type: "UUID"},
+	{Name: "scope_id", Type: "String"},
+	{Name: "item_hash", Type: "FixedString(32)"},
+	{Name: "item_type", Type: "LowCardinality(String)"},
+	{Name: "role", Type: "LowCardinality(String)"},
+	{Name: "content", Type: "String"},
+	{Name: "persisted_at", Type: "DateTime64(6, 'UTC')"},
 }
 
 // SchemaProblems compares the columns ClickHouse reports (name -> type) with
 // a contract and returns one entry per missing column ("name") or wrong type
-// ("name: got T, want U"), sorted. Empty means the contract holds.
+// ("name: got T, want U"), sorted. Empty means the types hold. It is for a
+// prober that reports types only; DefinitionProblems also compares the
+// defaults.
 func SchemaProblems(contract []ColumnContract, actual map[string]string) []string {
+	defs := make(map[string]ColumnDefinition, len(actual))
+	for name, typ := range actual {
+		defs[name] = ColumnDefinition{Type: typ}
+	}
+	return columnProblems(contract, defs, false)
+}
+
+// DefinitionProblems is SchemaProblems over full system.columns definitions:
+// for a contract column with CheckDefault it also reports a default_kind or
+// default_expression other than the contract's ("name: default got K E, want
+// K2 E2"). Empty means the contract holds.
+func DefinitionProblems(contract []ColumnContract, actual map[string]ColumnDefinition) []string {
+	return columnProblems(contract, actual, true)
+}
+
+func columnProblems(contract []ColumnContract, actual map[string]ColumnDefinition, defaults bool) []string {
 	var problems []string
 	for _, col := range contract {
 		got, ok := actual[col.Name]
 		switch {
 		case !ok:
 			problems = append(problems, col.Name)
-		case normalizeType(got) != normalizeType(col.Type):
-			problems = append(problems, col.Name+": got "+got+", want "+col.Type)
+		case normalizeType(got.Type) != normalizeType(col.Type):
+			problems = append(problems, col.Name+": got "+got.Type+", want "+col.Type)
+		case defaults && col.CheckDefault && (got.DefaultKind != col.DefaultKind ||
+			normalizeExpression(got.DefaultExpression) != normalizeExpression(col.DefaultExpression)):
+			problems = append(problems, col.Name+": default got "+strings.TrimSpace(got.DefaultKind+" "+got.DefaultExpression)+
+				", want "+col.DefaultKind+" "+col.DefaultExpression)
 		}
 	}
 	sort.Strings(problems)
@@ -62,6 +102,32 @@ func SchemaProblems(contract []ColumnContract, actual map[string]string) []strin
 func normalizeType(t string) string {
 	t = strings.ReplaceAll(t, `"`, "'")
 	return strings.Join(strings.Fields(t), "")
+}
+
+// normalizeExpression drops whitespace outside single-quoted literals and
+// keeps every literal byte for byte, so `[ ]` equals `[]` but `' '` does not
+// equal `''`. For the 040 defaults ([], '' and 'inline', which have no two
+// adjacent word tokens) it agrees with the backend's token comparison
+// (oss_cdc_bootstrap._tokens).
+func normalizeExpression(e string) string {
+	var b strings.Builder
+	quoted, escaped := false, false
+	for _, r := range e {
+		switch {
+		case quoted && escaped:
+			escaped = false
+		case quoted && r == '\\':
+			escaped = true
+		case r == '\'':
+			// A doubled quote inside a literal closes and reopens it, which
+			// keeps both quotes in the output.
+			quoted = !quoted
+		case !quoted && (r == ' ' || r == '\t' || r == '\n' || r == '\r'):
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // TableTopology is what the gate needs to know about one table's engine.

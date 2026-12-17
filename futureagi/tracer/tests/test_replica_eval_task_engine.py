@@ -38,6 +38,10 @@ from tracer.selectors.eval_tasks.row_resolver import (
     TraceFilterWitness,
 )
 from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 from tracer.services.eval_tasks import entries as entries_module
 from tracer.services.eval_tasks import reconciler as reconciler_module
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
@@ -330,7 +334,10 @@ def test_c31_reconcile_materializes_row_once_its_only_eval_config_is_deleted(
         matches=lambda params: str(config_a.id) not in _param_values(params),
     )
 
-    reconcile(task)
+    # The fake answers every statement with the span row, the trajectory
+    # schema probe included: pin the pre-040 state instead of probing it.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        reconcile(task)
 
     stored = list(_primary_entries(task))
     assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
@@ -424,7 +431,8 @@ def test_c40_reconcile_applies_filter_on_config_created_after_freeze(
         matches=lambda params: str(config_a.id) in _param_values(params),
     )
 
-    reconcile(task)
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        reconcile(task)
 
     stored = list(_primary_entries(task))
     assert [(e.observation_span_id, e.custom_eval_config_id) for e in stored] == [
