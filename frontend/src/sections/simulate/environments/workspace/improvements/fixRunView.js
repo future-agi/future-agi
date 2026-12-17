@@ -576,14 +576,15 @@ export function verdictCards(fix) {
     "target",
     "Tests it practised on",
     target,
-    verify ? "the baseline's failing tests" : "the tests it was tuned on",
+    // The label says it; only a version check needs a word on what it ran on.
+    verify ? "the baseline's failing tests" : undefined,
   );
   if (!held) return [targetCard];
   const heldCard = rateCard(
     "held",
     "Tests it never saw",
     held,
-    verify ? "unseen tests on this version" : "re-run after the pick",
+    verify ? "unseen tests on this version" : undefined,
   );
   const newCases = worksOnNewCases(fix);
   if (!newCases) return [heldCard, targetCard];

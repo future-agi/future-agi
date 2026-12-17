@@ -252,14 +252,19 @@ describe("FixVerdict", () => {
     return fix;
   };
 
-  it("shows the winner's cost per run and latency as cards, and none without a ceilings check", () => {
+  it("shows the winner's cost per run and latency as cards, and none without a ceilings check", async () => {
     const { unmount } = renderUi(<FixVerdict fix={withCeilingParts()} />);
     const latency = within(screen.getByTestId("verdict-card-latency"));
     expect(latency.getByText("Latency")).toBeInTheDocument();
     expect(latency.getByText("+10%")).toBeInTheDocument();
+    // Two lines a card; what the number was decided on reads on hover.
     expect(
-      latency.getByText("1.10 s against 1.00 s on the current version"),
-    ).toBeInTheDocument();
+      latency.queryByText("1.10 s against 1.00 s on the current version"),
+    ).toBeNull();
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-latency"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "1.10 s against 1.00 s on the current version",
+    );
     const cost = within(screen.getByTestId("verdict-card-cost"));
     expect(cost.getByText("Cost per run")).toBeInTheDocument();
     expect(cost.getByText("Not measured")).toBeInTheDocument();
@@ -1218,11 +1223,13 @@ describe("FixFinishedView, candidates", () => {
     const target = within(screen.getByTestId("verdict-card-target"));
     expect(target.getByText("Tests it practised on")).toBeInTheDocument();
     expect(target.getByText("33% → 100%")).toBeInTheDocument();
+    // Two lines a card: no note repeating the label or the Verified badge.
+    expect(screen.queryByText(/tuned on|re-run after the pick/)).toBeNull();
     // None of the old names are left on the strip.
     expect(screen.queryByText(/Held back|Overfit gap|^Target$/)).toBeNull();
   });
 
-  it("answers works on new cases, and warns when it may not", () => {
+  it("answers works on new cases, and warns when it may not", async () => {
     const fix = fixOf("fix-ready-archive");
     const winner = fix.candidates.find((c) => c.outcome === "winner");
     winner.verdict.target_pass_rate = [0.3, 0.71];
@@ -1231,9 +1238,10 @@ describe("FixFinishedView, candidates", () => {
     const answer = within(screen.getByTestId("verdict-card-new-cases"));
     expect(answer.getByText("Works on new cases?")).toBeInTheDocument();
     expect(answer.getByText("Yes")).toBeInTheDocument();
-    expect(
-      answer.getByText("Unseen tests did 9 pts better than practised ones."),
-    ).toBeInTheDocument();
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-new-cases"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Unseen tests did 9 pts better than practised ones.",
+    );
     unmount();
 
     // A drop reads down, and practised tests doing better answers No.

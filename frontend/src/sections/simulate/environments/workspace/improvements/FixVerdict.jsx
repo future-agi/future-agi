@@ -34,48 +34,46 @@ const cardValue = (card) => {
 
 function Card({ card }) {
   const value = cardValue(card);
+  // Two lines, the label and the value; a card's why reads on hover.
   return (
-    <Box
-      data-testid={`verdict-card-${card.id}`}
-      sx={{ px: 2, py: 0.875, minWidth: 0 }}
-    >
-      <Typography noWrap sx={line}>
-        {card.label}
-      </Typography>
-      <Stack direction="row" alignItems="baseline" spacing={1}>
-        <Typography
-          noWrap
-          sx={{
-            typography: "s1",
-            fontWeight: 600,
-            ...num,
-            // Works on new cases? answered No is a warning.
-            ...(card.ok === false && { color: "status.warning.fg" }),
-          }}
-        >
-          {value}
+    <Tooltip arrow describeChild title={card.note || ""} enterDelay={400}>
+      <Box
+        data-testid={`verdict-card-${card.id}`}
+        sx={{ px: 2, py: 0.875, minWidth: 0 }}
+      >
+        <Typography noWrap sx={line}>
+          {card.label}
         </Typography>
-        {!!card.delta && (
+        <Stack direction="row" alignItems="baseline" spacing={1}>
           <Typography
             noWrap
             sx={{
-              typography: "s3",
+              typography: "s1",
               fontWeight: 600,
               ...num,
-              color: card.delta > 0 ? "status.success.fg" : "status.danger.fg",
+              // Works on new cases? answered No is a warning.
+              ...(card.ok === false && { color: "status.warning.fg" }),
             }}
           >
-            {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
+            {value}
           </Typography>
-        )}
-      </Stack>
-      {/* A why that does not fit on one line reads in full on hover. */}
-      <Tooltip arrow describeChild title={card.note} enterDelay={400}>
-        <Typography noWrap sx={line}>
-          {card.note}
-        </Typography>
-      </Tooltip>
-    </Box>
+          {!!card.delta && (
+            <Typography
+              noWrap
+              sx={{
+                typography: "s3",
+                fontWeight: 600,
+                ...num,
+                color:
+                  card.delta > 0 ? "status.success.fg" : "status.danger.fg",
+              }}
+            >
+              {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
+            </Typography>
+          )}
+        </Stack>
+      </Box>
+    </Tooltip>
   );
 }
 Card.propTypes = { card: PropTypes.object.isRequired };
