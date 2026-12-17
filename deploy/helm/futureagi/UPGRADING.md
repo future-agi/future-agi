@@ -27,6 +27,12 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Sealing `OrgApiKey.secret_key` at rest (`FI_API_SECRET_PEPPER` and rollback order)
+
+- **Shared `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED`.** The chart now wires `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED` from the application Secret to the backend, workers, bootstrap/migration Jobs, and `fi-collector`. Chart-managed installs generate a persistent 64-character `FI_API_SECRET_PEPPER` in `<fullname>-secrets` (preserved across upgrades). Installs using `secrets.existingSecret` mark both keys `optional: true` when not overridden inline so existing Secrets upgrade without `CreateContainerConfigError`; add `FI_API_SECRET_PEPPER` (at least 32 characters) to your existing Secret (or set `secrets.apiSecretPepper`) before sealing keys.
+- **Rolling upgrade order.** Upgrade all Django pods (`backend`, workers) and `fi-collector` to this release first (it verifies both legacy plaintext rows and `hmac-sha256$` hashes), then run `python manage.py seal_org_api_keys` once all pods and collectors are on the new release.
+- **Before rolling back to an earlier release.** Previous releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before running a Helm/image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop all new-release writers (`backend`, workers, `fi-collector`) so no new sealed rows or post-migrate resealing runs, run `python manage.py seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured to restore plaintext `secret_key` values, and optionally run `python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` before restoring the earlier release.
+
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
 Review four release changes before upgrading an existing release:
@@ -80,6 +86,28 @@ Review four release changes before upgrading an existing release:
      pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
+
+### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
+
+`config.adminEnabled` now defaults to `false` (previously the application
+default `ADMIN_ENABLED=true`), so Django admin routes under `/admin/` return
+`404` on upgrade unless you opt back in. `config.adminRequire2fa` also defaults
+to `true` (`ADMIN_REQUIRE_2FA=true`), requiring every staff account to enter a
+code from an authenticator app confirmed for their account in the product after
+password sign-in.
+
+To keep Django `/admin/` enabled on upgrade, first verify every active staff
+account has a confirmed authenticator app (`python manage.py
+admin_staff_without_authenticator` shows `0`), then opt back in:
+
+```sh
+helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z \
+  --namespace futureagi -f my-values.yaml --set config.adminEnabled=true
+```
+
+If staff accounts do not have authenticator apps configured yet, keep
+`config.adminEnabled=false` until they do (or explicitly pass `--set
+config.adminRequire2fa=false` if password-only admin sign-in is intended).
 
 ### Check the collector admin address
 

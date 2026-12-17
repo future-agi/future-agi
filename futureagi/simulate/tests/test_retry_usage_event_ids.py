@@ -508,6 +508,7 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
         "source": "simulate",
         "source_id": str(call_execution.id),
         "duration_seconds": 120,
+        "billable_seconds": 120.0,
     }
 
 

@@ -33,6 +33,7 @@ import {
   appToolCount,
   categoryLabel,
   hasStructuredAuthCapabilities,
+  heldBadgeLabel,
   heldReason,
   isManagedInstantApp,
   currentProvider,
@@ -306,7 +307,7 @@ function RowStatus({ data, narrow = false, readyLabel = false }) {
   const saved = readiness?.methods.some((method) => method.savedSetup);
   const primary = readiness?.primary;
   let label;
-  if (isHeld(data)) label = "Not available in this release";
+  if (isHeld(data)) label = heldBadgeLabel(data);
   else if (status === APP_STATUS.AVAILABLE) {
     label = readyLabel ? "Ready to connect" : "No connection shown";
   } else if (
@@ -542,6 +543,12 @@ function ConnectorCard({
               {toolCount} {toolCount === 1 ? "tool" : "tools"}
             </MetaPill>
           )}
+          {Array.isArray(data.connectionMethods) &&
+            data.connectionMethods.length > 1 && (
+              <MetaPill dataCol="methods" icon="routing">
+                {data.connectionMethods.length} connection methods
+              </MetaPill>
+            )}
           {(connected || isAppConnected(data)) && (
             <ConnectionScopeBadge
               scope={resolveConnectionScope(data)}
@@ -576,6 +583,69 @@ function ConnectorCard({
             {data[MATCH_REASON]}
           </Typography>
         )}
+        {Array.isArray(data.connectionMethods) &&
+          data.connectionMethods.length > 1 && (
+            <Box
+              data-testid={`card-connection-methods-${data.id}`}
+              sx={{
+                mt: 0.75,
+                display: "flex",
+                flexDirection: "column",
+                gap: 0.5,
+              }}
+            >
+              {data.connectionMethods.map((method) => (
+                <Box
+                  key={method.id}
+                  data-testid={`card-method-${method.id}`}
+                  sx={(theme) => ({
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 1,
+                    px: 1,
+                    py: 0.5,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: alpha(
+                      theme.palette.text.primary,
+                      theme.palette.mode === "dark" ? 0.04 : 0.02,
+                    ),
+                    minWidth: 0,
+                  })}
+                >
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Typography
+                      typography="s3"
+                      fontWeight={600}
+                      color="text.primary"
+                      noWrap
+                    >
+                      {method.name}
+                    </Typography>
+                    <Typography
+                      typography="s3"
+                      color="text.secondary"
+                      sx={{
+                        display: "block",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {method.runtime || method.auth}
+                    </Typography>
+                  </Box>
+                  <GatewayStatusChip
+                    tone={method.ready ? "healthy" : "neutral"}
+                    label={method.ready ? "Ready" : "Unavailable"}
+                    showIcon={false}
+                  />
+                </Box>
+              ))}
+            </Box>
+          )}
         {held && (
           <Typography
             data-col="auth"
@@ -752,6 +822,18 @@ function NarrowAppRow({ data, action, canCustomServer, onOpen }) {
           </Typography>
         )}
         <RowStatus data={data} narrow />
+        {Array.isArray(data.connectionMethods) &&
+          data.connectionMethods.length > 1 && (
+            <Typography typography="s2" color="text.secondary" sx={WRAP_TEXT}>
+              Connection methods:{" "}
+              {data.connectionMethods
+                .map(
+                  (method) =>
+                    `${method.name} (${method.ready ? "Ready" : "Unavailable"})`,
+                )
+                .join(", ")}
+            </Typography>
+          )}
         {held && (
           <Typography typography="s2" color="text.secondary" sx={WRAP_TEXT}>
             {heldReason(data)}

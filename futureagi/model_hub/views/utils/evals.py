@@ -242,6 +242,7 @@ def _build_eval_setup(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     call_type = config.get("call_type", None)
     safe_config = (
@@ -296,6 +297,7 @@ def _build_eval_setup(
         organization_id=org.id,
         workspace_id=workspace.id if workspace else None,
         use_working_copy=use_working_copy,
+        actor_user_id=actor_user_id,
     )
     # Ground-truth and feedback examples join the evaluator's message. A caller
     # that measured that message before sending passes ``with_examples=False``,
@@ -332,6 +334,7 @@ def build_eval_instance(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
     template, tracked_version, build_from_version = _prepare_eval_template_for_call(
@@ -354,6 +357,7 @@ def build_eval_instance(
         with_examples=with_examples,
         use_working_copy=use_working_copy,
         resolved_version=tracked_version if build_from_version else None,
+        actor_user_id=actor_user_id,
     )
     return eval_instance
 
@@ -453,6 +457,7 @@ def run_eval_func(
             workspace=workspace,
             kb_id=kb_id,
             source=source,
+            actor_user_id=kwargs.get("actor_user_id"),
             with_examples=with_examples,
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
@@ -1097,6 +1102,9 @@ def process_eval_for_single_row(
         if cred_org_id is not None:
             create_eval_kwargs["organization_id"] = cred_org_id
             create_eval_kwargs["workspace_id"] = cred_workspace_id
+        actor_id = getattr(user, "id", None)
+        if actor_id is not None:
+            create_eval_kwargs["actor_user_id"] = actor_id
         eval_instance = runner._create_eval_instance(**create_eval_kwargs)
 
         required_field, mapping = process_mapping(

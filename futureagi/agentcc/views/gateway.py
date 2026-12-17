@@ -145,6 +145,11 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     get_gateway_client,
 )
+from agentcc.services.gateway_runtime import (
+    extract_gateway_surface_capabilities,
+    hosted_profile_from_env,
+    probe_gateway_runtime_capabilities,
+)
 from agentcc.services.guardrail_sync import (
     lock_active_org_config,
     lock_ui_guardrails_policy,
@@ -1070,6 +1075,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_surface_caps: dict[str, Any] = (
+                {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
+            )
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -1079,6 +1087,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     gw_cfg = client.get_config()
                     if isinstance(gw_cfg, dict):
                         probe_sources.append(gw_cfg)
+                        gateway_surface_caps.update(
+                            extract_gateway_surface_capabilities(gw_cfg)
+                        )
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1126,6 +1137,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
             if gateway_operator_guardrails:
                 gateway_info["operator_guardrails"] = gateway_operator_guardrails
+            gateway_info.update(gateway_surface_caps)
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2641,14 +2653,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             org = getattr(request, "organization", None)
             db_credentials = {}
+            org_credential_providers: set[str] = set()
             if org:
+                org_creds_qs = AgentccProviderCredential.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                org_credential_providers = {
+                    name.strip().lower()
+                    for name in org_creds_qs.values_list("provider_name", flat=True)
+                    if isinstance(name, str) and name.strip()
+                }
                 # The providers the request may see, as health_check lists them.
-                for cred in _providers_in_scope(
-                    request,
-                    AgentccProviderCredential.no_workspace_objects.filter(
-                        organization=org, is_active=True, deleted=False
-                    ),
-                ):
+                for cred in _providers_in_scope(request, org_creds_qs):
                     db_credentials[cred.provider_name] = {
                         "id": str(cred.id),
                         "display_name": cred.display_name,
@@ -2659,8 +2675,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
 
             gateway_health = {}
+            gw_health_ok = False
             try:
                 provider_health = client.provider_health()
+                gw_health_ok = True
                 gw_providers = provider_health.get("providers", [])
                 if isinstance(gw_providers, list):
                     for p in gw_providers:
@@ -2729,7 +2747,41 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
                 )
 
-            return self._gm.success_response({"providers": merged})
+            payload = {"providers": merged}
+            if gw_health_ok and org is not None:
+                in_scope_providers = {
+                    pid.strip().lower()
+                    for pid in db_credentials
+                    if isinstance(pid, str) and pid.strip()
+                }
+                try:
+                    models_resp = client.get_org_models(str(org.id))
+                    if isinstance(models_resp, dict) and isinstance(
+                        models_resp.get("data"), list
+                    ):
+                        filtered_models = []
+                        for model in models_resp["data"]:
+                            if not isinstance(model, dict):
+                                continue
+                            owner = model.get("owned_by")
+                            owner_key = (
+                                owner.strip().lower() if isinstance(owner, str) else ""
+                            )
+                            if (
+                                owner_key
+                                and owner_key in org_credential_providers
+                                and owner_key not in in_scope_providers
+                            ):
+                                continue
+                            filtered_models.append(model)
+                        payload["gateway_models"] = filtered_models
+                except Exception as e:  # noqa: BLE001 - optional pricing metadata
+                    logger.warning(
+                        "providers_org_models_fetch_failed",
+                        org_id=str(org.id),
+                        **error_log_fields(e),
+                    )
+            return self._gm.success_response(payload)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("providers_error", e, READ_FAILED)
 
@@ -2757,27 +2809,50 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 return default
             return raw.strip().lower() not in {"0", "false", "no", "off"}
 
-        return self._gm.success_response(
-            {
-                "enabled": mcp.get("enabled") is True,
-                "sessions": 0,
-                "tools": 0,
-                "resources": 0,
-                "prompts": 0,
-                "servers": [{"id": sid, "status": "configured"} for sid in servers],
-                "features": {
-                    "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
-                    "virtual_servers": _env_flag(
-                        "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
-                    ),
-                    "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
-                    "credential_vault": _env_flag(
-                        "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
-                    ),
-                    "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
-                },
-            }
-        )
+        payload: dict[str, Any] = {
+            "enabled": mcp.get("enabled") is True,
+            "sessions": 0,
+            "tools": 0,
+            "resources": 0,
+            "prompts": 0,
+            "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                "virtual_servers": _env_flag(
+                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
+                ),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+            },
+        }
+        caps = probe_gateway_runtime_capabilities()
+        profile = caps.get("deployment_profile")
+        if profile:
+            payload["deployment_profile"] = profile
+        if "mcp_enabled" in caps:
+            payload["gateway_mcp_enabled"] = caps["mcp_enabled"]
+            if caps["mcp_enabled"] is False:
+                payload["enabled"] = False
+                payload["reason"] = "gateway_mcp_disabled"
+        elif profile == "hosted":
+            # Hosted fails closed unless GET /-/config explicitly reports mcp.enabled=true.
+            payload["enabled"] = False
+            payload["reason"] = caps.get("reason") or "gateway_mcp_disabled"
+            payload["gateway_mcp_enabled"] = False
+        elif caps.get("reason"):
+            payload["reason"] = caps["reason"]
+        if "tools_enabled" in caps:
+            payload["gateway_tools_enabled"] = caps["tools_enabled"]
+        elif profile == "hosted":
+            payload["gateway_tools_enabled"] = False
+        if "triggers_enabled" in caps:
+            payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
+        elif profile == "hosted":
+            payload["gateway_triggers_enabled"] = False
+        return self._gm.success_response(payload)
 
     @swagger_auto_schema(
         responses={

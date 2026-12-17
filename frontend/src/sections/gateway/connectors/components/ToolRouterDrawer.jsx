@@ -581,11 +581,7 @@ export default function ToolRouterDrawer({
                   Dynamic BM25-IDF router (3 meta-tools)
                 </ToggleButton>
                 <ToggleButton value="direct">
-                  {bundlePlan.hasDynamicTools
-                    ? bundlePlan.totalTools > 0
-                      ? `Direct tools (${bundlePlan.totalTools}+ schemas)`
-                      : "Direct tools (discovered at runtime)"
-                    : `Direct tools (${bundlePlan.totalTools} schemas)`}
+                  {bundlePlan.directToolsLabel}
                 </ToggleButton>
               </ToggleButtonGroup>
             </Box>
@@ -698,7 +694,9 @@ export default function ToolRouterDrawer({
                   Est. context saved
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  ~{bundlePlan.tokenSavingsPct}%
+                  {bundlePlan.tokenSavingsKnown
+                    ? `~${bundlePlan.tokenSavingsLabel}`
+                    : bundlePlan.tokenSavingsLabel}
                 </Typography>
               </Box>
               <Box>
@@ -706,13 +704,15 @@ export default function ToolRouterDrawer({
                   Exposed tools
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  {bundlePlan.hasDynamicTools && bundlePlan.totalTools === 0
-                    ? bundleMode === "router"
-                      ? "3 (meta-tools)"
-                      : "Discovered at runtime"
-                    : bundlePlan.hasDynamicTools
-                      ? `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}+`
-                      : `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}`}
+                  {bundlePlan.connectors.length === 0
+                    ? "Select connectors"
+                    : bundlePlan.hasDynamicTools && bundlePlan.totalTools === 0
+                      ? bundleMode === "router"
+                        ? "3 (meta-tools)"
+                        : "Discovered at runtime"
+                      : bundlePlan.hasDynamicTools
+                        ? `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}+`
+                        : `${bundlePlan.exposedTools} / ${bundlePlan.totalTools}`}
                 </Typography>
               </Box>
               <Box>
@@ -720,9 +720,7 @@ export default function ToolRouterDrawer({
                   Schema budget
                 </Typography>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  {bundleMode === "direct" &&
-                  bundlePlan.hasDynamicTools &&
-                  bundlePlan.totalTools === 0
+                  {bundlePlan.exposedTokens === null
                     ? "Dynamic"
                     : bundleMode === "direct" && bundlePlan.hasDynamicTools
                       ? `~${bundlePlan.exposedTokens.toLocaleString()}+ tok`

@@ -40,8 +40,10 @@ import {
   connectChoices,
   categoryLabel,
   currentProvider,
+  heldBadgeLabel,
   heldReason,
   heldNextStep,
+  isRestRuntimeUnconfigured,
   isManagedInstantApp,
   isSignInCredential,
   isSignInServer,
@@ -127,6 +129,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
 import DisconnectLosses from "./DisconnectLosses";
+import { useAffectedVirtualServerBundles } from "../hooks/useVirtualServerFate";
 import RemovalHoldNotice from "./RemovalHoldNotice";
 import {
   clearRemovalHold,
@@ -642,6 +645,9 @@ MethodPreview.propTypes = {
 
 function drawerHeldReason(app) {
   const reason = heldReason(app);
+  if (isRestRuntimeUnconfigured(app)) {
+    return reason;
+  }
   if (
     reason === "Microsoft sign-in is not open in this deployment yet." ||
     reason === "Google sign-in is not open in this deployment yet."
@@ -1590,6 +1596,11 @@ export default function AppDetailDrawer({
     ownRead,
     oauthSetup: oauthSetup.isError ? null : oauthSetup.data,
   });
+  const affectedBundles = useAffectedVirtualServerBundles(app, {
+    gatewayId,
+    enabled: Boolean(app && canManage && removalAction),
+    serverIds: removalAction?.serverIds,
+  });
   const reviewSignature = JSON.stringify(removalAction);
   const beginReview = () => {
     review.current = {
@@ -1948,7 +1959,7 @@ export default function AppDetailDrawer({
               {comingSoon ? (
                 <GatewayStatusChip
                   tone="neutral"
-                  label="Not available in this release"
+                  label={heldBadgeLabel(app)}
                 />
               ) : (
                 <AppStatusChip
@@ -2054,6 +2065,65 @@ export default function AppDetailDrawer({
                 {intro}
               </Typography>
             </Box>
+            {Array.isArray(app.connectionMethods) &&
+              app.connectionMethods.length > 1 && (
+                <Box
+                  data-testid="drawer-connection-methods"
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1.25,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.default",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                  }}
+                >
+                  <Typography
+                    component="h3"
+                    typography="s3"
+                    fontWeight="fontWeightMedium"
+                    color="text.secondary"
+                  >
+                    Connection methods ({app.connectionMethods.length})
+                  </Typography>
+                  {app.connectionMethods.map((method) => (
+                    <Box
+                      key={method.id}
+                      data-testid={`drawer-connection-method-${method.id}`}
+                      sx={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        pt: 0.75,
+                        borderTop: "1px solid",
+                        borderColor: "divider",
+                      }}
+                    >
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography
+                          typography="s2"
+                          fontWeight={600}
+                          color="text.primary"
+                        >
+                          {method.name}
+                        </Typography>
+                        <Typography typography="s3" color="text.secondary">
+                          {[method.auth, method.runtime]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Typography>
+                      </Box>
+                      <GatewayStatusChip
+                        tone={method.ready ? "healthy" : "neutral"}
+                        label={method.ready ? "Ready" : "Unavailable"}
+                      />
+                    </Box>
+                  ))}
+                </Box>
+              )}
             {(overviewStatus === APP_STATUS.CONNECTED || isAppConnected(app)) &&
               canManage && (
                 <Box
@@ -2675,6 +2745,8 @@ export default function AppDetailDrawer({
           open={Boolean(reviewed)}
           app={app}
           action={review.current?.action || removalAction}
+          gatewayId={gatewayId}
+          affectedBundles={affectedBundles}
           onClose={() => setConfirming(false)}
           onConfirm={disconnect}
         />
@@ -2692,7 +2764,8 @@ function HeldNextStep({
   member,
 }) {
   const alternatives = onOpenApp ? step?.instead || [] : [];
-  if (!alternatives.length && !customAllowed) return null;
+  const hasGuidance = Boolean(step?.text);
+  if (!alternatives.length && !customAllowed && !hasGuidance) return null;
   return (
     <Box
       data-testid="held-next-step"
@@ -2703,6 +2776,22 @@ function HeldNextStep({
         alignItems: "flex-start",
       }}
     >
+      {step?.text && (
+        <Typography typography="s2" color="text.secondary">
+          {step.text}
+        </Typography>
+      )}
+      {step?.docsUrl && (
+        <Link
+          href={step.docsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          color="text.link"
+          sx={drawerLink}
+        >
+          Connectors runtime docs
+        </Link>
+      )}
       {alternatives.length > 0 && (
         <Typography
           component="h3"
@@ -2761,6 +2850,8 @@ function HeldNextStep({
 }
 HeldNextStep.propTypes = {
   step: PropTypes.shape({
+    text: PropTypes.string,
+    docsUrl: PropTypes.string,
     instead: PropTypes.arrayOf(
       PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
     ).isRequired,
