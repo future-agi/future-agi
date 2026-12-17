@@ -1518,6 +1518,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
 | `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
 | `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
+| `config.omegaEeInternalUrl` | `""` | [OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `omega.gateway.ee.url`, `OMEGA_REMOTE_BASE_URL`, or `config.extraEnv` sets one). |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |
 | `config.email.replyTo` | `""` | [DEFAULT_REPLY_TO_EMAIL] Reply-To of app emails. Empty: no Reply-To header, so replies go to the sender. |
@@ -1540,6 +1541,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated. |
 | `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
+| `secrets.omegaEeInternalToken` | `""` | [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1991,4 +1993,90 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `topologySpread.preset` | `"soft"` | Spread of the backend, UI, collector, gateway and worker pods that can run more than one replica and set no `topologySpreadConstraints`: `soft` prefers other zones and nodes, `hard` never puts two replicas on one node while another is free (needs at least two nodes), `none` leaves placement to the scheduler. Bundled datastores are never spread. |
 | `priorityClassName` | `""` | PriorityClass of every pod. |
 | `commonLabels` | `{}` | Extra labels on every resource. |
+| `omega.enabled` | `false` | Run the Omega gateway, route `/omega/api` on the UI host to it, and give the API the session exchange's signing key, and the API and workers the revocation channel to Omega EE. Needs `omega.issuer`, `omega.hostEvents`, `omega.gateway.image`, `omega.gateway.ee.url`, `omega.gateway.jwks` and `omega.gateway.rateLimitRedis`; the chart says which is missing. |
+| `omega.issuer.url` | `""` | [OMEGA_SQUAD_DELEGATION_ISSUER, OMEGA_ASSERTION_ISSUER] Issuer URL the session exchange signs as (https). Omega EE trusts it through the matching public JWKS (omega-os `hostAssertions.issuer`). |
+| `omega.issuer.keyId` | `""` | [OMEGA_SQUAD_DELEGATION_KEY_ID] `kid` of the signing key; the public JWKS needs a key with this id. |
+| `omega.issuer.privateKey.existingSecret` | `""` | Existing Secret with the RSA private key (2048 bits or more, PEM), mounted read-only at /var/run/secrets/futureagi/omega-issuer with mode 0440: owned by root and readable through the pod's fsGroup, never by other users [OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE]. Only the API pods mount it. |
+| `omega.issuer.privateKey.key` | `"private.pem"` | Key of the PEM in `existingSecret`. |
+| `omega.hostEvents.url` | `""` | [OMEGA_HOST_EVENTS_URL] Omega EE's revocation receiver as the API and worker pods reach it inside the cluster, `https://<ee>/host/events` (a DNS name or IPv4 address, an optional port 1-65535, no user, query or fragment), e.g. `https://omega-os.omega.svc:8443/host/events`. Set it here only: an extraEnv or secrets.extra entry naming any OMEGA_HOST_EVENTS_* variable is refused. Required with `omega.enabled`: without it a member removed or downgraded here keeps their open Omega Console streams for up to 15 minutes. |
+| `omega.hostEvents.keyId` | `""` | [OMEGA_HOST_EVENTS_KEY_ID] Id of the shared secret: the `keyId` Omega EE lists it under in its OMEGA_HOST_EVENTS_SECRETS_FILE (letters, digits, `.` `_` `-`, starting with a letter or digit; at most 64). Required with `omega.enabled`. |
+| `omega.hostEvents.existingSecret` | `""` | Existing Secret with the raw shared secret (32 bytes or more), e.g. `omega-host-events`, mounted read-only at /var/run/secrets/futureagi/omega-host-events with mode 0440: owned by root and readable through the pod's fsGroup, never by other users [OMEGA_HOST_EVENTS_SECRET_FILE]. The API and every worker pod mount it. Required with `omega.enabled`. EE holds the same secret in its own format (README "Omega host events secret"). |
+| `omega.hostEvents.secretKey` | `"secret"` | Key of the shared secret in `existingSecret`. |
+| `omega.hostEvents.allowHttp` | `false` | [OMEGA_HOST_EVENTS_ALLOW_HTTP] Accept a plain `http` `url`, on a private network only: the events are signed, not encrypted. Off: the chart, and the pods, refuse it. |
+| `omega.hostEvents.ca.existingSecret` | `""` | Existing Secret with the PEM CA that signed Omega EE's certificate at `url` (e.g. omega-internal-ca), mounted read-only at /etc/futureagi/omega-host-events-ca on the API and worker pods [OMEGA_HOST_EVENTS_CA_FILE]. The sender checks EE's certificate against it alone, and no other outbound call of those pods changes its trust. Empty, with `existingConfigMap` empty too: `omega.gateway.upstreamCa`, the CA the gateway trusts EE with; with neither, the pods' default trust (`global.caBundle` when set, else public roots). Use this or `existingConfigMap`. |
+| `omega.hostEvents.ca.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
+| `omega.hostEvents.ca.key` | `"ca.crt"` | Key of the PEM CA. |
+| `omega.internalTls.enabled` | `true` | A TLS listener on the API pods for the gateway and Omega EE (the session exchange and the observe-target lookup): a ghostunnel sidecar in front of the API's own port, added to the API Service as `https-internal`. Off: set `omega.gateway.sessionExchangeUrl` to another HTTPS URL of the API. |
+| `omega.internalTls.port` | `8443` | Container and Service port of the internal TLS listener. |
+| `omega.internalTls.existingSecret` | `""` | Existing `kubernetes.io/tls` Secret with the listener's certificate and key. Its SANs must cover the API Service's names: `<backend>`, `<backend>.<namespace>`, `<backend>.<namespace>.svc` and `<backend>.<namespace>.svc.cluster.local`. Empty: a cert-manager Certificate from `certManager.issuerRef`. |
+| `omega.internalTls.certManager.issuerRef` | `{}` | cert-manager issuer of the listener's certificate when `existingSecret` is empty, e.g. `{kind: Issuer, name: omega-internal-ca}`: a CA issuer whose CA the gateway (`omega.gateway.upstreamCa`) and EE trust. |
+| `omega.internalTls.certManager.duration` | `"2160h"` | Lifetime of the certificate. |
+| `omega.internalTls.certManager.renewBefore` | `"360h"` | Renew it this long before it expires. The sidecar re-reads the files every `reloadInterval`. |
+| `omega.internalTls.reloadInterval` | `"300s"` | How often the sidecar re-reads its certificate and key (ghostunnel `--timed-reload`). |
+| `omega.internalTls.image.registry` | `"docker.io"` | Registry of the TLS sidecar image. |
+| `omega.internalTls.image.repository` | `"ghostunnel/ghostunnel"` | Repository of the TLS sidecar image (ghostunnel: a TCP-level TLS proxy, so event streams and uploads pass unbuffered). |
+| `omega.internalTls.image.tag` | `"v1.11.3"` | Tag. |
+| `omega.internalTls.image.digest` | see values.yaml | Digest of that tag's multi-arch index; keep it pinned. |
+| `omega.internalTls.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
+| `omega.internalTls.resources` | see values.yaml | Resources of the TLS sidecar. |
+| `omega.internalTls.allowFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the listener besides this release's pods, with `networkPolicy.enabled`: Omega EE's pods, e.g. `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: omega}}, podSelector: {matchLabels: {app.kubernetes.io/name: omega-os}}}]`. Empty: this release's pods only. |
+| `omega.gateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
+| `omega.gateway.image.repository` | `"futureagi/omega-gateway"` | Repository of the gateway image (built from services/omega-gateway; not published with the platform yet). |
+| `omega.gateway.image.tag` | `""` | Tag. Required with `omega.enabled` (or a digest): no gateway image is published under the chart's appVersion. |
+| `omega.gateway.image.digest` | `""` | Optional digest (`sha256:...`) pinned after the tag. |
+| `omega.gateway.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
+| `omega.gateway.replicas` | `2` | Replicas when autoscaling is off. Rate limits hold across replicas (they live in Redis). |
+| `omega.gateway.preStopSleepSeconds` | `5` | Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer), so Services stop sending it requests first. 0: none. |
+| `omega.gateway.drainMs` | `10000` | [OMEGA_GATEWAY_DRAIN_MS] On SIGTERM the gateway ends open event streams at once (browsers reconnect to another replica) and gives other in-flight requests this long (0-30000). |
+| `omega.gateway.terminationGracePeriodSeconds` | `25` | Seconds a stopping gateway gets: at least the preStop sleep + `drainMs` + 5 s (its last span flush). The chart refuses less. |
+| `omega.gateway.serviceAccount.create` | `true` | Run the gateway, the internet-facing pod, as its own ServiceAccount instead of the API's, so a workload-identity grant made to the API's account (the issuer key's secret, a cloud role) never reaches it. The gateway calls no Kubernetes API, so its token is never mounted, whatever `serviceAccount.automountServiceAccountToken` says. |
+| `omega.gateway.serviceAccount.name` | `""` | Name of the gateway's ServiceAccount. Empty: <fullname>-omega-gateway when created, else the API's (`serviceAccount.name`). Set it with `create: false` to use one made outside the chart, e.g. bound to a cloud identity before the install. |
+| `omega.gateway.serviceAccount.annotations` | `{}` | Annotations of the gateway's ServiceAccount, e.g. a cloud identity binding. |
+| `omega.gateway.ee.url` | `""` | [OMEGA_REMOTE_BASE_URL] HTTPS URL of Omega EE as the gateway reaches it inside the cluster, e.g. `https://omega-os.omega.svc:8443` (omega-os with `tls.enabled`). Required. Never route browsers to EE directly. |
+| `omega.gateway.ee.readyPath` | `"/readyz"` | [OMEGA_GATEWAY_EE_READY_PATH] EE path probed by gateway `/readyz`; probes require HTTP 200, `application/json`, and a JSON object containing `status: "ready"` and `ready: true` in at most 64 KiB; redirects and other responses fail; results are cached. |
+| `omega.gateway.sessionExchangeUrl` | `""` | [OMEGA_SESSION_EXCHANGE_URL] HTTPS URL of the session exchange. Empty: the API's internal TLS listener, `https://<backend>.<namespace>.svc:<omega.internalTls.port>/accounts/omega/session-exchange/`. |
+| `omega.gateway.jwks.existingConfigMap` | `""` | Existing ConfigMap with the issuer's public JWKS (`{"keys": [...]}`, public keys only), mounted at /etc/omega-gateway/jwks [OMEGA_ASSERTION_JWKS_FILE]. The gateway checks every assertion's signature with it. Use this or `existingSecret`. |
+| `omega.gateway.jwks.existingSecret` | `""` | Existing Secret with the JWKS instead of a ConfigMap. |
+| `omega.gateway.jwks.key` | `"jwks.json"` | Key of the JWKS in the ConfigMap or Secret. |
+| `omega.gateway.rateLimitRedis.existingSecret` | `""` | Existing Secret with the rate-limit store's URL, `redis://` or `rediss://` with a database 0-15 [OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL]. Required: limits must hold across replicas. If Redis fails, reads fall back to per-replica limits and writes and model starts are refused (owner decision OD-07). |
+| `omega.gateway.rateLimitRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
+| `omega.gateway.allowedOrigins` | `[]` | [OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host). |
+| `omega.gateway.trustedProxyHops` | `1` | [OMEGA_GATEWAY_TRUSTED_PROXY_HOPS] Proxies in front of the gateway whose X-Forwarded-For entries are believed, 0-5 (an ingress controller in front is 1; add one per load balancer that appends to it). |
+| `omega.gateway.maxBodyBytes` | `1048576` | [OMEGA_MAX_BODY_BYTES] Largest JSON request body, in bytes. |
+| `omega.gateway.maxBundleBytes` | `67108864` | [OMEGA_MAX_BUNDLE_BYTES] Largest deployment bundle or sandbox file upload, in bytes. Keep the ingress's body limit at least this (`omega.ingress.annotations`). |
+| `omega.gateway.upstreamCa.existingSecret` | `""` | Existing Secret with the PEM CA that signed EE's and the internal TLS listener's certificates, added to Node's trust store [NODE_EXTRA_CA_CERTS]. Empty: `global.caBundle` when set, else public roots only. Use this or `existingConfigMap`. The API and worker pods check EE's certificate for `omega.hostEvents` against it too, unless `omega.hostEvents.ca` names another. |
+| `omega.gateway.upstreamCa.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
+| `omega.gateway.upstreamCa.key` | `"ca.crt"` | Key of the PEM CA. |
+| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`). |
+| `omega.gateway.console.host` | `""` | Host of the Console origin, routed by the Omega Ingress or Gateway API route. It must differ from the UI and API hosts, and `ingress.tls` (or the Gateway listener) must cover it. |
+| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only. |
+| `omega.gateway.console.trustedTypes` | `"report"` | [OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`. |
+| `omega.gateway.otlp.tracesUrl` | `""` | [OMEGA_GATEWAY_OTLP_TRACES_URL] HTTPS OTLP/HTTP traces endpoint of a Future AGI Observe project for the gateway's request spans. Empty: no spans (the JSON access log on stdout stays). |
+| `omega.gateway.otlp.project` | `"omega-console-ops"` | [OMEGA_GATEWAY_OTLP_PROJECT] Observe project of the spans. |
+| `omega.gateway.otlp.credentials.existingSecret` | `""` | Existing Secret with `{"apiKey": ..., "secretKey": ...}` for that project, mounted read-only [OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE]. |
+| `omega.gateway.otlp.credentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
+| `omega.gateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it ClusterIP: browsers reach it through the ingress. |
+| `omega.gateway.service.port` | `8080` | Service port of the gateway's API listener. |
+| `omega.gateway.service.consolePort` | `8081` | Service port of the Console-origin listener (`console.enabled`). |
+| `omega.gateway.service.annotations` | `{}` | Service annotations. |
+| `omega.gateway.resources` | see values.yaml | Resources of each gateway pod. Responses are piped, never buffered, so memory stays flat during large downloads. |
+| `omega.gateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
+| `omega.gateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
+| `omega.gateway.autoscaling.maxReplicas` | `6` | Maximum replicas. |
+| `omega.gateway.autoscaling.targetCPUUtilizationPercentage` | `70` | Target average CPU utilization (percent of requests). |
+| `omega.gateway.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target average memory utilization (percent of requests). Empty: not used. |
+| `omega.gateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults. |
+| `omega.gateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
+| `omega.gateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
+| `omega.gateway.extraEnv` | `{}` | Extra environment variables of the gateway, as `NAME: value` (they win over the chart's). |
+| `omega.gateway.podAnnotations` | `{}` | Pod annotations. |
+| `omega.gateway.podLabels` | `{}` | Extra pod labels. |
+| `omega.gateway.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 1000, the image's `node` user). |
+| `omega.gateway.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
+| `omega.gateway.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
+| `omega.gateway.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
+| `omega.gateway.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
+| `omega.gateway.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `omega.ingress.annotations` | `{}` | Annotations of the Omega Ingress (`/omega/api` on the UI host, and the Console host), over `ingress.annotations`. Event streams need unbuffered responses and long read timeouts, uploads a body limit of at least `omega.gateway.maxBundleBytes`; ingress-nginx: `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-request-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, `proxy-body-size: 64m`. |
+| `omega.ingress.timeout` | `"1h"` | Gateway API only: timeout of the `/omega/api` route (event streams stay open for minutes). Empty: the Gateway's default. |
 <!-- values-table:end -->
