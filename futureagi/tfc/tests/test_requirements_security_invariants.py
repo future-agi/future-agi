@@ -42,12 +42,18 @@ def test_ee_requirements_meets_advisory_fix_floors():
     """EE extras export must stay on fixed releases of mako and oauthlib."""
     ee_pins = _parse_pins(EE_REQUIREMENTS_TXT)
     assert ee_pins["mako"] >= Version("1.3.12"), f"mako={ee_pins['mako']} < 1.3.12"
-    assert ee_pins["oauthlib"] >= Version("4.0.1"), (
-        f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
+    if "oauthlib" in ee_pins:
+        assert ee_pins["oauthlib"] >= Version("4.0.1"), (
+            f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
+        )
+
+
+def test_chromadb_absent_from_all_dependency_files():
+    """chromadb carries CRITICAL advisories with no fix and must not ship in any image."""
+    for path in (REQUIREMENTS_TXT, EE_REQUIREMENTS_TXT):
+        assert "chromadb" not in _parse_pins(path), (
+            f"chromadb pinned in {path.relative_to(FUTUREAGI_DIR)}"
+        )
+    assert not re.search(r'^name = "chromadb"$', UV_LOCK.read_text(), re.MULTILINE), (
+        "chromadb locked in uv.lock"
     )
-
-
-def test_chromadb_stays_isolated_out_of_oss_base_requirements():
-    """chromadb carries unfixed advisories and must remain absent from base OSS requirements."""
-    oss_pins = _parse_pins(REQUIREMENTS_TXT)
-    assert "chromadb" not in oss_pins

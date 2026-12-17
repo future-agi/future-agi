@@ -26,11 +26,16 @@ export function modelPath(id, tab) {
     : base;
 }
 
+const MODEL_SECTION_TABS = new Set(["auto", "catalog", "your"]);
+
 // React Router hands the params over decoded.
 export function modelIdFromParams(params) {
   const provider = params?.provider;
   const model = params?.model;
-  return provider && model ? `${provider}/${model}` : null;
+  if (provider && model) return `${provider}/${model}`;
+  const single = params?.id ?? params?.tab;
+  if (single && !MODEL_SECTION_TABS.has(single)) return single;
+  return null;
 }
 
 export function modelTabFrom(search) {

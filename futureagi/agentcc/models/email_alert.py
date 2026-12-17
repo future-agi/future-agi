@@ -41,6 +41,10 @@ class AgentccEmailAlert(BaseModel):
     is_active = models.BooleanField(default=True)
     cooldown_minutes = models.IntegerField(default=5)
     last_triggered_at = models.DateTimeField(null=True, blank=True)
+    # Why the last event email was not sent (it could not be queued, or the
+    # provider refused it), cleared when one is sent. Never holds credentials.
+    last_error = models.TextField(null=True, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "agentcc_email_alert"
