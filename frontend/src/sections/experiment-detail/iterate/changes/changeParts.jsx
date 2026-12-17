@@ -43,9 +43,9 @@ export const PromptEditor = ({
           fontFamily: MONO,
           fontSize: 12,
           lineHeight: 1.55,
-          p: 1,
           bgcolor: "background.neutral",
         },
+        "& .MuiInputBase-input": { p: 1 },
       }}
     />
     <Typography

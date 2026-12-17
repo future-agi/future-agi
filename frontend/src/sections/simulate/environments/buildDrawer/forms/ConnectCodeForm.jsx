@@ -39,6 +39,11 @@ import { VALUE_KIND, VALUE_REASON } from "./refusedValues";
 import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
 import BrowserSurfaceFields from "./BrowserSurfaceFields";
 import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
+import RunWithAlk from "./shared/RunWithAlk";
+import {
+  DEFAULT_BUNDLE_PATH,
+  alkRepoPath,
+} from "./shared/runWithAlk.constants";
 
 const entryOf = (picked, form) => pickedEntry(form?.entry, picked?.entry);
 
@@ -218,6 +223,7 @@ export default function ConnectCodeForm({
         draftKey={buildDraftKey(way, "flow")}
         outcome={outcome}
         {...(kind === "upload" ? { onSourceKind: setFlowKind } : {})}
+        showLocalAlk
         onComplete={(next) => {
           build.resetPreflight();
           setPreflightRequired([]);
@@ -418,6 +424,13 @@ export default function ConnectCodeForm({
         hint="We can observe the agent only if its code already sends telemetry (OpenTelemetry or traceAI). Without it the environment still builds."
         checked={form.observabilityEnabled}
         onChange={set("observabilityEnabled")}
+      />
+      <RunWithAlk
+        path={
+          kind === "upload"
+            ? DEFAULT_BUNDLE_PATH
+            : alkRepoPath(picked.source?.repository, picked.source?.subfolder)
+        }
       />
     </FormCard>
   );

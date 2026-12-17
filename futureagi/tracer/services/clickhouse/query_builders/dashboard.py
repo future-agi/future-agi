@@ -2542,6 +2542,7 @@ class DashboardQueryBuilder:
                 predicate, predicate_params = compile_span_attribute_row_predicate(
                     canonical_filter,
                     index=i,
+                    project_ids=self.project_ids,
                 )
                 where_parts.append(predicate)
                 params.update(predicate_params)
@@ -3158,6 +3159,7 @@ class DashboardQueryBuilder:
                     predicate, predicate_params = compile_span_attribute_row_predicate(
                         canonical_filter,
                         index=filter_index,
+                        project_ids=self.project_ids,
                     )
                     span_predicates.append(
                         self._qualify_span_expression(predicate, alias="s")
@@ -4445,6 +4447,7 @@ class DashboardQueryBuilder:
                     predicate, predicate_params = compile_span_attribute_row_predicate(
                         canonical_filter,
                         index=idx,
+                        project_ids=self.project_ids,
                     )
                     clauses.append(predicate)
                     params.update(predicate_params)

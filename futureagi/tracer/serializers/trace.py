@@ -27,6 +27,7 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_CHOICES,
     SIMULATION_FILTER_EXCLUDE,
@@ -81,6 +82,11 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
         projects = project_queryset_for_request(self.context.get("request"))

@@ -39,6 +39,7 @@ import {
   bootstrapCurrentUser,
   isSessionReplaced,
 } from "src/auth/bootstrap-current-user";
+import { recordWsUidCapability } from "src/components/websocket/open-authenticated-socket";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -329,6 +330,7 @@ export function AuthProvider({ children }) {
     );
 
     const user = userResponse.data;
+    recordWsUidCapability(userResponse?.headers);
 
     setSession(accessToken, pinResolvedOrganization(user));
     // The API kept the refresh token in its HttpOnly cookie when the response

@@ -10,12 +10,13 @@ vi.mock("src/api/rl-training/rlAccess", () => ({
 
 const { default: RlTrainingButton } = await import("../RlTrainingButton");
 const { accessPollMs } = await import("../rlPolling");
+const { default: rlNotReadyReason } = await import("../rlNotReadyReason");
 
 const Search = () => <output>{useLocation().search}</output>;
-const renderButton = () =>
+const renderButton = (props = {}) =>
   renderWithRouter(
     <>
-      <RlTrainingButton envId="env-1" />
+      <RlTrainingButton envId="env-1" {...props} />
       <Search />
     </>,
     { route: "/env?tab=runs" },
@@ -44,5 +45,19 @@ describe("RlTrainingButton", () => {
     renderButton();
     await userEvent.click(screen.getByRole("button", { name: "RL training" }));
     expect(screen.getByRole("status")).toHaveTextContent("?tab=runs&rlSetup=1");
+  });
+
+  it("stays disabled with Run's reason until the build is ready", async () => {
+    access.current = {};
+    expect(rlNotReadyReason("ready")).toBeNull();
+    renderButton({ disabledReason: rlNotReadyReason("building") });
+    const button = screen.getByRole("button", { name: "RL training" });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button.parentElement);
+    expect(
+      await screen.findByText("Environment is still being built…"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("?tab=runs");
+    expect(screen.getByRole("status")).not.toHaveTextContent("rlSetup");
   });
 });

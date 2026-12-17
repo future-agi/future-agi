@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 from unittest import mock
 
 import pytest
+from django.conf import settings
 from django.core import mail
 from django.test import override_settings
 from django.utils import timezone
@@ -265,6 +266,130 @@ def test_failure_raises_for_temporal_retry(user_alert_monitor) -> None:
     task_fn = process_monitor_task._original_func
     with _patch_ch([RuntimeError("CH timeout")]):
         with pytest.raises(RuntimeError):
+            task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+
+
+def test_content_filter_that_cannot_be_read_returns_without_retry(
+    user_alert_monitor,
+) -> None:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    task_fn = process_monitor_task._original_func
+    refusal = TrajectoryHydrationUnavailable("logical_v1_content_filter_unsupported")
+    assert not refusal.retryable
+    with mock.patch.object(monitor_mod, "_process_monitor", side_effect=refusal):
+        with capture_logs() as logs:
+            # A refusal that cannot succeed later is not retried.
+            task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    assert any(entry["event"] == "monitor_content_filter_unavailable" for entry in logs)
+
+
+def test_unanswerable_content_filter_is_recorded_on_the_monitor(
+    user_alert_monitor,
+) -> None:
+    """The skipped check shows in the monitor's alert log as one warning,
+    without a notification or a time window, and a repeat while it is
+    unresolved adds nothing."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    code = "logical_attribute_unsupported:raw_attributes_filter"
+    task_fn = process_monitor_task._original_func
+    with (
+        mock.patch.object(
+            monitor_mod,
+            "_process_monitor",
+            side_effect=TrajectoryHydrationUnavailable(code),
+        ),
+        mock.patch.object(monitor_mod, "_send_webhook_notification") as webhook,
+    ):
+        task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+        task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "warning"
+    assert not log.resolved
+    assert log.message == monitor_mod._skipped_check_message(code)
+    assert code in log.message
+    assert log.time_window_start is None and log.time_window_end is None
+    webhook.assert_not_called()
+    monitor_mod._send_alert_email.assert_not_called()
+    monitor_mod._send_slack_notification.assert_not_called()
+
+    # Once the user resolves it, a check that is still skipped records again.
+    log.resolved = True
+    log.save(update_fields=["resolved"])
+    with mock.patch.object(
+        monitor_mod,
+        "_process_monitor",
+        side_effect=TrajectoryHydrationUnavailable(code),
+    ):
+        task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    unresolved = UserAlertMonitorLog.objects.filter(
+        alert=user_alert_monitor, resolved=False
+    )
+    assert unresolved.count() == 1
+
+
+def test_content_unavailable_while_the_query_runs_is_recorded(
+    user_alert_monitor,
+) -> None:
+    """A compacted span in the window whose content cannot be rebuilt fails
+    the statement itself; that check is recorded too, not only refusals
+    raised while the filters compile."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    code = "logical_content_unavailable"
+    task_fn = process_monitor_task._original_func
+    patcher = _patch_ch([TrajectoryHydrationUnavailable(code)])
+    with patcher:
+        task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    patcher.ch_instance.execute_ch_query.assert_called_once()
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "warning"
+    assert log.message == monitor_mod._skipped_check_message(code)
+
+
+def test_paused_content_reads_skip_the_check_without_failing(
+    user_alert_monitor,
+) -> None:
+    """Under the read kill switch the check is skipped for this cycle only:
+    the task neither raises (no retries ending in a failed task) nor leaves
+    a record that would keep the monitor flagged after reads resume."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    task_fn = process_monitor_task._original_func
+    with mock.patch.object(
+        monitor_mod,
+        "_process_monitor",
+        side_effect=TrajectoryHydrationUnavailable("kill_switch"),
+    ):
+        with capture_logs() as logs:
+            task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
+    events = [entry["event"] for entry in logs]
+    assert "monitor_content_reads_paused" in events
+    assert "monitor_check_failed" not in events
+    assert UserAlertMonitorLog.objects.count() == 0
+
+
+def test_retryable_content_refusal_raises_for_temporal_retry(
+    user_alert_monitor,
+) -> None:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    task_fn = process_monitor_task._original_func
+    refusal = TrajectoryHydrationUnavailable("items_not_yet_visible")
+    assert refusal.retryable
+    with mock.patch.object(monitor_mod, "_process_monitor", side_effect=refusal):
+        with pytest.raises(TrajectoryHydrationUnavailable):
             task_fn(str(user_alert_monitor.id), timezone.now().isoformat())
 
 
@@ -614,3 +739,112 @@ def test_check_alerts_one_bad_dispatch_does_not_drop_rest(
     ):
         monitor_mod.check_alerts._original_func()  # must not raise
     assert set(calls) == {user_alert_monitor.id, m2.id}
+
+
+# --- Content filters through the routed v2 builder ----------------------------
+
+
+def _v2_monitor_routing() -> Any:
+    # Preserve non-routing keys (connection config) from the real settings.
+    return override_settings(
+        CLICKHOUSE_V2={
+            **settings.CLICKHOUSE_V2,
+            "QUERY_TYPES_V2_PRIMARY": "",
+            "QUERY_TYPES_V2_ONLY": "monitor_metrics",
+            "QUERY_TYPES_SHADOW": "",
+            "QUERY_TYPES_DISABLED": "",
+        }
+    )
+
+
+def _normal_filter(column: str, op: str, value: Any) -> dict:
+    # The shape an API client stores: a NORMAL column filter.
+    return {
+        "span_attributes_filters": [
+            {
+                "column_id": column,
+                "filter_config": {
+                    "col_type": "NORMAL",
+                    "filter_type": "text",
+                    "filter_op": op,
+                    "filter_value": value,
+                },
+            }
+        ]
+    }
+
+
+def _run_with_read_state(monitor, state, ch_results: list[Any]) -> mock.MagicMock:
+    """Run the monitor task through the routed v2 builder in a compacted
+    scope with ``state`` pinned; return the stubbed query service."""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        pinned_read_state,
+    )
+
+    task_fn = process_monitor_task._original_func
+    patcher = _patch_ch(ch_results)
+    with (
+        _v2_monitor_routing(),
+        pinned_read_state(state),
+        trajectory_sql.pinned_compacted_scope(True),
+        patcher,
+    ):
+        task_fn(str(monitor.id), timezone.now().isoformat())
+    return patcher.ch_instance
+
+
+def test_content_filter_monitor_is_evaluated_on_the_logical_content(
+    user_alert_monitor,
+) -> None:
+    """A stored "input contains" filter compiles to the logical text instead
+    of being refused, so the monitor is checked and fires as usual."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+    )
+
+    user_alert_monitor.filters = _normal_filter("input", "contains", "refund")
+    user_alert_monitor.save()
+    ch = _run_with_read_state(
+        user_alert_monitor,
+        TrajectoryReadState.READY,
+        [_ch_result([{"value": 5.0}])],
+    )
+    ch.execute_ch_query.assert_called_once()
+    (query, params), _ = ch.execute_ch_query.call_args
+    assert "payload_envelope" in query
+    assert "refund" in params.values()
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "critical"
+
+
+def test_raw_attributes_filter_monitor_records_the_skip(user_alert_monitor) -> None:
+    """No compiler rebuilds the raw attributes text: the filter still refuses,
+    and the skipped check is recorded on the monitor before any query."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+    )
+
+    code = "logical_attribute_unsupported:raw_attributes_filter"
+    user_alert_monitor.filters = _normal_filter("attributes_extra", "contains", "x")
+    user_alert_monitor.save()
+    ch = _run_with_read_state(user_alert_monitor, TrajectoryReadState.READY, [])
+    ch.execute_ch_query.assert_not_called()
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.type == "warning"
+    assert log.message == monitor_mod._skipped_check_message(code)
+
+
+def test_content_filter_monitor_under_the_kill_switch_waits_for_the_next_check(
+    user_alert_monitor,
+) -> None:
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+    )
+
+    user_alert_monitor.filters = _normal_filter("input", "contains", "refund")
+    user_alert_monitor.save()
+    # Returns: no raise, so no retries that end in a failed task.
+    ch = _run_with_read_state(user_alert_monitor, TrajectoryReadState.KILLED, [])
+    ch.execute_ch_query.assert_not_called()
+    assert UserAlertMonitorLog.objects.count() == 0

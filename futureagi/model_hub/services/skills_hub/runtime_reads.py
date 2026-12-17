@@ -34,21 +34,24 @@ MAX_CURSOR_LENGTH = 2048
 FILE_PICKER_VERSION_LIMIT = 100
 
 
-def projects_in_scope(*, principal, workspace):
+def projects_in_scope(*, principal=None, workspace, scope=None):
     """Same workspace compatibility rule as Observe; no cross-tenant fallback.
 
     SkillsPermission has already required read access to this workspace. Observe
     projects inherit that workspace access; there is no project-specific ACL.
+    A background job with no request principal passes the skill's explicit
+    SkillScope instead.
     """
-    scope = Q(workspace_id=workspace.pk)
+    organization_id = (scope or principal.scope).organization_id
+    rule = Q(workspace_id=workspace.pk)
     if workspace.is_default:
-        scope |= Q(
+        rule |= Q(
             workspace__is_default=True,
-            workspace__organization_id=principal.scope.organization_id,
+            workspace__organization_id=organization_id,
         ) | Q(workspace__isnull=True)
     return Project.no_workspace_objects.filter(
-        scope,
-        organization_id=principal.scope.organization_id,
+        rule,
+        organization_id=organization_id,
         deleted=False,
         trace_type="observe",
     ).order_by("id")

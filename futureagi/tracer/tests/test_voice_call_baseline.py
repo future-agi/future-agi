@@ -740,11 +740,20 @@ def baseline():
         detail = _run_detail(
             patch, copy.deepcopy(row), start_us=readable.start_time // 1000
         )
-        list_row = _run_list_row(
-            patch,
-            copy.deepcopy(row),
-            service_name=readable.resource.attributes["service.name"],
+        # The recording is the dev (pre-040) list row: pin that read state, so
+        # the content replay never depends on a schema probe (an unknown
+        # state is refused with a 503, not read as dev).
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
         )
+
+        with pinned_read_state(TrajectoryReadState.NOT_READY):
+            list_row = _run_list_row(
+                patch,
+                copy.deepcopy(row),
+                service_name=readable.resource.attributes["service.name"],
+            )
     assert opened == [], f"database connections attempted: {opened}"
     return SimpleNamespace(
         call=call, top_span=top_span, row=row, detail=detail, list_row=list_row
