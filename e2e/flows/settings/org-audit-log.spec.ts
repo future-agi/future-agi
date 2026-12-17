@@ -55,7 +55,7 @@ test('SET-E2E-010: org admin views gateway key audit history via deep link, filt
       'land on /dashboard/settings/audit-log?tab=organization&category=gateway_keys with Gateway API keys pre-selected',
       'expand the Created gateway API key row to read the key name and metadata details',
       'switch the audit category filter to API keys and All events to confirm category filtering',
-      'open /dashboard/settings/workspace/:workspaceId/audit-log and switch to the Organization tab',
+      'open /dashboard/settings/workspace/:workspaceId/audit-log and confirm the Organization audit log loads directly when the workspace audit route is absent (or via the Organization tab when configured)',
     ],
     backendChecks: [
       'accounts_audit_log persists gateway_api_key.created and api_key.created rows scoped to the organization',
@@ -162,16 +162,20 @@ test('SET-E2E-010: org admin views gateway key audit history via deep link, filt
     await ui(list.getByText('Created API key').first()).toBeVisible();
   });
 
-  await test.step('UI: open workspace audit log and switch to Organization tab', async () => {
+  await test.step('UI: open workspace audit log route as org admin', async () => {
     await page.goto(`/dashboard/settings/workspace/${actor.workspaceId}/audit-log`, {
       waitUntil: 'domcontentloaded',
     });
-    await ui(page.getByTestId('audit-tab-workspace')).toBeVisible();
+    await ui(page.getByTestId('workspace-audit-log')).toBeVisible();
     const orgTab = page.getByTestId('audit-tab-organization');
-    await ui(orgTab).toBeVisible();
-    await orgTab.click();
+    if (await orgTab.isVisible()) {
+      await ui(page.getByTestId('audit-tab-workspace')).toBeVisible();
+      await orgTab.click();
+      await ui(page).toHaveURL(/tab=organization/);
+    } else {
+      await expect(page.getByTestId('audit-tab-workspace')).toHaveCount(0);
+    }
 
-    await ui(page).toHaveURL(/tab=organization/);
     await ui(page.getByTestId('organization-audit-log-panel')).toBeVisible();
     await ui(
       page.getByTestId('org-audit-list').getByText('Created gateway API key').first(),

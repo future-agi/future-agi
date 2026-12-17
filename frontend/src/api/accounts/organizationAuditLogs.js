@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axiosInstance from "src/utils/axios";
 
@@ -103,6 +103,33 @@ export function useOrganizationAuditLogs(params = {}, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["organization-audit-logs", params],
     queryFn: () => fetchOrganizationAuditLogs(params),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export const ORG_AUDIT_PAGE_SIZE = 50;
+
+export function nextOrganizationAuditOffset(lastPage) {
+  const count = lastPage?.results?.length || 0;
+  const next = Number(lastPage?.offset || 0) + count;
+  return count > 0 && next < Number(lastPage?.total || 0) ? next : undefined;
+}
+
+export function useOrganizationAuditLogPages(
+  params = {},
+  { enabled = true, pageSize = ORG_AUDIT_PAGE_SIZE } = {},
+) {
+  return useInfiniteQuery({
+    queryKey: ["organization-audit-logs", "pages", params, pageSize],
+    queryFn: ({ pageParam }) =>
+      fetchOrganizationAuditLogs({
+        ...params,
+        limit: pageSize,
+        offset: pageParam,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: nextOrganizationAuditOffset,
     enabled,
     staleTime: 30_000,
   });

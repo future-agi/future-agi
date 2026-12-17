@@ -24,11 +24,12 @@ import { useAuthContext } from "src/auth/hooks";
 import { AuditLogPanel } from "src/sections/common/Audit/AuditDrawer";
 import { workspaceAuditScope } from "src/sections/common/Audit/auditModel";
 import { useWorkspaceFromList } from "src/api/workspaces/list";
+import { isAuditLogConfigured } from "src/api/develop/dataset-access";
 import {
   formatOrgAuditAction,
   matchesOrgAuditCategory,
   ORG_AUDIT_CATEGORIES,
-  useOrganizationAuditLogs,
+  useOrganizationAuditLogPages,
 } from "src/api/accounts/organizationAuditLogs";
 import { fToNow } from "src/utils/format-time";
 
@@ -45,18 +46,18 @@ function OrgAuditEntryRow({ entry }) {
   const [expanded, setExpanded] = useState(false);
   const details = useMemo(() => {
     const pairs = [];
-    const changes = entry?.changes && typeof entry.changes === "object"
-      ? entry.changes
-      : {};
+    const changes =
+      entry?.changes && typeof entry.changes === "object" ? entry.changes : {};
     Object.entries(changes).forEach(([k, v]) => {
       pairs.push({
         label: k.replace(/_/g, " "),
         value: typeof v === "object" ? JSON.stringify(v) : String(v),
       });
     });
-    const metadata = entry?.metadata && typeof entry.metadata === "object"
-      ? entry.metadata
-      : {};
+    const metadata =
+      entry?.metadata && typeof entry.metadata === "object"
+        ? entry.metadata
+        : {};
     Object.entries(metadata).forEach(([k, v]) => {
       pairs.push({
         label: k.replace(/_/g, " "),
@@ -93,29 +94,30 @@ function OrgAuditEntryRow({ entry }) {
         }}
       >
         <Iconify
-          icon={expanded ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+          icon={
+            expanded
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
           width={14}
           sx={{ opacity: details.length > 0 ? 0.7 : 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 220 }}>
-          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            flexWrap="wrap"
+          >
             <Typography variant="body2" fontWeight={600}>
               {entry.actor_email || "System"}
             </Typography>
             <Typography variant="body2" color="text.primary">
               {formatOrgAuditAction(entry.action)}
             </Typography>
-            <Chip
-              size="small"
-              variant="outlined"
-              label={entry.action}
-            />
+            <Chip size="small" variant="outlined" label={entry.action} />
             {entry.scope ? (
-              <Chip
-                size="small"
-                variant="soft"
-                label={entry.scope}
-              />
+              <Chip size="small" variant="soft" label={entry.scope} />
             ) : null}
           </Stack>
         </Box>
@@ -165,30 +167,59 @@ export function OrganizationAuditLogPanel({
   );
   const [actionFilter] = useState(initialAction);
   const [scopeFilter] = useState(initialScope);
-  const [limit, setLimit] = useState(50);
 
   const queryParams = useMemo(
     () => ({
-      limit,
-      offset: 0,
       ...(actionFilter ? { action: actionFilter } : {}),
       ...(scopeFilter ? { scope: scopeFilter } : {}),
     }),
-    [limit, actionFilter, scopeFilter],
+    [actionFilter, scopeFilter],
   );
 
-  const { data, isLoading, isError, refetch } =
-    useOrganizationAuditLogs(queryParams);
+  const {
+    data,
+    isLoading,
+    isError,
+    refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useOrganizationAuditLogPages(queryParams);
+
+  const loadedResults = useMemo(() => {
+    const seen = new Set();
+    const entries = [];
+    (data?.pages || []).forEach((page) => {
+      (page.results || []).forEach((entry) => {
+        if (!entry?.id || !seen.has(entry.id)) {
+          if (entry?.id) seen.add(entry.id);
+          entries.push(entry);
+        }
+      });
+    });
+    return entries;
+  }, [data?.pages]);
+  const total = data?.pages?.[data.pages.length - 1]?.total ?? 0;
 
   const filteredResults = useMemo(
     () =>
-      (data?.results || []).filter((entry) =>
-        matchesOrgAuditCategory(entry, category),
-      ),
-    [data?.results, category],
+      loadedResults.filter((entry) => matchesOrgAuditCategory(entry, category)),
+    [loadedResults, category],
   );
 
-  const hasMore = (data?.results?.length || 0) < (data?.total || 0);
+  const loadMore = hasNextPage ? (
+    <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
+      <Button
+        variant="outlined"
+        size="small"
+        disabled={isFetchingNextPage}
+        onClick={() => fetchNextPage()}
+        data-testid="org-audit-load-more"
+      >
+        {isFetchingNextPage ? "Loading…" : "Load more"}
+      </Button>
+    </Box>
+  ) : null;
 
   return (
     <Box data-testid="organization-audit-log-panel">
@@ -249,14 +280,19 @@ export function OrganizationAuditLogPanel({
           Could not load organization audit logs.
         </Alert>
       ) : filteredResults.length === 0 ? (
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ py: 3 }}
-          data-testid="org-audit-empty"
-        >
-          No organization audit events match the current filter.
-        </Typography>
+        <>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ py: 3 }}
+            data-testid="org-audit-empty"
+          >
+            {hasNextPage
+              ? `No matching events in the ${loadedResults.length} most recent of ${total}. Load more to search older events.`
+              : "No organization audit events match the current filter."}
+          </Typography>
+          {loadMore}
+        </>
       ) : (
         <>
           <Box data-testid="org-audit-list">
@@ -264,17 +300,7 @@ export function OrganizationAuditLogPanel({
               <OrgAuditEntryRow key={entry.id} entry={entry} />
             ))}
           </Box>
-          {hasMore && (
-            <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={() => setLimit((prev) => Math.min(prev + 50, 200))}
-              >
-                Load more
-              </Button>
-            </Box>
-          )}
+          {loadMore}
         </>
       )}
     </Box>
@@ -299,6 +325,7 @@ export default function WorkspaceAuditLog() {
     workspace?.user_ws_level,
   );
   const isOrgOnlyRoute = !workspaceId;
+  const workspaceAuditAvailable = isAuditLogConfigured();
 
   const requestedTab = searchParams.get("tab");
   const initialCategory = searchParams.get("category") || "all";
@@ -349,6 +376,28 @@ export default function WorkspaceAuditLog() {
     );
   }
 
+  if (!isOrgOnlyRoute && !workspaceAuditAvailable && !orgAdmin) {
+    return (
+      <>
+        <Helmet>
+          <title>Audit log</title>
+        </Helmet>
+        <Box sx={{ maxWidth: 640 }} data-testid="workspace-audit-unavailable">
+          <Typography variant="subtitle1">Audit log</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+            Workspace audit history is not available on this deployment.
+          </Typography>
+        </Box>
+      </>
+    );
+  }
+
+  const showWorkspaceTabs =
+    !isOrgOnlyRoute && orgAdmin && workspaceAuditAvailable;
+  const showOrganizationPanel =
+    isOrgOnlyRoute ||
+    (orgAdmin && (activeTab === "organization" || !workspaceAuditAvailable));
+
   const handleTabChange = (_event, nextTab) => {
     setActiveTab(nextTab);
     const nextParams = new URLSearchParams(searchParams);
@@ -369,7 +418,7 @@ export default function WorkspaceAuditLog() {
         sx={{ height: "100%", minHeight: 480, maxWidth: 960 }}
         data-testid="workspace-audit-log"
       >
-        {!isOrgOnlyRoute && orgAdmin ? (
+        {showWorkspaceTabs ? (
           <Tabs
             value={activeTab}
             onChange={handleTabChange}
@@ -389,7 +438,7 @@ export default function WorkspaceAuditLog() {
           </Tabs>
         ) : null}
 
-        {isOrgOnlyRoute || (orgAdmin && activeTab === "organization") ? (
+        {showOrganizationPanel ? (
           <OrganizationAuditLogPanel
             initialCategory={initialCategory}
             initialAction={initialAction}

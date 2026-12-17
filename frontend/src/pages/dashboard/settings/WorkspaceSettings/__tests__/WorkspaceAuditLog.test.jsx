@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mockAxiosGet = vi.fn();
+const mockAuditConfig = { configured: true };
 const mockAuthState = { user: { organization_role: "Owner" } };
 const mockWorkspaceState = {
   workspace: {
@@ -31,6 +32,10 @@ vi.mock("src/auth/hooks", () => ({
 
 vi.mock("src/api/workspaces/list", () => ({
   useWorkspaceFromList: () => mockWorkspaceState,
+}));
+
+vi.mock("src/api/develop/dataset-access", () => ({
+  isAuditLogConfigured: () => mockAuditConfig.configured,
 }));
 
 vi.mock("src/sections/common/Audit/AuditDrawer", () => ({
@@ -104,6 +109,7 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
       user_ws_level: 8,
     };
     mockAxiosGet.mockResolvedValue(SAMPLE_ORG_EVENTS);
+    mockAuditConfig.configured = true;
   });
 
   it("denies non-admin members on workspace audit route", () => {
@@ -129,9 +135,9 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
       "/dashboard/settings/workspace/:workspaceId/audit-log",
     );
 
-    expect(
-      screen.getByTestId("mock-workspace-audit-panel"),
-    ).toHaveTextContent("WorkspaceAudit:workspace:ws-1:Core Workspace");
+    expect(screen.getByTestId("mock-workspace-audit-panel")).toHaveTextContent(
+      "WorkspaceAudit:workspace:ws-1:Core Workspace",
+    );
 
     fireEvent.click(screen.getByTestId("audit-tab-organization"));
 
@@ -178,5 +184,101 @@ describe("WorkspaceAuditLog — workspace & organization audit views", () => {
 
     expect(screen.getByTestId("workspace-audit-denied")).toBeInTheDocument();
     expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  it("shows org admins the Organization audit log without a Workspace tab when the audit log route is absent", async () => {
+    mockAuditConfig.configured = false;
+
+    renderAt(
+      "/dashboard/settings/workspace/ws-1/audit-log",
+      "/dashboard/settings/workspace/:workspaceId/audit-log",
+    );
+
+    expect(
+      await screen.findByTestId("organization-audit-log-panel"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("audit-tab-workspace")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("mock-workspace-audit-panel"),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Created gateway API key"),
+    ).toBeInTheDocument();
+  });
+
+  it("tells workspace admins the workspace audit log is unavailable when the route is absent", () => {
+    mockAuditConfig.configured = false;
+    mockAuthState.user = { organization_role: "Member" };
+
+    renderAt(
+      "/dashboard/settings/workspace/ws-1/audit-log",
+      "/dashboard/settings/workspace/:workspaceId/audit-log",
+    );
+
+    expect(
+      screen.getByTestId("workspace-audit-unavailable"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("mock-workspace-audit-panel"),
+    ).not.toBeInTheDocument();
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+  });
+
+  it("keeps Load more in the empty state and pages by offset past the first 200 events", async () => {
+    const filler = (offset) =>
+      Array.from({ length: 50 }, (_, i) => ({
+        id: `evt-2fa-${offset + i}`,
+        organization_id: "org-1",
+        actor_id: "u-1",
+        actor_email: "admin@example.com",
+        action: "two_factor.totp_enabled",
+        scope: "organization",
+        target_id: "u-1",
+        changes: {},
+        metadata: {},
+        created_at: "2026-12-12T07:30:00Z",
+      }));
+    mockAxiosGet.mockImplementation((_url, { params }) => {
+      const results =
+        params.offset === 250
+          ? [SAMPLE_ORG_EVENTS.data.result.results[0]]
+          : filler(params.offset);
+      return Promise.resolve({
+        data: {
+          result: {
+            results,
+            total: 251,
+            limit: params.limit,
+            offset: params.offset,
+          },
+        },
+      });
+    });
+
+    renderAt(
+      "/dashboard/settings/audit-log?tab=organization&category=gateway_keys",
+      "/dashboard/settings/audit-log",
+    );
+
+    expect(await screen.findByTestId("org-audit-empty")).toHaveTextContent(
+      "No matching events in the 50 most recent of 251",
+    );
+
+    for (const offset of [50, 100, 150, 200, 250]) {
+      fireEvent.click(await screen.findByTestId("org-audit-load-more"));
+      await waitFor(() => {
+        expect(mockAxiosGet).toHaveBeenCalledWith(
+          "/accounts/organization/audit-logs/",
+          expect.objectContaining({
+            params: expect.objectContaining({ limit: 50, offset }),
+          }),
+        );
+      });
+    }
+
+    expect(
+      await screen.findByText("Created gateway API key"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("org-audit-load-more")).not.toBeInTheDocument();
   });
 });
