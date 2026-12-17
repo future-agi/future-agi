@@ -180,10 +180,9 @@ func TestAdapterFeaturesFollowTranslation(t *testing.T) {
 	if c := chat("cohere"); c.JSONSchema || c.Vision || !c.Tools {
 		t.Errorf("cohere chat features = %+v", c)
 	}
-	// Anthropic: no cache_control on chat (the prompt-caching option adds it), but the native
-	// Messages passthrough carries it.
-	if chat("anthropic").PromptCaching || !cellOf(t, m, EndpointMessages, "anthropic").Features.PromptCaching {
-		t.Error("anthropic prompt_caching must be false on chat.completions and true on native messages")
+	// Anthropic carries cache_control on both chat.completions and native Messages passthrough.
+	if !chat("anthropic").PromptCaching || !cellOf(t, m, EndpointMessages, "anthropic").Features.PromptCaching {
+		t.Error("anthropic prompt_caching must be true on both chat.completions and native messages")
 	}
 	// Messages translated for a non-Anthropic adapter keeps tools and images only.
 	if f := cellOf(t, m, EndpointMessages, "gemini").Features; f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {

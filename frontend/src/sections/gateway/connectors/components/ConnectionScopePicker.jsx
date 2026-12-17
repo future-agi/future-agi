@@ -1,7 +1,9 @@
 import React, { useId } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import ButtonBase from "@mui/material/ButtonBase";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 
@@ -78,8 +80,6 @@ export default function ConnectionScopePicker({
 
   return (
     <Box
-      role="radiogroup"
-      aria-labelledby={labelId}
       data-testid="connection-scope-picker"
       sx={{ display: "flex", flexDirection: "column", gap: 1 }}
     >
@@ -105,7 +105,12 @@ export default function ConnectionScopePicker({
         </Typography>
       </Box>
 
-      <Box
+      {/* Native radios: one Tab stop for the group, arrow keys move and
+          select, and `disabled` takes the whole group out of the tab order. */}
+      <RadioGroup
+        aria-labelledby={labelId}
+        value={value}
+        onChange={(event) => !disabled && onChange(event.target.value)}
         sx={{
           display: "grid",
           gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
@@ -118,20 +123,106 @@ export default function ConnectionScopePicker({
           const isRecommended = defaultScope === option.id;
 
           return (
-            <ButtonBase
+            <FormControlLabel
               key={option.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
+              value={option.id}
               disabled={disabled}
               data-testid={`connection-scope-option-${option.id}`}
-              onClick={() => !disabled && onChange(option.id)}
+              control={<Radio size="small" />}
+              labelPlacement="start"
+              label={
+                <Box
+                  component="span"
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "flex-start",
+                    gap: 0.75,
+                    minWidth: 0,
+                  }}
+                >
+                  <Box
+                    component="span"
+                    sx={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 0.75,
+                      minWidth: 0,
+                    }}
+                  >
+                    <Box
+                      component="span"
+                      sx={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 1,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        bgcolor: selected
+                          ? alpha(
+                              theme.palette.primary.main,
+                              isDark ? 0.25 : 0.14,
+                            )
+                          : alpha(theme.palette.text.primary, 0.06),
+                        color: selected ? "primary.main" : "text.secondary",
+                      }}
+                    >
+                      <Iconify
+                        icon={
+                          isPersonal
+                            ? "solar:lock-keyhole-bold"
+                            : "solar:users-group-rounded-bold"
+                        }
+                        width={14}
+                      />
+                    </Box>
+                    <Typography
+                      component="span"
+                      typography="s2"
+                      fontWeight={600}
+                      color="text.primary"
+                      sx={{ lineHeight: 1.25 }}
+                    >
+                      {option.title}
+                    </Typography>
+                  </Box>
+
+                  {isRecommended && (
+                    <Box
+                      component="span"
+                      sx={{
+                        px: 0.75,
+                        py: 0.15,
+                        borderRadius: 0.75,
+                        typography: "s3",
+                        fontWeight: 600,
+                        border: "1px solid",
+                        borderColor: "status.neutral.border",
+                        bgcolor: "status.neutral.bg",
+                        color: "status.neutral.fg",
+                      }}
+                    >
+                      Recommended default
+                    </Box>
+                  )}
+
+                  <Typography
+                    component="span"
+                    typography="s3"
+                    color="text.secondary"
+                    sx={{ lineHeight: 1.45 }}
+                  >
+                    {option.description}
+                  </Typography>
+                </Box>
+              }
               sx={{
-                display: "flex",
-                flexDirection: "column",
+                m: 0,
                 alignItems: "flex-start",
-                textAlign: "left",
-                gap: 0.75,
+                justifyContent: "space-between",
+                gap: 1,
                 p: 1.35,
                 borderRadius: 1.5,
                 border: "1px solid",
@@ -139,129 +230,25 @@ export default function ConnectionScopePicker({
                 bgcolor: selected
                   ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
                   : "background.paper",
-                opacity: disabled ? 0.6 : 1,
                 transition:
                   "border-color 140ms ease, background-color 140ms ease",
+                "& .MuiFormControlLabel-label": { flex: 1, minWidth: 0 },
+                "& .MuiRadio-root": { p: 0.25 },
                 "&:hover": disabled
                   ? undefined
                   : {
                       borderColor: selected ? "primary.main" : "text.secondary",
                     },
-                "&:focus-visible": {
+                "&:has(input:focus-visible)": {
                   outline: "2px solid",
                   outlineColor: "primary.main",
                   outlineOffset: 2,
                 },
               }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  width: "100%",
-                  gap: 1,
-                }}
-              >
-                <Box
-                  sx={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 0.75,
-                    minWidth: 0,
-                  }}
-                >
-                  <Box
-                    sx={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 1,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                      bgcolor: selected
-                        ? alpha(theme.palette.primary.main, isDark ? 0.25 : 0.14)
-                        : alpha(theme.palette.text.primary, 0.06),
-                      color: selected ? "primary.main" : "text.secondary",
-                    }}
-                  >
-                    <Iconify
-                      icon={
-                        isPersonal
-                          ? "solar:lock-keyhole-bold"
-                          : "solar:users-group-rounded-bold"
-                      }
-                      width={14}
-                    />
-                  </Box>
-                  <Typography
-                    typography="s2"
-                    fontWeight={600}
-                    color="text.primary"
-                    sx={{ lineHeight: 1.25 }}
-                  >
-                    {option.title}
-                  </Typography>
-                </Box>
-
-                <Box
-                  aria-hidden="true"
-                  sx={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: "50%",
-                    border: "2px solid",
-                    borderColor: selected ? "primary.main" : "text.disabled",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  {selected && (
-                    <Box
-                      sx={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: "50%",
-                        bgcolor: "primary.main",
-                      }}
-                    />
-                  )}
-                </Box>
-              </Box>
-
-              {isRecommended && (
-                <Box
-                  component="span"
-                  sx={{
-                    px: 0.75,
-                    py: 0.15,
-                    borderRadius: 0.75,
-                    typography: "s3",
-                    fontWeight: 600,
-                    border: "1px solid",
-                    borderColor: "status.neutral.border",
-                    bgcolor: "status.neutral.bg",
-                    color: "status.neutral.fg",
-                  }}
-                >
-                  Recommended default
-                </Box>
-              )}
-
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                sx={{ lineHeight: 1.45 }}
-              >
-                {option.description}
-              </Typography>
-            </ButtonBase>
+            />
           );
         })}
-      </Box>
+      </RadioGroup>
     </Box>
   );
 }

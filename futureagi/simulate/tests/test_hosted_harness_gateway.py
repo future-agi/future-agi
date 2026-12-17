@@ -16914,6 +16914,47 @@ def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_d
     assert released_slot.release_reason == "activate_slot_failed"
 
 
+def test_connector_egress_domains_includes_http_and_chat_endpoint_hosts():
+    for connector in ("http", "chat_endpoint"):
+        domains = _connector_egress_domains(
+            {
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": {
+                        "url": "https://chat-agent.customer.example:8443/v1/chat/completions"
+                    },
+                }
+            },
+            {},
+        )
+        assert "chat-agent.customer.example" in domains
+
+    fallback_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "chat_endpoint",
+                "mode": "connect_only",
+                "config": {"endpoint_url": "https://alt.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "alt.customer.example" in fallback_domains
+
+    endpoint_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "http",
+                "mode": "connect_only",
+                "config": {"endpoint": "https://ep.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "ep.customer.example" in endpoint_domains
+
+
 @pytest.mark.django_db
 def test_reconcile_exit_78_pip_install_failure_attributes_user_actionable(
     organization, workspace, settings, monkeypatch

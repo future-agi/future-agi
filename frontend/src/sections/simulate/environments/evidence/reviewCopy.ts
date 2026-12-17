@@ -42,6 +42,8 @@ export const HANDOFF_COPY = {
     `${agent} takes production traffic from ${project} now. Linking this project moves it here, and ${project} stops feeding its environments.`,
   moveAndContinue: "Move the link and continue",
   noAgent: "No agent with an environment can take this project yet.",
+  noAgentBody:
+    "Build an environment for a code agent first, then link this project to that agent.",
   agentsError: "Couldn't load your agents.",
   linkError: "Couldn't link that project",
   close: "Close",
