@@ -154,7 +154,7 @@ function Wizard({ base, initialBundle = null }) {
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
   const existingMaxReplicas = useMemo(
-    () => (base ? normalizeScaling(base.scaling || base.scale).maxReplicas : undefined),
+    () => base?.scaling?.maxReplicas ?? base?.scale?.max ?? undefined,
     [base],
   );
   const checks = useMemo(
@@ -393,6 +393,7 @@ function baseFrom(detail) {
     secretRefs: revision.secretRefs || [],
     studio: revision.studio,
     scaling: detail.scaling,
+    scale: detail.scale,
     tracing: detail.tracing,
     observe: detail.observe,
   };
