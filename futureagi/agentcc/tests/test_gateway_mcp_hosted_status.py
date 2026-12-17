@@ -201,7 +201,7 @@ def test_mcp_status_reports_virtual_servers_feature_from_the_save_switch(
     settings.AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED = flag
     for gw_caps in ({"mcp_enabled": True}, {"reason": "gateway_unreachable"}):
         res = _call_mcp_status(org_enabled=True, gw_caps=gw_caps)
-        assert res["features"] == {"virtual_servers": flag}
+        assert res["features"]["virtual_servers"] is flag
 
 
 def test_contract_serializers_accept_runtime_profile_fields():

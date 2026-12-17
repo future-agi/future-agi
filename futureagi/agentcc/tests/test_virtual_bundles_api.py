@@ -262,13 +262,19 @@ class TestVirtualBundlesAPI:
             "gateway_mcp_enabled": True,
             "gateway_tools_enabled": True,
             "gateway_triggers_enabled": False,
-            "features": {"virtual_servers": True},
+            "features": {
+                "approvals": True,
+                "virtual_servers": True,
+                "catalog": True,
+                "credential_vault": True,
+                "client_oauth": True,
+            },
         }
 
         with override_settings(AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED=False):
             off = auth_client.get(status_url)
             assert off.status_code == 200
-            assert off.json()["result"]["features"] == {"virtual_servers": False}
+            assert off.json()["result"]["features"]["virtual_servers"] is False
             refused = auth_client.post(
                 VIRTUAL_BUNDLES_URL,
                 {

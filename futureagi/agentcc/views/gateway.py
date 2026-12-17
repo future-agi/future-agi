@@ -2912,9 +2912,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
             "features": {
                 "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
-                "virtual_servers": _env_flag(
-                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
-                ),
+                # The same switch the virtual-bundle save checks, so the console
+                # offers a saved, enforced bundle exactly when the save would be
+                # accepted.
+                "virtual_servers": virtual_servers_enabled(),
                 "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
                 "credential_vault": _env_flag(
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
@@ -2946,9 +2947,6 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
         elif profile == "hosted":
             payload["gateway_triggers_enabled"] = False
-        # The same switch the virtual-bundle save checks, so the console offers
-        # a saved, enforced bundle exactly when the save would be accepted.
-        payload["features"] = {"virtual_servers": virtual_servers_enabled()}
         return self._gm.success_response(payload)
 
     @swagger_auto_schema(

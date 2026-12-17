@@ -244,7 +244,8 @@ describe("Connectors & MCP unified hub controls on dev", () => {
 
   it("takes the Virtual MCP bundle drawer out of preview from the mcp-status features payload, then saves and copies the returned /mcp/v/<slug>", async () => {
     // GET mcp-status as the backend answers it with virtual servers on
-    // (the payload test_virtual_bundles_api.py asserts, servers sorted by id).
+    // (the payload test_virtual_bundles_api.py asserts, servers sorted by id,
+    // features trimmed to the virtual_servers switch this test exercises).
     gwStatus.current = {
       enabled: true,
       sessions: 0,
