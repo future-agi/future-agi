@@ -9,9 +9,9 @@ import tarfile
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, TypedDict
 
 from django.conf import settings
 from django.db import transaction
@@ -303,6 +303,284 @@ def settle_interrupted_turn(conversation: HostedHarnessConversation) -> None:
     )
     if not _unacked_commands(conversation).exists():
         conversation.active_invocation_id = None
+
+
+_STOP_COMMANDS = ("interrupt", "cancel_operation")
+
+
+def settle_stop_only_queue(conversation: HostedHarnessConversation) -> bool:
+    """Under the conversation's lock, with no turn running: settle Stop commands that
+    have nothing to stop so no sandbox starts or stays for them."""
+    waiting = _unacked_commands(conversation)
+    count = waiting.count()
+    if (
+        not count
+        or waiting.filter(payload__command_kind__in=_STOP_COMMANDS).count() != count
+    ):
+        return False
+    waiting.update(
+        state=HostedHarnessConversationMessage.State.COMPLETED,
+        updated_at=timezone.now(),
+    )
+    settle_interrupted_turn(conversation)
+    _close_open_question(conversation)
+    conversation.state = HostedHarnessConversation.State.COLD
+    conversation.save(
+        update_fields=["state", "active_invocation_id", "blocking_input", "updated_at"]
+    )
+    return True
+
+
+def _command_ids(turn: HostedHarnessConversationEvent) -> list[str]:
+    command_id = (turn.payload or {}).get("command_message_id")
+    return [str(command_id)] if command_id else []
+
+
+def _is_post_build_check_command(
+    command: HostedHarnessConversationMessage | None,
+) -> bool:
+    if command is None:
+        return False
+    payload = command.payload or {}
+    return bool(payload.get("from_platform")) and (
+        payload.get("command_kind") == "post_build_check"
+        or str(command.client_request_id or "").startswith("check-")
+    )
+
+
+def _platform_check_checkpoint(
+    turn: HostedHarnessConversationEvent | None,
+) -> HostedHarnessConversationEvent | None:
+    """The checkpoint a successful post-build check turn committed, chosen as its
+    promotion chooses it."""
+    if turn is None or (turn.payload or {}).get("outcome") != "success":
+        return None
+    command = HostedHarnessConversationMessage.no_workspace_objects.filter(
+        conversation_id=turn.conversation_id,
+        id__in=_command_ids(turn),
+        role=HostedHarnessConversationMessage.Role.USER,
+    ).first()
+    if not _is_post_build_check_command(command):
+        return None
+    checkpoints = HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation_id=turn.conversation_id,
+        kind="checkpoint_committed",
+        sequence__lt=turn.sequence,
+        payload__has_key="digest",
+    )
+    if turn.invocation_id:
+        checkpoints = checkpoints.filter(invocation_id=turn.invocation_id)
+    return checkpoints.order_by("-sequence").first()
+
+
+# Two sweep backoffs short of the give-up so a message queued after the check is
+# restarted, not abandoned, if its publish never settles.
+PLATFORM_LANDING_WAIT_SECONDS = (
+    RUNTIME_GIVE_UP_SECONDS - 2 * RUNTIME_RETRY_BACKOFF_SECONDS
+)
+
+
+class ConversationCheckpointEntry(TypedDict, total=False):
+    """Published checkpoint record stored under
+    ``metadata.conversation_checkpoints[<conversation id>]``."""
+
+    digest: str
+    sequence: int
+    content_revision: str
+    refused_sequence: int
+    draft_basis: dict[str, Any]
+
+
+def parse_checkpoint_entry(raw: Any) -> ConversationCheckpointEntry:
+    """Normalize a stored checkpoint entry while keeping unknown fields and legacy
+    entries without ``refused_sequence`` intact."""
+    if not isinstance(raw, dict):
+        return {}
+    entry: dict[str, Any] = dict(raw)
+    for name in ("sequence", "refused_sequence"):
+        if name in entry:
+            try:
+                entry[name] = int(entry[name] or 0)
+            except (TypeError, ValueError):
+                del entry[name]
+    return entry  # type: ignore[return-value]
+
+
+def _unsettled_platform_landing(
+    *, job: HostedHarnessJob, conversation: HostedHarnessConversation
+) -> tuple[HostedHarnessConversationEvent, HostedHarnessConversationEvent] | None:
+    """The post-build check turn and its committed checkpoint while neither landed
+    nor refused."""
+    environment = job.environment or job
+    if environment.state != HostedHarnessJob.State.COMPLETED:
+        return None
+    turn = (
+        conversation.events.filter(kind="turn_completed").order_by("-sequence").first()
+    )
+    committed = _platform_check_checkpoint(turn)
+    if turn is None or committed is None:
+        return None
+    settled = parse_checkpoint_entry(
+        (
+            ((environment.payload or {}).get("metadata") or {}).get(
+                "conversation_checkpoints"
+            )
+            or {}
+        ).get(str(conversation.id))
+    )
+    if (
+        settled.get("digest") != (committed.payload or {}).get("digest")
+        and settled.get("sequence", 0) < committed.sequence
+        and settled.get("refused_sequence", 0) < committed.sequence
+    ):
+        return turn, committed
+    return None
+
+
+def platform_landing_pending(
+    *,
+    job: HostedHarnessJob,
+    conversation: HostedHarnessConversation,
+    now: datetime | None = None,
+) -> bool:
+    """True while a successful post-build check's files have neither landed nor been
+    refused within ``PLATFORM_LANDING_WAIT_SECONDS``."""
+    now = now or timezone.now()
+    unsettled = _unsettled_platform_landing(job=job, conversation=conversation)
+    return unsettled is not None and now - unsettled[0].created_at <= timedelta(
+        seconds=PLATFORM_LANDING_WAIT_SECONDS
+    )
+
+
+PLATFORM_LANDING_NOT_KEPT = (
+    "The build's check changed your files, but they were not published in time, so "
+    "those changes were not kept. Ask again if you want them."
+)
+
+
+def give_up_platform_landing(
+    *,
+    job: HostedHarnessJob,
+    conversation: HostedHarnessConversation,
+    now: datetime | None = None,
+) -> bool:
+    """Stop waiting for an expired post-build check publish: fence its checkpoint so a
+    late landing stays out and post ``PLATFORM_LANDING_NOT_KEPT`` once."""
+    now = now or timezone.now()
+    unsettled = _unsettled_platform_landing(job=job, conversation=conversation)
+    if unsettled is None or now - unsettled[0].created_at <= timedelta(
+        seconds=PLATFORM_LANDING_WAIT_SECONDS
+    ):
+        return False
+    if not record_platform_landing_refused(
+        conversation_id=str(conversation.id), turn_sequence=unsettled[0].sequence
+    ):
+        return False
+    try:
+        _post_chat_line(str(conversation.id), PLATFORM_LANDING_NOT_KEPT)
+    except Exception:  # noqa: BLE001 - the fence holds; chat still starts
+        logger.exception(
+            "conversation landing give-up not reported conversation=%s", conversation.id
+        )
+    return True
+
+
+def record_platform_landing_refused(
+    *, conversation_id: str, turn_sequence: int
+) -> bool:
+    """Record a post-build check checkpoint as refused under the environment lock.
+    Returns True only when ``refused_sequence`` actually advances."""
+    try:
+        committed = _platform_check_checkpoint(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                conversation__id=conversation_id,
+                kind="turn_completed",
+                sequence=turn_sequence,
+            ).first()
+        )
+        if committed is None:
+            return False
+        job = (
+            HostedHarnessConversation.no_workspace_objects.select_related("job")
+            .get(id=conversation_id)
+            .job
+        )
+        with transaction.atomic():
+            environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.environment_id or job.id
+            )
+            payload = dict(environment.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            checkpoints = dict(metadata.get("conversation_checkpoints") or {})
+            entry = parse_checkpoint_entry(checkpoints.get(str(conversation_id)))
+            if (
+                entry.get("refused_sequence", 0) >= committed.sequence
+                # Keep files that landed between the read above and this lock.
+                or entry.get("digest") == (committed.payload or {}).get("digest")
+                or entry.get("sequence", 0) >= committed.sequence
+            ):
+                return False
+            entry["refused_sequence"] = committed.sequence
+            checkpoints[str(conversation_id)] = entry
+            metadata["conversation_checkpoints"] = checkpoints
+            payload["metadata"] = metadata
+            environment.payload = payload
+            environment.save(update_fields=["payload", "updated_at"])
+        return True
+    except Exception:  # noqa: BLE001 - chat still starts past the wait bound
+        logger.exception(
+            "conversation landing refusal not recorded conversation=%s",
+            conversation_id,
+        )
+        return False
+
+
+def start_chat_after_platform_landing(
+    *, conversation_id: str, turn_sequence: int
+) -> None:
+    """Wake waiting commands once a post-build check's files land or are refused and
+    no chat runtime is already live."""
+    from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    try:
+        turn = HostedHarnessConversationEvent.no_workspace_objects.filter(
+            conversation__id=conversation_id,
+            kind="turn_completed",
+            sequence=turn_sequence,
+        ).first()
+        command = (
+            HostedHarnessConversationMessage.no_workspace_objects.select_related(
+                "conversation"
+            )
+            .filter(
+                conversation__id=conversation_id,
+                id__in=_command_ids(turn),
+                role=HostedHarnessConversationMessage.Role.USER,
+            )
+            .first()
+            if turn is not None
+            else None
+        )
+        if command is None or not _is_post_build_check_command(command):
+            return
+        if not _unacked_commands(command.conversation).exists():
+            return
+        lease = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation__id=conversation_id
+        ).first()
+        if runtime_is_live(lease):
+            return
+        # Distinct wakeup ID so an in-flight start that read pending cannot absorb it.
+        schedule_conversation_runtime(
+            conversation_id,
+            _public_base_url(None),
+            wakeup=f"landing-{turn_sequence}",
+        )
+    except Exception:  # noqa: BLE001 - the recovery sweep starts it
+        logger.exception(
+            "conversation start after landing failed conversation=%s", conversation_id
+        )
 
 
 def _past_give_up(
@@ -3088,6 +3366,11 @@ def promote_turn_checkpoint(
 
 def report_checkpoint_rejection(conversation_id: str, message: str) -> None:
     """Tell the person in chat that a turn's changes were not saved, and why."""
+    _post_chat_line(conversation_id, f"These changes were not saved: {message}")
+
+
+def _post_chat_line(conversation_id: str, content: str) -> None:
+    """Post a standalone assistant status line without starting a turn."""
     with transaction.atomic():
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update()
@@ -3103,7 +3386,7 @@ def report_checkpoint_rejection(conversation_id: str, message: str) -> None:
             kind=HostedHarnessConversationMessage.Kind.MESSAGE,
             state=HostedHarnessConversationMessage.State.FAILED,
             stage=conversation.current_stage,
-            content=f"These changes were not saved: {message}",
+            content=content,
         )
         conversation.next_message_sequence += 1
         conversation.save(update_fields=["next_message_sequence", "updated_at"])
@@ -3308,11 +3591,15 @@ def promote_conversation_checkpoint(
         current_revision = str(metadata.get("authoring_revision") or observed_revision)
         checkpoints = dict(metadata.get("conversation_checkpoints") or {})
         conversation_id = str(conversation.id)
-        published = dict(checkpoints.get(conversation_id) or {})
-        published_sequence = int(published.get("sequence") or 0)
+        published = parse_checkpoint_entry(checkpoints.get(conversation_id))
+        published_sequence = published.get("sequence", 0)
         if published.get("digest") == digest:
             return environment
         if sequence < published_sequence:
+            return environment
+        # Refused for good when chat gave up waiting: keep late landings out.
+        refused_sequence = published.get("refused_sequence", 0)
+        if refused_sequence and sequence <= refused_sequence:
             return environment
         # A composed workspace records its draft basis before anything is published.
         if sequence == published_sequence and published.get("digest"):
@@ -3321,11 +3608,13 @@ def promote_conversation_checkpoint(
                 "the conversation sequence is already bound to another checkpoint",
                 status_code=409,
             )
-        entry = {
+        entry: ConversationCheckpointEntry = {
             "digest": digest,
             "sequence": sequence,
             "content_revision": content_revision,
         }
+        if refused_sequence:
+            entry["refused_sequence"] = refused_sequence
 
         def store_checkpoints() -> HostedHarnessJob:
             metadata["conversation_checkpoints"] = checkpoints
