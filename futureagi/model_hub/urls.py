@@ -1411,3 +1411,18 @@ urlpatterns += [
     ),
     path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
 ]
+from model_hub.views.dataset_views import (  # noqa: E402
+    DatasetSavedViewDetailView,
+    DatasetSavedViewsView,
+)
+
+urlpatterns += [
+    path(
+        "r3/saved-views/", DatasetSavedViewsView.as_view(), name="dataset-saved-views"
+    ),
+    path(
+        "r3/saved-views/<uuid:view_id>/",
+        DatasetSavedViewDetailView.as_view(),
+        name="dataset-saved-view-detail",
+    ),
+]

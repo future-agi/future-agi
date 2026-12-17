@@ -1520,6 +1520,14 @@ export const endpoints = {
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
     },
+    // Saved dataset grid views: hooks in api/develop/r3.js.
+    r3: {
+      // GET list · POST create or restore (surface "grid", scope dataset id)
+      savedViews: apiPath("/model-hub/r3/saved-views/"),
+      // DELETE one saved view
+      savedView: (viewId) =>
+        apiPath("/model-hub/r3/saved-views/{view_id}/", { view_id: viewId }),
+    },
     w9: {
       datasetsQuery: apiPath("/model-hub/datasets/query/"),
       datasetFolders: apiPath("/model-hub/dataset-folders/"),
