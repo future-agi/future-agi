@@ -288,6 +288,21 @@ def is_our_side(message: str) -> bool:
     return _split(message)[0] in _PLATFORM
 
 
+def configuration_refusal_sentence(message: str) -> str:
+    """The our-side sentence for a sandbox configuration refusal."""
+    code, _ = _split(message)
+    if code in _PLATFORM:
+        shown = _PLATFORM_SLUGS.get(code, code)
+    elif _CODE.fullmatch(code):
+        shown = code
+    else:
+        shown = "sandbox_configuration"
+    logger.error(
+        "harness_sandbox_refusal_on_our_side", code=shown, kit_message=message[:500]
+    )
+    return our_side_sentence(shown)
+
+
 def refusal_sentence(message: str) -> str:
     """The sentence the page shows for one refusal message from the sandbox."""
     code, name = _split(message)

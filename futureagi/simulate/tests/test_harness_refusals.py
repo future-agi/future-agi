@@ -11,7 +11,11 @@ import re
 import pytest
 
 from simulate.services import harness_refusals
-from simulate.services.harness_refusals import our_side_sentence, refusal_sentence
+from simulate.services.harness_refusals import (
+    configuration_refusal_sentence,
+    our_side_sentence,
+    refusal_sentence,
+)
 
 # Codes the user can fix on the page, as the kit sends them, with the value (a name the
 # caller chose, never a secret) the sentence must keep.
@@ -278,3 +282,41 @@ def test_whether_a_message_is_our_side_is_known():
     assert harness_refusals.is_our_side("hosted_isolation_must_be_dedicated_vm") is True
     assert harness_refusals.is_our_side("environment_name_invalid: A") is False
     assert harness_refusals.is_our_side("a_code_the_kit_adds_later") is False
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_code"),
+    [
+        (
+            "hosted_isolation_must_be_dedicated_vm",
+            "hosted_isolation_must_be_dedicated_vm",
+        ),
+        (
+            "source_path is outside allowed roots",
+            "source_path_outside_allowed_roots",
+        ),
+        ("new_sandbox_config_code", "new_sandbox_config_code"),
+        ("new_sandbox_config_code: SOME_DETAIL", "new_sandbox_config_code"),
+        ("Unexpected sandbox failure: sk-live-pasted-here", "sandbox_configuration"),
+        ("", "sandbox_configuration"),
+    ],
+    ids=[
+        "known-platform-code",
+        "known-platform-phrase",
+        "unknown-slug",
+        "unknown-slug-with-detail",
+        "free-form-prose",
+        "empty-message",
+    ],
+)
+def test_configuration_refusal_sentence_always_logs_error_and_stays_our_side(
+    message, expected_code, logged
+):
+    sentence = configuration_refusal_sentence(message)
+
+    assert sentence == our_side_sentence(expected_code)
+    assert "Try again" not in sentence and "try again" not in sentence
+    assert "sk-live" not in sentence and "SOME_DETAIL" not in sentence
+    assert logged == [
+        ("error", "harness_sandbox_refusal_on_our_side", expected_code, message)
+    ]

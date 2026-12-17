@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from typing import Any
 
 import requests
 import structlog
 
 from simulate.services.harness_refusals import (
+    configuration_refusal_sentence,
     is_our_side,
     our_side_sentence,
     refusal_sentence,
@@ -146,8 +148,11 @@ class HarnessSandboxClient:
             # Checked before the call: the HTTP stack quotes a bad header value in its error,
             # and a trailing newline gets past requests' own check.
             if not _valid_header_token(token):
+                logger.error(
+                    "harness_sandbox_token_invalid", code="sandbox_token_invalid"
+                )
                 raise HarnessSandboxUnavailable(
-                    "ALK sandbox token is not a valid HTTP header value"
+                    our_side_sentence("sandbox_token_invalid")
                 ) from None
             headers["Authorization"] = f"Bearer {token}"
         try:
@@ -182,11 +187,17 @@ class HarnessSandboxClient:
             logger.error("harness_sandbox_unauthorized", code=code, reason=reason)
             raise HarnessSandboxUnavailable(our_side_sentence(code))
         if response.status_code >= 400:
+            detail: Any = None
+            body: Any = None
             try:
-                detail = response.json().get("detail")
-            except (ValueError, AttributeError):
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict):
+                detail = body.get("detail")
+            if detail is None:
                 detail = response.text[:500]
-            if response.status_code < 500:
+            if response.status_code < 500 and response.status_code not in {408, 429}:
                 if not connect:
                     raise HarnessSandboxRejected(
                         response.status_code, _kit_text(detail)
@@ -196,13 +207,16 @@ class HarnessSandboxClient:
                 raise HarnessSandboxRejected(
                     response.status_code, _refusal_message(detail)
                 )
-            if str(detail or "").strip() == "sandbox_token_not_configured":
-                raise HarnessSandboxUnavailable(
-                    refusal_sentence("sandbox_token_not_configured")
-                )
-            configuration = _configuration_refusals(detail)
-            if configuration:
-                raise HarnessSandboxUnavailable(_refusal_message(configuration))
+            if response.status_code >= 500:
+                if str(detail or "").strip() == "sandbox_token_not_configured":
+                    raise HarnessSandboxUnavailable(
+                        refusal_sentence("sandbox_token_not_configured")
+                    )
+                config_messages = _messages(_configuration_refusals(detail))
+                if config_messages:
+                    raise HarnessSandboxUnavailable(
+                        _configuration_message(config_messages)
+                    )
             logger.warning(
                 "harness_sandbox_unavailable",
                 status_code=response.status_code,
@@ -244,12 +258,24 @@ def _kit_text(detail: Any) -> str:
 
 def _refusal_message(detail: Any) -> str:
     """The sandbox's refusal as user-facing platform sentences, deduplicating repeats."""
+    messages = _messages(detail)
+    if not messages:
+        return refusal_sentence("")
+    return _format_sentences(messages, refusal_sentence)
+
+
+def _configuration_message(messages: list[str]) -> str:
+    """Configuration refusal messages as deduplicated our-side sentences."""
+    return _format_sentences(messages, configuration_refusal_sentence)
+
+
+def _format_sentences(messages: list[str], render: Callable[[str], str]) -> str:
     sentences: list[str] = []
-    for message in _messages(detail):
-        sentence = refusal_sentence(message).rstrip(".")
+    for message in messages:
+        sentence = render(message).rstrip(".")
         if sentence not in sentences:
             sentences.append(sentence)
-    return ". ".join(sentences) + "." if sentences else refusal_sentence("")
+    return ". ".join(sentences) + "."
 
 
 def _configuration_refusals(detail: Any) -> list[dict[str, Any]]:
@@ -264,15 +290,10 @@ def _configuration_refusals(detail: Any) -> list[dict[str, Any]]:
 
 
 def _valid_header_token(token: str) -> bool:
-    """A token that fits in an Authorization header as-is: Latin-1, no line breaks, and no
-    leading or trailing space."""
-    if token != token.strip() or "\r" in token or "\n" in token:
-        return False
-    try:
-        token.encode("latin-1")
-    except UnicodeEncodeError:
-        return False
-    return True
+    """A non-empty Latin-1 token with no whitespace or C0/DEL control bytes."""
+    return bool(token) and all(
+        0x21 <= ord(ch) <= 0x7E or 0x80 <= ord(ch) <= 0xFF for ch in token
+    )
 
 
 __all__ = [
