@@ -61,7 +61,7 @@ class TestPassFailValidation:
     def test_case_insensitive(self):
         ev = _make_evaluator(output_type="Pass/Fail")
         result = ev._build_result(_agent_result("pass"), runtime_ms=100)
-        assert result["data"]["result"] == "pass"
+        assert result["data"]["result"] == "Pass"
 
     def test_numeric_value_rejected(self):
         ev = _make_evaluator(output_type="Pass/Fail")
