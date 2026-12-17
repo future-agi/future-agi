@@ -20,7 +20,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Dedicated Warm Pool");
     expect(card).toHaveTextContent(
-      "Reserves 50 warm-pool microVMs per pack · elastic burst concurrency is included on your plan ($0 slot fee)",
+      "Reserves 50 warm-pool isolated containers per pack · elastic burst concurrency is included on your plan ($0 slot fee)",
     );
     expect(card).toHaveTextContent("+$200/mo");
     expect(card.textContent).not.toMatch(/\+50 concurrent sandboxes/i);
@@ -35,7 +35,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     });
   });
 
-  it("displays active warm-pool microVM totals from warmPools / burstPacks without concurrency-tax wording", () => {
+  it("displays active warm-pool isolated container totals from warmPools / burstPacks without concurrency-tax wording", () => {
     const onRequest = vi.fn();
     render(
       <AddOnsSection
@@ -48,7 +48,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Active × 2");
-    expect(card).toHaveTextContent("2 pools · 100 warm-pool microVMs · $400/mo");
+    expect(card).toHaveTextContent("2 pools · 100 warm-pool isolated containers · $400/mo");
     expect(card.textContent).not.toMatch(/concurrent sandboxes/i);
 
     fireEvent.click(
@@ -85,7 +85,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Dedicated Warm Pool");
-    expect(card).toHaveTextContent("Reserves 75 warm-pool microVMs per pack");
+    expect(card).toHaveTextContent("Reserves 75 warm-pool isolated containers per pack");
     expect(card).toHaveTextContent("+$250/mo");
     expect(card).toHaveTextContent("stackable up to 10 packs");
     expect(card.textContent).not.toMatch(/concurrent sandboxes/i);
@@ -107,7 +107,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(screen.getByText("Add Dedicated Warm Pool ($200/mo)")).toBeInTheDocument();
     const addDialog = screen.getByTestId("addon-dialog");
     expect(addDialog).toHaveTextContent(
-      "Reserves 50 warm-pool microVMs on your Team plan (elastic burst concurrency is already included at $0 slot fee).",
+      "Reserves 50 warm-pool isolated containers on your Team plan (elastic burst concurrency is already included at $0 slot fee).",
     );
     expect(addDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(addDialog.textContent).not.toMatch(/concurrency limit/i);
@@ -126,9 +126,9 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(screen.getByText("Remove Dedicated Warm Pool?")).toBeInTheDocument();
     const removeDialog = screen.getByTestId("addon-dialog");
     expect(removeDialog).toHaveTextContent(
-      "Your dedicated warm pool drops by 50 microVMs now (elastic burst concurrency remains included at $0 slot fee).",
+      "Your dedicated warm pool drops by 50 isolated containers now (elastic burst concurrency remains included at $0 slot fee).",
     );
-    expect(removeDialog).toHaveTextContent("1 pool (50 warm-pool microVMs, $200.00/mo)");
+    expect(removeDialog).toHaveTextContent("1 pool (50 warm-pool isolated containers, $200.00/mo)");
     expect(removeDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(removeDialog.textContent).not.toMatch(/concurrency limit/i);
   });
