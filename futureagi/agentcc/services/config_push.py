@@ -333,7 +333,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # A name saved more than once is ambiguous and is never filled.
         repeated = ambiguous_check_names(policy.checks)
         stored_map[str(policy.id)] = {
-            check.get("name"): check.get("config") or {}
+            check.get("name"): check
             for check in (policy.checks or [])
             if isinstance(check, dict)
             and check.get("name")
@@ -406,21 +406,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             continue
         pid = check.get("_policy")
         cfg = check.get("config")
-        if not isinstance(cfg, dict):
-            continue
         if not pid or not check_name:
-            _strip_sentinels(cfg)
+            if isinstance(cfg, dict):
+                _strip_sentinels(cfg)
+            for key, value in list(check.items()):
+                if value == ENCRYPTED_SENTINEL:
+                    del check[key]
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
         # A stored credential goes only to the destination it was saved for:
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
-        stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(
-            cfg, stored
-        ) and destination_fingerprint_matches(cfg, check_secrets)
-        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        stored_check = stored_map.get(pid, {}).get(check_name)
+        stored_cfg = (
+            stored_check.get("config") if isinstance(stored_check, dict) else None
+        )
+        # The check's own destination fields count as well as its config's.
+        destination_matches = (
+            isinstance(stored_check, dict)
+            and same_destination(check, stored_check)
+            and (
+                (not isinstance(cfg, dict) and not isinstance(stored_cfg, dict))
+                or same_destination(
+                    cfg if isinstance(cfg, dict) else {},
+                    stored_cfg if isinstance(stored_cfg, dict) else {},
+                )
+            )
+            and destination_fingerprint_matches(cfg, check_secrets)
+        )
+        dropped = False
+        if isinstance(cfg, dict):
+            dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        # A credential one level up (``client_id`` beside ``config``).
+        for key, value in list(check.items()):
+            if value == ENCRYPTED_SENTINEL:
+                if (
+                    destination_matches
+                    and key != DESTINATION_FINGERPRINT_KEY
+                    and key in check_secrets
+                ):
+                    check[key] = check_secrets[key]
+                else:
+                    del check[key]
+                    dropped = dropped or any(
+                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
+                    )
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -432,11 +463,16 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
 def _drop_sentinels(checks, sentinel):
     entries = checks if isinstance(checks, list) else list((checks or {}).values())
     for check in entries:
-        cfg = check.get("config") if isinstance(check, dict) else None
+        if not isinstance(check, dict):
+            continue
+        cfg = check.get("config")
         if isinstance(cfg, dict):
             for key, value in list(cfg.items()):
                 if value == sentinel:
                     del cfg[key]
+        for key, value in list(check.items()):
+            if value == sentinel:
+                del check[key]
 
 
 class GuardrailCheckCollision(ValueError):
