@@ -33,6 +33,15 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
 - **Rolling upgrade order.** Upgrade all Django pods (`backend`, workers) and `fi-collector` to this release first (it verifies both legacy plaintext rows and `hmac-sha256$` hashes), then run `python manage.py seal_org_api_keys` once all pods and collectors are on the new release.
 - **Before rolling back to an earlier release.** Previous releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before running a Helm/image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop all new-release writers (`backend`, workers, `fi-collector`) so no new sealed rows or post-migrate resealing runs, run `python manage.py seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured to restore plaintext `secret_key` values, and optionally run `python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` before restoring the earlier release.
 
+### Check network defaults
+
+`networkPolicy.enabled` now defaults to `true`, and `ALLOWED_HOSTS` and
+`CORS_ALLOWED_ORIGINS` are never `*` unless you ask for it. Before upgrading,
+confirm that nothing outside the release namespace calls a bundled datastore
+or a ClusterIP gateway directly, and that every Host your clients send is
+`urls.api` or listed in `config.allowedHosts`. See
+[Secure network defaults](README.md#secure-network-defaults).
+
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
 Review four release changes before upgrading an existing release:

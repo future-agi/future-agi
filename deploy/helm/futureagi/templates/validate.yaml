@@ -151,6 +151,9 @@ Renders nothing when the values are consistent.
 {{- if and $v.frontend.tls.enabled (hasPrefix "http://" (lower $appUrl)) (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $errors = append $errors "frontend.tls.enabled needs an HTTPS urls.app: CORS and CSRF allow only that origin, so the API would refuse the HTTPS dashboard. While frontend.tls.httpEnabled=true, add the http:// origin to config.extraCsrfOrigins for users still on the HTTP listener" -}}
 {{- end -}}
+{{- /* No wildcard Host or origin once the URLs are public, and a production
+install on an external database states where it is reached: without a public
+URL it would only answer localhost and the in-cluster names. */ -}}
 {{- $apiIsPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
 {{- $appIsPublic := and (ne $appUrl "") (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $allowedHostsVal := trim (toString ($v.config.allowedHosts | default "")) -}}
