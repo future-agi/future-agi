@@ -28007,6 +28007,52 @@ export const ModelHubDatasetsStarDeleteResponse = zod.object({
   }),
 });
 
+export const ModelHubDatasetsTransferCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsTransferCreateBodyNewDatasetNameMax = 2000;
+
+export const modelHubDatasetsTransferCreateBodyDryRunDefault = false;
+
+export const ModelHubDatasetsTransferCreateBody = zod.object({
+  to_workspace_id: zod.guid(),
+  mode: zod.enum(["copy", "move"]),
+  new_dataset_name: zod
+    .string()
+    .min(1)
+    .max(modelHubDatasetsTransferCreateBodyNewDatasetNameMax)
+    .optional(),
+  dry_run: zod
+    .boolean()
+    .default(modelHubDatasetsTransferCreateBodyDryRunDefault),
+});
+
+export const ModelHubDatasetsTransferCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    mode: zod.enum(["copy", "move"]),
+    dry_run: zod.boolean(),
+    source_dataset_id: zod.guid(),
+    dataset_id: zod.guid(),
+    dataset_name: zod.string().min(1),
+    from_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    to_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    plan: zod.object({
+      rows: zod.number(),
+      columns: zod.number(),
+      columns_left_out: zod.number(),
+      leaves_folder: zod.boolean(),
+    }),
+  }),
+});
+
 export const DatasetTaskCompareParams = zod.object({
   dataset_id: zod.string(),
 });

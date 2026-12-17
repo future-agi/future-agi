@@ -551,6 +551,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/datasets/{dataset_id}/star/": ["delete", "post"],
       "/model-hub/datasets/{dataset_id}/task-compare/": ["get"],
       "/model-hub/datasets/{dataset_id}/task-compare/review/": ["get", "post"],
+      "/model-hub/datasets/{dataset_id}/transfer/": ["post"],
       "/model-hub/datasets/{dataset_id}/versions/": ["get"],
       "/model-hub/datasets/{dataset_id}/versions/resolve/": ["get"],
       "/model-hub/datasets/{dataset_id}/versions/{version_id}/": [
@@ -2933,6 +2934,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/star/": ["delete", "post"],
   "/model-hub/datasets/{dataset_id}/task-compare/": ["get"],
   "/model-hub/datasets/{dataset_id}/task-compare/review/": ["get", "post"],
+  "/model-hub/datasets/{dataset_id}/transfer/": ["post"],
   "/model-hub/datasets/{dataset_id}/versions/": ["get"],
   "/model-hub/datasets/{dataset_id}/versions/resolve/": ["get"],
   "/model-hub/datasets/{dataset_id}/versions/{version_id}/": ["get", "patch"],
