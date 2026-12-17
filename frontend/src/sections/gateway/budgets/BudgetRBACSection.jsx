@@ -950,6 +950,23 @@ export default function BudgetRBACSection() {
                 ? Number(val(month.total_requests) ?? 0).toLocaleString()
                 : "—",
             },
+            {
+              key: "avg",
+              label: "Avg cost/request",
+              value: (() => {
+                if (!month) return "—";
+                const reqs = Number(val(month.total_requests) ?? 0);
+                const spent = Number(val(month.total_cost) ?? 0);
+                if (
+                  !Number.isFinite(reqs) ||
+                  reqs <= 0 ||
+                  !Number.isFinite(spent)
+                ) {
+                  return "—";
+                }
+                return formatCost(spent / reqs);
+              })(),
+            },
           ]}
         />
       </SettingsPanel>

@@ -8,7 +8,8 @@ import { copyText } from "../models/copyText";
 export default function CopyReference({ value, label }) {
   if (value == null || value === "") return null;
   return (
-    <Button variant="outlined"
+    <Button
+      variant="outlined"
       size="small"
       aria-label={label ? `Copy reference for ${label}` : "Copy reference"}
       onClick={() => copyText(String(value), "Reference copied")}

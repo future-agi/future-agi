@@ -456,7 +456,8 @@ export default function AlertsSection({ tab = "rules" }) {
             sx={{ height: "100%" }}
           >
             <GatewayAdminOnly allowed={canEdit}>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 aria-label={`Edit rule ${data.name}`}
                 disabled={
@@ -475,7 +476,8 @@ export default function AlertsSection({ tab = "rules" }) {
               </Button>
             </GatewayAdminOnly>
             <GatewayAdminOnly allowed={canEdit}>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 aria-label={`${isOn(data) ? "Pause" : "Resume"} rule ${data.name}`}
                 disabled={
@@ -661,7 +663,8 @@ export default function AlertsSection({ tab = "rules" }) {
         <Alert
           severity="warning"
           action={
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               color="inherit"
               disabled={writeBusy}
               onClick={() => refetch?.()}

@@ -219,7 +219,8 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
               severity="warning"
               sx={{ mb: 2 }}
               action={
-                <Button variant="outlined"
+                <Button
+                  variant="outlined"
                   size="small"
                   onClick={() => refetch()}
                   disabled={isFetching}

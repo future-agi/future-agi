@@ -36,6 +36,7 @@ import {
   isHeldForApproval,
   toolLabel,
 } from "./toolCalls";
+import { GATEWAY_MONO } from "../../utils/fonts";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -105,7 +106,7 @@ function WithheldArguments({ fingerprint }) {
         <Typography
           typography="s2"
           aria-label="Arguments keyed fingerprint (HMAC-SHA256)"
-          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+          sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
         >
           {fingerprint}
         </Typography>
@@ -121,7 +122,8 @@ function DeveloperDetails({ children }) {
   const panelId = useId();
   return (
     <Box>
-      <Button variant="outlined"
+      <Button
+        variant="outlined"
         aria-controls={panelId}
         aria-expanded={expanded}
         size="small"
@@ -382,7 +384,8 @@ function Content({
         <Alert
           severity="warning"
           action={
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               aria-label="Try loading call details again"
               disabled={detailFetching}
               onClick={retryDetail}
@@ -482,7 +485,10 @@ function EnabledToolCallDrawer({
         subtitle="Tool call"
         actions={
           call?.agent_trace_id ? (
-            <Button variant="outlined" onClick={() => setTraceId(call.agent_trace_id)}>
+            <Button
+              variant="outlined"
+              onClick={() => setTraceId(call.agent_trace_id)}
+            >
               Open trace
             </Button>
           ) : undefined

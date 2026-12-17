@@ -301,6 +301,11 @@ from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
 )
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
+)
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
     get_explanation_summary,
@@ -2358,31 +2363,6 @@ def calculate_column_avg_score(column_id):
     return avg_score
 
 
-# Column statuses an evaluation run ends with when some or all of its cells
-# errored.
-ERRORED_EVAL_COLUMN_STATUSES = (
-    StatusType.FAILED.value,
-    StatusType.PARTIAL_COMPLETED.value,
-)
-
-
-def grid_eval_column_status(metric_status, column_status):
-    """The status the dataset grid shows for an evaluation column.
-
-    An evaluation records each row's error in its cell and finishes with the
-    metric COMPLETED, while the column ends FAILED when every cell errored and
-    PARTIAL_COMPLETED when some did. Once the metric has completed, the column
-    status says how the run went. Any other metric status (running, queued,
-    failed) is shown as it is.
-    """
-    if (
-        metric_status == StatusType.COMPLETED.value
-        and column_status in ERRORED_EVAL_COLUMN_STATUSES
-    ):
-        return column_status
-    return metric_status
-
-
 class GetDatasetTableView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -3388,17 +3368,7 @@ class GetDatasetTableView(APIView):
             ]
             if errored_eval_column_ids:
                 exact_checkpoint(before_statement=True)
-                eval_cell_counts = {
-                    counts["column_id"]: counts
-                    for counts in Cell.objects.filter(
-                        column_id__in=errored_eval_column_ids, deleted=False
-                    )
-                    .values("column_id")
-                    .annotate(
-                        total=Count("id"),
-                        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
-                    )
-                }
+                eval_cell_counts = get_errored_eval_cell_counts(errored_eval_column_ids)
 
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)
@@ -5994,6 +5964,67 @@ class AddDataRowsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
+    _BULK_BATCH_SIZE = 1000
+
+    @staticmethod
+    def _prepare_row_cells(dataset, dataset_id: str, columns, row_data):
+        cells_by_name = {
+            cell["column_name"]: cell for cell in row_data.get("cells", [])
+        }
+        prepared = []
+        for column in columns:
+            cell_value = ""
+            cell_value_infos = None
+            column_metadata: dict[str, Any] = {}
+
+            cell_data = cells_by_name.get(column.name)
+            if cell_data is not None:
+                cell_value = _serialize_cell_value(
+                    column.data_type, cell_data.get("value", "")
+                )
+
+                try:
+                    if column.data_type == DataTypeChoices.IMAGE.value and cell_value:
+                        cell_value = upload_image_to_s3(
+                            cell_data.get("value", ""),
+                            bucket_name="fi-customer-data-dev",
+                            object_key=f"images/{dataset_id}/{uuid.uuid4()}",
+                        )
+
+                    if column.data_type == DataTypeChoices.AUDIO.value and cell_value:
+                        cell_value, duration = upload_audio_to_s3_duration(
+                            cell_data.get("value", ""),
+                            bucket_name="fi-customer-data-dev",
+                            object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
+                            org_id=dataset.organization_id,
+                        )
+                        value_infos: dict[str, Any] = {}
+                        column_metadata = {"audio_duration_seconds": duration}
+                        cell_value_infos = json.dumps(value_infos)
+                    elif (
+                        column.data_type == DataTypeChoices.DOCUMENT.value
+                        and cell_value
+                    ):
+                        # Handle document processing similar to image/audio
+                        doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
+                        name = cell_value
+                        cell_value = upload_document_to_s3(
+                            cell_value,
+                            bucket_name="fi-customer-data-dev",
+                            object_key=doc_key,
+                        )
+                        cell_value_infos = json.dumps({"document_name": name})
+                except Exception as e:
+                    logger.error(
+                        "add_rows_cell_media_processing_failed",
+                        data_type=column.data_type,
+                        column_name=column.name,
+                        error=str(e),
+                    )
+                    cell_value = ""  # Set to empty if upload fails
+
+            prepared.append((column, cell_value, cell_value_infos, column_metadata))
+        return prepared
 
     @validated_request(
         request_serializer=DatasetAddRowsRequestSerializer,
@@ -6078,13 +6109,16 @@ class AddDataRowsView(APIView):
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            # Prepare serialized values and external media outside the DB transaction.
+            prepared_rows = [
+                (
+                    row_data,
+                    self._prepare_row_cells(dataset, dataset_id, columns, row_data),
+                )
+                for row_data in rows_to_insert
+            ]
+
+            batch_size = self._BULK_BATCH_SIZE
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
                 # Re-check inside the transaction in case a timed-out first
@@ -6095,102 +6129,57 @@ class AddDataRowsView(APIView):
                             dataset=dataset, id__in=provided_ids, deleted=False
                         ).values_list("id", flat=True)
                     )
-                    rows_to_insert = [
-                        row_data
-                        for row_data in rows_to_insert
-                        if not (row_data.get("id") and row_data["id"] in committed_ids)
+                    prepared_rows = [
+                        item
+                        for item in prepared_rows
+                        if not (item[0].get("id") and item[0]["id"] in committed_ids)
                     ]
-                # Create rows and cells
-                for index, row_data in enumerate(rows_to_insert):
-                    new_row = Row.objects.create(
-                        id=row_data.get("id", str(uuid.uuid4())),
-                        dataset=dataset,
-                        order=max_order + 1 + index,
+
+                if prepared_rows:
+                    last_order = (
+                        Row.all_objects.filter(dataset=dataset)
+                        .order_by("-order")
+                        .values_list("order", flat=True)
+                        .first()
                     )
+                    max_order = -1 if last_order is None else last_order
 
-                    provided_columns = {
-                        cell["column_name"] for cell in row_data.get("cells", [])
-                    }
-
-                    # Process columns in a consistent order to ensure proper row alignment
-                    cells_to_create = []
-
-                    for column in columns:
-                        cell_value = ""
-                        cell_value_infos = None
-                        column_metadata = {}
-
-                        if column.name in provided_columns:
-                            cell_data = next(
-                                cell
-                                for cell in row_data["cells"]
-                                if cell["column_name"] == column.name
-                            )
-                            cell_value = _serialize_cell_value(
-                                column.data_type, cell_data.get("value", "")
-                            )
-
-                            try:
-                                if (
-                                    column.data_type == DataTypeChoices.IMAGE.value
-                                    and cell_value
-                                ):
-                                    cell_value = upload_image_to_s3(
-                                        cell_data.get("value", ""),
-                                        bucket_name="fi-customer-data-dev",
-                                        object_key=f"images/{dataset_id}/{uuid.uuid4()}",
-                                    )
-
-                                if (
-                                    column.data_type == DataTypeChoices.AUDIO.value
-                                    and cell_value
-                                ):
-                                    cell_value, duration = upload_audio_to_s3_duration(
-                                        cell_data.get("value", ""),
-                                        bucket_name="fi-customer-data-dev",
-                                        object_key=f"audio/{dataset_id}/{uuid.uuid4()}",
-                                        org_id=dataset.organization_id,
-                                    )
-                                    value_infos: dict[str, Any] = {}
-                                    column_metadata = {
-                                        "audio_duration_seconds": duration
-                                    }
-                                    cell_value_infos = json.dumps(value_infos)
-                                elif (
-                                    column.data_type == DataTypeChoices.DOCUMENT.value
-                                    and cell_value
-                                ):
-                                    # Handle document processing similar to image/audio
-                                    doc_key = f"documents/{dataset_id}/{uuid.uuid4()}"
-                                    name = cell_value
-                                    cell_value = upload_document_to_s3(
-                                        cell_value,
-                                        bucket_name="fi-customer-data-dev",
-                                        object_key=doc_key,
-                                    )
-                                    cell_value_infos = json.dumps(
-                                        {"document_name": name}
-                                    )
-                            except Exception as e:
-                                logger.error(
-                                    f"Error processing {column.data_type} for column {column.name}: {str(e)}"
-                                )
-                                cell_value = ""  # Set to empty if upload fails
-
-                        cells_to_create.append(
-                            Cell(
-                                id=uuid.uuid4(),
-                                dataset=dataset,
-                                column=column,
-                                row=new_row,
-                                value=cell_value,
-                                value_infos=cell_value_infos,
-                                column_metadata=column_metadata,
-                            )
+                    new_rows = [
+                        Row(
+                            id=row_data.get("id") or uuid.uuid4(),
+                            dataset=dataset,
+                            order=max_order + 1 + index,
                         )
+                        for index, (row_data, _) in enumerate(prepared_rows)
+                    ]
+                    Row.objects.bulk_create(new_rows, batch_size=batch_size)
 
-                    # Bulk create all cells for this row at once to maintain consistency
-                    Cell.objects.bulk_create(cells_to_create)
+                    cells_to_create = []
+                    for new_row, (_, prepared_cells) in zip(
+                        new_rows, prepared_rows, strict=True
+                    ):
+                        for (
+                            column,
+                            cell_value,
+                            cell_value_infos,
+                            column_metadata,
+                        ) in prepared_cells:
+                            cells_to_create.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=dataset,
+                                    column=column,
+                                    row=new_row,
+                                    value=cell_value,
+                                    value_infos=cell_value_infos,
+                                    column_metadata=column_metadata,
+                                )
+                            )
+                            if len(cells_to_create) == batch_size:
+                                Cell.objects.bulk_create(cells_to_create)
+                                cells_to_create.clear()
+                    if cells_to_create:
+                        Cell.objects.bulk_create(cells_to_create)
 
             return self._gm.success_response(f"Successfully added {len(rows)} row(s)")
 
@@ -8115,6 +8104,7 @@ class GetEvalsListView(APIView):
                             dataset_id,
                             search_text=search_text,
                             user_evals=user_evals,
+                            request=request,
                         )
                     )
             else:
@@ -8457,8 +8447,38 @@ class GetEvalsListView(APIView):
                 eval_tags__overlap=validated_data.get("eval_tags")
             )
 
+        user_evals_list = list(user_evals)
+        if request is not None:
+            req_org = (
+                getattr(request, "organization", None)
+                or getattr(request.user, "organization", None)
+                or organization
+            )
+            workspace = getattr(request, "workspace", None)
+            has_global_access = bool(
+                req_org is not None
+                and hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(req_org)
+            )
+        else:
+            req_org = organization
+            workspace = None
+            has_global_access = False
+
+        visible_ids = visible_eval_template_ids(
+            [ue.template_id for ue in user_evals_list if ue.template_id],
+            getattr(req_org, "id", None),
+            workspace,
+            has_global_workspace_access=has_global_access,
+        )
+        user_evals_list = [
+            ue
+            for ue in user_evals_list
+            if ue.template_id and str(ue.template_id) in visible_ids
+        ]
+
         return build_user_eval_list_items(
-            user_evals, is_experiment_scope=is_experiment_scope
+            user_evals_list, is_experiment_scope=is_experiment_scope
         )
 
     def _custom_build_evals(self, validated_data, organization, search_text):
@@ -8917,6 +8937,8 @@ class GetEvalStructureView(APIView):
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
 
+        from model_hub.utils.eval_list import instance_description_from_config
+
         eval_data = {
             "id": str(eval.id),
             "template_id": str(template.id),
@@ -8926,6 +8948,7 @@ class GetEvalStructureView(APIView):
             "reason_column": eval.config.get("reason_column", False),
             "eval_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(eval.config),
             "required_keys": template.config.get("required_keys", []),
             "optional_keys": template.config.get("optional_keys", []),
             "variable_keys": template.config.get("variable_keys", []),
@@ -17034,6 +17057,8 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
+        from model_hub.utils.eval_list import instance_description_from_config
+
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:
@@ -17049,6 +17074,9 @@ class GetCompareEvalsListView(APIView):
                         "eval_required_keys": template.config.get("required_keys", []),
                         "eval_template_tags": template.eval_tags,
                         "description": template.description,
+                        "instance_description": instance_description_from_config(
+                            eval.config
+                        ),
                         "model": eval.config.get("config", {}).get("model", ""),
                         "column_id": column_map.get(str(eval.id), None),
                         "last_updated": eval.updated_at,

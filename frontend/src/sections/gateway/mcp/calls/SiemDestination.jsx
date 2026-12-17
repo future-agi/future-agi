@@ -93,13 +93,15 @@ export default function SiemDestination({
           >
             {on ? "Turn off" : "Turn on"}
           </Button>
-          <Button variant="outlined"
+          <Button
+            variant="outlined"
             onClick={() => setEditing(true)}
             aria-label={`Edit ${destination.name}`}
           >
             Edit
           </Button>
-          <Button variant="outlined"
+          <Button
+            variant="outlined"
             onClick={() => setDeleting(true)}
             aria-label={`Delete ${destination.name}`}
           >

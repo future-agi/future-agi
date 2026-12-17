@@ -228,9 +228,7 @@ const CreateEditWebhookDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEdit ? "Edit webhook" : "Create webhook"}
-      </DialogTitle>
+      <DialogTitle>{isEdit ? "Edit webhook" : "Create webhook"}</DialogTitle>
       <DialogContent
         dividers
         sx={{
@@ -369,7 +367,8 @@ const CreateEditWebhookDialog = ({
                   your endpoint expects.
                 </Typography>
               </Box>
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 startIcon={<Glyph name="add" />}
                 sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                 onClick={() =>

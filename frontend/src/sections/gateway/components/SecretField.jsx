@@ -53,7 +53,8 @@ const SecretField = ({
           readOnly: true,
           endAdornment: (
             <InputAdornment position="end">
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 onClick={() => onChange("")}
                 disabled={disabled}
@@ -61,7 +62,8 @@ const SecretField = ({
                 Replace
               </Button>
               {removable && (
-                <Button variant="outlined"
+                <Button
+                  variant="outlined"
                   size="small"
                   color="error"
                   onClick={() => onChange(null)}

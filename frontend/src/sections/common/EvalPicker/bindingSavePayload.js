@@ -89,6 +89,10 @@ export function buildBindingSavePayload(selection) {
     config: {
       mapping: selection.mapping || {},
       config: composite ? {} : selection.config || {},
+      // Instance note (dataset bindings): stored on UserEvalMetric.config.
+      ...(typeof selection.description === "string"
+        ? { description: selection.description }
+        : {}),
       ...(Object.keys(params).length ? { params } : {}),
       ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
     },

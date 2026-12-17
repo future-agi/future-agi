@@ -233,6 +233,7 @@ BULK_KEY_VALUE_FIELDS = (
     "allowed_providers",
     "metadata",
     "metadata_enforcement",
+    "created_at",
     "expires_at",
     "organization_id",
     "user_id",
@@ -268,6 +269,7 @@ def gateway_key_payload(key):
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
+    created_at = getattr(key, "created_at", None)
     return {
         "id": key.gateway_key_id,
         "name": key.name,
@@ -278,6 +280,7 @@ def gateway_key_payload(key):
         "providers": key.allowed_providers or [],
         "metadata": metadata,
         "metadata_enforcement": key.metadata_enforcement,
+        "created_at": created_at.isoformat() if created_at else None,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 

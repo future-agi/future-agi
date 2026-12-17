@@ -277,7 +277,12 @@ export default function DenyRulesTab() {
       <Alert
         severity="error"
         action={
-          <Button variant="outlined" color="inherit" size="small" onClick={() => refetch?.()}>
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => refetch?.()}
+          >
             Try again
           </Button>
         }
@@ -460,7 +465,8 @@ export default function DenyRulesTab() {
                       </Stack>
                       {canEdit && (
                         <Stack direction="row" gap={1} flexShrink={0}>
-                          <Button variant="outlined"
+                          <Button
+                            variant="outlined"
                             size="small"
                             onClick={() =>
                               setDialog({
@@ -473,7 +479,8 @@ export default function DenyRulesTab() {
                           >
                             Edit
                           </Button>
-                          <Button variant="outlined"
+                          <Button
+                            variant="outlined"
                             size="small"
                             color="error"
                             onClick={() =>

@@ -122,8 +122,10 @@ export function activeTimeWindow(filters) {
 export function timeRangeLabel({ timeWindow, startedAfter, startedBefore }) {
   const window = REQUEST_TIME_WINDOWS.find((w) => w.minutes === timeWindow);
   if (window) return window.label;
-  const from = startedAfter && formatEventTime(startedAfter, { showDate: true });
-  const to = startedBefore && formatEventTime(startedBefore, { showDate: true });
+  const from =
+    startedAfter && formatEventTime(startedAfter, { showDate: true });
+  const to =
+    startedBefore && formatEventTime(startedBefore, { showDate: true });
   if (from && to) return `${from} – ${to}`;
   if (from) return `Since ${from}`;
   if (to) return `Until ${to}`;

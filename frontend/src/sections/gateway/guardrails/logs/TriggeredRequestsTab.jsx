@@ -469,8 +469,7 @@ export default function TriggeredRequestsTab({ delegatedPlaygroundAvailable }) {
               activeRule !== "all" && action === "all" && !search.trim()
                 ? `No matches for this rule in the latest ${LIMIT} requests`
                 : "No matched request fits these filters",
-            actionLabel:
-              activeRule !== "all" ? "Clear rule filter" : undefined,
+            actionLabel: activeRule !== "all" ? "Clear rule filter" : undefined,
             onAction: clear,
           }}
         />

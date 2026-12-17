@@ -13,6 +13,8 @@ x-production-backend-env: &production-backend-env
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
+  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
+  FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
@@ -27,6 +29,8 @@ services:
     build: !reset null
     environment:
       ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
+      FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
 
   # Hosted schema/mirror changes require an explicit, separately qualified
   # deployment. Never inherit the local fresh-install --apply commands.
@@ -128,6 +132,10 @@ services:
       BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
+      AGENTCC_REDIS_ADDRESS: ${AGENTCC_REDIS_ADDRESS:-redis:6379}
+      AGENTCC_REDIS_DB: ${AGENTCC_REDIS_DB:-4}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
     restart: always
 
   frontend:

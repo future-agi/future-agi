@@ -16,6 +16,12 @@ import {
 } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
+import { useMCPStatus } from "../hooks/useMCPConfig";
+import {
+  isHostedClosed,
+  isGatewayRuntimeSurfaceOff,
+  useOptionalGatewayContext,
+} from "../hooks/hostedAvailability";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
 import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../../utils/eventTime";
@@ -141,11 +147,29 @@ export default function CredentialsTab({ gatewayId }) {
     return (
       <NotAvailableState reason="The credential vault is switched off for this deployment, so credentials cannot be stored or changed here." />
     );
-  return <EnabledCredentialsTab gatewayId={gatewayId} />;
+  return (
+    <EnabledCredentialsTab
+      gatewayId={gatewayId}
+      catalogEnabled={features.catalog}
+    />
+  );
 }
 
-function EnabledCredentialsTab({ gatewayId }) {
+function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
   const { canEdit, disabledReason } = useGatewayAdmin();
+  const gwCtx = useOptionalGatewayContext();
+  const statusRead = useMCPStatus(gatewayId);
+  const hostedClosed = isHostedClosed({
+    status: statusRead.data,
+    isError: statusRead.isError,
+    isLoading: statusRead.isLoading,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
+  const connectorsAvailable =
+    catalogEnabled !== false &&
+    !hostedClosed &&
+    !isGatewayRuntimeSurfaceOff(statusRead.data);
   const navigate = useNavigate();
   const { data: config, isLoading: configLoading } =
     useGatewayConfig(gatewayId);
@@ -274,10 +298,11 @@ function EnabledCredentialsTab({ gatewayId }) {
     () => ({
       canEdit,
       writeHeld: hold.held,
+      connectorsAvailable,
       onRotate: setRotating,
       onRevoke: setRevoking,
     }),
-    [canEdit, hold.held],
+    [canEdit, connectorsAvailable, hold.held],
   );
 
   const confirmRevoke = async () => {
@@ -341,7 +366,7 @@ function EnabledCredentialsTab({ gatewayId }) {
         actionLabel={
           canAdd
             ? "Add credential"
-            : canEdit && serverIds.length === 0
+            : !hostedClosed && canEdit && serverIds.length === 0
               ? "Add server"
               : undefined
         }
@@ -471,6 +496,7 @@ function EnabledCredentialsTab({ gatewayId }) {
 
 EnabledCredentialsTab.propTypes = {
   gatewayId: PropTypes.string,
+  catalogEnabled: PropTypes.bool,
 };
 
 CredentialsTab.propTypes = {

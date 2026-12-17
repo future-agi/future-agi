@@ -41,6 +41,7 @@ import secrets
 import time
 from collections.abc import Mapping
 from typing import Any, TypedDict
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import structlog
@@ -111,8 +112,13 @@ def _digest(code: str) -> str:
 
 
 def binder_cookie_secure() -> bool:
-    """Whether the binder cookie is sent Secure (everywhere but local http)."""
-    return getattr(settings, "ENV_TYPE", "") not in _INSECURE_COOKIE_ENVS
+    """Whether the binder cookie is sent Secure (HTTPS outside local/test/dev)."""
+    if getattr(settings, "ENV_TYPE", "") in _INSECURE_COOKIE_ENVS:
+        return False
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    if base_url:
+        return urlsplit(base_url).scheme.lower() == "https"
+    return True
 
 
 def binder_cookie_name(code: str) -> str:

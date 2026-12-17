@@ -139,9 +139,7 @@ const CreateEditPropertyDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEdit ? "Edit property" : "Add property"}
-      </DialogTitle>
+      <DialogTitle>{isEdit ? "Edit property" : "Add property"}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ mt: 1 }}>
           <TextField
@@ -269,7 +267,8 @@ const CreateEditPropertyDialog = ({
               severity="info"
               variant="outlined"
               action={
-                <Button variant="outlined"
+                <Button
+                  variant="outlined"
                   onClick={() =>
                     setForm((f) => ({ ...f, clearStoredDefault: true }))
                   }

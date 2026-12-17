@@ -423,7 +423,9 @@ export default function ProviderList({
             detail,
           },
         }));
-        enqueueSnackbar(`${row.displayName}: ${detail}`, { variant: "warning" });
+        enqueueSnackbar(`${row.displayName}: ${detail}`, {
+          variant: "warning",
+        });
       } finally {
         setTestingId(null);
       }
@@ -619,9 +621,7 @@ export default function ProviderList({
               </Typography>
             }
           />
-          <Box
-            sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: -1 }}
-          >
+          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: -1 }}>
             <Typography
               typography="s2"
               color="text.secondary"

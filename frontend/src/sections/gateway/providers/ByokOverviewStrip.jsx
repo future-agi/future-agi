@@ -4,11 +4,11 @@ import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
+
 import MetricStrip from "src/components/metric-strip";
 
 import { LogoMark } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { providerStatusBreakdown } from "./provider-rows";
 import {
   POPULAR_BYOK_PROVIDERS,
   PROVIDER_BRANDS,
@@ -19,14 +19,11 @@ import {
  * Unified BYOK overview strip: 4 compact KPI cards + 1-click Popular Providers
  * Quick-Connect strip with real offline brand SVGs.
  */
-// `show`: "kpis" for the summary cards alone (above the list), "popular"
-// for the empty-state Popular providers strip alone, "all" for both.
 export default function ByokOverviewStrip({
   rows,
   existingProviders,
   canEdit,
   onQuickConnect,
-  show = "all",
 }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -43,21 +40,20 @@ export default function ByokOverviewStrip({
     return keys;
   }, [existingProviders, rows]);
 
-  const { connectedCount, totalModels, breakdown } = useMemo(() => {
+  const { connectedCount, totalModels, healthyCount } = useMemo(() => {
     const list = Array.isArray(rows) ? rows : [];
     const modelSet = new Set();
+    let healthy = 0;
     list.forEach((row) => {
       (row.models || []).forEach((m) => modelSet.add(`${row.name}:${m}`));
+      if (row.status === "healthy" || row.status === "too_few") healthy += 1;
     });
     return {
       connectedCount: list.length,
       totalModels: modelSet.size,
-      breakdown: providerStatusBreakdown(list),
+      healthyCount: healthy,
     };
   }, [rows]);
-  const showKpis = show !== "popular";
-  const showPopular = show !== "kpis" && connectedCount === 0;
-  if (!showKpis && !showPopular) return null;
 
   const isProviderConnected = (presetId) => {
     if (presetId === "custom") return false;
@@ -76,41 +72,39 @@ export default function ByokOverviewStrip({
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      {/* Live summary: the design system's metric strip, one row. */}
-      {showKpis && (
-        <Box data-testid="byok-kpi-strip">
-          <MetricStrip
-            items={[
-              {
-                key: "providers",
-                label: "Connected providers",
-                value: connectedCount,
-                hint:
-                  connectedCount === 0 ? "Add your first BYOK key" : breakdown,
-              },
-              {
-                key: "models",
-                label: "Available models",
-                value: totalModels,
-                hint: "Routable across all workspaces",
-              },
-            ]}
-          />
-        </Box>
-      )}
+      {/* The headline counts: one compact metric strip, as on other pages. */}
+      <Box data-testid="byok-kpi-strip">
+        <MetricStrip
+          items={[
+            {
+              key: "connected",
+              label: "Connected providers",
+              value: connectedCount,
+              hint:
+                connectedCount === 0
+                  ? "Add your first BYOK key"
+                  : `${healthyCount} active in gateway`,
+            },
+            {
+              key: "models",
+              label: "Available models",
+              value: totalModels,
+              hint: "Routable across all workspaces",
+            },
+          ]}
+        />
+      </Box>
 
       {/* 1-Click Popular Providers Quick-Connect Strip (empty state only) */}
-      {showPopular && (
+      {connectedCount === 0 && (
         <Box
           data-testid="byok-popular-strip"
           sx={{
             p: { xs: 1.5, sm: 2 },
-            borderRadius: 1.5,
+            borderRadius: 1,
             border: "1px solid",
             borderColor: "divider",
-            bgcolor: isDark
-              ? alpha(theme.palette.common.white, 0.015)
-              : alpha(theme.palette.grey[500], 0.025),
+            bgcolor: "background.neutral",
             display: "flex",
             flexDirection: "column",
             gap: 1.5,
@@ -129,7 +123,7 @@ export default function ByokOverviewStrip({
               <Typography
                 variant="subtitle2"
                 color="text.primary"
-                sx={{ fontWeight: 600, fontSize: 13.5 }}
+                sx={{ fontWeight: 600, fontSize: 13 }}
               >
                 Popular providers · 1-click connect
               </Typography>
@@ -141,11 +135,10 @@ export default function ByokOverviewStrip({
                   borderRadius: 99,
                   fontSize: 11,
                   fontWeight: 600,
-                  color: "primary.main",
-                  bgcolor: alpha(
-                    theme.palette.primary.main,
-                    isDark ? 0.18 : 0.1,
-                  ),
+                  color: "text.secondary",
+                  bgcolor: "background.neutral",
+                  border: "1px solid",
+                  borderColor: "divider",
                 }}
               >
                 BYOK
@@ -184,7 +177,7 @@ export default function ByokOverviewStrip({
                   data-testid={`quick-connect-${item.id}`}
                   sx={{
                     p: 1.25,
-                    borderRadius: 1.25,
+                    borderRadius: 1,
                     border: "1px solid",
                     borderColor: connected
                       ? alpha(theme.palette.success.main, isDark ? 0.4 : 0.35)
@@ -197,17 +190,12 @@ export default function ByokOverviewStrip({
                     gap: 1,
                     opacity: canEdit ? 1 : 0.65,
                     transition:
-                      "border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease",
+                      "border-color 140ms ease, background-color 140ms ease",
                     "&:hover": {
-                      borderColor: connected ? "success.main" : "primary.main",
-                      boxShadow: isDark
-                        ? `0 0 0 1px ${alpha(
-                            connected
-                              ? theme.palette.success.main
-                              : theme.palette.primary.main,
-                            0.35,
-                          )}`
-                        : `0 3px 10px ${alpha(theme.palette.primary.main, 0.08)}`,
+                      borderColor: connected
+                        ? "success.main"
+                        : "text.secondary",
+                      bgcolor: "action.hover",
                     },
                   }}
                 >
@@ -235,11 +223,8 @@ export default function ByokOverviewStrip({
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
-                          bgcolor: alpha(
-                            theme.palette.primary.main,
-                            isDark ? 0.18 : 0.1,
-                          ),
-                          color: "primary.main",
+                          bgcolor: "background.neutral",
+                          color: "text.secondary",
                           flexShrink: 0,
                         }}
                       >
@@ -251,7 +236,7 @@ export default function ByokOverviewStrip({
                       color="text.primary"
                       sx={{
                         fontWeight: 600,
-                        fontSize: 12.5,
+                        fontSize: 12,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
@@ -304,11 +289,8 @@ export default function ByokOverviewStrip({
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 600,
-                          color: "primary.main",
-                          bgcolor: alpha(
-                            theme.palette.primary.main,
-                            isDark ? 0.16 : 0.08,
-                          ),
+                          color: "text.primary",
+                          bgcolor: "background.neutral",
                         }}
                       >
                         + Connect
@@ -330,5 +312,4 @@ ByokOverviewStrip.propTypes = {
   existingProviders: PropTypes.object,
   canEdit: PropTypes.bool,
   onQuickConnect: PropTypes.func.isRequired,
-  show: PropTypes.oneOf(["all", "kpis", "popular"]),
 };

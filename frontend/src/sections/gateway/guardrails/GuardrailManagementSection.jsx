@@ -101,12 +101,18 @@ const GuardrailConfigurationTab = () => {
           severity="info"
           action={
             <Stack direction="row" spacing={1}>
-              <Button variant="outlined" size="small" color="inherit" onClick={handleReset}>
+              <Button
+                variant="outlined"
+                size="small"
+                color="inherit"
+                onClick={handleReset}
+              >
                 Reset
               </Button>
               <Button
                 size="small"
                 variant="contained"
+                color="primary"
                 onClick={handleSave}
                 disabled={createOrgConfig.isPending}
               >
