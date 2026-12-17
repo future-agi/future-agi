@@ -8,32 +8,24 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { EXPECTED_OPTIONS, PRODUCTION_WARNING } from "./shapes";
 
 /** The amber chip for an expected value copied from the model's output. */
-export const ProductionWarningChip = ({ text = PRODUCTION_WARNING }) => {
-  const theme = useTheme();
-  const dark = theme.palette.mode === "dark";
-  return (
-    <Chip
-      size="small"
-      icon={<Iconify icon="mdi:alert-outline" width={14} />}
-      label={text}
-      sx={{
-                py: 0.25,
-        alignSelf: "flex-start",
-        typography: "s3",
-                bgcolor: alpha(theme.palette.warning.main, dark ? 0.2 : 0.12),
-        color: dark ? "warning.light" : "warning.dark",
-        "& .MuiChip-icon": { color: "inherit", ml: 0.75 },
-        "& .MuiChip-label": { whiteSpace: "normal", px: 0.75 },
-      }}
-    />
-  );
-};
+export const ProductionWarningChip = ({ text = PRODUCTION_WARNING }) => (
+  <Chip
+    size="small"
+    color="warning"
+    icon={<Iconify icon="solar:danger-triangle-linear" width={14} />}
+    label={text}
+    sx={{
+      py: 0.25,
+      alignSelf: "flex-start",
+      "& .MuiChip-label": { whiteSpace: "normal", px: 0.75 },
+    }}
+  />
+);
 ProductionWarningChip.propTypes = { text: PropTypes.string };
 
 /**
@@ -67,7 +59,7 @@ const ExpectedSourceControl = ({ value = "empty", onChange, locked }) => (
             sx={{ "& .MuiSelect-select": { typography: "s2", py: 0.75 } }}
           >
             {EXPECTED_OPTIONS.map((o) => (
-              <MenuItem key={o.id} value={o.id} sx={{ typography: "s2" }}>
+              <MenuItem key={o.id} value={o.id}>
                 {o.id === "empty"
                   ? "Leave empty (you review it later)"
                   : o.id === "human_correction" && locked
