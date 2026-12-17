@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "paytm-business"
-version: "1.0.0"
+version: "1.0.1"
 name: "Paytm for Business"
 description: "Indian merchant payments gateway supporting UPI AutoPay, cards, net banking, and instant payouts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://business.paytm.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://business.paytm.com/docs/api/"

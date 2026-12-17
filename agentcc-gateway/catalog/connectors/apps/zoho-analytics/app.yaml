@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-analytics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho Analytics"
 description: "Self-service BI workspaces, Ask Zia natural language insights, and reports MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.zoho.com/analytics/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.zoho.com/analytics/api"

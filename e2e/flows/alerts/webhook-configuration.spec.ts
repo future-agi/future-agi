@@ -175,17 +175,18 @@ test('ALERT-E2E-003: alert owners configure webhooks without private destination
     expect(afterPrivate).toEqual([{ webhook_url: savedWebhook }]);
 
     for (const [label, actor, expected] of [
-      // UserAlertMonitorView._update_monitor translates a missing scoped row
-      // into the existing 400 refusal envelope, rather than exposing a row.
-      ['cross-organization', scopeActors.ownerB, 400],
-      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 400],
+      // UserAlertMonitorView._update_monitor answers a row outside the actor's
+      // organization or workspace with the same 404 as a missing row, so the
+      // foreign row is never exposed.
+      ['cross-organization', scopeActors.ownerB, 404],
+      ['cross-workspace', scopeActors.withWorkspace(owner, scopeActors.emptyWorkspace.id), 404],
       ['viewer', scopeActors.viewer, 403],
     ] as const) {
       const response = await scopeActors.send(actor, 'PATCH', updatePath, { webhook_url: `http://93.184.216.34/${name}-${label}` });
       await testInfo.attach(label, { contentType: 'application/json', body: JSON.stringify(response) });
       expect(response.status, label).toBe(expected);
       expect(response.body).toMatchObject({ status: false, detail: expected === 403
-        ? 'Write access denied to this workspace' : 'Unable to update alert. Please try again.' });
+        ? 'Write access denied to this workspace' : 'Alert Monitor not found for the provided ID.' });
       expect(JSON.stringify(response.body)).not.toContain(destination);
       const unchanged = await scopeProbe.pg<{ webhook_url: string }>('SELECT webhook_url FROM tracer_useralertmonitor WHERE id=$1', [id]);
       expect(unchanged, label).toEqual([{ webhook_url: savedWebhook }]);

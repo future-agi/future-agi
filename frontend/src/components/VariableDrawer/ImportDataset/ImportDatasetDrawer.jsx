@@ -2,7 +2,6 @@ import React, { useCallback } from "react";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Skeleton,
   Typography,
@@ -25,7 +24,7 @@ import {
   buildVariableData,
   getMappingValue,
 } from "./utils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
   const { setValuesChanged } = usePromptWorkbenchContext();
@@ -115,6 +114,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
       <form onSubmit={handleSubmit(onSubmit)}>
         <Box
           width={600}
+          maxWidth="100%"
           height="100vh"
           display="flex"
           gap={2}
@@ -288,13 +288,11 @@ ImportDatasetDrawerChild.propTypes = {
 };
 
 const ImportDatasetDrawer = ({ open, onClose, variables, setVariableData }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       ModalProps={{
         BackdropProps: {
           style: { backgroundColor: "transparent" },
@@ -306,7 +304,7 @@ const ImportDatasetDrawer = ({ open, onClose, variables, setVariableData }) => {
         variables={variables}
         setVariableData={setVariableData}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

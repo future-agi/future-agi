@@ -258,6 +258,24 @@ def diagnose_build_failure(
         cached_attempt_redaction_values(attempt_id) if attempt_id is not None else None
     )
     secrets = (*secret_values, *(cached or ()))
+
+    from simulate.services.harness_failure_attribution import harness_owned_failure
+
+    if harness_owned_failure(failure):
+        return {
+            "owner": "infrastructure",
+            "title": "Temporary build infrastructure issue",
+            "message": _sanitize_excerpt(
+                raw_message
+                or "The build sandbox encountered a temporary infrastructure error.",
+                secrets,
+            )[:500],
+            "action_hint": "Try again to resume from the last completed step.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or "infrastructure_error",
+        }
+
     raw_details = failure.get("details")
     details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
     raw_harness = details.get("harness_failure")
