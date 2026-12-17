@@ -1,9 +1,9 @@
+import { ROW_HEIGHT } from "src/theme/sizes";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   InputAdornment,
   Tab,
@@ -18,7 +18,8 @@ import { ShowComponent } from "src/components/show";
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import SvgColor from "src/components/svg-color";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { LogDetailDrawerColumnDefs } from "./common";
@@ -26,6 +27,7 @@ import { flattenObject } from "src/utils/utils";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
 import { useCallLogsSearchStore } from "./states";
+import SideDrawer from "src/components/side-drawer";
 
 const LogDetailDrawerContent = ({
   logDetail,
@@ -195,10 +197,7 @@ const LogDetailDrawerContent = ({
           <Button
             variant="outlined"
             size="small"
-            startIcon={<Iconify icon="akar-icons:chevron-left-small" />}
-            sx={{
-              padding: "4px 12px",
-            }}
+            startIcon={<Iconify icon="solar:alt-arrow-left-linear" />}
             onClick={onPrev}
             disabled={logDetail?.rowIndex === 0}
           >
@@ -207,10 +206,7 @@ const LogDetailDrawerContent = ({
           <LoadingButton
             variant="outlined"
             size="small"
-            endIcon={<Iconify icon="akar-icons:chevron-right-small" />}
-            sx={{
-              padding: "4px 12px",
-            }}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" />}
             onClick={onNext}
             loading={isFetching}
             disabled={totalCount === logDetail?.rowIndex + 1}
@@ -225,7 +221,7 @@ const LogDetailDrawerContent = ({
               color: "text.primary",
             }}
           >
-            <Iconify icon="akar-icons:cross" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
       </Box>
@@ -244,21 +240,11 @@ const LogDetailDrawerContent = ({
             borderColor: "divider",
           }}
         >
-          <Tabs
+          <Tabs sx={{ boxShadow: "none" }}
             textColor="primary"
             value={tabValue}
             onChange={(e, value) => setTabValue(value)}
             indicatorColor="primary"
-            TabIndicatorProps={{
-              style: {
-                backgroundColor: theme.palette.primary.main,
-              },
-            }}
-            sx={{
-              "& .MuiTab-root": {
-                ...theme.typography.s2_1,
-              },
-            }}
           >
             <Tab value="fields" label="Fields" />
             <Tab value="json" label="JSON" />
@@ -304,7 +290,7 @@ const LogDetailDrawerContent = ({
                 endAdornment: search && (
                   <InputAdornment position="end">
                     <Iconify
-                      icon="mingcute:close-line"
+                      icon="solar:close-linear"
                       onClick={() => {
                         setSearch("");
                       }}
@@ -328,7 +314,7 @@ const LogDetailDrawerContent = ({
                 getRowId={({ data }) => data.key}
                 pagination={false}
                 suppressScrollOnNewData={true}
-                rowHeight={55}
+                rowHeight={ROW_HEIGHT.default}
                 domLayout="autoHeight"
                 rowData={filteredRows}
               />
@@ -341,7 +327,7 @@ const LogDetailDrawerContent = ({
               border: "1px solid",
               borderColor: "divider",
               padding: "10px",
-              borderRadius: 0.5,
+              borderRadius: "4px",
               backgroundColor: "background.neutral",
             }}
           >
@@ -376,20 +362,16 @@ const LogDetailDrawer = ({
   callLogs,
 }) => {
   return (
-    <Drawer
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
-      anchor="right"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
           overflow: "visible",
-          width: "623px",
         },
       }}
       ModalProps={{
@@ -410,7 +392,7 @@ const LogDetailDrawer = ({
           callLogs={callLogs}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1,4 +1,4 @@
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { ShowComponent } from "src/components/show";
@@ -14,6 +14,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { extractVariables } from "src/utils/utils";
 import { LoadingButton } from "@mui/lab";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import SideDrawer from "src/components/side-drawer";
 
 const defaultValues = {
   templateType: "Futureagi",
@@ -337,12 +338,11 @@ const EditCustomEvalsChild = ({ onClose, evalId }) => {
                 sx={{
                   padding: 0,
                   paddingY: 0,
-                  height: "32px",
                 }}
               >
                 <Iconify
                   // @ts-ignore
-                  icon="line-md:close"
+                  icon="solar:close-linear"
                   sx={{
                     width: (theme) => theme.spacing(4),
                     height: (theme) => theme.spacing(2),
@@ -366,8 +366,8 @@ EditCustomEvalsChild.propTypes = {
 
 const EditCustomEvals = ({ open, onClose, evaluation, ...rest }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
       PaperProps={{
@@ -375,8 +375,6 @@ const EditCustomEvals = ({ open, onClose, evaluation, ...rest }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -390,7 +388,7 @@ const EditCustomEvals = ({ open, onClose, evaluation, ...rest }) => {
         evalId={evaluation?.id}
         {...rest}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

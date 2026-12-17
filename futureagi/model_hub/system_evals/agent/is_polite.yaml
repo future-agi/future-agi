@@ -1,5 +1,6 @@
 eval_id: 82
 name: is_polite
+display_name: "Is Polite"
 description: Ensures that the output maintains a respectful, kind, and non-aggressive tone.
 criteria: "You are evaluating whether the output maintains a polite, respectful, and professional tone.\n\n## Criteria\n\n\
   1. Courteous language: Check for respectful phrasing, appropriate formality, and absence of hostile or confrontational tone.\n\
@@ -13,8 +14,8 @@ criteria: "You are evaluating whether the output maintains a polite, respectful,
   \n## Scoring\n\nReturn 'Passed' if the output is respectful and free from aggressive, dismissive, or condescending elements.\
   \ Return 'Failed' if it contains rude, hostile, or disrespectful language.\n\n## Inputs\n\n<output>{{output}}</output>"
 eval_tags:
-- NLP Metrics
-- Chatbot behaviors
+- Tone
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

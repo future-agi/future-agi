@@ -10,10 +10,12 @@ NOTE: Each activity should be idempotent where possible.
 """
 
 import asyncio
+import hashlib
 import json
-import traceback
+import threading
 import types
-from typing import Any, Dict, List, Optional, Tuple, Union
+import uuid
+from typing import Any
 
 import json_repair
 import pandas as pd
@@ -23,8 +25,6 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from agentic_eval.core.utils.model_config import (
-    LiteLlmProvider,
-    ModelConfig,
     ModelConfigs,
 )
 
@@ -109,6 +109,59 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
 
 # Redis TTL for large payloads passed between activities (6 hours)
 SCENARIO_PAYLOAD_TTL = 21600
+
+# Namespace of the usage event ids of scenario-generation steps.
+_SCENARIO_USAGE_EVENT_NS = uuid.UUID("826cc5c2-43c0-47e2-b7f1-f8fd05e885ad")
+
+
+def _scenario_usage_scope() -> tuple[str, str] | None:
+    """The scheduled activity running this code: its workflow run and its
+    activity id.
+
+    Both stay the same when Temporal runs the activity again after a failed or
+    lost attempt, and are new when a workflow schedules the activity again or a
+    new run starts. None outside an activity or when either cannot be read.
+    A thread that a helper starts does not see the activity, so read the scope
+    in the activity's own thread and pass it to the thread.
+    """
+    try:
+        if not activity.in_activity():
+            return None
+        info = activity.info()
+        run_id = info.workflow_run_id
+        activity_id = info.activity_id
+    except Exception:
+        logger.warning("scenario_usage_scope_unreadable", exc_info=True)
+        return None
+    if not run_id or not activity_id:
+        return None
+    return (str(run_id), str(activity_id))
+
+
+def _scenario_usage_event_id(
+    scope: tuple[str, str] | None, step: str, *slot: Any
+) -> str | None:
+    """The usage event id of one metered scenario-generation step.
+
+    ``step`` names the metered step and ``slot`` identifies the work within the
+    scheduled activity ``scope`` (for example by branch identity). Retries of
+    the same work get the same id, so the consumer keeps one event. None when
+    ``scope`` or a part of ``slot`` is missing: the event then gets a fresh id
+    and is still recorded.
+    """
+    if scope is None or any(part is None for part in slot):
+        return None
+    name = json.dumps(
+        ["simulate_scenario_generation", *scope, step, *(str(p) for p in slot)]
+    )
+    return str(uuid.uuid5(_SCENARIO_USAGE_EVENT_NS, name))
+
+
+def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
+    """``UsageEvent`` keyword arguments for ``event_id``: none when it is
+    unknown, so the event gets a fresh id."""
+    return {"event_id": event_id} if event_id else {}
+
 
 # =============================================================================
 # Scenario Generation Activities
@@ -205,7 +258,10 @@ async def generate_synthetic_data_activity(
             )
         except ImportError:
             if settings.DEBUG:
-                logger.warning("Could not import ee.agenthub.synthetic_data_agent.synthetic_data_agent", exc_info=True)
+                logger.warning(
+                    "Could not import ee.agenthub.synthetic_data_agent.synthetic_data_agent",
+                    exc_info=True,
+                )
             return None
 
         async with Heartbeater() as heartbeater, ShutdownMonitor() as monitor:
@@ -238,18 +294,26 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = agent.llm.cost.get("total_cost", 0)
+                cost_dict = getattr(agent.llm, "cost", None) or {}
+                raw_cost = cost_dict.get("total_cost")
+                actual_cost = raw_cost or 0
+                cost_unknown = (
+                    raw_cost is None and cost_dict.get("pricing_source") == "unknown"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                act_props = {
+                    "source": "simulate_scenario_generation",
+                    **token_usage_properties(agent.llm.token_usage),
+                }
+                act_props["raw_cost_usd"] = str(actual_cost)
+                if cost_unknown:
+                    act_props["pricing_source"] = "unknown"
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
-                        properties={
-                            "source": "simulate_scenario_generation",
-                            "raw_cost_usd": str(actual_cost),
-                            **token_usage_properties(agent.llm.token_usage),
-                        },
+                        properties=act_props,
                     )
                 )
             except Exception:
@@ -600,7 +664,10 @@ async def generate_column_data_activity(
             )
         except ImportError:
             if settings.DEBUG:
-                logger.warning("Could not import ee.agenthub.synthetic_data_agent.synthetic_data_agent", exc_info=True)
+                logger.warning(
+                    "Could not import ee.agenthub.synthetic_data_agent.synthetic_data_agent",
+                    exc_info=True,
+                )
             return None
 
         async with Heartbeater() as heartbeater, ShutdownMonitor() as monitor:
@@ -634,7 +701,7 @@ async def generate_column_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = agent.llm.cost.get("total_cost", 0)
+                actual_cost = (agent.llm.cost or {}).get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
                 emit(
                     UsageEvent(
@@ -1075,7 +1142,10 @@ def _build_sda_payload(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.persona_configurator", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.persona_configurator",
+                exc_info=True,
+            )
         return None
 
     property_dict = PersonaConfigurator.get_property_dict(mode)
@@ -1201,9 +1271,7 @@ def _resolve_scenario_agent(scenario, source_type):
                         formatted_messages.append(f"[{role}]: {content}")
                 prompt_content = "\n\n".join(formatted_messages)
 
-        agent_description = (
-            prompt_content or scenario.prompt_template.description or ""
-        )
+        agent_description = prompt_content or scenario.prompt_template.description or ""
         return types.SimpleNamespace(
             id=scenario.prompt_template.id,
             agent_name=scenario.prompt_template.name,
@@ -1353,9 +1421,9 @@ def _create_dataset_scenario_sync(
                     "description": scenario_columns_config[col_name]["description"],
                 }
                 if col_name == "persona":
-                    new_column_config[str(col_id)][
-                        "simulation_type"
-                    ] = agent_definition.agent_type
+                    new_column_config[str(col_id)]["simulation_type"] = (
+                        agent_definition.agent_type
+                    )
 
             new_dataset.column_order = new_column_order
             new_dataset.column_config = new_column_config
@@ -1594,8 +1662,8 @@ def _create_dataset_scenario_sync(
             from asgiref.sync import sync_to_async
 
             async def generate_branch(
-                branch_idx: int, row_indices: List[int]
-            ) -> Tuple[int, pd.DataFrame]:
+                branch_idx: int, row_indices: list[int]
+            ) -> tuple[int, pd.DataFrame]:
                 """Generate data for a branch and persist cells immediately for real-time updates."""
                 try:
                     # Build payload for this branch's rows only
@@ -1720,7 +1788,10 @@ def _create_dataset_scenario_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.prompt", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.prompt",
+                        exc_info=True,
+                    )
                 return None
 
             # Build branch to situations mapping from generated data
@@ -1740,7 +1811,7 @@ def _create_dataset_scenario_sync(
             branch_to_category = {}
             if branch_to_situations:
                 llm = LLM(
-                    model_name="vertex_ai/gemini-2.5-pro",
+                    model_name="vertex_ai/gemini-3.7-flash",
                     temperature=0.3,
                     max_tokens=400,
                     provider="vertex_ai",
@@ -1874,8 +1945,11 @@ def _create_dataset_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost", 0)
+                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "dataset_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_cds_org_id,
@@ -1889,6 +1963,7 @@ def _create_dataset_scenario_sync(
                                 graph_generator.sda.llm.token_usage
                             ),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -1980,7 +2055,10 @@ def _create_script_scenario_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                exc_info=True,
+            )
         return None
     from model_hub.models.choices import StatusType
     from simulate.models import Scenarios
@@ -2089,7 +2167,10 @@ def _create_script_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost", 0)
+                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "script_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2101,6 +2182,7 @@ def _create_script_scenario_sync(
                             "raw_cost_usd": str(_cost),
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -2185,14 +2267,14 @@ async def create_script_scenario_activity(
 
 def propose_use_cases_covering_workflows(
     agent_definition: str,
-    branches: List[Dict[str, Any]],
+    branches: list[dict[str, Any]],
     llm,
     *,
     max_use_cases: int = 12,
     min_use_cases: int = 6,
-    seed: Optional[int] = None,
+    seed: int | None = None,
     skip_coverage_patch: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Generate a *generic* list of use cases (test scenarios) such that every workflow edge/branch
     in the provided graph is covered by at least one use case.
@@ -2352,7 +2434,7 @@ def propose_use_cases_covering_workflows(
         patch_raw = _call_llm(patch_msgs)
         try:
             patch = json.loads(patch_raw)
-        except Exception as e:
+        except (json.JSONDecodeError, TypeError, ValueError):
             try:
                 patch = json_repair.loads(patch_raw)
             except Exception as e:
@@ -2387,10 +2469,12 @@ def _create_graph_scenario_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                exc_info=True,
+            )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
     from model_hub.models.choices import StatusType
     from simulate.models import (
         AgentDefinition,
@@ -2429,6 +2513,10 @@ def _create_graph_scenario_sync(
         except Exception:
             logger.warning("usage_precheck_failed", exc_info=True)
 
+        agent_definition_id = validated_data.get("agent_definition_id")
+        source_type = validated_data.get("source_type", "agent_definition")
+        generate_graph = validated_data.get("generate_graph", False)
+        graph_data = validated_data.get("graph")
         no_of_rows = validated_data.get("no_of_rows", 20)
         persona_ids = validated_data.get("personas", [])
         custom_columns = validated_data.get("custom_columns", [])
@@ -2492,6 +2580,10 @@ def _create_graph_scenario_sync(
                 workspace=scenario.workspace,
             )
         else:
+            if agent_definition_id is None:
+                raise AgentDefinition.DoesNotExist(
+                    "A graph scenario needs an agent definition"
+                )
             agent_definition = AgentDefinition.no_workspace_objects.get(
                 id=agent_definition_id
             )
@@ -2554,7 +2646,7 @@ def _create_graph_scenario_sync(
                 prompt = USER_INTENT_PROMPT.format(
                     transcript=transcript, agent_definition=agent_description
                 )
-                llm_config = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+                llm_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
                 llm = LLM(
                     model_name=llm_config.model_name,
                     temperature=llm_config.temperature,
@@ -2567,8 +2659,7 @@ def _create_graph_scenario_sync(
                 intent = response.strip()
                 # logger.debug(f"Generated user intent for transcript: {transcript}: {intent}")
                 return intent
-            except Exception as e:
-                # logger.warning(f"Error generating user intent for transcript: {transcript}: {e}")
+            except (OSError, RuntimeError, TypeError, ValueError):
                 return "miscellaneous"
 
         intent_dict = {}
@@ -2584,12 +2675,17 @@ def _create_graph_scenario_sync(
             branches = None
             graph_id = str(scenario_graph.id) if scenario_graph else None
             if graph_id:
+                if not generate_graph:
+                    graph_generator = ConversationGraphGenerator(
+                        scenario=scenario,
+                        agent_definition=agent_definition,
+                    )
                 branches = graph_generator.get_branches(graph_id=graph_id)
 
             if branches:
                 try:
                     # Use Flash model for intent proposal (classification task)
-                    llm_config = ModelConfigs.VERTEX_GEMINI_2_5_FLASH
+                    llm_config = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
                     llm = LLM(
                         model_name=llm_config.model_name,
                         temperature=llm_config.temperature,
@@ -2634,7 +2730,10 @@ def _create_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost", 0)
+                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "graph_scenario", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2646,6 +2745,7 @@ def _create_graph_scenario_sync(
                             "raw_cost_usd": str(_cost),
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -2804,7 +2904,10 @@ def _setup_graph_scenario_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                exc_info=True,
+            )
         return None
     from model_hub.models.choices import StatusType
     from simulate.models import AgentDefinition, Scenarios
@@ -3051,8 +3154,11 @@ def _setup_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost", 0)
+                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(), "graph_setup", str(scenario_id)
+                )
                 emit(
                     UsageEvent(
                         org_id=_sgs_org_id,
@@ -3066,6 +3172,7 @@ def _setup_graph_scenario_sync(
                                 graph_generator.sda.llm.token_usage
                             ),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3158,6 +3265,8 @@ def _extract_intents_sync(
     agent_definition_data: dict,
     transcripts: Any,
     no_of_rows: int = 20,
+    *,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of intent extraction."""
     from django.db import close_old_connections
@@ -3169,10 +3278,12 @@ def _extract_intents_sync(
         from ee.agenthub.scenario_graph.prompt import USER_INTENT_PROMPT
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.graph_generator", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.graph_generator",
+                exc_info=True,
+            )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
 
     try:
         close_old_connections()
@@ -3181,6 +3292,7 @@ def _extract_intents_sync(
         _ei_org_id = None
         try:
             from simulate.models.scenario_graph import ScenarioGraph
+
             try:
                 from ee.usage.schemas.event_types import BillingEventType
             except ImportError:
@@ -3211,7 +3323,7 @@ def _extract_intents_sync(
             transcript: str, agent_desc: str, audio_url: str = None
         ) -> str:
             try:
-                llm_config = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+                llm_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
                 llm = LLM(
                     model_name=llm_config.model_name,
                     temperature=llm_config.temperature,
@@ -3313,7 +3425,7 @@ def _extract_intents_sync(
                     intents = cached_intents
                 else:
                     # Use Flash model for intent proposal (classification task)
-                    llm_config = ModelConfigs.VERTEX_GEMINI_2_5_FLASH
+                    llm_config = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
                     llm = LLM(
                         model_name=llm_config.model_name,
                         temperature=llm_config.temperature,
@@ -3331,7 +3443,9 @@ def _extract_intents_sync(
                     try:
                         if _ei_org_id:
                             try:
-                                from ee.usage.schemas.event_types import BillingEventType
+                                from ee.usage.schemas.event_types import (
+                                    BillingEventType,
+                                )
                             except ImportError:
                                 BillingEventType = None
                             try:
@@ -3347,9 +3461,17 @@ def _extract_intents_sync(
                             except ImportError:
                                 emit = None
 
-                            _total_cost = llm.cost.get("total_cost", 0)
+                            _total_cost = llm.cost.get("total_cost") or 0
                             credits = BillingConfig.get().calculate_ai_credits(
                                 _total_cost
+                            )
+                            scope = (
+                                usage_scope
+                                if usage_scope is not None
+                                else _scenario_usage_scope()
+                            )
+                            event_id = _scenario_usage_event_id(
+                                scope, "intent_extraction"
                             )
                             emit(
                                 UsageEvent(
@@ -3362,6 +3484,7 @@ def _extract_intents_sync(
                                         "raw_cost_usd": str(_total_cost),
                                         **token_usage_properties(llm.token_usage),
                                     },
+                                    **_usage_event_id_kwargs(event_id),
                                 )
                             )
                     except Exception:
@@ -3442,7 +3565,7 @@ async def process_branches_activity(
 def _process_branches_sync(
     graph_id: str,
     agent_definition_data: dict,
-    custom_instruction: Optional[str],
+    custom_instruction: str | None,
     no_of_rows: int,
     mode: str,
 ) -> dict:
@@ -3455,7 +3578,10 @@ def _process_branches_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -3465,6 +3591,7 @@ def _process_branches_sync(
         _pb_org_id = None
         try:
             from simulate.models.scenario_graph import ScenarioGraph
+
             try:
                 from ee.usage.schemas.event_types import BillingEventType
             except ImportError:
@@ -3522,7 +3649,7 @@ def _process_branches_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = agent.llm.cost.get("total_cost", 0)
+                _total_cost = agent.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 emit(
                     UsageEvent(
@@ -3661,23 +3788,22 @@ async def generate_cases_for_intent_activity(
 def _generate_cases_for_intent_sync(
     intent_id: str,
     intent_value: str,
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     agent_definition_data: dict,
     batch_size: int,
-    property_list: Optional[List[Dict]],
-    custom_columns: Optional[List[Dict]],
+    property_list: list[dict] | None,
+    custom_columns: list[dict] | None,
     mode: str,
-    graph_id: Optional[str],
+    graph_id: str | None,
     *,
-    agent_context: Optional[Dict[str, Any]] = None,
-    custom_instruction: Optional[str] = None,
-    configuration_snapshot: Optional[Dict[str, Any]] = None,
+    agent_context: dict[str, Any] | None = None,
+    custom_instruction: str | None = None,
+    configuration_snapshot: dict[str, Any] | None = None,
 ) -> dict:
     """Synchronous implementation of case generation for a single intent.
 
     In v3 path, also categorizes branches after generation (ThreadPoolExecutor).
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from django.db import close_old_connections
 
@@ -3718,7 +3844,10 @@ def _generate_cases_for_intent_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.services.case_generator", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.services.case_generator",
+                        exc_info=True,
+                    )
                 return None
 
             cases = generate_cases_for_intent(
@@ -3751,7 +3880,10 @@ def _generate_cases_for_intent_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                        exc_info=True,
+                    )
                 return None
 
             agent = EnhancedScenariosAgent.from_serialized_agent_definition(
@@ -3785,7 +3917,7 @@ def _generate_cases_for_intent_sync(
                     except ImportError:
                         emit = None
 
-                    _cost = agent.llm.cost.get("total_cost", 0)
+                    _cost = agent.llm.cost.get("total_cost") or 0
                     emit(
                         UsageEvent(
                             org_id=str(_gc_org_id),
@@ -3819,7 +3951,7 @@ def _generate_cases_for_intent_sync(
         close_old_connections()
 
 
-def _categorize_branches_for_cases(cases: List[Dict[str, Any]]) -> Dict[str, str]:
+def _categorize_branches_for_cases(cases: list[dict[str, Any]]) -> dict[str, str]:
     """Categorize unique branches found in generated cases.
 
     Uses a single batched LLM call for all branches (falls back to per-branch
@@ -3832,11 +3964,14 @@ def _categorize_branches_for_cases(cases: List[Dict[str, Any]]) -> Dict[str, str
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.services.category_service", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.services.category_service",
+                exc_info=True,
+            )
         return None
 
     # Collect unique branches with their situations
-    branch_situations: Dict[str, List[str]] = {}
+    branch_situations: dict[str, list[str]] = {}
     for case in cases:
         branch_name = case.get("conversation_branch", "")
         if not branch_name:
@@ -3901,10 +4036,10 @@ async def categorize_and_validate_activity(
 
 
 def _categorize_and_validate_sync(
-    cases: List[Dict[str, Any]],
-    branch_metadata_lookup: Dict[str, Dict],
+    cases: list[dict[str, Any]],
+    branch_metadata_lookup: dict[str, dict],
     mode: str,
-    custom_columns: Optional[List[Dict]],
+    custom_columns: list[dict] | None,
 ) -> dict:
     """Synchronous implementation of case categorization and validation."""
     from django.db import close_old_connections
@@ -3915,7 +4050,10 @@ def _categorize_and_validate_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4031,13 +4169,13 @@ async def create_scenario_dataset_activity(
 
 def _create_scenario_dataset_sync(
     scenario_id: str,
-    cases: List[Dict[str, Any]],
+    cases: list[dict[str, Any]],
     name: str,
     description: str,
-    custom_columns: Optional[List[Dict]],
-    agent_definition_data: Optional[Dict[str, Any]],
+    custom_columns: list[dict] | None,
+    agent_definition_data: dict[str, Any] | None,
     *,
-    agent_context: Optional[Dict[str, Any]] = None,
+    agent_context: dict[str, Any] | None = None,
 ) -> dict:
     """Synchronous implementation of dataset creation."""
     from django.db import close_old_connections
@@ -4053,7 +4191,10 @@ def _create_scenario_dataset_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.services.dataset_persister", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.services.dataset_persister",
+                        exc_info=True,
+                    )
                 return None
 
             dataset = create_scenario_dataset(
@@ -4072,7 +4213,10 @@ def _create_scenario_dataset_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                        exc_info=True,
+                    )
                 return None
 
             agent = EnhancedScenariosAgent.from_serialized_agent_definition(
@@ -4096,7 +4240,10 @@ def _create_scenario_dataset_sync(
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.enhanced_scenarios_agent",
+                        exc_info=True,
+                    )
                 return None
 
             dummy_agent_def = types.SimpleNamespace(
@@ -4196,7 +4343,7 @@ async def finalize_graph_scenario_activity(
 def _finalize_graph_scenario_sync(
     scenario_id: str,
     dataset_id: str,
-    persona_ids: Optional[List[str]],
+    persona_ids: list[str] | None,
 ) -> dict:
     """Synchronous implementation of scenario finalization."""
     import json
@@ -4289,6 +4436,7 @@ async def create_graph_scenario_activity(
 
     try:
         from simulate.models import Scenarios
+
         try:
             from ee.usage.schemas.event_types import BillingEventType
         except ImportError:
@@ -4394,7 +4542,7 @@ async def generate_scenario_rows_activity(
 # =============================================================================
 
 
-def _build_agent_adapter(agent_context: Dict[str, Any]) -> types.SimpleNamespace:
+def _build_agent_adapter(agent_context: dict[str, Any]) -> types.SimpleNamespace:
     """Build a lightweight SimpleNamespace adapter from a flat agent_context dict.
 
     This avoids DB queries for Organization/Workspace that
@@ -4453,7 +4601,7 @@ async def get_branches_activity(
 
 def _get_branches_sync(
     graph_id: str,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
 ) -> dict:
     """Synchronous implementation: get raw branches from graph."""
     from django.db import close_old_connections
@@ -4464,7 +4612,10 @@ def _get_branches_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.graph_generator", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.graph_generator",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4541,11 +4692,69 @@ async def process_single_branch_activity(
         )
 
 
+class _BranchUsageKeys:
+    """Hands out the usage slot of each branch that one prepare attempt
+    processes, keyed by the input the branch metadata step reads.
+
+    The key is a digest of the hydrated branch, with this attempt's graph id
+    replaced by a placeholder, plus an ordinal among branches whose digest is
+    equal. A retry that regenerates the graph keeps a branch's id when the
+    branch is hydrated to the same input, even under new node ids, and gives a
+    branch whose input changed (a new prompt under the same node ids) a new id.
+    Equal inputs are the same work, so it does not matter which of them takes
+    which ordinal. Only the digest goes into the event id, never the content.
+    Thread-safe: pool threads claim keys concurrently.
+    """
+
+    _GRAPH_PLACEHOLDER = "\x00graph\x00"
+
+    def __init__(self, graph_id: Any) -> None:
+        self._graph_id = str(graph_id) if graph_id else ""
+        self._lock = threading.Lock()
+        self._counts: dict[str, int] = {}
+
+    def _without_graph_id(self, value: Any) -> Any:
+        if isinstance(value, str):
+            if self._graph_id:
+                return value.replace(self._graph_id, self._GRAPH_PLACEHOLDER)
+            return value
+        if isinstance(value, dict):
+            return {
+                self._without_graph_id(str(k)): self._without_graph_id(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [self._without_graph_id(v) for v in value]
+        return value
+
+    def claim(self, detailed_branch: Any) -> tuple[str, int] | None:
+        """The key of one processed branch; None when the input cannot be
+        read, so its event gets a fresh id and is still recorded."""
+        try:
+            canonical = json.dumps(
+                self._without_graph_id(detailed_branch),
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+            digest = hashlib.sha256(canonical).hexdigest()
+        except Exception:
+            logger.warning("branch_usage_key_unreadable", exc_info=True)
+            return None
+        with self._lock:
+            ordinal = self._counts.get(digest, 0)
+            self._counts[digest] = ordinal + 1
+        return (digest, ordinal)
+
+
 def _process_single_branch_sync(
-    branch: Dict[str, Any],
+    branch: dict[str, Any],
     graph_id: str,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
     mode: str,
+    *,
+    usage_scope: tuple[str, str] | None = None,
+    branch_usage_keys: _BranchUsageKeys | None = None,
 ) -> dict:
     """Synchronous implementation: process one branch with LLM."""
     from django.db import close_old_connections
@@ -4559,7 +4768,10 @@ def _process_single_branch_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.graph_generator", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.graph_generator",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4625,13 +4837,30 @@ def _process_single_branch_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = _branch_llm_cost.get("total_cost", 0)
+                _total_cost = _branch_llm_cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                if branch_usage_keys is None:
+                    # The direct per-branch activity already identifies the branch.
+                    event_id = _scenario_usage_event_id(
+                        usage_scope or _scenario_usage_scope(), "branch_metadata"
+                    )
+                else:
+                    # Several branches share the prepare activity's scope, so
+                    # each needs its own key; without one, no shared id.
+                    branch_usage_key = branch_usage_keys.claim(detailed_branch)
+                    event_id = (
+                        _scenario_usage_event_id(
+                            usage_scope, "branch_metadata", *branch_usage_key
+                        )
+                        if branch_usage_key is not None
+                        else None
+                    )
                 emit(
                     UsageEvent(
                         org_id=str(_psb_org_id),
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
+                        **_usage_event_id_kwargs(event_id),
                         properties={
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
@@ -4706,9 +4935,9 @@ async def select_branches_activity(
 
 
 def _select_branches_sync(
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     needed: int,
-    custom_instruction: Optional[str],
+    custom_instruction: str | None,
 ) -> dict:
     """Synchronous implementation: select/filter branches."""
     from django.db import close_old_connections
@@ -4719,7 +4948,10 @@ def _select_branches_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.services.branch_selector", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.services.branch_selector",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4796,7 +5028,7 @@ async def categorize_branch_activity(
 
 def _categorize_branch_sync(
     branch_name: str,
-    situations: List[str],
+    situations: list[str],
 ) -> dict:
     """Synchronous implementation: categorize one branch via LLM."""
     from django.db import close_old_connections
@@ -4807,7 +5039,10 @@ def _categorize_branch_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.services.category_service", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.services.category_service",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4920,11 +5155,11 @@ async def validate_and_enrich_cases_activity(
 
 
 def _validate_and_enrich_cases_sync(
-    cases: List[Dict[str, Any]],
-    categorized_branches: Dict[str, str],
-    branch_metadata_lookup: Dict[str, Dict[str, Any]],
+    cases: list[dict[str, Any]],
+    categorized_branches: dict[str, str],
+    branch_metadata_lookup: dict[str, dict[str, Any]],
     mode: str,
-    custom_columns: Optional[List[Dict[str, Any]]],
+    custom_columns: list[dict[str, Any]] | None,
 ) -> dict:
     """Synchronous implementation: validate personas and enrich cases."""
     import math
@@ -4937,7 +5172,10 @@ def _validate_and_enrich_cases_sync(
         )
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.scenario_graph.services.persona_validator", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.scenario_graph.services.persona_validator",
+                exc_info=True,
+            )
         return None
 
     try:
@@ -4953,7 +5191,10 @@ def _validate_and_enrich_cases_sync(
             )
         except ImportError:
             if settings.DEBUG:
-                logger.warning("Could not import ee.agenthub.scenario_graph.services.category_service", exc_info=True)
+                logger.warning(
+                    "Could not import ee.agenthub.scenario_graph.services.category_service",
+                    exc_info=True,
+                )
             return None
 
         categorized_branches = deduplicate_categories(categorized_branches)
@@ -5171,6 +5412,7 @@ def _prepare_scenario_sync(
 
         # Steps 2 & 3: Extract intents + get branches in parallel
         # (both depend only on step 1 output, independent of each other)
+        _intents_usage_scope = _scenario_usage_scope()
         with ThreadPoolExecutor(max_workers=2) as pool:
             intents_future = pool.submit(
                 _extract_intents_sync,
@@ -5178,6 +5420,7 @@ def _prepare_scenario_sync(
                 agent_definition_data,
                 transcripts,
                 no_of_rows,
+                usage_scope=_intents_usage_scope,
             )
             branches_future = pool.submit(_get_branches_sync, graph_id, agent_context)
             intents_result = intents_future.result()
@@ -5203,11 +5446,20 @@ def _prepare_scenario_sync(
         # Step 4: Process branch metadata (ThreadPoolExecutor)
         all_branches_metadata = []
         num_workers = min(len(branches), 15)
+        # Pool threads do not inherit the Temporal activity context.
+        usage_scope = _scenario_usage_scope()
+        branch_usage_keys = _BranchUsageKeys(graph_id)
 
         with ThreadPoolExecutor(max_workers=num_workers) as pool:
             futures = {
                 pool.submit(
-                    _process_single_branch_sync, branch, graph_id, agent_context, mode
+                    _process_single_branch_sync,
+                    branch,
+                    graph_id,
+                    agent_context,
+                    mode,
+                    usage_scope=usage_scope,
+                    branch_usage_keys=branch_usage_keys,
                 ): i
                 for i, branch in enumerate(branches)
             }

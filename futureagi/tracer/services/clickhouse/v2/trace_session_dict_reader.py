@@ -1,21 +1,21 @@
 """trace_session_dict_reader — batch ``external_session_id`` lookups from the CH
-``trace_sessions_dict`` (DESIGN §5.2, the Session-name reads cutover).
+``trace_sessions`` table (DESIGN §5.2, the Session-name reads cutover).
 
 Why this exists
 ---------------
 Before the CH-derived-dimensions migration the session list/detail builders
 emitted ``session_name=None`` and the view back-filled it from PG
 ``TraceSession.name``. Once TraceSession's *external identity* moves to CH
-(``trace_sessions`` RMT / ``trace_sessions_dict``), the session's external id —
-the OTel ``session.id`` string the user passed — lives in the dict keyed by
+(``trace_sessions`` RMT), the session's external id — the OTel ``session.id``
+string the user passed — lives in that table keyed by
 ``trace_session_id`` (the span's OWN soft-id column), NOT in PG.
 
 The session display name is then
-``COALESCE(overlay.display_name, trace_sessions_dict.external_session_id)``
+``COALESCE(overlay.display_name, trace_sessions.external_session_id)``
 (DESIGN §5.2): this module resolves the CH half (``external_session_id``); the
 PG ``TraceSessionOverlay.display_name`` override is layered on top by the caller.
 
-A CH ``dictGet`` cannot run inside a PG queryset, so the read path resolves the
+A CH read cannot run inside a PG queryset, so the read path resolves the
 per-session ``trace_session_id`` in PG/CH-spans first (a plain column read, no FK
 join), then calls this module to batch-resolve the
 ``{trace_session_id -> external_session_id}`` labels from CH and merges in Python.
@@ -25,10 +25,8 @@ This module is the CH half of that restructure — a sibling of
 Faithfulness to the old back-fill semantics (the parity contract)
 -----------------------------------------------------------------
 The old back-fill produced ``None`` whenever no PG ``TraceSession`` row matched
-the span's ``trace_session_id``. We reproduce it with ``dictGetOrNull``: a key
-MISSING from the dict returns NULL (NOT the column's ``''`` default that a plain
-``dictGet`` would give), so a session id with no curated row resolves to ``None``
-exactly like the old PG miss did.
+the span's ``trace_session_id``. We reproduce it: a session id with no live
+curated row resolves to ``None`` exactly like the old PG miss did.
 
 NOTE on the empty-string coercion: ``trace_sessions.external_session_id`` is a
 non-null String (schema 018) populated from PG ``TraceSession.name`` (which is
@@ -45,9 +43,8 @@ swallow exceptions.
 
 EXISTENCE + FIELDS (P3b step2 — the Slice C/D/E/F building block)
 ----------------------------------------------------------------
-``resolve_external_session_ids`` above is *forward id → display label* only and
-reads the dict (a 60–120s-stale label cache is fine for a name back-fill). Step2
-needs two MORE resolutions that the dict cannot serve:
+``resolve_external_session_ids`` above is *forward id → display label* only.
+Step2 needs two MORE resolutions:
 
   • ``session_exists(project_id, trace_session_id)`` — does this id name a known
     session? Used by the annotation-queue / eval-dispatch validation branches
@@ -84,7 +81,7 @@ from collections.abc import Iterable
 
 import structlog
 
-from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2 import get_v2_config
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
@@ -104,13 +101,18 @@ log = structlog.get_logger("ch25.trace_session_dict_reader")
 _SESSIONS_TABLE = "trace_sessions"
 _SESSION_REMAP = "trace_session_id_remap"
 
-# Dictionary + attribute the external session id is read from. Unqualified dict
-# name: the query runs against the connection's configured database
-# (CH25_DATABASE), so the SAME code resolves ``trace_sessions_dict`` in dev /
-# test (ch_test) / prod — never hard-codes ``default`` (the apply_schema
-# DB-switch rule, mirrored from ``end_user_dict_reader``).
-_DICT_NAME = "trace_sessions_dict"
+# Column the external session id is read from.
 _LABEL_ATTR = "external_session_id"
+
+# Point-read settings for the bounded ``trace_sessions FINAL`` lookup: the bloom
+# index on ``trace_session_id`` (018) is off under FINAL by default and is safe
+# here because the id is the row's identity key. ``is_deleted`` is filtered in
+# Python after FINAL so no index on it can prune a row's latest version.
+# Performance only: the server-locked native client sends no settings.
+_POINT_READ_SETTINGS = {
+    "use_skip_indexes_if_final": 1,
+    "optimize_move_to_prewhere_if_final": 0,
+}
 
 _client = None
 _client_lock = threading.Lock()
@@ -151,6 +153,7 @@ def _get_client():
                     username=cfg["user"],
                     password=cfg["password"] or "",
                     database=cfg["database"],
+                    application_read=True,
                 )
         return _client
 
@@ -168,9 +171,11 @@ def _get_client():
                 client.close()
             except Exception:
                 pass
-        import clickhouse_connect
+        from tracer.services.clickhouse.application_read_transport import (
+            create_application_read_http_client,
+        )
 
-        client = clickhouse_connect.get_client(
+        client = create_application_read_http_client(
             host=cfg["host"],
             port=cfg["http_port"],
             username=cfg["user"],
@@ -186,9 +191,11 @@ def _get_client():
         return _client
     with _client_lock:
         if _client is None:
-            import clickhouse_connect
+            from tracer.services.clickhouse.application_read_transport import (
+                create_application_read_http_client,
+            )
 
-            _client = clickhouse_connect.get_client(
+            _client = create_application_read_http_client(
                 host=cfg["host"],
                 port=cfg["http_port"],
                 username=cfg["user"],
@@ -224,44 +231,54 @@ def resolve_external_session_ids(
     *,
     timeout_ms: int | None = None,
     settings: dict | None = None,
+    project_ids: Iterable[object] | None = None,
 ) -> dict[str, str | None]:
     """Batch-resolve ``{trace_session_id (str) -> external_session_id}`` from the
-    CH ``trace_sessions_dict``.
+    CH ``trace_sessions`` table.
 
     • Input ids are coerced to ``str`` and de-duplicated; ``None``/empty are
       dropped (the caller maps those to a ``None`` label without a lookup).
-    • A key MISSING from the dict maps to ``None`` (faithful to the old
-      PG-name-miss → NULL), via ``dictGetOrNull``.
+    • An id with no live curated row maps to ``None`` (faithful to the old
+      PG-name-miss → NULL).
     • A present-but-empty ``external_session_id`` (PG NULL ``name`` coerced to
       ``''`` on write) is normalized back to ``None`` so a name-less session
       renders identically OLD vs NEW.
+    • ``project_ids``, when given, limits the lookup to those projects.
     • Returns ``{}`` for empty input (no CH round-trip).
 
-    The returned dict only contains keys that were looked up; callers must treat
-    an absent key the same as a ``None`` value (both mean "no external id").
+    Every looked-up id is a key of the result. ``trace_sessions FINAL`` is read
+    only for the given ids, never merged whole; no remap, like the dictionary
+    lookup it replaces.
     """
     ids = {str(s) for s in trace_session_ids if s}
     if not ids:
         return {}
+    if timeout_ms is not None and timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
 
+    params: dict[str, object] = {"ids": list(ids)}
+    project_clause = ""
+    scoped = tuple(sorted({str(p) for p in (project_ids or ()) if p}))
+    if scoped:
+        project_clause = " AND project_id IN %(project_ids)s"
+        params["project_ids"] = scoped
     client = _get_client()
     try:
-        # arrayJoin over the literal id list resolves the whole batch in ONE
-        # round-trip. dictGetOrNull keeps the missing-key → NULL semantics.
-        query_kwargs = {"parameters": {"ids": list(ids)}}
-        if timeout_ms is not None and timeout_ms <= 0:
-            raise ValueError("timeout_ms must be positive")
-        query_kwargs["settings"] = application_read_settings(
-            {**current_settings(), **(settings or {})},
-            timeout_ms=timeout_ms,
-        )
         result = client.query(
             (
-                f"SELECT toString(sid), "
-                f"dictGetOrNull('{_DICT_NAME}', '{_LABEL_ATTR}', sid) "
-                f"FROM (SELECT arrayJoin(%(ids)s::Array(UUID)) AS sid)"
+                f"SELECT toString(trace_session_id), is_deleted, "
+                f"{_LABEL_ATTR} "
+                "FROM trace_sessions FINAL "
+                f"WHERE trace_session_id IN %(ids)s{project_clause}"
             ),
-            **query_kwargs,
+            parameters=params,
+            settings={
+                **application_read_settings(
+                    {**current_settings(), **(settings or {})},
+                    timeout_ms=timeout_ms,
+                ),
+                **_POINT_READ_SETTINGS,
+            },
         )
     except Exception:
         # A read error is real (parity must not silently degrade). Reset the
@@ -269,12 +286,11 @@ def resolve_external_session_ids(
         _reset_client()
         raise
 
-    out: dict[str, str | None] = {}
-    for row in result.result_rows:
-        # Normalize the non-null-String '' (PG NULL name coerced on write) back
-        # to None — matches the old back-fill that read NULL straight off PG.
-        out[row[0]] = row[1] or None
-    return out
+    # is_deleted is judged on the FINAL row, here rather than in WHERE.
+    found = {row[0]: row[2] for row in result.result_rows if not row[1]}
+    # Normalize the non-null-String '' (PG NULL name coerced on write) back to
+    # None — matches the old back-fill that read NULL straight off PG.
+    return {sid: found.get(sid) or None for sid in ids}
 
 
 def _resolve_existing_ids(trace_session_ids: Iterable[object]) -> dict[str, str]:
@@ -392,6 +408,7 @@ def resolve_session_fields(
     project_id: str | None = None,
     project_ids: Iterable[object] | None = None,
     deadline: ReadDeadline | None = None,
+    include_canonical_id: bool = False,
 ) -> dict[str, dict[str, object]]:
     """Batch-resolve ``{trace_session_id (str) -> {external_session_id,
     first_seen, project_id, bookmarked, display_name}}`` — the curated CH identity
@@ -511,7 +528,7 @@ def resolve_session_fields(
     for row in result_rows:
         input_id, resolved_id, external, first_seen, proj_id = row
         resolved_by_input[input_id] = resolved_id
-        out[input_id] = {
+        record: dict[str, object] = {
             # '' (PG NULL name coerced on write) → None, parity with the old
             # PG-name read. Overlay defaults filled below.
             "external_session_id": external or None,
@@ -520,68 +537,64 @@ def resolve_session_fields(
             "bookmarked": False,
             "display_name": None,
         }
+        if include_canonical_id:
+            record["canonical_session_id"] = resolved_id
+        out[input_id] = record
 
     if not out:
         return out
 
-    # Overlay the PG user fields by the RESOLVED (old/survivor) id — one query.
-    # Lazy import: this module is otherwise CH-only and import-cycle-sensitive.
+    # Overlay the PG user fields by the RESOLVED (old/survivor) id and the
+    # resolved ClickHouse project_id — one query. Lazy import: this module is
+    # otherwise CH-only and import-cycle-sensitive.
     from tracer.models.trace_session import TraceSessionOverlay
 
     survivor_ids = set(resolved_by_input.values())
-    overlay_by_resolved: dict[str, dict[str, object]] = {}
+    resolved_project_ids = {
+        str(rec["project_id"]) for rec in out.values() if rec.get("project_id")
+    }
+    overlay_project_ids = (
+        normalized_project_ids if normalized_project_ids else resolved_project_ids
+    )
+    overlay_by_key: dict[tuple[str, str], dict[str, object]] = {}
     overlay_queryset = TraceSessionOverlay.objects.filter(
         trace_session_id__in=survivor_ids
     )
-    if normalized_project_ids:
-        overlay_queryset = overlay_queryset.filter(
-            project_id__in=normalized_project_ids
-        )
-    overlay_queryset = overlay_queryset.values_list(
-        "trace_session_id", "bookmarked", "display_name"
+    if overlay_project_ids:
+        overlay_queryset = overlay_queryset.filter(project_id__in=overlay_project_ids)
+    overlay_values_qs = overlay_queryset.values_list(
+        "trace_session_id", "project_id", "bookmarked", "display_name"
     )
-    if deadline is None:
-        overlay_rows = list(overlay_queryset)
-    else:
-        from contextlib import nullcontext
+    from django.db import DatabaseError, connection, transaction
 
-        from django.db import DatabaseError, connection, transaction
+    from tracer.services.postgres_read_policy import (
+        ApplicationPostgresReadError,
+        application_postgres_reads,
+    )
 
-        timeout_ms = deadline.remaining_ms()
-        already_in_atomic_block = connection.in_atomic_block
-        try:
-            if connection.vendor == "postgresql":
-                transaction_context = (
-                    nullcontext() if already_in_atomic_block else transaction.atomic()
-                )
-                with transaction_context:
-                    with connection.cursor() as cursor:
-                        # The direct SELECT harness may already own a read-only
-                        # outer transaction. SET TRANSACTION is invalid after
-                        # its savepoint/prior statement, while SET LOCAL remains
-                        # valid and preserves the request-owned statement wall.
-                        if not already_in_atomic_block:
-                            cursor.execute("SET TRANSACTION READ ONLY")
-                        cursor.execute(
-                            "SELECT set_config('statement_timeout', %s, true)",
-                            [str(timeout_ms)],
-                        )
-                    overlay_rows = list(overlay_queryset)
-            else:
-                overlay_rows = list(overlay_queryset)
-        except DatabaseError as exc:
-            raise ReadDeadlineExceeded(
-                "Session-label PostgreSQL read exceeded its request deadline"
-            ) from exc
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=deadline.remaining_ms if deadline is not None else None,
+            read_only=True,
+        ):
+            overlay_rows = list(overlay_values_qs)
+    except DatabaseError as exc:
+        raise ApplicationPostgresReadError(
+            "Session-label PostgreSQL read unavailable"
+        ) from exc
 
-    for tsid, bookmarked, display_name in overlay_rows:
-        overlay_by_resolved[str(tsid)] = {
+    for tsid, ov_project_id, bookmarked, display_name in overlay_rows:
+        overlay_by_key[(str(tsid), str(ov_project_id))] = {
             "bookmarked": bool(bookmarked),
             "display_name": display_name,
         }
 
     for input_id, record in out.items():
-        ov = overlay_by_resolved.get(resolved_by_input[input_id])
+        ov = overlay_by_key.get(
+            (resolved_by_input[input_id], str(record["project_id"]))
+        )
         if ov is not None:
             record["bookmarked"] = ov["bookmarked"]
             record["display_name"] = ov["display_name"]

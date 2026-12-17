@@ -2,8 +2,12 @@
 
 Empty windows stay empty and keep the requested bounds. The endpoint must not
 turn an interactive period read into a hidden all-time history scan.
+
+Also covers the cross-reference ids each returned log row carries back to
+observe.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -13,6 +17,10 @@ from django.utils import timezone
 # Break the import cycle (see test_eval_logger_schema.py for the
 # canonical comment).
 import model_hub.tasks  # noqa: F401
+from tracer.models.observation_span import (
+    EvalLogger,
+    EvalTargetType,
+)
 from tracer.tests.eval_task_factories import (
     make_config as _config,
 )
@@ -190,6 +198,112 @@ class TestCustomDateRange:
         assert result["logs"]["results"][0]["eval_id"] == str(other_cfg.id)
 
 
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestHalfOpenCustomRange:
+    """The date picker sends [start, end): a one-day pick ends at the next
+    midnight, which belongs to the next day."""
+
+    def _task_with_runs_at(self, project, organization, workspace, span, times):
+        template = _template(organization=organization, workspace=workspace)
+        cfg = _config(project=project, template=template, name="Toxicity")
+        task = _task(project=project)
+        for index, created_at in enumerate(times):
+            _row(
+                span=span if index == 0 else _fresh_span(span),
+                cfg=cfg,
+                task=task,
+                created_at=created_at,
+                output_bool=True,
+            )
+        return task
+
+    def test_one_day_range_counts_exactly_that_day(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        day = datetime(2026, 8, 12, tzinfo=UTC)
+        next_day = day + timedelta(days=1)
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [day, day + timedelta(hours=12), next_day],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date=day.isoformat(),
+                end_date=next_day.isoformat(),
+            )
+        )
+
+        assert result["stats"]["runs_period"] == 2
+        assert result["logs"]["count"] == 2
+        assert _chart_calls(result) == 2
+        assert all(
+            datetime.fromisoformat(point["timestamp"]) < next_day
+            for point in result["chart"]
+        )
+
+    def test_366_day_pick_across_a_clock_change_is_accepted(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        # 366 local days in Los Angeles: daylight time at the start, standard
+        # time at the end, so the span is 366 days and one hour.
+        start = datetime(2027, 11, 6, 7, tzinfo=UTC)
+        end = datetime(2028, 11, 6, 8, tzinfo=UTC)
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [datetime(2028, 2, 29, 12, tzinfo=UTC)],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            )
+        )
+
+        assert result["period_used"] == "custom"
+        assert result["stats"]["runs_period"] == 1
+        assert _chart_calls(result) == 1
+
+    def test_366_local_date_pick_with_offsets_three_hours_apart_is_accepted(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        # 2027-01-01 through 2028-01-01, each bound in its own offset: 366
+        # days and three hours elapse.
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [datetime(2027, 6, 1, 12, tzinfo=UTC)],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date="2027-01-01T00:00:00+11:00",
+                end_date="2028-01-02T00:00:00+08:00",
+            )
+        )
+
+        assert result["period_used"] == "custom"
+        assert result["stats"]["runs_period"] == 1
+        assert _chart_calls(result) == 1
+
+
 # ── Predefined period bounds ───────────────────────────────────────────
 
 
@@ -344,3 +458,48 @@ class TestBucketAlignment:
 
         assert result["period_used"] == "7d"
         assert _chart_calls(result) == 2
+
+
+# ── Log row cross-references ───────────────────────────────────────────
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestLogItemCrossReferences:
+    """Each log row carries the ids the side panel jumps back to observe with.
+
+    The eval engine resolves a run's target from ClickHouse and the target FKs
+    are unconstrained, so a run can legitimately point at a span, trace or
+    session that has no Postgres row. The row must still report what it
+    evaluated.
+    """
+
+    def _one_row(self, auth_client, task):
+        results = _result(_get(auth_client, task, period="30d"))["logs"]["results"]
+        assert len(results) == 1
+        return results[0]
+
+    def _cfg(self, project, organization, workspace):
+        return _config(
+            project=project,
+            template=_template(organization=organization, workspace=workspace),
+            name="Toxicity",
+        )
+
+    def test_session_row_reports_its_session_id_without_a_postgres_row(
+        self, auth_client, project, organization, workspace
+    ):
+        task = _task(project=project)
+        session_id = uuid.uuid4()
+        EvalLogger.objects.create(
+            target_type=EvalTargetType.SESSION,
+            trace_session_id=session_id,
+            custom_eval_config=self._cfg(project, organization, workspace),
+            eval_task_id=str(task.id),
+            output_bool=True,
+        )
+
+        row = self._one_row(auth_client, task)
+        assert row["session_id"] == str(session_id)
+        assert row["detail"]["session_id"] == str(session_id)

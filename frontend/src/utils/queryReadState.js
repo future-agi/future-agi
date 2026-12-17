@@ -20,6 +20,10 @@ export const FILTER_VALUE_SAMPLED_MESSAGE =
 export const FILTER_VALUE_UNAVAILABLE_MESSAGE =
   "Suggestions are temporarily unavailable. Enter an exact value or retry.";
 
+// For a value list that takes only its own options: no typed value is offered.
+export const FILTER_VALUE_FIXED_UNAVAILABLE_MESSAGE =
+  "Suggestions are temporarily unavailable. Retry.";
+
 export const ATTRIBUTE_LOOKUP_SAMPLED_MESSAGE =
   "Recent matching attributes are shown. Enter an exact attribute name if needed.";
 
@@ -72,7 +76,7 @@ const hasBoundedReadMetadata = (candidate) =>
       key.startsWith("query_sampling_"),
   );
 
-const hasValidStatusPair = (candidate) => {
+export const hasValidStatusPair = (candidate) => {
   if (!hasBoundedReadMetadata(candidate)) return true;
 
   const status = candidate?.query_status;
@@ -98,6 +102,11 @@ const hasValidStatusPair = (candidate) => {
     );
   }
   if (status === "degraded") return complete === false;
+  // Compatibility with older catalog APIs: false/partial remains a valid
+  // incomplete read and retains its degraded presentation. Current suggestion
+  // APIs use true/complete for successful page reads, without asserting source
+  // completeness. Do not extend that success contract to exact aggregations.
+  if (status === "partial") return complete === false;
   return false;
 };
 
@@ -616,10 +625,14 @@ export function getFilterValueReadState(payload, { isError = false } = {}) {
   return getQueryReadState(payload);
 }
 
-export function getFilterValueReadMessage(state) {
+// `fixedValues`: the list takes only its own options, so a failed read does
+// not ask for an exact value.
+export function getFilterValueReadMessage(state, { fixedValues = false } = {}) {
   if (state === "sampled") return FILTER_VALUE_SAMPLED_MESSAGE;
   if (state === "degraded" || state === "error") {
-    return FILTER_VALUE_UNAVAILABLE_MESSAGE;
+    return fixedValues
+      ? FILTER_VALUE_FIXED_UNAVAILABLE_MESSAGE
+      : FILTER_VALUE_UNAVAILABLE_MESSAGE;
   }
   return null;
 }

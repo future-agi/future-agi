@@ -1,4 +1,3 @@
-
 import time
 
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
@@ -84,6 +83,9 @@ class FunctionEvaluator(BaseEvaluator):
         else:
             return self._function_arguments
 
+    def _invoke_operator(self, operator, **kwargs):
+        return operator(**kwargs, **self._function_arguments)
+
     def _evaluate(self, **kwargs) -> EvalResult:
         """
         Run the Function evaluator.
@@ -98,7 +100,7 @@ class FunctionEvaluator(BaseEvaluator):
             operator = operations.get(self._function_name)
             if (operator is None) or (not callable(operator)):
                 raise ValueError(f"Unsupported function: {self._function_name}")
-            eval_response = operator(**kwargs, **self._function_arguments)
+            eval_response = self._invoke_operator(operator, **kwargs)
             result_value = eval_response["result"]
             if result_value is None:
                 reason = eval_response.get("reason", "Unknown error")
@@ -106,9 +108,7 @@ class FunctionEvaluator(BaseEvaluator):
                     f"Evaluation failed for '{self._function_name}': {reason}"
                 )
             metrics.append(
-                EvalResultMetric(
-                    id=MetricType.PASSED.value, value=float(result_value)
-                )
+                EvalResultMetric(id=MetricType.PASSED.value, value=float(result_value))
             )
             explanation = eval_response["reason"]
             failure = self.is_failure(eval_response)

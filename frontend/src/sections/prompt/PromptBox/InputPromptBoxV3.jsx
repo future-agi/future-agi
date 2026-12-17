@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   debounce,
-  Drawer,
   IconButton,
   useTheme,
 } from "@mui/material";
@@ -22,7 +21,7 @@ import CustomTooltip from "src/components/tooltip";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
 import "./InputPromptV2.css";
-import Quill from "quill";
+import Quill from "src/utils/quillHtmlExport";
 import { htmlToText } from "html-to-text";
 import { useController, useWatch } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
@@ -33,6 +32,7 @@ import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 import UploadedImageViewer from "./UploadedImageViewer";
 import GeneratePromptBolt from "./GeneratePromptBolt";
 import CustomImageBlot from "./CustomImageBlot";
+import SideDrawer from "src/components/side-drawer";
 
 const Delta = Quill.import("delta");
 
@@ -502,7 +502,7 @@ const InputPromptBoxV3 = ({
                 }}
               >
                 <Iconify
-                  icon="basil:copy-outline"
+                  icon="solar:copy-linear"
                   sx={{ color: "text.disabled" }}
                 />
               </IconButton>
@@ -567,8 +567,8 @@ const InputPromptBoxV3 = ({
         removeImageBlot={removeImageBlot}
         replaceImageBlot={replaceImageBlot}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={generatePromptOpen}
         onClose={() => setGeneratePromptOpen(false)}
         PaperProps={{
@@ -577,8 +577,6 @@ const InputPromptBoxV3 = ({
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "10px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -619,7 +617,7 @@ const InputPromptBoxV3 = ({
           title="Confirm Action"
           message="Are you sure you want to proceed? Your data will be lost"
         />
-      </Drawer>
+      </SideDrawer>
     </Box>
   );
 };

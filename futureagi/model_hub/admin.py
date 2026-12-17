@@ -39,7 +39,19 @@ from model_hub.models.monitors import Monitor
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.models.performance_report import PerformanceReport
 from model_hub.models.prompt import Prompt
-from model_hub.models.prompt_label import PromptLabel
+from model_hub.models.prompt_label import PromptLabel, PromptLabelEvent
+
+
+class _NoDeleteModelAdmin(admin.ModelAdmin):
+    """Disallow single and bulk admin deletes on soft-deleted parent models."""
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 class AIModelAdmin(admin.ModelAdmin):
@@ -175,7 +187,7 @@ class DatasetPropertiesAdmin(admin.ModelAdmin):
 
 
 @admin.register(DevelopAI)
-class DevelopAIAdmin(admin.ModelAdmin):
+class DevelopAIAdmin(_NoDeleteModelAdmin):
     list_display = (
         "id",
         "develop_type",
@@ -205,7 +217,7 @@ class InsightStatusAdmin(admin.ModelAdmin):
 
 
 @admin.register(KnowledgeBase)
-class KnowledgeBaseAdmin(admin.ModelAdmin):
+class KnowledgeBaseAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "organization", "created_at")
     list_filter = ("organization", "created_at")
     search_fields = ("name", "organization__name")
@@ -269,11 +281,42 @@ class EvaluationAdmin(admin.ModelAdmin):
 
 
 @admin.register(PromptLabel)
-class PromptLabelAdmin(admin.ModelAdmin):
+class PromptLabelAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "type", "organization", "created_at")
     list_filter = ("type", "organization", "created_at")
     search_fields = ("name", "organization__name")
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(PromptLabelEvent)
+class PromptLabelEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "version",
+        "label",
+        "action",
+        "moved_from",
+        "actor",
+        "actor_kind",
+        "at",
+    )
+    list_select_related = ("version", "label", "moved_from", "actor")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        # Refuse deletes from this admin's own pages only. Deleting a parent
+        # (a version, label, template or user) asks this admin too, and must
+        # still cascade to its events.
+        match = getattr(request, "resolver_match", None)
+        own_pages = f"{self.opts.app_label}_{self.opts.model_name}_"
+        if match is not None and (match.url_name or "").startswith(own_pages):
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(ErrorLocalizerTask)
@@ -285,7 +328,7 @@ class ErrorLocalizerTaskAdmin(admin.ModelAdmin):
 
 
 @admin.register(EvalTemplate)
-class EvalTemplateAdmin(admin.ModelAdmin):
+class EvalTemplateAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "owner", "organization", "created_at")
     list_filter = ("owner", "organization", "created_at")
     search_fields = ("name", "description", "organization__name")
@@ -325,7 +368,7 @@ class EvaluatorAdmin(admin.ModelAdmin):
 
 
 @admin.register(Dataset)
-class DatasetAdmin(admin.ModelAdmin):
+class DatasetAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "source", "organization", "created_at")
     list_filter = ("source", "organization", "created_at")
     search_fields = ("name", "organization__name")
@@ -333,7 +376,7 @@ class DatasetAdmin(admin.ModelAdmin):
 
 
 @admin.register(KnowledgeBaseFile)
-class KnowledgeBaseFileAdmin(admin.ModelAdmin):
+class KnowledgeBaseFileAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "organization", "created_at")
     list_filter = ("organization", "created_at")
     search_fields = ("name", "organization__name")
@@ -341,7 +384,7 @@ class KnowledgeBaseFileAdmin(admin.ModelAdmin):
 
 
 @admin.register(Annotations)
-class AnnotationsAdmin(admin.ModelAdmin):
+class AnnotationsAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "organization", "created_at")
     list_filter = ("organization", "created_at")
     search_fields = ("name", "organization__name")
@@ -349,7 +392,7 @@ class AnnotationsAdmin(admin.ModelAdmin):
 
 
 @admin.register(AnnotationsLabels)
-class AnnotationsLabelsAdmin(admin.ModelAdmin):
+class AnnotationsLabelsAdmin(_NoDeleteModelAdmin):
     list_display = ("id", "name", "type", "organization", "created_at")
     list_filter = ("type", "organization", "created_at")
     search_fields = ("name", "organization__name")

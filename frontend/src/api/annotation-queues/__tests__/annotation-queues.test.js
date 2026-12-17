@@ -22,6 +22,7 @@ import {
   useCreateDiscussionComment,
   useDeleteDiscussionComment,
   useGetOrCreateDefaultQueue,
+  useEditableQueueLabels,
   useAddLabelToQueue,
   useRemoveLabelFromQueue,
   useAnnotateDetail,
@@ -298,6 +299,44 @@ describe("Annotation Queues API", () => {
         next_cursor: null,
         next_cursor_fingerprint: null,
       });
+    });
+
+    it("keeps the reason from structured filter-add error objects", async () => {
+      axios.post.mockResolvedValueOnce({
+        data: {
+          status: true,
+          result: {
+            added: 0,
+            duplicates: 0,
+            errors: [
+              {
+                source_type: "trace",
+                code: "unavailable",
+                error:
+                  "1 trace is still in progress and was not added to the annotation queue.",
+              },
+            ],
+            queue_status: "active",
+            has_more: false,
+            next_cursor: null,
+            next_cursor_fingerprint: null,
+          },
+        },
+      });
+
+      const response = await postAddQueueItems({
+        queueId: "queue-1",
+        selection: {
+          mode: "filter",
+          source_type: "trace",
+          project_id: "project-1",
+        },
+      });
+
+      expect(response.data.result.errors).toEqual([
+        "1 trace is still in progress and was not added to the annotation queue.",
+      ]);
+      expect(response.data.result.error_count).toBe(1);
     });
 
     it("rejects re-signed cursors for the same continuation boundary", async () => {
@@ -847,6 +886,42 @@ describe("Annotation Queues API", () => {
       },
     };
 
+    it.each(["add", "remove"])(
+      "keeps a successful %s in the editable labels when the refresh fails",
+      async (action) => {
+        const client = createTestQueryClient();
+        const queueId = "queue-1";
+        const other = { id: "other", name: "Off-page label" };
+        const label = { id: "label-1", name: "Review" };
+        const adding = action === "add";
+        client.setQueryData(
+          annotationQueueKeys.editableLabels(queueId),
+          adding ? [other] : [other, label],
+        );
+        axios.post.mockResolvedValueOnce({
+          data: { result: adding ? { label } : { removed: true } },
+        });
+        axios.get.mockRejectedValueOnce(new Error("Queue detail unavailable"));
+        const { result } = renderHook(
+          () => ({
+            labels: useEditableQueueLabels(queueId),
+            add: useAddLabelToQueue(),
+            remove: useRemoveLabelFromQueue(),
+          }),
+          { wrapper: createQueryWrapper(client) },
+        );
+
+        result.current[action].mutate({ queueId, labelId: label.id });
+        await waitFor(() =>
+          expect(result.current[action].isSuccess).toBe(true),
+        );
+        expect(result.current.labels.isRefetchError).toBe(true);
+        expect(result.current.labels.data).toEqual(
+          adding ? [other, label] : [other],
+        );
+      },
+    );
+
     it("sanitizes add-label failures and owns the global error policy", async () => {
       axios.post.mockRejectedValueOnce(infrastructureError);
       const queryClient = createTestQueryClient();
@@ -889,6 +964,58 @@ describe("Annotation Queues API", () => {
   });
 
   describe("useRestoreAnnotationQueue", () => {
+    it.each(["normalized", "axios"])(
+      "shows the actionable restore-name conflict for %s errors",
+      async (shape) => {
+        const message =
+          "An active queue already uses this name in the same scope. Rename the active queue using Edit, then return to Archived and restore this queue.";
+        const payload = {
+          code: "queue_name_conflict",
+          message,
+          result: message,
+        };
+        axios.post.mockRejectedValueOnce(
+          shape === "axios"
+            ? { response: { status: 409, data: payload } }
+            : { ...payload, statusCode: 409 },
+        );
+        const queryClient = createTestQueryClient();
+        const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+        const { result } = renderHook(() => useRestoreAnnotationQueue(), {
+          wrapper: createQueryWrapper(queryClient),
+        });
+
+        result.current.mutate("archived-review");
+
+        await waitFor(() => expect(result.current.isError).toBe(true));
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, {
+          variant: "error",
+        });
+        expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+        expect(invalidateQueries).not.toHaveBeenCalled();
+        expect(
+          queryClient.getMutationCache().getAll().at(-1)?.options.meta,
+        ).toEqual({ errorHandled: true });
+      },
+    );
+
+    it("keeps unexpected restore errors generic", async () => {
+      axios.post.mockRejectedValueOnce({
+        statusCode: 500,
+        result: "private database diagnostic",
+      });
+      const { result } = renderHook(() => useRestoreAnnotationQueue(), {
+        wrapper: createQueryWrapper(),
+      });
+
+      result.current.mutate("archived-review");
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Failed to restore queue", {
+        variant: "error",
+      });
+    });
+
     it("posts an explicit empty body so the backend accepts the restore", async () => {
       axios.post.mockResolvedValueOnce({ data: { status: true } });
 
@@ -1372,6 +1499,45 @@ describe("Annotation Queues API", () => {
               },
             ]),
           },
+          timeout: 15000,
+        },
+      );
+    });
+  });
+
+  describe("useQueueItemsForSource project pin", () => {
+    it("lists only the drawer project's queue items", async () => {
+      axios.get.mockResolvedValueOnce({ data: { result: [] } });
+
+      const { result } = renderHook(
+        () =>
+          useQueueItemsForSource(
+            [
+              { sourceType: "trace", sourceId: "trace-1" },
+              { sourceType: "observation_span", sourceId: "span-1" },
+            ],
+            { projectId: "project-1" },
+          ),
+        {
+          wrapper: createQueryWrapper(),
+        },
+      );
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+
+      expect(axios.get).toHaveBeenCalledWith(
+        "/model-hub/annotation-queues/for-source/",
+        {
+          params: {
+            sources: JSON.stringify([
+              { source_type: "trace", source_id: "trace-1" },
+              { source_type: "observation_span", source_id: "span-1" },
+            ]),
+            project_id: "project-1",
+          },
+          timeout: 15000,
         },
       );
     });
@@ -1455,7 +1621,7 @@ describe("Annotation Queues API", () => {
           {
             user_id: "user-1",
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
           },
         ],
       });
@@ -1476,7 +1642,7 @@ describe("Annotation Queues API", () => {
           {
             id: "user-1",
             name: "Kartik",
-            email: "kartik.nvj@futureagi.com",
+            email: "alex.tester@example.com",
           },
         ]);
       });
@@ -2178,6 +2344,85 @@ describe("Annotation Queues API", () => {
       expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
       const mutation = queryClient.getMutationCache().getAll().at(-1);
       expect(mutation?.options.meta).toEqual({ errorHandled: true });
+    });
+
+    const seedDatasetCaches = (queryClient) => {
+      const keys = {
+        rows: ["dataset-detail", "dataset-1", 0, [], [], ""],
+        summary: ["evals-summary", "dataset-1", [], [], null],
+        details: ["datasets", "details", "org", "ws", "dataset-1"],
+        developList: ["develop", "dataset-list"],
+        otherRows: ["dataset-detail", "other-dataset", 0],
+      };
+      Object.values(keys).forEach((queryKey) =>
+        queryClient.setQueryData(queryKey, { seeded: true }),
+      );
+      return keys;
+    };
+    const datasetRule = {
+      destination: "dataset",
+      dataset: "dataset-1",
+      queue: "queue-1",
+    };
+
+    it("invalidates dataset destination rows and summaries after an inline queue-tab run", async () => {
+      const queryClient = createTestQueryClient();
+      const keys = seedDatasetCaches(queryClient);
+      axios.post.mockResolvedValueOnce({
+        status: 200,
+        data: { result: { added: 1, duplicates: 0 } },
+      });
+
+      const { result } = renderHook(() => useEvaluateRule(), {
+        wrapper: createQueryWrapper(queryClient),
+      });
+      result.current.mutate({
+        queueId: "queue-1",
+        ruleId: "rule-1",
+        rule: datasetRule,
+      });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+      [keys.rows, keys.summary, keys.details, keys.developList].forEach(
+        (queryKey) => {
+          expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+        },
+      );
+      expect(queryClient.getQueryState(keys.otherRows)?.isInvalidated).toBe(
+        false,
+      );
+      expect(axios.post).toHaveBeenLastCalledWith(
+        annotationQueueEndpoints.automationRuleEvaluate("queue-1", "rule-1"),
+        {},
+      );
+    });
+
+    it("does not invalidate dataset rows when the run is handed to a worker", async () => {
+      const queryClient = createTestQueryClient();
+      const keys = seedDatasetCaches(queryClient);
+      axios.post.mockResolvedValueOnce({
+        status: 202,
+        data: { message: "queued" },
+      });
+
+      const { result } = renderHook(() => useEvaluateRule(), {
+        wrapper: createQueryWrapper(queryClient),
+      });
+      result.current.mutate({
+        queueId: "queue-1",
+        ruleId: "rule-1",
+        rule: datasetRule,
+      });
+
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true);
+      });
+      expect(queryClient.getQueryState(keys.rows)?.isInvalidated).toBe(false);
+      expect(queryClient.getQueryState(keys.summary)?.isInvalidated).toBe(
+        false,
+      );
     });
   });
 });

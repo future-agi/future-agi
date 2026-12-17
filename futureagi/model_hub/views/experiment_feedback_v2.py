@@ -32,13 +32,20 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-def _get_experiment_or_error(experiment_id, organization, gm):
-    """Validate experiment exists, belongs to org, and has a snapshot dataset."""
-    experiment = ExperimentsTable.objects.filter(
+def _get_experiment_or_error(experiment_id, organization, gm, request=None):
+    """Validate experiment exists, belongs to org/workspace, and has a snapshot dataset."""
+    from model_hub.utils.workspace_scope import request_workspace_filter
+
+    qs = ExperimentsTable.objects.filter(
         id=experiment_id,
         dataset__organization=organization,
         deleted=False,
-    ).first()
+    )
+    if request is not None:
+        qs = qs.filter(
+            request_workspace_filter(request, field_name="dataset__workspace")
+        )
+    experiment = qs.first()
     if not experiment:
         return None, gm.bad_request("Experiment not found.")
     if not experiment.snapshot_dataset_id:
@@ -46,9 +53,7 @@ def _get_experiment_or_error(experiment_id, organization, gm):
     return experiment, None
 
 
-def _get_experiment_metric_or_error(
-    experiment, organization, user_eval_metric_id, gm
-):
+def _get_experiment_metric_or_error(experiment, organization, user_eval_metric_id, gm):
     """Validate the metric belongs to the organization and this experiment."""
     try:
         user_eval_metric = experiment.user_eval_template_ids.select_related(
@@ -96,7 +101,10 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
-        responses={200: ExperimentFeedbackTemplateResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+        responses={
+            200: ExperimentFeedbackTemplateResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
     )
     def get(self, request, experiment_id):
         try:
@@ -104,7 +112,7 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -145,7 +153,10 @@ class ExperimentFeedbackCreateV2View(APIView):
 
     @validated_request(
         request_serializer=FeedbackSerializer,
-        responses={200: ExperimentFeedbackCreateResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
+        responses={
+            200: ExperimentFeedbackCreateResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
         reject_unknown_fields=True,
     )
     def post(self, request, experiment_id):
@@ -154,7 +165,7 @@ class ExperimentFeedbackCreateV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -186,11 +197,14 @@ class ExperimentFeedbackCreateV2View(APIView):
             )
             if err:
                 return err
-            if row_id and not Row.objects.filter(
-                id=row_id,
-                dataset_id=experiment.snapshot_dataset_id,
-                deleted=False,
-            ).exists():
+            if (
+                row_id
+                and not Row.objects.filter(
+                    id=row_id,
+                    dataset_id=experiment.snapshot_dataset_id,
+                    deleted=False,
+                ).exists()
+            ):
                 return self._gm.bad_request(
                     get_error_message("FAILED_TO_CREATE_FEEDBACK")
                 )
@@ -219,7 +233,10 @@ class ExperimentFeedbackDetailsV2View(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
-        responses={200: ExperimentFeedbackDetailsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+        responses={
+            200: ExperimentFeedbackDetailsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
     )
     def get(self, request, experiment_id):
         try:
@@ -227,7 +244,7 @@ class ExperimentFeedbackDetailsV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -250,9 +267,7 @@ class ExperimentFeedbackDetailsV2View(APIView):
                     experiment, organization, user_eval_metric_id, self._gm
                 )
                 if err:
-                    return self._gm.success_response(
-                        {"feedback": [], "total_count": 0}
-                    )
+                    return self._gm.success_response({"feedback": [], "total_count": 0})
                 experiment_columns = [
                     column
                     for column in experiment_columns
@@ -304,7 +319,10 @@ class ExperimentFeedbackSubmitV2View(APIView):
 
     @validated_request(
         request_serializer=ExperimentFeedbackSubmitRequestSerializer,
-        responses={200: ExperimentFeedbackSubmitResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
+        responses={
+            200: ExperimentFeedbackSubmitResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
         reject_unknown_fields=True,
     )
     def post(self, request, experiment_id):
@@ -313,7 +331,7 @@ class ExperimentFeedbackSubmitV2View(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
             experiment, err = _get_experiment_or_error(
-                experiment_id, organization, self._gm
+                experiment_id, organization, self._gm, request=request
             )
             if err:
                 return err
@@ -368,11 +386,14 @@ class ExperimentFeedbackSubmitV2View(APIView):
             )
             if err:
                 return self._gm.bad_request("Evaluation column not found.")
-            if feedback.row_id and not Row.objects.filter(
-                id=feedback.row_id,
-                dataset_id=snapshot_dataset_id,
-                deleted=False,
-            ).exists():
+            if (
+                feedback.row_id
+                and not Row.objects.filter(
+                    id=feedback.row_id,
+                    dataset_id=snapshot_dataset_id,
+                    deleted=False,
+                ).exists()
+            ):
                 return self._gm.bad_request("Feedback not found.")
 
             feedback.eval_template = user_eval_metric.template
@@ -397,6 +418,9 @@ class ExperimentFeedbackSubmitV2View(APIView):
 
             row_dict["feedback_comment"] = feedback.explanation
             row_dict["feedback_value"] = feedback.value
+            # Stable identity so a retune tombstones the prior vector for
+            # this Feedback record instead of orphaning it.
+            row_dict["feedback_id"] = str(feedback.id)
 
             # Embed feedback for RAG few-shot
             futureagi_eval = (

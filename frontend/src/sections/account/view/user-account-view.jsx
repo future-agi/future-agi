@@ -7,7 +7,7 @@ import Iconify from "src/components/iconify";
 import { useSettingsContext } from "src/components/settings";
 
 import AccountGeneral from "../account-general";
-import AccountChangePassword from "../account-change-password";
+import ChangePasswordSection from "src/sections/settings/Security/ChangePasswordSection";
 import UserListPage from "src/pages/dashboard/user/list";
 import { Typography } from "@mui/material";
 
@@ -22,12 +22,12 @@ const TABS = [
   {
     value: "users",
     label: "Users",
-    icon: <Iconify icon="ic:round-vpn-key" width={24} />,
+    icon: <Iconify icon="solar:key-linear" width={24} />,
   },
   {
     value: "security",
     label: "Security",
-    icon: <Iconify icon="ic:round-vpn-key" width={24} />,
+    icon: <Iconify icon="solar:key-linear" width={24} />,
   },
 ];
 
@@ -44,7 +44,7 @@ export default function AccountView() {
 
   return (
     <Container maxWidth={settings.themeStretch ? false : "lg"}>
-      <Typography variant="h4"> Settings </Typography>
+      <Typography variant="h2"> Settings </Typography>
       <Tabs
         value={currentTab}
         onChange={handleChangeTab}
@@ -66,7 +66,7 @@ export default function AccountView() {
 
       {currentTab === "users" && <UserListPage />}
 
-      {currentTab === "security" && <AccountChangePassword />}
+      {currentTab === "security" && <ChangePasswordSection />}
     </Container>
   );
 }

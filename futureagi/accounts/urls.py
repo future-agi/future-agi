@@ -1,14 +1,24 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from accounts.views.appsmith import SOSLoginView, UserApiView
+from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
+    aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
     aws_marketplace_verify_token,
 )
+from accounts.views.clients import ClientLibrariesView
 from accounts.views.config import public_config
+from accounts.views.gcp_marketplace import (
+    gcp_marketplace_signup,
+    gcp_marketplace_verify_token,
+)
+from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_observe_target import OmegaObserveTargetView
+from accounts.views.omega_session import OmegaSessionExchangeView
+from accounts.views.omega_trigger_admission import OmegaTriggerAdmissionView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -34,6 +44,7 @@ from accounts.views.rbac_views import (
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
+    change_password,
     delete_users,
     get_user_profile_details,
     initiate_password_reset,
@@ -44,6 +55,7 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos import SosRedeemView
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -62,7 +74,6 @@ from accounts.views.user import (
     CustomTokenRefreshView,
     FirstChecksView,
     get_user_info,
-    manage_redis_key,
     user_onboarding,
 )
 from accounts.views.webauthn_views import (
@@ -85,6 +96,7 @@ from accounts.views.workspace_management import (
     WorkspaceInviteAPIView,
     WorkspaceListAPIView,
 )
+from tfc.ee_gating import is_oss
 
 router = DefaultRouter()
 router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
@@ -92,7 +104,9 @@ router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
 auth_urls = [
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
-    path("redis-key/", manage_redis_key, name="manage-redis-key"),
+    path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
+    path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
+    path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
 ]
 
 signup_urls = [
@@ -108,6 +122,11 @@ signup_urls = [
         "password-reset-confirm/<uidb64>/<token>/",
         reset_password_confirm,
         name="reset-password-confirm",
+    ),
+    path(
+        "change-password/",
+        change_password,
+        name="change-password",
     ),
     path(
         "resend-invitation-emails/",
@@ -147,6 +166,14 @@ user_urls = [
             fromlist=["UnsubscribeAnnotationDigestView"],
         ).UnsubscribeAnnotationDigestView.as_view(),
         name="annotation-digest-unsubscribe",
+    ),
+    path(
+        "notifications/email/unsubscribe/",
+        __import__(
+            "accounts.views.annotation_notifications",
+            fromlist=["EmailUnsubscribeView"],
+        ).EmailUnsubscribeView.as_view(),
+        name="email-notification-unsubscribe",
     ),
     path(
         "notifications/snooze/",
@@ -233,6 +260,11 @@ rbac_urls = [
         MemberReactivateAPIView.as_view(),
         name="rbac_member_reactivate",
     ),
+    path(
+        "organization/audit-logs/",
+        OrganizationAuditLogListAPIView.as_view(),
+        name="rbac_audit_log_list",
+    ),
 ]
 
 # Workspace-scoped member endpoints
@@ -254,14 +286,9 @@ workspace_member_urls = [
     ),
 ]
 
-appsmith_urls = [
-    path("appsmith/users/", UserApiView.as_view(), name="all_users"),
-    path("appsmith/users/<uuid:user_id>/", UserApiView.as_view(), name="all_users"),
-    path("appsmith/users/login", SOSLoginView.as_view(), name="sos_login"),
-]
-
 keys_urls = [
     path("keys/", GetKeysView.as_view(), name="user-api-keys"),
+    path("clients/", ClientLibrariesView.as_view(), name="client-libraries"),
 ]
 # Organization selection URLs
 organization_urls = [
@@ -309,7 +336,28 @@ aws_marketplace_urls = [
         aws_marketplace_launch_software,
         name="aws-marketplace-launch-software",
     ),
+    path(
+        "aws-marketplace/launch-claim/",
+        aws_marketplace_claim_launch,
+        name="aws-marketplace-launch-claim",
+    ),
 ]
+
+gcp_marketplace_urls = [
+    path(
+        "gcp-marketplace/verify-token/",
+        gcp_marketplace_verify_token,
+        name="gcp-marketplace-verify-token",
+    ),
+    path(
+        "gcp-marketplace/signup/", gcp_marketplace_signup, name="gcp-marketplace-signup"
+    ),
+]
+
+# AWS and GCP Marketplace sign-up is Future AGI Cloud's. The endpoints are
+# anonymous and call AWS and Google, so a self-hosted install does not mount
+# them (tfc.openapi_urls still documents them).
+marketplace_urls = aws_marketplace_urls + gcp_marketplace_urls
 
 config_urls = [
     path("config/", public_config, name="public-config"),
@@ -384,17 +432,38 @@ org_2fa_urls = [
     ),
 ]
 
+# Omega session exchange: a one-request Omega assertion for the Console and the
+# Omega gateway. Trigger admission is Omega EE's signed check of a trigger's owner;
+# the Observe-target lookup is for a workspace-pinned personal API key.
+omega_session_urls = [
+    path(
+        "omega/session-exchange/",
+        OmegaSessionExchangeView.as_view(),
+        name="omega_session_exchange",
+    ),
+    path(
+        "omega/trigger-admission/",
+        OmegaTriggerAdmissionView.as_view(),
+        name="omega_trigger_admission",
+    ),
+    path(
+        "omega/observe-target/",
+        OmegaObserveTargetView.as_view(),
+        name="omega_observe_target",
+    ),
+]
+
 urlpatterns = (
-    auth_urls
+    omega_session_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls
-    + appsmith_urls
     + team_urls
     + rbac_urls
     + workspace_member_urls
     + organization_urls
-    + aws_marketplace_urls
+    + ([] if is_oss() else marketplace_urls)
     + config_urls
     + two_factor_urls
     + passkey_urls

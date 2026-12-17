@@ -22,6 +22,11 @@ const emptyObserveListBody = {
 };
 
 describe("Observe API response contracts", () => {
+  it.each([true, false])("retains the project skill link probe (%s)", (exists) => {
+    const result = { ...emptyObserveListBody.result, metadata: { total_rows: 0, skill_links_exist: exists } };
+    expect(parseTraceObserveListResponse({ status: true, result }).metadata.skill_links_exist).toBe(exists);
+  });
+
   it.each([
     ["trace", parseTraceObserveListResponse],
     ["span", parseSpanObserveListResponse],
@@ -47,6 +52,49 @@ describe("Observe API response contracts", () => {
     expect(() => parseTraceGraphResponse(body.result)).toThrow();
   });
 
+  it("keeps the declared series statistic through the generated parser", () => {
+    // Zod strips undeclared keys: this fails if the OpenAPI contract or its
+    // generated parser loses metric_statistic.
+    const body = {
+      status: true,
+      result: {
+        metric_name: "latency",
+        metric_statistic: "mean",
+        data: [],
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+      },
+    };
+
+    expect(parseTraceGraphResponse(body).metric_statistic).toBe("mean");
+  });
+
+  it("accepts a series statistic this client does not know", () => {
+    // The statistic is an open vocabulary for clients: a newer server may add
+    // one (for example p95) while an older tab is still open. Rejecting it
+    // would fail the whole graph; the label logic falls back instead.
+    const body = {
+      status: true,
+      result: {
+        metric_name: "latency",
+        metric_statistic: "p95",
+        data: [],
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+      },
+    };
+
+    expect(parseTraceGraphResponse(body).metric_statistic).toBe("p95");
+    expect(() =>
+      parseTraceGraphResponse({
+        ...body,
+        result: { ...body.result, metric_statistic: 95 },
+      }),
+    ).toThrow();
+  });
+
   it("accepts exact graph gaps represented by nullable values", () => {
     const body = {
       status: true,
@@ -66,6 +114,53 @@ describe("Observe API response contracts", () => {
     };
 
     expect(parseTraceGraphResponse(body)).toEqual(body.result);
+  });
+
+  it("drops only a blank-timestamp point from a skill-version cohort", () => {
+    const bucket = "2026-11-01T00:00:00+00:00";
+    const point = (timestamp, value) => ({
+      timestamp,
+      value,
+      primary_traffic: 2,
+      traces: 2,
+      incomplete: 0,
+    });
+    const cohort = (version, data) => ({
+      version_id: `00000000-0000-4000-8000-00000000000${version}`,
+      label: `Help v${version}`,
+      data,
+    });
+    const body = {
+      status: true,
+      result: {
+        metric_name: "Latency",
+        metric_statistic: "mean",
+        split_by: "skill_version",
+        data: [],
+        series: [
+          cohort(1, [point("", 999), point(bucket, 12)]),
+          cohort(2, [point(bucket, 30)]),
+        ],
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+      },
+    };
+
+    expect(parseTraceGraphResponse(body).series).toEqual([
+      cohort(1, [point(bucket, 12)]),
+      cohort(2, [point(bucket, 30)]),
+    ]);
+    // A blank-timestamp point is still validated before it is dropped.
+    expect(() =>
+      parseTraceGraphResponse({
+        ...body,
+        result: {
+          ...body.result,
+          series: [cohort(1, [{ ...point("", 999), traces: "2" }])],
+        },
+      }),
+    ).toThrow();
   });
 
   it("keeps voice-call list as the declared direct-body exception", () => {

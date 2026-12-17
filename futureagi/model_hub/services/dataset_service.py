@@ -29,6 +29,7 @@ def _check_resource_limit(organization, workspace, api_call_type, config=None):
     """Check resource limits. Returns True if allowed, False if limit reached."""
     try:
         from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
         try:
             from ee.usage.utils import log_and_deduct_cost_for_resource_request
         except ImportError:
@@ -319,9 +320,7 @@ def delete_column(*, dataset_id, column_id, organization=None):
                     f"Failed to cleanup derived variables for column {column.name}: {cleanup_error}"
                 )
         if column.source == SourceChoices.EVALUATION.value:
-            eval_metric = UserEvalMetric.objects.filter(
-                id=column.source_id
-            ).first()
+            eval_metric = UserEvalMetric.objects.filter(id=column.source_id).first()
             if eval_metric and eval_metric.status in (
                 StatusType.RUNNING.value,
                 StatusType.NOT_STARTED.value,
@@ -426,9 +425,9 @@ def delete_column(*, dataset_id, column_id, organization=None):
             str(dataset.organization_id), col_id_str
         )
         if metrics:
-            UserEvalMetric.objects.filter(
-                id__in=[m.id for m in metrics]
-            ).update(column_deleted=True)
+            UserEvalMetric.objects.filter(id__in=[m.id for m in metrics]).update(
+                column_deleted=True
+            )
     except Exception:
         logger.warning(
             "failed_to_mark_dependent_metrics",
@@ -538,16 +537,23 @@ def add_columns(*, dataset_id, columns_data, organization):
         new_columns = []
         for col_def in columns_data:
             source = col_def.get("source")
+            resolved_source = None
+            if isinstance(source, str) and source.strip():
+                s_lower = source.strip().lower()
+                s_upper = source.strip().upper()
+                for choice in SourceChoices:
+                    if (
+                        choice.value.lower() == s_lower
+                        or choice.name.upper() == s_upper
+                    ):
+                        resolved_source = choice.value
+                        break
             new_columns.append(
                 Column(
                     id=uuid.uuid4(),
                     name=col_def["name"],
                     data_type=col_def.get("data_type", "text"),
-                    source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
-                    ),
+                    source=resolved_source or SourceChoices.OTHERS.value,
                     dataset=dataset,
                 )
             )
@@ -1431,9 +1437,12 @@ def create_dataset_from_file(
 
     # Upload to Minio
     file_obj.seek(0)
-    from model_hub.views.datasets.create.file_upload import upload_file_to_minio
+    from model_hub.views.datasets.create.file_upload import (
+        dataset_file_key,
+        upload_file_to_minio,
+    )
 
-    file_key = f"datasets/{organization.id}/{uuid.uuid4()}/{file_name}"
+    file_key = dataset_file_key(organization.id, file_name)
     file_url = upload_file_to_minio(file_obj, file_key, org_id=str(organization.id))
 
     # Create dataset

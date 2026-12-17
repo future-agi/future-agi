@@ -8,11 +8,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
 
+import aiohttp
 import structlog
 from livekit.api import (  # type: ignore[attr-defined]
     CreateAgentDispatchRequest,
@@ -60,6 +60,90 @@ def _room_name(call_id: str) -> str:
     return f"call_{call_id}"
 
 
+async def _call_organization_id(call_id: str) -> str:
+    """The organization that owns the call execution."""
+    from simulate.models.test_execution import CallExecution
+
+    rows = CallExecution.objects.filter(id=call_id).values_list(
+        "test_execution__run_test__organization_id", flat=True
+    )
+    org_id = await rows.afirst()
+    if org_id is None:
+        raise CallExecution.DoesNotExist(f"CallExecution {call_id} not found")
+    return str(org_id)
+
+
+class _CallTokenLiveKitAPI(LiveKitAPI):
+    """A LiveKit client for requests that may carry a call token. It follows
+    no redirect, so a token is never sent on to another address; with
+    ``private_only``, for a plaintext URL, its connections also resolve
+    through ``PrivateAddressResolver``. It owns its session and closes it."""
+
+    def __init__(
+        self, *, url: str, api_key: str, api_secret: str, private_only: bool
+    ) -> None:
+        from simulate.services.voice_call_tokens import (
+            PrivateAddressResolver,
+            refuse_redirects,
+        )
+
+        connector = (
+            aiohttp.TCPConnector(resolver=PrivateAddressResolver())
+            if private_only
+            else aiohttp.TCPConnector()
+        )
+        session = aiohttp.ClientSession(
+            # The client's own default when it creates its session.
+            timeout=aiohttp.ClientTimeout(total=60),
+            connector=connector,
+            trace_configs=[refuse_redirects()],
+        )
+        super().__init__(
+            url=url, api_key=api_key, api_secret=api_secret, session=session
+        )
+        self._owned_session = session
+
+    async def aclose(self) -> None:
+        try:
+            await super().aclose()
+        finally:
+            await self._owned_session.close()
+
+
+async def _dispatch_call_token(
+    call_id: str,
+    voice_settings: dict[str, Any] | None,
+    workflow_id: str,
+    livekit_url: str,
+) -> dict[str, str]:
+    """The agent worker's credential for this dispatch of the call, as the
+    dispatch metadata entry; empty while per-call tokens are off.
+
+    Raises ``InsecureDispatchUrlError`` rather than send the credential in
+    clear text to a public address."""
+    from simulate.services.voice_call_tokens import (
+        assert_dispatch_url_safe,
+        call_token_ttl,
+        call_tokens_enabled,
+        mint_call_token,
+    )
+
+    if not call_tokens_enabled():
+        return {}
+    # Resolution blocks, so it runs off the event loop.
+    await asyncio.to_thread(assert_dispatch_url_safe, livekit_url)
+    org_id = await _call_organization_id(call_id)
+    token = mint_call_token(
+        call_id, org_id, call_token_ttl(voice_settings), workflow_id=workflow_id
+    )
+    return {"call_token": token}
+
+
+def _without_call_token(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Workflow metadata for dispatch; only dispatch itself sets a call token."""
+    return {k: v for k, v in (metadata or {}).items() if k != "call_token"}
+
+
 def _run_async(coro):
     """Run an async coroutine from sync context.
 
@@ -95,7 +179,24 @@ class LivekitService(VoiceServiceBlueprint):
         return True
 
     def _create_api(self) -> LiveKitAPI:
-        """Create a fresh LiveKitAPI client."""
+        """Create a fresh LiveKitAPI client.
+
+        While per-call tokens are on, the client follows no redirect, and for
+        a plaintext URL it connects only to private or loopback addresses,
+        checked on the addresses it actually connects to.
+        """
+        from simulate.services.voice_call_tokens import (
+            call_tokens_enabled,
+            is_plaintext_url,
+        )
+
+        if call_tokens_enabled():
+            return _CallTokenLiveKitAPI(
+                url=self.config.http_url,
+                api_key=self.config.api_key,
+                api_secret=self.config.api_secret,
+                private_only=is_plaintext_url(self.config.http_url),
+            )
         return LiveKitAPI(
             url=self.config.http_url,
             api_key=self.config.api_key,
@@ -136,33 +237,55 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # Persist workflow_id so the room_finished webhook can signal
-            # the correct Temporal workflow (normal vs rerun have different
-            # workflow IDs).  Must happen before SIP dial — the call could
-            # complete very quickly (busy signal) and the webhook must find it.
-            workflow_id = (input.metadata or {}).get("workflow_id", "")
-            if workflow_id:
-                from simulate.models.test_execution import CallExecution
+            # Persist the room and workflow_id so the room_finished webhook can
+            # signal the correct Temporal workflow (normal vs rerun have
+            # different workflow IDs).  Must happen before SIP dial — the call
+            # could complete very quickly (busy signal) and the webhook must
+            # find it. The stored room is the call's room from dispatch on.
+            # The worker signals only the workflow its dispatch metadata names,
+            # this same value, so a call stored without one has none to signal.
+            # A rerun reuses the call: an earlier run's egress, provider call id
+            # and bridge room SID are cleared so this run's worker records and
+            # binds its own.
+            # The stored workflow is this dispatch's, which the worker's call
+            # token names, so a token from an earlier dispatch stops working.
+            from simulate.models.test_execution import CallExecution
 
-                ce = await CallExecution.objects.aget(id=input.call_id)
-                pd = ce.provider_call_data or {}
-                lk = pd.setdefault(PROVIDER_KEY, {})
+            workflow_id = (input.metadata or {}).get("workflow_id", "")
+            ce = await CallExecution.objects.aget(id=input.call_id)
+            pd = ce.provider_call_data or {}
+            lk = pd.setdefault(PROVIDER_KEY, {})
+            lk["room_name"] = room_name
+            lk.pop("egress_id", None)
+            lk.pop("bridge_room_sid", None)
+            if workflow_id:
                 lk["workflow_id"] = workflow_id
-                ce.provider_call_data = pd
-                await ce.asave(update_fields=["provider_call_data"])
+            else:
+                lk.pop("workflow_id", None)
+            ce.provider_call_data = pd
+            ce.service_provider_call_id = None
+            await ce.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # Egress (recording) is started by the agent worker, not here.
             # The agent worker starts egress in its entrypoint so recording
             # begins when the agent is ready, keeping timestamp alignment simple.
 
-            # 2. Dispatch agent with persona metadata
+            # 2. Dispatch agent with persona metadata. The call token, while
+            #    tokens are on, goes in the dispatch metadata, which only the
+            #    dispatched agent gets.
+            call_token = await _dispatch_call_token(
+                input.call_id, input.voice_settings, workflow_id, self.config.url
+            )
             metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
                     "voice_settings": input.voice_settings or {},
                     "call_id": input.call_id,
                     "backend_url": self.config.backend_callback_url,
-                    **(input.metadata or {}),
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -278,7 +401,12 @@ class LivekitService(VoiceServiceBlueprint):
             )
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
-            # 3. Store workflow_id and outbound flag in DB
+            # 3. Store workflow_id and outbound flag in DB. A rerun reuses the
+            #    call: an earlier run's egress, provider call id (its SIP room)
+            #    and bridge room SID are cleared so this run's worker records
+            #    and binds its own.
+            #    The stored workflow is this dispatch's, which the worker's call
+            #    token names, so a token from an earlier dispatch stops working.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
             call_execution = await CallExecution.objects.aget(
                 id=input.call_execution_id
@@ -288,12 +416,25 @@ class LivekitService(VoiceServiceBlueprint):
             lk_meta["outbound_sip"] = True
             lk_meta["backend_url"] = self.config.backend_callback_url
             lk_meta["room_name"] = room_name
+            lk_meta.pop("egress_id", None)
+            lk_meta.pop("bridge_room_sid", None)
             if workflow_id:
                 lk_meta["workflow_id"] = workflow_id
+            else:
+                lk_meta.pop("workflow_id", None)
             call_execution.provider_call_data = provider_data
-            await call_execution.asave(update_fields=["provider_call_data"])
+            call_execution.service_provider_call_id = None
+            await call_execution.asave(
+                update_fields=["provider_call_data", "service_provider_call_id"]
+            )
 
             # 4. Dispatch agent with full config (same as inbound)
+            call_token = await _dispatch_call_token(
+                input.call_execution_id,
+                input.voice_settings,
+                workflow_id,
+                self.config.url,
+            )
             dispatch_metadata = json.dumps(
                 {
                     "system_prompt": input.system_prompt,
@@ -301,7 +442,8 @@ class LivekitService(VoiceServiceBlueprint):
                     "call_id": input.call_execution_id,
                     "backend_url": self.config.backend_callback_url,
                     "outbound_sip": True,
-                    **(input.metadata or {}),
+                    **_without_call_token(input.metadata),
+                    **call_token,
                 }
             )
             dispatch = await lkapi.agent_dispatch.create_dispatch(
@@ -388,7 +530,8 @@ class LivekitService(VoiceServiceBlueprint):
         self, raw_data: dict[str, Any], call_data_stored: bool
     ) -> FAGICallData:
         """Build FAGICallData from raw dict (already fetched from DB)."""
-        from ee.voice.semantics import FAGICallData; from simulate.semantics import CallExecutionStatus, CallType
+        from ee.voice.semantics import FAGICallData
+        from simulate.semantics import CallExecutionStatus, CallType
 
         lk_data = raw_data.get(PROVIDER_KEY, {})
 
@@ -456,7 +599,10 @@ class LivekitService(VoiceServiceBlueprint):
         # Upload to main recordings bucket (sync — reuses existing infra).
         # Timestamp in key avoids overwrites on rerun (same call_id reused).
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        object_key = f"call-recordings/{input.call_id}/{ts}_{input.url_type}.mp3"
+        org_segment = f"{input.organization_id}/" if input.organization_id else ""
+        object_key = (
+            f"call-recordings/{org_segment}{input.call_id}/{ts}_{input.url_type}.mp3"
+        )
         audio_data = {"bytes": audio_bytes}
         s3_url = upload_audio_to_s3(audio_data, object_key=object_key)
 
@@ -550,7 +696,8 @@ class LivekitService(VoiceServiceBlueprint):
         service_provider_call_id stores the room name (call_{execution_id}),
         which is what initiate_inbound_call returns as provider_call_id.
         """
-        from ee.voice.semantics import FAGICallData; from simulate.semantics import CallExecutionStatus, CallType
+        from ee.voice.semantics import FAGICallData
+        from simulate.semantics import CallExecutionStatus, CallType
 
         provider_data = call_execution.provider_call_data or {}
         lk_data = provider_data.get(PROVIDER_KEY, {})
@@ -692,9 +839,11 @@ class LivekitService(VoiceServiceBlueprint):
             )
 
         # Read token usage from provider_call_data
-        usage = provider_data_raw.get("usage", {})
+        raw_usage = provider_data_raw.get("usage")
+        usage = raw_usage if isinstance(raw_usage, dict) else {}
         token_usage: dict[str, Any] = {}
-        llm_usage = usage.get("llm", {})
+        raw_llm = usage.get("llm")
+        llm_usage = raw_llm if isinstance(raw_llm, dict) else {}
         if llm_usage:
             token_usage["llm"] = {
                 "prompt_tokens": llm_usage.get("prompt_tokens", 0)
@@ -706,7 +855,10 @@ class LivekitService(VoiceServiceBlueprint):
         return NormalizedTranscriptData(messages=messages, token_usage=token_usage)
 
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
         """Extract LiveKit egress recording, split into 4 tracks, persist to S3.
 
@@ -723,22 +875,39 @@ class LivekitService(VoiceServiceBlueprint):
         """
         from livekit.protocol.egress import EgressStatus
 
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.recording import (
             delete_egress_recording,
             poll_egress_completion,
             stream_egress_to_s3,
         )
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
 
         result = RecordingUrls()
         call_id_str = str(call_execution_id)
 
-        call = await CallExecution.objects.aget(id=call_execution_id)
+        call = await CallExecution.objects.select_related(
+            "test_execution__run_test"
+        ).aget(id=call_execution_id)
         provider_data = (
             call.provider_call_data.get(PROVIDER_KEY, {})
             if call.provider_call_data
             else {}
         )
+        if (
+            expected_provider_call_id is not None
+            and isinstance(provider_data, dict)
+            and provider_data.get("room_name")
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "livekit_recordings_skipped_for_other_call", call_id=call_id_str
+            )
+            return result
         egress_id = provider_data.get("egress_id")
 
         if not egress_id:
@@ -796,22 +965,32 @@ class LivekitService(VoiceServiceBlueprint):
         object_key = egress_info.file_results[0].filename
         loop = asyncio.get_running_loop()
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        s3_prefix = f"call-recordings/{call_id_str}/{ts}"
+        test_execution = getattr(call, "test_execution", None)
+        run_test = getattr(test_execution, "run_test", None) or getattr(
+            call, "run_test", None
+        )
+        org_id = getattr(run_test, "organization_id", None)
+        org_segment = f"{org_id}/" if org_id else ""
+        s3_prefix = f"call-recordings/{org_segment}{call_id_str}/{ts}"
 
         # 2. Stream all 4 tracks concurrently (each reads from S3 independently).
         #    return_exceptions=True so one failure doesn't cancel the others.
         track_specs = [
             ("stereo", f"{s3_prefix}_stereo_recording.mp3", None),
             ("mono", f"{s3_prefix}_recording.mp3", ["-ac", "1"]),
+            # The agent worker records the room with DUAL_CHANNEL_AGENT audio
+            # mixing: the agent participant, our simulator (the customer), on
+            # the left channel and everyone else, the tested agent (the
+            # assistant), on the right.
             (
                 "assistant",
                 f"{s3_prefix}_assistant_recording.mp3",
-                ["-filter_complex", "pan=mono|c0=c0"],
+                ["-filter_complex", "pan=mono|c0=c1"],
             ),
             (
                 "customer",
                 f"{s3_prefix}_customer_recording.mp3",
-                ["-filter_complex", "pan=mono|c0=c1"],
+                ["-filter_complex", "pan=mono|c0=c0"],
             ),
         ]
 
@@ -843,16 +1022,17 @@ class LivekitService(VoiceServiceBlueprint):
             elif track_name == "customer":
                 result.customer_recording_url = outcome
 
-        # 6. Store recording URLs in provider_call_data.
-        # Individual keys for internal use, plus a "recording" dict with the
-        # standard keys (stereo/assistant/customer/combined) that the
-        # CallExecutionDetailSerializer.get_recordings() returns to the frontend.
-        existing_data = call.provider_call_data or {}
-        lk_data = existing_data.get(PROVIDER_KEY, {})
+        # 6. Merge only recording keys into provider_call_data under a row lock so
+        # a late finish cannot overwrite a rerun's bound workflow_id.
+        from simulate.repositories.call_execution import CallExecutionRepository
+
+        recording_updates: dict[str, Any] = {}
         if result.assistant_recording_url:
-            lk_data["assistant_recording_url"] = result.assistant_recording_url
+            recording_updates["assistant_recording_url"] = (
+                result.assistant_recording_url
+            )
         if result.customer_recording_url:
-            lk_data["customer_recording_url"] = result.customer_recording_url
+            recording_updates["customer_recording_url"] = result.customer_recording_url
 
         recording_dict: dict[str, str] = {}
         if result.stereo_recording_url:
@@ -863,11 +1043,11 @@ class LivekitService(VoiceServiceBlueprint):
             recording_dict["customer"] = result.customer_recording_url
         if result.recording_url:
             recording_dict["combined"] = result.recording_url
-        lk_data["recording"] = recording_dict
+        recording_updates["recording"] = recording_dict
 
-        existing_data[PROVIDER_KEY] = lk_data
-        call.provider_call_data = existing_data
-        await call.asave(update_fields=["provider_call_data"])
+        await CallExecutionRepository.merge_provider_call_data(
+            call_execution_id, PROVIDER_KEY, recording_updates
+        )
 
         # 7. Cleanup: delete raw egress file from S3
         try:
@@ -899,8 +1079,8 @@ class LivekitService(VoiceServiceBlueprint):
         pricing rates.  LLM rates come from litellm; STT/TTS/storage rates
         are configured in ``simulate.services.livekit.pricing.RATES``.
         """
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.pricing import calculate_call_costs
+        from simulate.models.test_execution import CallExecution
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         provider_data = (
@@ -908,10 +1088,11 @@ class LivekitService(VoiceServiceBlueprint):
             if call.provider_call_data
             else {}
         )
-        usage = provider_data.get("usage", {})
+        raw_usage = provider_data.get("usage")
+        usage = raw_usage if isinstance(raw_usage, dict) else {}
 
         if not usage:
-            return CostBreakdown()
+            return CostBreakdown(usage_snapshot={})
 
         costs = calculate_call_costs(
             usage,
@@ -924,7 +1105,31 @@ class LivekitService(VoiceServiceBlueprint):
             llm=float(costs["llm"]),
             tts=float(costs["tts"]),
             storage=float(costs["storage"]),
+            usage_snapshot=usage,
         )
+
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored LiveKit payload of ``expected_provider_call_id``."""
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        provider_data = (call.provider_call_data or {}).get(PROVIDER_KEY)
+        if not isinstance(provider_data, dict) or (
+            provider_data.get("room_name")
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "livekit_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        return await self.extract_costs(call_execution_id)
 
     async def fetch_and_store_call_data(
         self,
@@ -949,18 +1154,16 @@ class LivekitService(VoiceServiceBlueprint):
         from asgiref.sync import sync_to_async
 
         from simulate.models.test_execution import CallExecution, CallTranscript
+        from simulate.repositories.call_execution import CallExecutionRepository
 
         call = await CallExecution.objects.aget(id=call_execution_id)
-        update_fields: list[str] = []
-
-        # Store provider data (room metadata from initiate_call)
         existing_data = call.provider_call_data or {}
-        lk_data = existing_data.get(PROVIDER_KEY, {})
+        raw_lk = existing_data.get(PROVIDER_KEY)
+        lk_data = dict(raw_lk) if isinstance(raw_lk, dict) else {}
         if provider_data:
             lk_data.update(provider_data)
-        existing_data[PROVIDER_KEY] = lk_data
-        call.provider_call_data = existing_data
-        update_fields.append("provider_call_data")
+        scalar_updates: dict[str, Any] = {}
+        only_if_unset_scalars: dict[str, Any] = {}
 
         # Clean up LiveKit resources on failure/cancellation
         failed_statuses = {
@@ -1010,22 +1213,18 @@ class LivekitService(VoiceServiceBlueprint):
                 or (provider_data or {}).get("room_name")
                 or _room_name(str(call_execution_id))
             )
-            call.service_provider_call_id = room_name
-            update_fields.append("service_provider_call_id")
+            only_if_unset_scalars["service_provider_call_id"] = room_name
 
         # Store basic fields
         if end_reason:
-            call.ended_reason = end_reason
-            update_fields.append("ended_reason")
+            scalar_updates["ended_reason"] = end_reason
 
         from django.utils import timezone
 
-        call.ended_at = timezone.now()
-        update_fields.append("ended_at")
+        scalar_updates["ended_at"] = timezone.now()
 
         if duration_seconds is not None:
-            call.duration_seconds = int(duration_seconds)
-            update_fields.append("duration_seconds")
+            scalar_updates["duration_seconds"] = int(duration_seconds)
 
         # NOTE: Do NOT set call.status here. The Temporal workflow owns status
         # transitions via update_call_status activity (ONGOING → ANALYZING → COMPLETED).
@@ -1064,10 +1263,17 @@ class LivekitService(VoiceServiceBlueprint):
             )
         )()
 
-        call.transcript_available = message_count > 0
-        call.message_count = message_count
-        update_fields.extend(["transcript_available", "message_count"])
+        scalar_updates["transcript_available"] = message_count > 0
+        scalar_updates["message_count"] = message_count
 
-        await call.asave(update_fields=update_fields)
+        # Merge only the new provider_data keys and changed scalars under a row
+        # lock so a late first-run finish cannot overwrite a rerun's workflow_id.
+        await CallExecutionRepository.merge_provider_call_data(
+            call_execution_id,
+            PROVIDER_KEY,
+            dict(provider_data) if provider_data else {},
+            scalar_updates=scalar_updates,
+            only_if_unset_scalars=only_if_unset_scalars,
+        )
 
         return message_count, has_agent_message, has_customer_message

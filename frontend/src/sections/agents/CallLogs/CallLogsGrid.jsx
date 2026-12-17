@@ -6,19 +6,16 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   Box,
   Button,
-  MenuItem,
-  Pagination,
-  PaginationItem,
-  Select,
+  Link,
   Skeleton,
-  Stack,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -27,7 +24,6 @@ import {
   useCallLogs,
   prefetchCallLogs,
 } from "../helper";
-import Iconify from "src/components/iconify";
 import { useAgentDetailsStore } from "../store/agentDetailsStore";
 import TestDetailSideDrawer from "src/sections/test-detail/TestDetailDrawer/TestDetailSideDrawer";
 import {
@@ -51,13 +47,40 @@ import {
 } from "src/sections/projects/LLMTracing/listCursorPagination";
 import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterComponents/NumberQuickFilterPopover/NumberQuickFilterPopover";
 import { applyQuickFilters } from "src/sections/projects/LLMTracing/common";
-import {
-  OBSERVE_LIST_DEFAULT_PAGE_SIZE,
-  OBSERVE_LIST_PAGE_SIZE_OPTIONS,
-} from "src/config/runtime_limits";
+import { OBSERVE_LIST_DEFAULT_PAGE_SIZE } from "src/config/runtime_limits";
 import { dispatchObservePageChanged } from "src/sections/projects/observeEvents";
+import {
+  getListPagerState,
+  hasBufferedOverflowPage,
+  pickPagerMetadata,
+  pagerMetadataEquals,
+} from "src/sections/projects/LLMTracing/listPagerState";
+import CursorGridPagination from "src/sections/projects/LLMTracing/CursorGridPagination";
+import { useUrlState } from "src/routes/hooks/use-url-state";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import EmptyContent from "src/components/empty-content";
+import { RouterLink } from "src/routes/components";
+import { useSimulationAgents } from "src/hooks/useDashboards";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
+import {
+  OBSERVE_KNOWN_ISSUES_URL,
+  VOICE_OBSERVE_NOTICE,
+} from "src/utils/platformObserveAvailability";
+import useFitHeight from "src/hooks/use-fit-height";
 
-const CELL_HEIGHT_MAP = { Short: 40, Medium: 52, Large: 68, "Extra Large": 88 };
+// A grid that does not fit to the window hands useFitHeight no element, so it
+// never measures and the grid keeps its fixed height.
+const NO_FIT_REF = { current: null };
+
+const CELL_HEIGHT_MAP = {
+  Short: ROW_HEIGHT.default,
+  Medium: 52,
+  Large: 68,
+  "Extra Large": 88,
+};
 
 // Padding matches CallLogsCellRenderer.jsx so custom-col cells align with
 // the rest of the row.
@@ -74,7 +97,7 @@ const CustomColCellRenderer = (params) => {
         height: "100%",
       }}
     >
-      <Typography variant="body2" sx={{ fontSize: 13 }} noWrap>
+      <Typography variant="body2" sx={{ fontSize: 12 }} noWrap>
         {String(display)}
       </Typography>
     </Box>
@@ -86,7 +109,7 @@ const CustomColLoadingSkeleton = () => (
     variant="rectangular"
     width="80%"
     height={15}
-    sx={{ mx: 1, borderRadius: 0.5 }}
+    sx={{ mx: 1, borderRadius: "4px" }}
   />
 );
 
@@ -103,6 +126,122 @@ const TERMINAL_CALL_STATUSES = new Set([
 const isSelectableForAnnotation = (row) => {
   const status = String(row?.status || "").toLowerCase();
   return TERMINAL_CALL_STATUSES.has(status);
+};
+
+// Providers whose calls the scheduled job fetches, every 600 s
+// (futureagi/tfc/temporal/schedules/tracer.py). LiveKit and code agents have
+// no hosted call history, so the fetch line would be wrong for them.
+const FETCHED_VOICE_PROVIDERS = new Set([
+  "vapi",
+  "retell",
+  "eleven_labs",
+  "bland",
+  "twilio",
+]);
+const OBSERVABILITY_PROVIDERS = apiPath("/tracer/observability-provider/");
+const PROVIDER_FETCH_COPY =
+  "Calls from your connected provider are fetched about every 10 minutes.";
+const KEY_REJECTED_COPY =
+  "Last fetch failed: the provider rejected the API key.";
+const CHECK_SETTINGS_COPY =
+  "Check the API key and assistant ID in your agent's settings";
+
+// The Connected agents Definition tab shows the assistant ID and API key.
+const AgentSettingsLink = ({ projectId }) => {
+  const { data: agents } = useSimulationAgents();
+  const agent = (agents || []).find(
+    (candidate) => candidate?.observability_project_id === projectId,
+  );
+  return (
+    <Link
+      component={RouterLink}
+      href={
+        agent?.id
+          ? agentDetailPath(agent.id, "definition")
+          : CONNECTED_AGENTS_PATH
+      }
+      sx={{ fontSize: 12, fontWeight: 500 }}
+    >
+      {CHECK_SETTINGS_COPY}
+    </Link>
+  );
+};
+
+AgentSettingsLink.propTypes = {
+  projectId: PropTypes.string,
+};
+
+// OBS-SW-110: an empty project call list says how calls from a connected
+// provider arrive, whether the provider rejected the key on the last fetch,
+// the release notice, and where the key is set.
+const ProjectCallsEmptyState = ({ projectId }) => {
+  const { data: provider } = useQuery({
+    queryKey: ["observabilityProvider", projectId],
+    queryFn: () =>
+      axios.get(OBSERVABILITY_PROVIDERS, {
+        params: { project_id: projectId },
+      }),
+    select: (response) =>
+      (response?.data?.result?.providers || []).find(
+        (candidate) => candidate?.enabled,
+      ) || null,
+    enabled: Boolean(projectId),
+    staleTime: 60 * 1000,
+    // OBS-SW-171: this overlay shows only while the list is empty, so polling
+    // here surfaces a key the provider rejects after the page was opened.
+    refetchInterval: 60 * 1000,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+  const fetched = FETCHED_VOICE_PROVIDERS.has(provider?.provider);
+  const lastStatus = Number(provider?.last_fetch_error?.status_code);
+  const keyRejected = lastStatus === 401 || lastStatus === 403;
+
+  return (
+    <EmptyContent
+      title="No calls found"
+      // AG Grid overlays ignore the pointer unless the content opts back in.
+      sx={{ pointerEvents: "auto" }}
+      description={
+        fetched ? (
+          <>
+            <Box component="span" sx={{ display: "block" }}>
+              {PROVIDER_FETCH_COPY}
+            </Box>
+            {keyRejected && (
+              <Box
+                component="span"
+                sx={{
+                  display: "block",
+                  mt: 1,
+                  color: "status.danger.fg",
+                  fontWeight: 500,
+                }}
+              >
+                {KEY_REJECTED_COPY}
+              </Box>
+            )}
+            <Box component="span" sx={{ display: "block", mt: 1 }}>
+              {VOICE_OBSERVE_NOTICE}{" "}
+              <Link
+                href={OBSERVE_KNOWN_ISSUES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                sx={{ textDecoration: "underline" }}
+              >
+                Release notes: Known issues
+              </Link>
+            </Box>
+          </>
+        ) : undefined
+      }
+      action={fetched ? <AgentSettingsLink projectId={projectId} /> : undefined}
+    />
+  );
+};
+
+ProjectCallsEmptyState.propTypes = {
+  projectId: PropTypes.string,
 };
 
 const CallLogsGrid = React.forwardRef(function CallLogsGrid(
@@ -123,6 +262,10 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     hideDrawer = false,
     showErrors = false,
     setExtraFilters,
+    // The project's voice call list (LLMTracingView) fills the window down to
+    // its pagination, as the trace and span grids beside it do. Other hosts
+    // (agent call logs, the add-items dialog) keep the fixed height.
+    fitToWindow = false,
   },
   forwardedRef,
 ) {
@@ -133,20 +276,24 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       headerColumnBorder: false,
       wrapperBorder: { width: 0 },
       wrapperBorderRadius: 0,
-      rowBorder: { width: 1, color: "rgba(0,0,0,0.06)" },
+      rowBorder: { width: 1, color: theme.palette.divider },
       headerFontSize: "13px",
       headerFontWeight: 500,
       headerBackgroundColor: "transparent",
       headerTextColor: theme.palette.text.primary,
-      rowHoverColor: "rgba(120,87,252,0.04)",
+      rowHoverColor: theme.palette.action.hover,
     }),
     [theme],
   );
   const agTheme = useAgThemeWith(gridThemeParams);
   const queryClient = useQueryClient();
+  const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
   const [page, setPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(OBSERVE_LIST_DEFAULT_PAGE_SIZE);
-  const [totalPages, setTotalPages] = useState(1);
+  const [pagerState, setPagerState] = useState({
+    hasMore: false,
+    provenNext: false,
+  });
   const [cursorTransportRevision, advanceCursorTransport] = useState(0);
   const cursorPagination = useRef(
     createListCursorPagination({ pageParam: "page", pageOffset: 1 }),
@@ -171,7 +318,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     useState(cursorQuerySignature);
   const [callLogsColumnDefs, setCallLogsColumnDefs] = useState(null);
   const previousConfigRef = useRef({
-    configLength: undefined,
+    configIdentity: undefined,
     showMetricsIds: undefined,
     isLoading: undefined,
   });
@@ -196,13 +343,13 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       const rowId = params.data?.id || params.data?.trace_id;
       if (rowId && activeCallId && rowId === activeCallId) {
         return {
-          backgroundColor: "rgba(120, 87, 252, 0.08)",
+          backgroundColor: theme.palette.action.selected,
           cursor: "pointer",
         };
       }
       return { cursor: "pointer" };
     },
-    [activeCallId],
+    [activeCallId, theme.palette.action.selected],
   );
   // Reset the opaque chain synchronously whenever any query-shaping input
   // changes. A cursor is signed against the complete normalized request, not
@@ -252,6 +399,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     showMetricsIds: state.showMetricsIds,
   }));
   const gridRef = useRef(null);
+  const rootRef = useRef(null);
+  /* Fill to the bottom of the window from wherever the grid starts. */
+  const fitHeight = useFitHeight(fitToWindow ? rootRef : NO_FIT_REF);
   const refreshRows = useCallback(
     ({ preserveRows = false } = {}) => {
       if (module === "project") {
@@ -266,7 +416,8 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
           : [];
         cursorPagination.current.reset();
         setPage(1);
-        if (!preserveRowsDuringRefreshRef.current) setTotalPages(1);
+        if (!preserveRowsDuringRefreshRef.current)
+          setPagerState({ hasMore: false, provenNext: false });
         advanceCursorTransport((revision) => revision + 1);
         return true;
       }
@@ -365,10 +516,6 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       : data?.has_more === true &&
         typeof data?.next_cursor === "string" &&
         data.next_cursor.length > 0);
-  const hasCursorContract =
-    module === "project" &&
-    typeof data?.has_more === "boolean" &&
-    Object.prototype.hasOwnProperty.call(data || {}, "next_cursor");
   const readMessage =
     cursorContinuationPaused ||
     responseRows.length > 0 ||
@@ -385,6 +532,16 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     retainedRefreshRowsRef.current.length > 0 &&
     (isLoading || Boolean(error));
   const showLoadingSkeletons = isLoading && !hasRetainedRefreshRows;
+  // A settled, complete read of a live project grid that found no calls and
+  // has nothing more to read: the only state that looks up the provider.
+  const showProjectEmptyState =
+    module === "project" &&
+    enabled &&
+    Boolean(data) &&
+    !error &&
+    !showErrors &&
+    !readMessage &&
+    !hasCursorContinuation;
 
   useEffect(() => {
     if (isLoading || error || !data || !isUsableListRead) return;
@@ -444,29 +601,84 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     advanceCursorTransport((revision) => revision + 1);
   }, [cursorContinuationPaused]);
 
+  // The field list lives with its reader: pickPagerMetadata plucks exactly
+  // what getListPagerState consumes, so a field added there is picked up here
+  // with no hand-synced copy. Keep the object identity stable across renders
+  // that rebuild `data` (this file's own test mocks do) — the pager effect
+  // below depends on it, and a fresh object per render would refire it
+  // forever.
+  const pagerMetadataRef = useRef(null);
+  const nextPagerMetadata = pickPagerMetadata(data);
+  if (
+    pagerMetadataRef.current === null ||
+    !pagerMetadataEquals(pagerMetadataRef.current, nextPagerMetadata)
+  ) {
+    pagerMetadataRef.current = nextPagerMetadata;
+  }
+  const pagerMetadata = pagerMetadataRef.current;
+  const exactPageIsLastPage = exactPage ? exactPage.isLastPage : null;
+
   useEffect(() => {
-    if (!isLoading) {
-      const reportedPages = Number(data?.total_pages) || 1;
-      const continuationFloor = hasCursorContinuation ? page + 1 : page;
-      setTotalPages(
-        isUsableListRead
-          ? Math.max(
-              1,
-              continuationFloor,
-              hasCursorContract ? page : reportedPages,
-            )
-          : 1,
+    if (isLoading) return;
+    if (!isUsableListRead) {
+      setPagerState((prev) =>
+        prev.hasMore === false && prev.provenNext === false
+          ? prev
+          : { hasMore: false, provenNext: false },
       );
+      return;
     }
+    const { hasMore, provenNext } = getListPagerState({
+      metadata: pagerMetadata,
+      startRow: (page - 1) * pageLimit,
+      rowCount: responseRows.length,
+    });
+    // A page that is not terminal while the transport reports no further
+    // search window can only be a terminal response whose surplus rows are
+    // already buffered for the next page. Those rows are proven by
+    // construction, so they must stay reachable.
+    const bufferedOverflowPage = hasBufferedOverflowPage(
+      exactPageIsLastPage,
+      pagerMetadata,
+    );
+    const nextHasMore = hasMore || bufferedOverflowPage;
+    const nextProvenNext = provenNext || bufferedOverflowPage;
+    setPagerState((prev) =>
+      prev.hasMore === nextHasMore && prev.provenNext === nextProvenNext
+        ? prev
+        : { hasMore: nextHasMore, provenNext: nextProvenNext },
+    );
   }, [
-    data?.has_more,
-    data?.total_pages,
-    hasCursorContract,
-    hasCursorContinuation,
+    exactPageIsLastPage,
     isLoading,
     isUsableListRead,
     page,
+    pageLimit,
+    pagerMetadata,
+    responseRows.length,
   ]);
+
+  // CursorGridPagination is a controlled navigation surface; preserve the
+  // reset/dispatch side effects the removed MUI <Pagination> handlers used
+  // to run on every explicit user navigation.
+  const handlePageChange = useCallback(
+    (value) => {
+      if (value === page) return;
+      preserveRowsDuringRefreshRef.current = false;
+      retainedRefreshRowsRef.current = [];
+      if (module === "project") dispatchObservePageChanged(value);
+      setPage(value);
+    },
+    [module, page],
+  );
+
+  const handlePageSizeChange = useCallback((size) => {
+    preserveRowsDuringRefreshRef.current = false;
+    retainedRefreshRowsRef.current = [];
+    cursorPagination.current.reset();
+    setPage(1);
+    setPageLimit(size);
+  }, []);
 
   const rows = useMemo(() => {
     if (hasRetainedRefreshRows) return retainedRefreshRowsRef.current;
@@ -484,15 +696,15 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
   }, [hasRetainedRefreshRows, responseRows, showLoadingSkeletons]);
 
   // Pass full column list to parent (base + eval/annotation) for DisplayPanel.
-  // Use a ref to avoid re-firing when callLogsColumnDefs reference changes
-  // but content is the same (prevents render loops).
-  const lastReportedDefsLenRef = useRef(null);
+  // Hidden grids mount before the project source is known. Do not consume
+  // their initial config, and do not use column count as a content identity.
+  const lastReportedConfigRef = useRef(null);
   useEffect(() => {
-    if (
-      callLogsColumnDefs?.length > 0 &&
-      callLogsColumnDefs.length !== lastReportedDefsLenRef.current
-    ) {
-      lastReportedDefsLenRef.current = callLogsColumnDefs.length;
+    if (!enabled) {
+      lastReportedConfigRef.current = null;
+      return;
+    }
+    if (callLogsColumnDefs?.length > 0) {
       const colConfig = callLogsColumnDefs
         .filter((c) => c.field)
         .map((c) => ({
@@ -504,20 +716,32 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
             ? "Evaluation Metrics"
             : "Call Columns",
         }));
-      onConfigLoaded(colConfig);
+      const identity = JSON.stringify([module, id, colConfig]);
+      if (identity !== lastReportedConfigRef.current) {
+        lastReportedConfigRef.current = identity;
+        onConfigLoaded(colConfig);
+      }
     }
-  }, [callLogsColumnDefs, onConfigLoaded]);
+  }, [callLogsColumnDefs, enabled, id, module, onConfigLoaded]);
 
   // Numbered agent-definition pages are safe to prefetch. Project pages use
   // a mutable, forward-only signed cursor chain; speculative reads can be
   // replayed by React Query when they become visible, racing the same chain
   // and multiplying expensive list calls.
   useEffect(() => {
+    // Decided from this page's own read: pagerState still describes the
+    // previous page for a render after a page change, and trusting it here
+    // asks for a page past the end.
+    const currentPageProvesNext = getListPagerState({
+      metadata: pagerMetadata,
+      startRow: (page - 1) * pageLimit,
+      rowCount: responseRows.length,
+    }).provenNext;
     if (
       module !== "project" &&
       isUsableListRead &&
       responseRows.length > 0 &&
-      page < totalPages &&
+      currentPageProvesNext &&
       (!exactPage || exactPage.canPrefetch)
     ) {
       prefetchCallLogs(queryClient, {
@@ -530,9 +754,8 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       });
     }
   }, [
-    data,
     page,
-    totalPages,
+    pagerMetadata,
     queryClient,
     module,
     id,
@@ -543,14 +766,14 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     responseRows.length,
   ]);
 
-  const configLength = data?.config?.length;
+  const configIdentity = JSON.stringify([module, id, data?.config]);
   if (
-    previousConfigRef.current.configLength !== configLength ||
+    previousConfigRef.current.configIdentity !== configIdentity ||
     previousConfigRef.current.showMetricsIds !== showMetricsIds ||
     previousConfigRef.current.isLoading !== showLoadingSkeletons
   ) {
     previousConfigRef.current = {
-      configLength,
+      configIdentity,
       showMetricsIds,
       isLoading: showLoadingSkeletons,
     };
@@ -684,7 +907,13 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
   );
 
   return (
-    <Box sx={{ height: "78vh", display: "flex" }}>
+    <Box
+      ref={rootRef}
+      sx={{
+        height: fitToWindow && fitHeight ? `${fitHeight}px` : "78vh",
+        display: "flex",
+      }}
+    >
       <Box
         className="ag-theme-alpine"
         sx={{
@@ -736,10 +965,10 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
               px: 1.5,
               py: 0.75,
               fontSize: 12,
-              color: "warning.main",
-              bgcolor: "warning.lighter",
+              color: "status.warning.fg",
+              bgcolor: "status.warning.bg",
               borderBottom: "1px solid",
-              borderColor: "warning.light",
+              borderColor: "status.warning.border",
             }}
           >
             {readMessage}
@@ -769,23 +998,28 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
                 : undefined
             }
             pagination={false}
-            noRowsOverlayComponent={() =>
-              cursorContinuationPaused
-                ? null
-                : NoRowsOverlay(
-                    <Typography
-                      sx={{
-                        fontSize: 14,
-                        fontWeight: 400,
-                        color: "text.secondary",
-                      }}
-                    >
-                      {readMessage ||
-                        (showErrors ? "No error found" : "No calls found")}
-                    </Typography>,
-                  )
-            }
+            noRowsOverlayComponent={() => {
+              if (cursorContinuationPaused) return null;
+              if (showProjectEmptyState)
+                return <ProjectCallsEmptyState projectId={id} />;
+              return NoRowsOverlay(
+                readMessage ||
+                  (showErrors ? "No error found" : "No calls found"),
+              );
+            }}
             getRowStyle={getRowStyle}
+            onCellClicked={(params) => {
+              const colDef = params?.column?.getColDef?.();
+              const sourceColumn = colDef?.context?.sourceColumn;
+              const isEvalCell =
+                sourceColumn?.groupBy === "Evaluation Metrics" ||
+                String(colDef?.field || "").startsWith("eval_outputs.");
+              if (isEvalCell) {
+                setEvalFocus(true);
+              } else {
+                removeEvalFocus();
+              }
+            }}
             onRowClicked={(params) => {
               onRowClicked(params, page, pageLimit);
             }}
@@ -815,7 +1049,14 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
                           currentPageSize > 0 &&
                           selectedRows.length === currentPageSize,
                         currentPageSize,
-                        totalPages,
+                        // LLMTracingView's "select all matching filter" banner
+                        // still reads totalPages as an upper-bound estimate
+                        // (totalPages * pageLimit) when the backend hasn't
+                        // reported an exact count. Publish only what the
+                        // cursor contract has proven — page+1 when a further
+                        // page is proven to have rows, otherwise page — never
+                        // an unproven guess.
+                        totalPages: page + (pagerState.provenNext ? 1 : 0),
                         pageLimit,
                         totalMatching,
                         totalMatchingIsLowerBound:
@@ -847,96 +1088,26 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
           setFilters={setExtraFilters}
         />
 
-        {/* Footer controls */}
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          sx={{ p: 1, borderTop: "1px solid var(--border-default)" }}
-        >
-          <Stack gap={1} direction="row" alignItems="center">
-            <Typography
-              typography="s2"
-              color="text.primary"
-              fontWeight="fontWeightRegular"
-            >
-              Results per page
-            </Typography>
-
-            <Select
-              size="small"
-              id="page-size-select"
-              value={pageLimit}
-              onChange={(e) => {
-                preserveRowsDuringRefreshRef.current = false;
-                retainedRefreshRowsRef.current = [];
-                cursorPagination.current.reset();
-                setPage(1);
-                setPageLimit(Number(e.target.value));
-              }}
-              sx={{ height: 36, bgcolor: "background.paper" }}
-            >
-              {OBSERVE_LIST_PAGE_SIZE_OPTIONS.map((size) => (
-                <MenuItem key={size} value={size}>
-                  {size}
-                </MenuItem>
-              ))}
-            </Select>
-          </Stack>
-
-          <Pagination
-            count={isUsableListRead ? totalPages : 1}
-            variant="outlined"
-            shape="rounded"
-            page={isUsableListRead ? page : 1}
-            color="primary"
-            disabled={!isUsableListRead}
-            onChange={(e, value) => {
-              if (value === page) return;
-              preserveRowsDuringRefreshRef.current = false;
-              retainedRefreshRowsRef.current = [];
-              if (module === "project") dispatchObservePageChanged(value);
-              setPage(value);
-            }}
-            renderItem={(item) => (
-              <PaginationItem
-                {...item}
-                sx={{
-                  borderRadius: "4px",
-                  bgcolor: "background.paper",
-                }}
-                slots={{
-                  previous: () => (
-                    <Box display={"flex"} alignItems={"center"} gap={0.5}>
-                      <Iconify
-                        icon="octicon:chevron-left-24"
-                        width={18}
-                        height={18}
-                        sx={{
-                          path: { strokeWidth: 1.5 },
-                        }}
-                      />{" "}
-                      Back
-                    </Box>
-                  ),
-                  next: () => (
-                    <Box display={"flex"} alignItems={"center"} gap={0.5}>
-                      Next{" "}
-                      <Iconify
-                        icon="octicon:chevron-right-24"
-                        width={18}
-                        height={18}
-                        sx={{
-                          path: { strokeWidth: 1.5 },
-                        }}
-                      />
-                    </Box>
-                  ),
-                }}
-              />
-            )}
-          />
-        </Stack>
+        <CursorGridPagination
+          disabled={isLoading || !isUsableListRead}
+          loading={isLoading}
+          page={isUsableListRead ? page : 1}
+          pageSize={pageLimit}
+          hasMore={pagerState.hasMore}
+          provenNext={pagerState.provenNext}
+          rowCount={isUsableListRead && !isLoading ? responseRows.length : null}
+          totalCount={
+            isUsableListRead
+              ? getListPagerState({
+                  metadata: pagerMetadata,
+                  startRow: (page - 1) * pageLimit,
+                  rowCount: responseRows.length,
+                }).exactTotal
+              : null
+          }
+          onPageChange={handlePageChange}
+          onPageSizeChange={handlePageSizeChange}
+        />
       </Box>
     </Box>
   );
@@ -959,4 +1130,5 @@ CallLogsGrid.propTypes = {
   hideDrawer: PropTypes.bool,
   showErrors: PropTypes.bool,
   setExtraFilters: PropTypes.func,
+  fitToWindow: PropTypes.bool,
 };

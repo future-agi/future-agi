@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import sys
+
 import redis
 import structlog
 from django.conf import settings
@@ -23,7 +25,6 @@ from tfc.logging.sentry import capture_message
 logger = structlog.get_logger(__name__)
 
 STREAM_KEY = "usage:events"
-STREAM_MAXLEN = 1_000_000
 
 _redis_client: Optional[redis.Redis] = None
 _consumer_started: bool = False
@@ -46,7 +47,13 @@ def emit(event: UsageEvent) -> None:
 
     On Redis failure: logs the error, does NOT raise.
     The user's action must not fail because metering failed.
+
+    A no-op unless settings.USAGE_EVENTS_ENABLED: without the consumer that
+    drains the stream, it would only grow until Redis is full.
     """
+    if not settings.USAGE_EVENTS_ENABLED:
+        return
+
     # Lazy-start the consumer workflow on first emit (singleton, non-blocking)
     global _consumer_started
     if not _consumer_started:
@@ -84,7 +91,7 @@ def emit(event: UsageEvent) -> None:
             elif value is not None:
                 data[key] = str(value)
 
-        get_redis().xadd(STREAM_KEY, data, maxlen=STREAM_MAXLEN)
+        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
     except Exception:
         # Fire-and-forget billing: a failure here is permanently lost usage,
         # otherwise invisible. The structured log already reaches Sentry via the
@@ -104,3 +111,49 @@ def emit(event: UsageEvent) -> None:
             tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
             context={"billing": {"org_id": event.org_id, "amount": event.amount}},
         )
+
+
+_DEFAULT_EMIT = emit
+
+
+def emit_with_ack(event: UsageEvent) -> bool:
+    """Emit a usage event and return True iff it was written to the Redis Stream."""
+    current_emit = sys.modules[__name__].__dict__.get("emit")
+    if callable(current_emit) and current_emit is not _DEFAULT_EMIT:
+        res: object = current_emit(event)
+        return res is not False
+    if not settings.USAGE_EVENTS_ENABLED:
+        return False
+
+    try:
+        data = {
+            "event_id": event.event_id,
+            "org_id": event.org_id,
+            "event_type": event.event_type,
+            "amount": str(event.amount),
+            "timestamp": event.timestamp.isoformat(),
+        }
+        workspace_id = getattr(event, "workspace_id", None)
+        if workspace_id:
+            data["workspace_id"] = str(workspace_id)
+        for key, value in event.properties.items():
+            if value is not None:
+                data[key] = str(value)
+
+        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        return True
+    except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
+        logger.error(
+            "usage_emit_failed",
+            org_id=event.org_id,
+            event_type=event.event_type,
+            amount=event.amount,
+            exc_info=True,
+        )
+        capture_message(
+            "usage_emit_failed: billing event dropped",
+            level="error",
+            tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
+            context={"billing": {"org_id": event.org_id, "amount": event.amount}},
+        )
+        return False

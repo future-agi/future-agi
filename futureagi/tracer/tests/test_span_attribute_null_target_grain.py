@@ -1,8 +1,8 @@
-import os
 from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from clickhouse_connect.driver.binding import finalize_query
 
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
@@ -30,17 +30,25 @@ def _attribute_filter(operation: str) -> dict:
 
 
 def _surface_query(surface: str, operation: str) -> str:
+    """Return the surface query with its attribute key rendered in place.
+
+    The compiler binds attribute keys as parameters rather than inlining them,
+    so these grain assertions are made against the statement the database
+    actually receives.
+    """
     builder_cls = {
         "trace": TraceListQueryBuilder,
         "voice": VoiceCallListQueryBuilder,
         "session": SessionListQueryBuilder,
         "span": SpanListQueryBuilder,
     }[surface]
-    query, _ = builder_cls(
+    query, params = builder_cls(
         project_id=PROJECT_ID,
         filters=[_attribute_filter(operation)],
     ).build()
-    return query
+    assert params["attr_key_1"] == "coupon"
+    assert "'coupon'" not in query
+    return finalize_query(query, params)
 
 
 def _bounded_surface_query(surface: str, operation: str) -> str:
@@ -178,40 +186,20 @@ def test_bounded_surfaces_apply_attribute_nullness_at_target_grain(
     assert expected in query
     assert forbidden not in query
     if surface == "session":
-        assert "GROUP BY project_id, session_id, trace_id" in query
-        assert "FROM matching_scalar_traces" in query
-
-
-def _local_ch25_client():
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("physical-version proof is restricted to local ClickHouse")
-    try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "29010")),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=2,
-            send_receive_timeout=10,
-        )
-        client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable: {exc!r}")
-    return client
+        assert "GROUP BY project_id, session_id" in query
+        assert "FROM resolved_candidate_scalar_spans" in query
+        assert "FROM matching_scalar_traces" not in query
 
 
 @pytest.mark.integration
 def test_trace_attribute_nullness_replays_versions_and_tombstones():
+    # The shared opener reaches only a loopback or proven CI sidecar
+    # ClickHouse, and drops the owned database on exit.
+    from conftest import _ch_test_native_client, _ch_test_owned_database
     from tracer.services.clickhouse.v2.query_builders.filters import (
         ClickHouseFilterBuilderV2,
     )
 
-    client = _local_ch25_client()
-    database = f"test_span_attr_null_rmt_{uuid4().hex}"
     project_id = str(uuid4())
     started_at = datetime(2026, 8, 25, 12)
     traces = {
@@ -220,9 +208,10 @@ def test_trace_attribute_nullness_replays_versions_and_tombstones():
         "added": (0, 1),
     }
 
-    try:
-        client.execute(f"CREATE DATABASE {database}")
-        client.execute(f"USE {database}")
+    with (
+        _ch_test_owned_database("test_span_attr_null_rmt_") as database,
+        _ch_test_native_client(database=database, send_receive_timeout=10) as client,
+    ):
         client.execute(
             """
             CREATE TABLE spans
@@ -286,8 +275,13 @@ def test_trace_attribute_nullness_replays_versions_and_tombstones():
         for operation, expected_index in (("is_null", 0), ("is_not_null", 1)):
             predicate, params = builder.translate([_attribute_filter(operation)])
             assert "argMax(is_deleted, _version)" in predicate
+            # The attribute key is bound, not inlined. The predicate below is
+            # executed with those bindings intact, so render a copy purely to
+            # assert the key reaches the statement ClickHouse receives.
+            assert params["attr_key_1"] == "coupon"
+            assert "'coupon'" not in predicate
             assert "argMax(toUInt8(mapContains(attrs_string, 'coupon')), _version)" in (
-                predicate
+                finalize_query(predicate, {**params, "project_id": project_id})
             )
             assert "GROUP BY project_id, trace_id, id, start_time" in predicate
             for trace_id, expected in traces.items():
@@ -307,6 +301,40 @@ def test_trace_attribute_nullness_replays_versions_and_tombstones():
                     },
                 )[0][0]
                 assert result == expected[expected_index]
-    finally:
-        client.execute("USE default")
-        client.execute(f"DROP DATABASE IF EXISTS {database}")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "surface,operation,expected",
+    [
+        ("sessions", "is_null", 1),
+        ("sessions", "is_not_null", 1),
+        ("traces", "is_null", 2),
+        ("traces", "is_not_null", 1),
+    ],
+)
+def test_independent_null_oracle_groups_at_displayed_entity(
+    surface, operation, expected
+):
+    from types import SimpleNamespace
+
+    from tracer.tests.integration.test_list_endpoints_filter_count import (
+        _expected_count,
+    )
+
+    rows = [
+        SimpleNamespace(trace_id="a", session_id="one", has_key=True),
+        SimpleNamespace(trace_id="b", session_id="one", has_key=False),
+        SimpleNamespace(trace_id="c", session_id="two", has_key=False),
+    ]
+    case = SimpleNamespace(
+        meta_kind=None,
+        aggregate_predicate=None,
+        col_type="SPAN_ATTRIBUTE",
+        filter_op=operation,
+        target_type=surface,
+        expected_predicate=lambda row: (
+            row.has_key if operation == "is_not_null" else not row.has_key
+        ),
+    )
+    assert _expected_count(case, rows) == expected

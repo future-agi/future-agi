@@ -1,9 +1,14 @@
 import React from "react";
 import { Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import {
+  BrowserRouter,
+  createRoutesFromChildren,
+  matchRoutes,
+  useLocation,
+  useNavigationType,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import "./utils/apexchartsCompat";
 
 // Self-hosted Inter font — loads from bundle, no external request to Google Fonts
 import "@fontsource/inter/400.css";
@@ -12,48 +17,66 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 
 import App from "./app";
+import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import { captureAwsMarketplaceLinkCode } from "./auth/aws-marketplace-link";
 import { SplashScreen } from "./components/loading-screen";
-import {
-  CellSelectionModule,
-  ClipboardModule,
-  MasterDetailModule,
-  MenuModule,
-  RichSelectModule,
-  ServerSideRowModelApiModule,
-  ServerSideRowModelModule,
-  StatusBarModule,
-} from "ag-grid-enterprise";
-import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
-
-ModuleRegistry.registerModules([
-  AllCommunityModule,
-  ServerSideRowModelModule,
-  ServerSideRowModelApiModule,
-  StatusBarModule,
-  MasterDetailModule,
-  RichSelectModule,
-  MenuModule,
-  ClipboardModule,
-  CellSelectionModule,
-]);
-import { LicenseManager } from "ag-grid-enterprise";
 import {
   CURRENT_ENVIRONMENT,
   GOOGLE_SITE_KEY,
   HOST_API,
   SENTRY_DSN,
 } from "./config-global";
-import { worker } from "./_mock/api/browser";
 import * as Sentry from "@sentry/react";
+import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
+import {
+  redactEmbedSecrets,
+  scrubEmbedSecrets,
+} from "./sections/omega/embed/telemetry/guard";
+import {
+  sentryBeforeBreadcrumb,
+  sentryScrubEvent,
+  sentryShouldTraceRequest,
+} from "./sections/omega/embed/telemetry/sdk-guards";
+import {
+  noteSentryReplayPath,
+  samlUrlPrivacyIntegration,
+  scrubSamlBreadcrumb,
+  scrubSamlSpan,
+  scrubSamlTelemetryEvent,
+} from "./utils/saml-telemetry-urls";
+import {
+  insightsUrlPrivacyIntegration,
+  scrubInsightsBreadcrumb,
+  scrubInsightsEvent,
+  scrubInsightsSpan,
+} from "./utils/insights-telemetry";
+import { applyReplayRouteRule } from "./utils/sentry-replay-routes";
+import {
+  scrubBlockedUiBreadcrumb,
+  withoutDocumentAddresses,
+} from "./utils/replay-link-events";
+import {
+  resolveSentryRelease,
+  scrubSentryUserPii,
+} from "./utils/sentry-privacy";
 import logger from "./utils/logger";
+import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
-import { initPostHog } from "./utils/PostHog";
-import { initGoogleAds } from "./utils/googleAds";
-import { initReddit } from "./utils/redditAds";
-import { initTwitter } from "./utils/twitterAds";
+import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
+// Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
+// loads from VITE_GA_ID (googleAnalytics.js) and Google Tag Manager from
+// VITE_GTM_ID (index.html). To restore a pixel, uncomment its import and call
+// below.
+// import { initGoogleAds } from "./utils/googleAds";
+// import { initReddit } from "./utils/redditAds";
+// import { initTwitter } from "./utils/twitterAds";
 import { applyTranslationDomGuard } from "./utils/translationDomGuard";
 
 applyTranslationDomGuard();
+
+// Move an AWS Marketplace link code out of the address bar before Sentry,
+// PostHog or the router read the URL.
+captureAwsMarketplaceLinkCode();
 
 const IS_PRODUCTION = CURRENT_ENVIRONMENT === "production";
 const DEFAULT_TRACES_SAMPLE_RATE = IS_PRODUCTION ? 0.1 : 1.0;
@@ -64,6 +87,11 @@ const configuredTracesSampleRate = Number(
 const sentryTracesSampleRate = Number.isFinite(configuredTracesSampleRate)
   ? configuredTracesSampleRate
   : DEFAULT_TRACES_SAMPLE_RATE;
+
+// Local-only: stream traces to the Spotlight viewer on :8969 instead of
+// sentry.io. Start it with `npx @spotlightjs/spotlight`.
+const SENTRY_SPOTLIGHT_ENABLED =
+  import.meta.env.DEV && import.meta.env.VITE_SENTRY_SPOTLIGHT === "true";
 
 // Browser/extension/network errors that are never actionable. Dropping them
 // keeps the issue stream focused on real application bugs.
@@ -108,24 +136,40 @@ const SENTRY_IGNORE_ERRORS = [
 
 Sentry.init({
   dsn: SENTRY_DSN,
+  transport: (options) =>
+    guardSentryTransport(Sentry.makeFetchTransport(options)),
   // Do not attach IP/user PII automatically; user context is set explicitly
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
   environment: CURRENT_ENVIRONMENT || "development",
-  release: import.meta.env.VITE_APP_VERSION || undefined,
+  release: resolveSentryRelease(),
   integrations: [
-    Sentry.browserTracingIntegration({
+    // Router-aware tracing names page loads by route pattern
+    // (/dashboard/observe/:id) instead of the raw URL, so each page
+    // aggregates into one row in Sentry.
+    Sentry.reactRouterV6BrowserTracingIntegration({
+      useEffect: React.useEffect,
+      useLocation,
+      useNavigationType,
+      createRoutesFromChildren,
+      matchRoutes,
+      enableInp: false,
+      beforeStartSpan: (options) => ({
+        ...options,
+        name: redactEmbedSecrets(options.name),
+      }),
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
+      // Nor requests to a local Studio/Console server on loopback.
       shouldCreateSpanForRequest: (url) =>
         !/(?:googleadservices|googletagmanager|google-analytics|doubleclick|googlesyndication|redditstatic|reddit\.com|ads-twitter|t\.co|analytics\.twitter)\.com/i.test(
           url,
-        ),
+        ) && sentryShouldTraceRequest(url),
     }),
-    // Mask text and media in session replays so we never stream customer
-    // content (prompts, PII, uploads) to a third party.
-    Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true }),
+    samlUrlPrivacyIntegration(),
+    insightsUrlPrivacyIntegration(),
+    ...(SENTRY_SPOTLIGHT_ENABLED ? [Sentry.spotlightBrowserIntegration()] : []),
   ],
   // 100% tracing in production is expensive and noisy; sample at 10% there and
   // keep full fidelity in lower environments. Override via VITE_SENTRY_TRACES_SAMPLE_RATE.
@@ -137,6 +181,32 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
+  // Each hook runs the SAML projection first, then Insights, then the replay
+  // and previewed-document scrubbers, then the embed scrubber. A click or key
+  // breadcrumb loses what an element inside a replay block shows
+  // (scrubBlockedUiBreadcrumb). Events, transactions and spans lose the
+  // address of a previewed document (withoutDocumentAddresses); breadcrumbs
+  // lose it inside the events that send them.
+  beforeBreadcrumb: (breadcrumb, hint) =>
+    sentryBeforeBreadcrumb(
+      scrubBlockedUiBreadcrumb(
+        scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+        hint,
+      ),
+    ),
+  // Standalone SDK span envelopes are sent without beforeSendTransaction.
+  beforeSendSpan: (span) =>
+    scrubEmbedSecrets(
+      withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    ),
+  beforeSendTransaction: (event) =>
+    scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
+      ),
+    ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
   // be null (e.g. "Cannot read properties of null (reading 'useContext')").
@@ -149,7 +219,7 @@ Sentry.init({
       ),
     );
     if (fromViteDeps) return null;
-    // Drop errors originating entirely inside the Mixpanel/rrweb session
+    // Drop errors originating entirely inside the rrweb session
     // recorder. These surface as generic "reading 'logs'" TypeErrors thrown
     // from third-party recorder internals (no app frames) and are not
     // actionable application bugs.
@@ -161,35 +231,38 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return event;
+    return scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
+      ),
+    );
   },
 });
 
 // Initialize PostHog (autocapture, session replay, web vitals)
 initPostHog();
 
-// Initialize Google Ads + GA4 (no-op if env vars are unset)
-initGoogleAds();
-
-// Initialize Reddit pixel (no-op if env vars are unset)
-initReddit();
-
-// Initialize Twitter (X) pixel (no-op if env vars are unset)
-initTwitter();
+// Ad pixels are disabled (see the imports above).
+// initGoogleAds();
+// initReddit();
+// initTwitter();
 
 if (
   CURRENT_ENVIRONMENT === "local" &&
   import.meta.env.VITE_ENABLE_MSW !== "false"
 ) {
   logger.debug("STARTING MOCK SERVER");
-  worker.start({ onUnhandledRequest: "bypass" });
+  // Loaded only here so the mock server never ships in the first-load bundle.
+  import("./_mock/api/browser").then(({ worker }) =>
+    worker.start({ onUnhandledRequest: "bypass" }),
+  );
 }
-
-LicenseManager.setLicenseKey(import.meta.env.VITE_AG_GRID_LICENSE_KEY);
 
 // Register service worker in production
 if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
+  const registerServiceWorker = () => {
     navigator.serviceWorker
       .register("/service-worker.js")
       .then((registration) => {
@@ -237,16 +310,88 @@ if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
         // instead of a Sentry error (FRONTEND-1DQ / FRONTEND-13X).
         logger.warn("ServiceWorker registration failed:", error);
       });
-  });
+  };
+  // This module is imported after the page guards run, so the window load
+  // event may already have fired by the time it executes.
+  if (document.readyState === "complete") {
+    registerServiceWorker();
+  } else {
+    window.addEventListener("load", registerServiceWorker);
+  }
 }
 
 // ----------------------------------------------------------------------
 
+function ReplayRoute() {
+  const { pathname } = useLocation();
+  React.useLayoutEffect(() => {
+    // Remember token-bearing routes even if Replay loads after this commit.
+    noteSentryReplayPath(pathname);
+    syncPostHogReplay(pathname);
+    // Sentry Replay records nothing on Insights, sign-in and Omega frame pages.
+    applyReplayRouteRule(pathname);
+  }, [pathname]);
+  return null;
+}
+
+// Schedule from a committed React tree, then yield the animation frame to paint.
+// Replay only buffers from this point; earlier errors still reach Sentry but
+// cannot include a replay of the interval before the integration was added.
+function AfterFirstPaint() {
+  React.useEffect(() => {
+    let timer;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        const client = Sentry.getClient();
+        const canStartReplay = () =>
+          !cancelled &&
+          client === Sentry.getClient() &&
+          client?.getTransport() &&
+          client.getOptions().enabled !== false &&
+          !client.getIntegrationByName("Replay");
+        if (!canStartReplay()) return;
+        import("./utils/sentry-replay")
+          .then(({ createSentryReplay }) => {
+            // Recheck after loading: the client may have been disabled or closed.
+            if (canStartReplay()) {
+              Sentry.addIntegration(createSentryReplay());
+              // The first page may already be one Replay must not record.
+              applyReplayRouteRule(window.location.pathname);
+            }
+          })
+          .catch((error) =>
+            logger.warn("Failed to load Sentry Replay:", error),
+          );
+      }, 0);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, []);
+  return null;
+}
+
 const root = ReactDOM.createRoot(document.getElementById("root"));
+
+bootstrapSamlSession();
+
+// With VITE_OMEGA_CONSOLE unset, the Omega products show only where this
+// origin's Omega gateway answers (sections/omega/shell/gatewayProbe.js). Ask it
+// once as the app boots; the first render does not wait. A set switch ("1",
+// "0", "false") asks nothing.
+settleOmegaConsoleSwitch();
 
 root.render(
   <HelmetProvider>
-    <BrowserRouter>
+    <AfterFirstPaint />
+    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+        state (useUrlState) writes window.location and compares it with the
+        router's searchParams; both change in the same render. */}
+    <BrowserRouter useTransitions={false}>
+      <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>
           <App />

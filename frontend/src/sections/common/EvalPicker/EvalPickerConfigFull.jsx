@@ -1,3 +1,4 @@
+import { classicExperimentEvalSelection } from "src/launch/experimentExecutionPin";
 import {
   Box,
   Button,
@@ -14,11 +15,14 @@ import {
   Typography,
 } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import { enqueueSnackbar } from "notistack";
 import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
 import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { FAGI_MODEL_VALUES } from "src/sections/evals/components/ModelSelector";
+import { DecisionJudgesContext } from "src/sections/common/DecisionJudges/DecisionJudgesContext";
 import PropTypes from "prop-types";
 import React, {
   useCallback,
@@ -31,6 +35,7 @@ import { useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
+import { activeTaskCompositeMapping } from "src/sections/tasks/taskEvalMapping";
 import TaskFilterBar from "src/sections/tasks/components/TaskFilterBar";
 import { buildApiFilterArray } from "src/sections/tasks/components/TaskLivePreview";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
@@ -47,15 +52,34 @@ import LLMPromptEditor from "src/sections/evals/components/LLMPromptEditor";
 import CodeEvalEditor from "src/sections/evals/components/CodeEvalEditor";
 import OutputTypeConfig from "src/sections/evals/components/OutputTypeConfig";
 import FewShotExamples from "src/sections/evals/components/FewShotExamples";
+import JevOutputConfig from "src/sections/evals/components/JevOutputConfig";
+import {
+  hasExtraJevMessages,
+  orderChoiceScores,
+} from "src/sections/evals/utils/jevMapping";
+import useDecisionBinding, {
+  normalizeDecisionOutput,
+} from "./useDecisionBinding";
+import {
+  decisionQuestionType,
+  isNativeJevModel,
+} from "src/sections/evals/utils/decisionModels";
+import { withoutInstructions } from "src/sections/common/DecisionJudges/decisionModels";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
-import { useCompositeChildrenUnionKeys } from "src/sections/evals/hooks/useCompositeChildrenKeys";
+import { useCompositeChildrenInputs } from "src/sections/evals/hooks/useCompositeChildrenKeys";
 import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
 import CreateSimulationPreviewMode from "src/sections/evals/components/CreateSimulationPreviewMode";
 import TestPlayground from "src/sections/evals/components/TestPlayground";
 import VersionBadge from "src/sections/evals/components/VersionBadge";
+import { RECORDED_VERSION_TOOLTIP } from "src/sections/evals/Helpers/evalVersionCopy";
 import EvalTypeBadge from "src/sections/evals/components/EvalTypeBadge";
+import {
+  isTypedEvalType,
+  typedOwnJudgeOf,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
+import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindingConfig";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
 import {
@@ -67,6 +91,7 @@ import {
   normalizeEvalPickerEval,
 } from "./evalPickerValue";
 import { getEvalBaseName } from "src/sections/common/EvaluationDrawer/common";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import {
   canonicalEntries,
   extractVariablesFromMessages,
@@ -81,8 +106,33 @@ import {
   extractCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
+  hostContextDefaults,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
+import AllowNaSwitch from "./AllowNaSwitch";
+import {
+  DEFAULT_VERSION_RUNS_LINE,
+  versionChoiceFor,
+} from "./versionPickHosts";
+import {
+  bindingContextOptions,
+  bindingErrorLocalizerOf,
+  bindingRunConfigOf,
+  buildBindingSavePayload,
+  buildBindingVersionConfig,
+  reconcileBindingSave,
+  storedBindingPayload,
+} from "./bindingSavePayload";
+import useJuryDatasetInputs, {
+  withJuryInputs,
+} from "src/sections/evals/jury/useJuryDatasetInputs";
+import {
+  allowNaApplies,
+  stripLaunchAllowNa,
+  versionPinOf,
+} from "./allowNaModel";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const ERROR_LOCALIZER_LOCKED_TOOLTIP =
   "Error Localization isn't enabled for this workspace.";
@@ -105,6 +155,9 @@ const SOURCE_LABELS = {
   composite: "Composite",
 };
 
+// Hosts whose edit of a saved eval goes through edit_and_run_user_eval.
+const RENAMEABLE_EDIT_SOURCES = new Set(["dataset"]);
+
 const SOURCE_NAME_SLUGS = {
   dataset: "dataset",
   experiment: "experiment",
@@ -118,16 +171,165 @@ const SOURCE_NAME_SLUGS = {
   composite: "composite",
 };
 
+// Hosts whose drawer saves an edited binding through edit_and_run_user_eval
+// (EvaluationDrawer's edit branch). There a present pinned_version_id is a
+// pure version selection, so an edited user-eval definition must leave
+// versionId unset to keep the create-version update.
+const CREATE_VERSION_EDIT_HOSTS = new Set([
+  "dataset",
+  "run-optimization",
+  "experiment",
+]);
+
 const getEvalPromptText = (evalData, config = {}) =>
   evalData?.instructions || config?.rule_prompt || "";
 
-const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
+// A saved version's prompt as the editor shows it once the version loads:
+// its rule prompt, its messages (the rule prompt as the System message when
+// it saved none) and its few-shot examples.
+const savedPromptOf = (config = {}, criteria = "") => {
+  const ruleText = config?.rule_prompt || criteria || "";
+  return {
+    instructions: ruleText,
+    messages:
+      config?.messages?.length > 0
+        ? config.messages
+        : [{ role: "system", content: ruleText }],
+    fewShotExamples: Array.isArray(config?.few_shot_examples)
+      ? config.few_shot_examples
+      : [],
+  };
+};
+
+const promptTurnsKey = (turns) =>
+  JSON.stringify((turns || []).map((m) => [m?.role || "", m?.content || ""]));
+
+const fewShotKey = (examples) =>
+  JSON.stringify((examples || []).map((e) => e?.id ?? e));
+
+// The model's name as the model selector shows it.
+const TURING_MODEL_NAMES = {
+  turing_large: "Turing Large",
+  turing_small: "Turing Small",
+  turing_flash: "Turing Flash",
+};
+const modelDisplayNameOf = (model) =>
+  TURING_MODEL_NAMES[model] ||
+  Object.entries(TURING_MODEL_NAMES).find(([value]) =>
+    value.endsWith(`_${model}`),
+  )?.[1] ||
+  model;
+
+// The dialog Add (or Update) opens when the loaded version's prompt or
+// model was changed here. `version` is the header's label ("V4"); `action`
+// is "add", or "update" when editing a saved evaluation.
+const PINNED_EDIT_COPY = {
+  title: {
+    prompt: (version) => `Your prompt edits aren't in ${version}`,
+    model: (version) => `Your model change isn't in ${version}`,
+    both: (version) => `Your prompt and model changes aren't in ${version}`,
+  },
+  body: (version) => `${version} runs the prompt and model it was saved with.`,
+  save: {
+    add: "Save as new version and add",
+    update: "Save as new version and update",
+  },
+  saveLine: {
+    add: "Saves your changes as a new version and adds the evaluation with that version.",
+    update:
+      "Saves your changes as a new version and updates the evaluation to that version.",
+  },
+  asSaved: {
+    add: (version) => `Add ${version} as saved`,
+    update: (version) => `Update with ${version} as saved`,
+  },
+  asSavedLine: (version, model) =>
+    `Uses ${version}'s own prompt and its model, ${model}. Your changes are discarded.`,
+  systemNote: "System evaluations cannot be saved as a new version.",
+  // Where the host chooses no version: a version saved here does not become
+  // the default, but the save also writes the evaluation's current settings,
+  // which every host that chooses no version runs.
+  defaultBody: (version) => `${version} keeps the prompt it was saved with.`,
+  defaultSaveLine: () =>
+    "Saves your changes as a new version. The evaluation then runs with these settings wherever no version is chosen and no prompt of its own was saved.",
+  cancel: "Cancel",
+};
+
+// The judge model a reopened binding shows (edit mode). The model saved in
+// the binding's own run config comes first. A binding's run config also
+// carries the template's config, model included, so a run config model that
+// is only the template's own does not replace the model the binding names
+// on the eval list. That list model is shown in its full form: a bare Turing
+// suffix ("small") the list sometimes returns maps back to the full model it
+// stands for (a Turing model, or one the run config or the detail names), so
+// the chip and the save keep the same model.
+const savedBindingModelOf = (
+  evalData,
+  { runConfigModel, templateModel, known = [] } = {},
+) => {
+  if (runConfigModel && runConfigModel !== templateModel) return runConfigModel;
+  const m = evalData?.model ?? evalData?.selectedModel ?? null;
+  if (!m || typeof m !== "string") return null;
+  const full = [...FAGI_MODEL_VALUES, ...known].find(
+    (v) => typeof v === "string" && (v === m || v.endsWith(`_${m}`)),
+  );
+  return full ?? m;
+};
+
+// A decision judge saved with the earlier question editor kept its question
+// as config.decision and named a Jev model "typesafe/<model>". It reopens
+// with that question, as the same Jev model.
+const savedDecisionMappingOf = (config) =>
+  config?.jev_mapping || withoutInstructions(config?.decision) || {};
+const reopenedModelOf = (model) => {
+  const bare =
+    typeof model === "string"
+      ? model.match(/^typesafe\/(jev-[^/]+)$/)?.[1]
+      : null;
+  return bare && isNativeJevModel(bare) ? bare : model;
+};
+
+// The pass bar a saved binding carries in its run config. A run applies it
+// before the bar of the version it runs (resolve_pass_threshold).
+const savedBindingBarOf = (evalData) => {
+  const runConfig =
+    evalData?.run_config ||
+    evalData?.runConfig ||
+    evalData?.config?.run_config ||
+    {};
+  const bar = Number(runConfig.pass_threshold ?? runConfig.passThreshold);
+  return runConfig.pass_threshold == null && runConfig.passThreshold == null
+    ? null
+    : Number.isFinite(bar)
+      ? bar
+      : null;
+};
+
+// The question a decision model is asked, in the words the person reads; the
+// evaluation's output type sets it.
+const DECISION_QUESTION_TYPES = {
+  noul: "Yes / no · the probability of yes (noul)",
+  choice: "One label from a list",
+  score: "A score on ordered rubric levels",
+};
+
+const EvalPickerConfigFull = ({
+  evalData,
+  onBack,
+  onSave: onSaveSelection,
+  isSaving,
+  progress = null,
+  primaryLabel = null,
+  showClose = false,
+}) => {
   // Fail closed while capabilities load (both flags true) so gated controls
   // never flash as available before the fetch resolves.
   const { locked: fagiLocked, isLoading: capsLoading } = useFeatureLocked(
     CAPABILITY.TURING_MODELS,
   );
-  const { locked: agentEvalLocked } = useFeatureLocked(CAPABILITY.AGENTIC_EVAL);
+  const { locked: agentEvalLocked, isLoading: agentCapsLoading } =
+    useFeatureLocked(CAPABILITY.AGENTIC_EVAL);
+  const { isLoading: deploymentLoading } = useDeploymentMode();
   const errorLocalizerAvailable = useErrorLocalizationAvailable();
   // Confirmed denial (loaded AND not allowed) — seed the model default raw and
   // only strip it here, never off `locked` (true while loading), so entitled
@@ -145,27 +347,47 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     onFiltersChange,
     sourceTimeWindow,
     filterForm: localFilterForm,
+    onClose,
+    requireInputs,
+    defaultContextOptions,
   } = useEvalPickerContext();
+  const bindingEdit = isEditMode && CREATE_VERSION_EDIT_HOSTS.has(source);
+  // "pick", "default only" or none (versionPickHosts.js).
+  const versionChoice = versionChoiceFor(source, {
+    editingBinding: bindingEdit,
+  });
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
     [evalData],
   );
+  const onSave = (payload) =>
+    onSaveSelection(classicExperimentEvalSelection(payload, source));
   const templateId =
     evalData?.templateId || evalData?.template_id || evalData?.id;
   // ── Data (same hooks as EvalDetailPage) ──
-  const { data: fullEval, isLoading, isError } = useEvalDetail(templateId);
+  const {
+    data: fullEval,
+    isLoading,
+    isError,
+    refetch: refetchTemplate,
+  } = useEvalDetail(templateId);
   const normalizedFullEval = useMemo(
     () => normalizeEvalPickerEval(fullEval),
     [fullEval],
   );
-  const { data: versionsData } = useEvalVersions(templateId);
+  const {
+    data: versionsData,
+    isLoading: versionsLoading,
+    isError: versionsError,
+    refetch: refetchVersions,
+  } = useEvalVersions(templateId);
   const versions = useMemo(() => versionsData?.versions || [], [versionsData]);
-  const updateEval = useUpdateEval(templateId);
+  const updateEval = useUpdateEval(templateId, { isDraft: true });
   const createVersion = useCreateEvalVersion(templateId);
 
   // ── Editable state (mirrors EvalDetailPage) ──
   const [selectedVersionId, setSelectedVersionId] = useState(
-    evalData?.pinned_version_id ?? null,
+    evalData?.pinned_version_id ?? evalData?.pinnedVersionId ?? null,
   );
   const [instructions, setInstructions] = useState("");
   const [code, setCode] = useState("");
@@ -179,7 +401,20 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
   const [openModelMenuSignal, setOpenModelMenuSignal] = useState(0);
   const [outputType, setOutputType] = useState("pass_fail");
   const [passThreshold, setPassThreshold] = useState(0.5);
+  // W1-4: the judge may answer N/A on this eval (config.allow_na), seeded
+  // from the card's saved config (a reopened card hands it over as
+  // run_config), else the binding's, else the template's; the populate
+  // effects below re-seed it once the template's detail arrives.
+  const [allowNa, setAllowNa] = useState(
+    Boolean(
+      evalData?.run_config?.allow_na ??
+        evalData?.bindingConfig?.allow_na ??
+        evalData?.config?.allow_na ??
+        fullEval?.config?.allow_na,
+    ),
+  );
   const [choiceScores, setChoiceScores] = useState({});
+  const [decisionMapping, setDecisionMapping] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
@@ -198,27 +433,134 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // Instance note. Shown for dataset bindings, which persist it on
+  // UserEvalMetric.config.description. Other hosts have their own payload
+  // envelopes and would drop a top-level field.
+  const showInstanceDescription = source === "dataset";
+  const [evalDescription, setEvalDescription] = useState("");
+  // A saved eval can be renamed only where its edit saves through
+  // edit_and_run_user_eval, which validates the name and renames the eval's
+  // columns with it. Other hosts drop the name on edit or rename the eval
+  // without its columns, so the name stays locked there.
+  const nameLocked = isEditMode && !RENAMEABLE_EDIT_SOURCES.has(source);
   const [dataReady, setDataReady] = useState(false);
+  const [hydratedVersionId, setHydratedVersionId] = useState(undefined);
   const [isDirty, setIsDirty] = useState(false);
+  // Add with an edited prompt on a selected version asks first; the add
+  // that follows the choice waits for that version to be selected.
+  const [pinnedEditPromptOpen, setPinnedEditPromptOpen] = useState(false);
+  const [addWhenVersionSelected, setAddWhenVersionSelected] = useState(null);
+  const [promptResetCount, setPromptResetCount] = useState(0);
+  // W1-3: a reopened card keeps its version pin ("latest" or "v3", saved
+  // as config.version_pin or config.run_config.version_pin), selected once
+  // the template's versions load.
+  const savedPin =
+    evalData?.run_config?.version_pin ??
+    evalData?.config?.run_config?.version_pin ??
+    evalData?.config?.version_pin ??
+    null;
+  const savedRunConfigPinId =
+    evalData?.run_config?.pinned_version_id ??
+    evalData?.config?.run_config?.pinned_version_id ??
+    null;
+  const [versionSelectionChanged, setVersionSelectionChanged] = useState(false);
   useEffect(() => {
-    const pinned =
-      evalData?.pinned_version_id ?? evalData?.pinnedVersionId ?? null;
-    if (pinned && !selectedVersionId && !isDirty) {
+    const byPin =
+      savedPin === "latest"
+        ? "latest"
+        : savedPin
+          ? versions.find((v) => `v${v.version_number}` === savedPin)?.id ??
+            null
+          : savedRunConfigPinId;
+    const pinned = Object.prototype.hasOwnProperty.call(
+      evalData || {},
+      "pinned_version_id",
+    )
+      ? evalData.pinned_version_id
+      : Object.prototype.hasOwnProperty.call(evalData || {}, "pinnedVersionId")
+        ? evalData.pinnedVersionId
+        : byPin;
+    if (pinned && !selectedVersionId && !isDirty && !versionSelectionChanged) {
       setSelectedVersionId(pinned);
     }
   }, [
     evalData?.pinned_version_id,
     evalData?.pinnedVersionId,
+    savedPin,
+    savedRunConfigPinId,
+    versions,
     selectedVersionId,
     isDirty,
+    versionSelectionChanged,
   ]);
   const [isTesting, setIsTesting] = useState(false);
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
   const [sourceReady, setSourceReady] = useState(false);
+  const [sourceBlocker, setSourceBlocker] = useState("");
+  const handleReadinessChange = useCallback(
+    ({ message }) => setSourceBlocker(message),
+    [],
+  );
   const [promptMessageError, setPromptMessageError] = useState("");
-  const [sourceMapping, setSourceMapping] = useState({});
+  const [sourceMapping, setSourceMapping] = useState(
+    () => evalData?.mapping || {},
+  );
+  // Readiness reports describe the currently visible schema, not user edits.
+  // In particular, a warm partial schema must not replace a saved binding.
+  const [taskPathEdits, setTaskPathEdits] = useState({});
+  const rememberTaskPath = useCallback((key, path) => {
+    setTaskPathEdits((prev) => ({ ...prev, [key]: path }));
+  }, []);
   const sourceRef = useRef(null);
+  const locallySavedVersion = useRef(null);
+  const [initialBindingDraft, setInitialBindingDraft] = useState(null);
+  const [storedVersionConfig, setStoredVersionConfig] = useState(null);
+  const [savedBindingPayload, setSavedBindingPayload] = useState(null);
+  const [savedVersionBaseline, setSavedVersionBaseline] = useState(null);
+  const [baselineCandidate, setBaselineCandidate] = useState(null);
+  const [hydrationInputs, setHydrationInputs] = useState(null);
+  const hydrationReady =
+    Boolean(fullEval) &&
+    !isLoading &&
+    !capsLoading &&
+    !agentCapsLoading &&
+    !deploymentLoading;
+  const hydrationAccess = `${fagiLocked}:${agentEvalLocked}:${errorLocalizerAvailable}`;
+  const defaultVersion = versions.find((v) => v.is_default) ?? null;
+  const storedPinReference = Object.hasOwn(evalData || {}, "pinned_version_id")
+    ? evalData.pinned_version_id
+    : Object.hasOwn(evalData || {}, "pinnedVersionId")
+      ? evalData.pinnedVersionId
+      : savedPin;
+  const selectedVersion =
+    selectedVersionId === locallySavedVersion.current?.id
+      ? locallySavedVersion.current
+      : selectedVersionId === "latest"
+        ? versions[0]
+        : versions.find((v) => v.id === selectedVersionId);
+  const versionReady =
+    Boolean(versionsData) &&
+    !versionsLoading &&
+    (!storedPinReference || Boolean(selectedVersionId && selectedVersion));
+  // Where the host runs its template's default version whatever is picked
+  // (and the template has one), the run uses that version's prompt and the
+  // binding's own model. A binding's stored pin stays selected, so the save
+  // keeps it, but the editor loads the default version. A version saved here
+  // takes over, so its save goes on as on every host.
+  const runsDefaultVersion =
+    versionChoice === "default only" && Boolean(defaultVersion);
+  const loadedVersion =
+    runsDefaultVersion && selectedVersion && !versionSelectionChanged
+      ? defaultVersion
+      : selectedVersion;
+  const selectedBaseConfig = useMemo(
+    () =>
+      loadedVersion
+        ? loadedVersion.config_snapshot || loadedVersion.configSnapshot || {}
+        : fullEval?.config || evalData?.config || {},
+    [loadedVersion, fullEval, evalData],
+  );
 
   const localFormFilters = useWatch({
     control: localFilterForm.control,
@@ -247,6 +589,20 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     setDatasetColumns(cols || []);
     setDatasetJsonSchemas(jsonSchemas || {});
   }, []);
+  // The mapped columns' data types. A decision model reads text and JSON, so
+  // its validator checks these beside the template's input types.
+  const mappedColumnTypes = useMemo(() => {
+    const out = {};
+    Object.entries(sourceMapping || {}).forEach(([variable, ref]) => {
+      if (!ref) return;
+      const id = String(ref).split(/[.[]/)[0];
+      const col = (datasetColumns || []).find(
+        (c) => c?.id === id || c?.name === id,
+      );
+      if (col?.data_type) out[variable] = col.data_type;
+    });
+    return out;
+  }, [sourceMapping, datasetColumns]);
 
   const functionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
   const configParamsDesc = getEvalConfigParamsDesc(normalizedFullEval);
@@ -262,15 +618,136 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
+  const decision = useDecisionBinding({
+    model,
+    evalType,
+    outputType,
+    choiceScores,
+    mapping: decisionMapping,
+    multiChoice,
+    messages: evalType === "llm" ? messages : [],
+    isComposite,
+    instructions,
+    inputDataTypes: [fullEval?.input_data_types, mappedColumnTypes],
+    config: {
+      ...(fullEval?.config || {}),
+      agent_mode: evalType === "agent" ? agentMode : undefined,
+      check_internet: useInternet,
+      few_shot_examples: fewShotExamples,
+      ...(evalType === "agent"
+        ? {
+            tools: build_tools_payload(connectorIds),
+            knowledge_bases: knowledgeBaseIds,
+            data_injection: buildDataInjection(sentContextOptions),
+          }
+        : {}),
+    },
+  });
+  const decisionRunConfig = useMemo(
+    () =>
+      decision.active
+        ? {
+            ...decision.payload,
+            model,
+            output_type: {
+              pass_fail: "Pass/Fail",
+              percentage: "score",
+              deterministic: "choices",
+            }[normalizeDecisionOutput(outputType)],
+            choice_scores: choiceScores,
+            choices: Object.keys(choiceScores || {}),
+            pass_threshold: passThreshold,
+            multi_choice: multiChoice,
+            agent_mode: evalType === "agent" ? agentMode : "quick",
+            check_internet: useInternet,
+            few_shot_examples: fewShotExamples,
+            messages: evalType === "llm" ? messages : [],
+            ...(evalType === "agent"
+              ? {
+                  tools: build_tools_payload(connectorIds),
+                  knowledge_bases: knowledgeBaseIds,
+                  data_injection: buildDataInjection(sentContextOptions),
+                }
+              : {}),
+          }
+        : undefined,
+    [
+      decision.active,
+      decision.payload,
+      model,
+      outputType,
+      choiceScores,
+      passThreshold,
+      multiChoice,
+      evalType,
+      agentMode,
+      useInternet,
+      fewShotExamples,
+      messages,
+      connectorIds,
+      knowledgeBaseIds,
+      sentContextOptions,
+    ],
+  );
+  const decisionQuestionLabel =
+    DECISION_QUESTION_TYPES[
+      decisionQuestionType(normalizeDecisionOutput(outputType))
+    ];
   // Composite metadata + per-binding weight overrides. Loaded lazily via
   // `useCompositeDetail` only when the selected template is composite so
   // single-eval picks don't pay the round-trip cost. `compositeChildWeights`
   // is the state that flows into `composite_weight_overrides` on save.
-  const { data: compositeDetail } = useCompositeDetail(templateId, isComposite);
-  const compositeUnionKeys = useCompositeChildrenUnionKeys(
-    compositeDetail?.children || [],
-  );
+  const compositeQuery = useCompositeDetail(templateId, isComposite);
+  const compositeDetail = compositeQuery.data;
+  const compositeError = compositeQuery.isError;
+  const refetchComposite = compositeQuery.refetch;
+  const taskComposite = source === "task" && isComposite;
+  const childInputs = useCompositeChildrenInputs(compositeDetail?.children, {
+    taskComposite,
+  });
+  const childInputsFailed =
+    taskComposite && (compositeQuery.isError || childInputs.isError);
+  const refreshingInputs =
+    taskComposite &&
+    (compositeQuery.isPending ||
+      compositeQuery.isFetching ||
+      compositeQuery.isPaused ||
+      childInputs.isLoading);
+  const schemaBlocker = childInputsFailed
+    ? "Failed to load child evaluation inputs."
+    : refreshingInputs
+      ? "Loading child evaluation inputs."
+      : taskComposite && childInputs.unknown
+        ? "Cannot determine child inputs. Check the child entry point or declare its required keys."
+        : "";
+  // Keep the editor (and its typed paths) mounted with the last complete
+  // schema during background refreshes. Never submit using that stale schema.
+  const lastSchema = useRef(null);
+  useEffect(() => {
+    if (taskComposite && !schemaBlocker) lastSchema.current = childInputs;
+  }, [taskComposite, schemaBlocker, childInputs]);
+  const hasUsableSchema =
+    lastSchema.current ||
+    (Array.isArray(compositeDetail?.children) && childInputs.hasData);
+  const visibleSchema = (schemaBlocker && lastSchema.current) || childInputs;
+  const compositeUnionKeys = visibleSchema.keys;
+  const retrySchema = () => {
+    if (compositeQuery.isError) compositeQuery.refetch();
+    childInputs.retry?.();
+  };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
+  const [compositeReady, setCompositeReady] = useState(false);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -292,6 +769,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       });
     }
     setCompositeChildWeights(initial);
+    setCompositeReady(true);
     compositePopulatedRef.current = true;
   }, [isComposite, compositeDetail, evalData]);
   // Configuring a per-dataset attachment (UserEvalMetric) — NOT editing the
@@ -308,6 +786,96 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     normalizedFullEval?.currentVersion ||
     normalizedEvalData?.currentVersion ||
     "V1";
+  const loadedVersionNumber =
+    loadedVersion?.version_number ?? loadedVersion?.versionNumber ?? null;
+  // The version being configured: the loaded one, else the current one.
+  const configuredVersion = loadedVersionNumber
+    ? `V${loadedVersionNumber}`
+    : currentVersion;
+  // The header names the version that runs. Where the host runs its default
+  // version whatever is picked, that is the default version; a stored pin
+  // stays in the data and is not named there.
+  const shownVersion =
+    versionChoice === "default only"
+      ? defaultVersion
+        ? `V${defaultVersion.version_number}`
+        : currentVersion
+      : configuredVersion;
+  // The confirm names the version that runs: the header's version where the
+  // default version runs, else the version being configured.
+  const confirmVersion = runsDefaultVersion ? shownVersion : configuredVersion;
+  // A selected version runs the prompt it was saved with, so an edit to that
+  // prompt here would not run. Latest is saved as the newest version (its
+  // prompt is versions[0]'s); only no selection runs the live evaluation.
+  const pinsSpecificVersion = Boolean(
+    versionPinOf(selectedVersionId, versions).versionPin,
+  );
+  const savedPrompt = useMemo(
+    () => savedPromptOf(selectedBaseConfig, loadedVersion?.criteria),
+    [selectedBaseConfig, loadedVersion],
+  );
+  // Where the default version runs, a reopened binding loads that version's
+  // settings with the binding's own settings laid over them, as the version
+  // load does. A decision model's binding keeps its prompt turns there, and
+  // they are what the editor shows. Unchanged from what loaded is no edit.
+  const loadedPrompt = useMemo(
+    () =>
+      runsDefaultVersion && isEditMode && !versionSelectionChanged
+        ? savedPromptOf(
+            {
+              ...selectedBaseConfig,
+              ...(evalData?.bindingConfig || evalData?.binding_config || {}),
+              ...bindingRunConfigOf(evalData),
+            },
+            loadedVersion?.criteria,
+          )
+        : null,
+    [
+      runsDefaultVersion,
+      isEditMode,
+      versionSelectionChanged,
+      selectedBaseConfig,
+      evalData,
+      loadedVersion,
+    ],
+  );
+  // The version's own model runs for a pinned run (when it names one).
+  const versionModel = loadedVersion?.model || selectedBaseConfig?.model || "";
+  const checksPinnedEdits =
+    pinsSpecificVersion &&
+    !isComposite &&
+    (evalType === "llm" || evalType === "agent");
+  const promptDiffersFrom = (prompt) =>
+    instructions !== prompt.instructions ||
+    (evalType === "llm" &&
+      (promptTurnsKey(messages) !== promptTurnsKey(prompt.messages) ||
+        fewShotKey(fewShotExamples) !== fewShotKey(prompt.fewShotExamples)));
+  // A system evaluation's prompt is read-only; its model can still change.
+  // Where the default version runs, an LLM judge with a decision model saves
+  // its prompt turns in the binding's own run settings, and they run, so an
+  // edit to them asks nothing.
+  const pinnedPromptEdited =
+    checksPinnedEdits &&
+    !isSystemEval &&
+    !(runsDefaultVersion && decision.active && evalType === "llm") &&
+    promptDiffersFrom(savedPrompt) &&
+    (!loadedPrompt || promptDiffersFrom(loadedPrompt));
+  // Where the default version runs, the model that runs is the binding's
+  // own, so a model change runs as saved and asks nothing.
+  const pinnedModelChanged =
+    checksPinnedEdits &&
+    !runsDefaultVersion &&
+    Boolean(versionModel) &&
+    model !== versionModel;
+  const pinnedEditKind =
+    pinnedPromptEdited && pinnedModelChanged
+      ? "both"
+      : pinnedPromptEdited
+        ? "prompt"
+        : pinnedModelChanged
+          ? "model"
+          : null;
+  const pinnedEditAction = isEditMode ? "update" : "add";
 
   // Extract variables for the mapping panel. Priority:
   //   1. Composite: union of each child's required_keys (backend populates
@@ -392,11 +960,20 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
 
   const hasDataInjection = useMemo(
     () =>
+      // A composite containing an agent is classified as "agent", but its
+      // other children still need their explicit task inputs.
+      (!taskComposite || compositeUnionKeys.length === 0) &&
       evalType === "agent" &&
       (source === "task" || source === "tracing") &&
       Array.isArray(contextOptions) &&
       contextOptions.some((o) => o && o !== "variables_only"),
-    [evalType, source, contextOptions],
+    [
+      evalType,
+      source,
+      contextOptions,
+      taskComposite,
+      compositeUnionKeys.length,
+    ],
   );
 
   const visibleCodeParamEntries = useMemo(() => {
@@ -418,7 +995,8 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     [isComposite, fullEval, compositeDetail, compositeChildWeights],
   );
 
-  const sourceModeVariables = useMemo(
+  // shared-edit(F68): add the saved jury's structured dataset inputs.
+  const baseSourceModeVariables = useMemo(
     () =>
       getSourceModeVariables({
         isComposite,
@@ -427,17 +1005,95 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       }),
     [isComposite, variables, compositeUnionKeys],
   );
+  // hook(F68): map steps/checks through the ordinary dataset column picker.
+  const juryInputs = useJuryDatasetInputs(
+    templateId,
+    isComposite,
+    selectedVersionId,
+    [],
+    evalData?.bindingConfig,
+    setSelectedVersionId,
+    evalData?.mapping,
+  );
+  const sourceModeVariables = withJuryInputs(
+    baseSourceModeVariables,
+    juryInputs,
+  );
+  // shared-edit(F68): the dataset mapping keeps the complete composite union
+  // (compositeDetail), so a child definition still loading never prunes a
+  // saved mapping; the jury's inputs are added only when it shows.
+  const datasetModeVariables = withJuryInputs(variables, juryInputs);
+  // The jury's steps and checks inputs belong to the task binding's schema
+  // as well, so their paths are validated and saved with the child inputs.
+  const juryInputsKey = juryInputs.join("\n");
+  const taskJuryInputs = useMemo(
+    () => (juryInputsKey ? juryInputsKey.split("\n") : []),
+    [juryInputsKey],
+  );
+  const taskMapping = useMemo(() => {
+    if (!taskComposite) return sourceMapping;
+    return activeTaskCompositeMapping(
+      withJuryInputs(childInputs.keys, taskJuryInputs),
+      {
+        ...evalData?.mapping,
+        ...sourceMapping,
+        ...taskPathEdits,
+      },
+    );
+  }, [
+    taskComposite,
+    childInputs.keys,
+    taskJuryInputs,
+    evalData?.mapping,
+    sourceMapping,
+    taskPathEdits,
+  ]);
+  const taskMappingBlocked =
+    taskComposite &&
+    (Boolean(schemaBlocker) ||
+      !withJuryInputs(childInputs.required, taskJuryInputs).every((key) =>
+        Object.hasOwn(taskMapping, key),
+      ));
+  const taskRequiredVariables = useMemo(
+    () =>
+      taskComposite
+        ? withJuryInputs(visibleSchema.required, taskJuryInputs)
+        : undefined,
+    [taskComposite, visibleSchema.required, taskJuryInputs],
+  );
 
   const hasValidPromptMessages = useMemo(
     () => evalType !== "llm" || hasNonEmptyPromptMessage(messages),
     [evalType, messages],
   );
   useEffect(() => {
-    if (!selectedVersionId || !versions.length || isDirty) return;
-    const version = versions.find((v) => v.id === selectedVersionId);
+    if (
+      !selectedVersionId ||
+      !versions.length ||
+      isDirty ||
+      (bindingEdit && (!hydrationReady || initialBindingDraft)) ||
+      locallySavedVersion.current?.id === selectedVersionId
+    )
+      return;
+    // W1-3: Latest loads the newest version (the list is newest first).
+    // Where the default version runs, the editor loads that version.
+    const loadId =
+      loadedVersion === defaultVersion && runsDefaultVersion
+        ? defaultVersion.id
+        : selectedVersionId === "latest"
+          ? versions[0]?.id
+          : selectedVersionId;
+    const version = versions.find((v) => v.id === loadId);
     if (!version) return;
 
-    const config = version.config_snapshot || version.configSnapshot || {};
+    const keepsSavedBinding = isEditMode && !versionSelectionChanged;
+    const config = {
+      ...(version.config_snapshot || version.configSnapshot || {}),
+      ...(keepsSavedBinding
+        ? evalData?.bindingConfig || evalData?.binding_config || {}
+        : {}),
+      ...(keepsSavedBinding ? bindingRunConfigOf(evalData) : {}),
+    };
     const promptText = config.rule_prompt || version.criteria || "";
     const _type =
       normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
@@ -455,10 +1111,51 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       setMessages([{ role: "system", content: promptText }]);
     }
 
-    setModel(config.model || fullEval?.model || "turing_large");
-    if (config.output) setOutputType(config.output);
-    if (config.pass_threshold != null) setPassThreshold(config.pass_threshold);
-    if (config.choice_scores) setChoiceScores(config.choice_scores);
+    setModel(
+      reopenedModelOf(
+        // A version the person picked shows its own model; the saved
+        // binding's model rule applies only while no version was picked.
+        (keepsSavedBinding
+          ? savedBindingModelOf(evalData, {
+              runConfigModel: bindingRunConfigOf(evalData).model,
+              templateModel: (
+                version.config_snapshot ||
+                version.configSnapshot ||
+                {}
+              ).model,
+              known: [config.model, fullEval?.model],
+            })
+          : null) ||
+          config.model ||
+          version.model ||
+          fullEval?.model ||
+          "turing_large",
+      ),
+    );
+    setCodeLanguage(config.language || "python");
+    setCodeParams(
+      evalData?.params ||
+        evalData?.storedBinding?.config?.params ||
+        config.params ||
+        {},
+    );
+    if (config.output_type || config.output)
+      setOutputType(
+        normalizeDecisionOutput(config.output_type ?? config.output),
+      );
+    setDecisionMapping(savedDecisionMappingOf(config));
+    // A reopened binding shows its own saved bar, the one its runs apply.
+    const bar =
+      (isEditMode ? savedBindingBarOf(evalData) : null) ??
+      config.pass_threshold;
+    if (bar != null) setPassThreshold(bar);
+    if (config.choice_scores)
+      setChoiceScores(
+        orderChoiceScores(
+          config.choice_scores,
+          savedDecisionMappingOf(config).choice?.labels,
+        ),
+      );
     if (config.multi_choice != null) setMultiChoice(!!config.multi_choice);
     if (config.template_format) setTemplateFormat(config.template_format);
     if (Array.isArray(config.few_shot_examples))
@@ -471,26 +1168,42 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
         ? config.summary?.type
         : config.summary;
     if (summaryVal) setSummaryType(summaryVal);
-    if (Array.isArray(config.tools)) setConnectorIds(config.tools);
-    else if (config.tools && typeof config.tools === "object")
-      setConnectorIds(Object.keys(config.tools));
-    if (Array.isArray(config.knowledge_bases))
-      setKnowledgeBaseIds(config.knowledge_bases);
-    if (config.data_injection && typeof config.data_injection === "object") {
-      const opts = Object.entries(config.data_injection)
-        .filter(([, v]) => v)
-        .map(([k]) => k);
-      setContextOptions(opts.length ? opts : ["variables_only"]);
-    }
-    if (config.error_localizer_enabled != null) {
-      setErrorLocalizerEnabled(!!config.error_localizer_enabled);
-    }
+    setConnectorIds(
+      Array.isArray(config.tools)
+        ? config.tools
+        : Object.keys(config.tools || {}).filter((key) => config.tools[key]),
+    );
+    setKnowledgeBaseIds(config.knowledge_bases || []);
+    setContextOptions(bindingContextOptions(config.data_injection));
+    setErrorLocalizerEnabled(
+      isEditMode
+        ? bindingErrorLocalizerOf(evalData, config.error_localizer_enabled)
+        : Boolean(config.error_localizer_enabled),
+    );
+    // W1-4: the card's own N/A switch, else the version's.
+    setAllowNa(
+      Boolean(
+        evalData?.run_config?.allow_na ??
+          evalData?.bindingConfig?.allow_na ??
+          config.allow_na ??
+          fullEval?.config?.allow_na,
+      ),
+    );
 
-    if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    if (isEditMode) {
+      setEvalName(evalData?.name || fullEval?.name || "");
+      setEvalDescription(readInstanceDescription(evalData));
+    }
     setIsDirty(false);
     setDataReady(true);
+    setHydratedVersionId(selectedVersionId);
+    setHydrationInputs({ detail: fullEval, access: hydrationAccess });
     initialLoadDone.current = true;
   }, [
+    bindingEdit,
+    hydrationReady,
+    hydrationAccess,
+    initialBindingDraft,
     selectedVersionId,
     versions,
     isDirty,
@@ -499,6 +1212,10 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     normalizedEvalData,
     isEditMode,
     evalData,
+    versionSelectionChanged,
+    loadedVersion,
+    defaultVersion,
+    runsDefaultVersion,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -509,18 +1226,16 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     // instructions/error_localizer_enabled) are not dropped.
     if (
       fullEval &&
+      (!bindingEdit || (hydrationReady && !initialBindingDraft)) &&
       (!initialLoadDone.current || !isDirty) &&
       !selectedVersionId
     ) {
       // Merge template config with any saved runtime overrides from the
       // user eval (run_config). Edit mode: evalData.run_config holds the
       // previously saved model, agentMode, passThreshold, etc.
-      const rawRunConfig =
-        evalData?.run_config ||
-        evalData?.runConfig ||
-        evalData?.config?.run_config ||
-        evalData?.config?.runConfig ||
-        {};
+      const rawRunConfig = bindingRunConfigOf(evalData);
+      const bindingConfig =
+        evalData?.bindingConfig || evalData?.binding_config || {};
 
       const normalizedRunConfig = {
         ...rawRunConfig,
@@ -566,6 +1281,11 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           evalData?.multi_choice ??
           evalData?.multiChoice,
         params: rawRunConfig.params ?? evalData?.params,
+        jev_mapping:
+          rawRunConfig.jev_mapping ??
+          rawRunConfig.jevMapping ??
+          evalData?.jev_mapping ??
+          evalData?.jevMapping,
         // Multi-turn LLM evals store the full message chain on the template
         // config (fullEval.config.messages). Fall through every source so a
         // dataset / simulate / task / experiment scoped copy of a template
@@ -576,9 +1296,17 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           evalData?.config?.messages ??
           fullEval?.config?.messages,
       };
+      Object.keys(normalizedRunConfig).forEach((key) => {
+        if (normalizedRunConfig[key] === undefined)
+          delete normalizedRunConfig[key];
+      });
+      // Match Save version's base when detail has no config, so hydration
+      // does not overwrite the card's saved settings with editor defaults.
       const config = {
-        ...(fullEval.config || {}),
-        ...normalizedRunConfig,
+        ...(fullEval.config || evalData?.config || {}),
+        ...(versionSelectionChanged
+          ? {}
+          : { ...bindingConfig, ...normalizedRunConfig }),
       };
       const promptText = getEvalPromptText(fullEval, config);
       // Set template format BEFORE instructions so the InstructionEditor
@@ -593,11 +1321,20 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       // and editors see clean data.
       const _type =
         normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+      // Edit mode: an LLM eval's prompt is its saved system message (the
+      // editor keeps instructions = the system message as it is edited), so
+      // a reopened binding keeps the prompt it was saved with instead of
+      // the template's (a decision judge asks that prompt).
+      const savedSystemPrompt =
+        isEditMode && _type === "llm"
+          ? (config.messages || []).find((m) => m?.role === "system")
+              ?.content || ""
+          : "";
       if (_type === "code") {
         setInstructions("");
         setCode(getEvalCode(normalizedFullEval));
       } else {
-        setInstructions(promptText);
+        setInstructions(savedSystemPrompt || promptText);
         setCode("");
       }
       setCodeLanguage(getEvalCodeLanguage(normalizedFullEval));
@@ -607,13 +1344,53 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       // ("small") for built-in templates while detail returns the full
       // canonical value, so we intentionally prefer `fullEval.model`
       // over `evalData.model` to avoid the chip rendering "small".
+      // Edit mode: the model saved in the binding's own run config comes
+      // first. A binding's run config also carries the template's config
+      // (and its config.model), so a run config model that is only the
+      // template's does not swap a saved judge back to the template's model
+      // on reopen: the model the binding names on the list comes next, in
+      // its full form (savedBindingModelOf).
+      // Do NOT map `model` into `normalizedRunConfig` to "restore" the
+      // saved value: `config` is spread run-config-last, so an explicit
+      // `evalData.model` there lands in `config.model` and wins over
+      // `fullEval.model`, reintroducing the stripped-form bug. The saved
+      // model already arrives via `...rawRunConfig` once the backend
+      // stops filtering it out of `run_config` (see `build_run_config_view`).
       setModel(
-        config?.model || fullEval?.model || evalData?.model || "turing_large",
+        reopenedModelOf(
+          (isEditMode
+            ? savedBindingModelOf(evalData, {
+                runConfigModel: versionSelectionChanged
+                  ? undefined
+                  : rawRunConfig.model,
+                templateModel: (fullEval.config || evalData?.config || {})
+                  .model,
+                known: [config?.model, fullEval?.model],
+              })
+            : null) ||
+            config?.model ||
+            fullEval?.model ||
+            evalData?.model ||
+            "turing_large",
+        ),
       );
-      setOutputType(fullEval.output_type || "pass_fail");
+      setOutputType(
+        normalizeDecisionOutput(
+          config.output_type ?? fullEval.output_type ?? config.output,
+        ),
+      );
+      setDecisionMapping(savedDecisionMappingOf(config));
       // Prefer user's saved run_config overrides (edit flow) over template defaults
       setPassThreshold(config.pass_threshold ?? fullEval.pass_threshold ?? 0.5);
-      setChoiceScores(config.choice_scores || fullEval.choice_scores || {});
+      // W1-4: the card's saved N/A switch (run_config), else the binding's,
+      // else the template's (all merged into `config` above).
+      setAllowNa(Boolean(config.allow_na));
+      setChoiceScores(
+        orderChoiceScores(
+          config.choice_scores || fullEval.choice_scores || {},
+          savedDecisionMappingOf(config).choice?.labels,
+        ),
+      );
       setMultiChoice(config.multi_choice ?? fullEval.multi_choice ?? false);
       // Messages: use config.messages if present, otherwise build from
       // instructions — but only for llm/agent evals, since code evals
@@ -664,7 +1441,25 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       if (Array.isArray(config.knowledge_bases)) {
         setKnowledgeBaseIds(config.knowledge_bases);
       }
+      const loadedModel = reopenedModelOf(
+        (isEditMode
+          ? savedBindingModelOf(evalData, {
+              runConfigModel: versionSelectionChanged
+                ? undefined
+                : rawRunConfig.model,
+              templateModel: (fullEval.config || evalData?.config || {}).model,
+              known: [config?.model, fullEval?.model],
+            })
+          : null) ||
+          config?.model ||
+          fullEval?.model ||
+          evalData?.model ||
+          "turing_large",
+      );
       const di = config.data_injection || config.run_config?.data_injection;
+      const hostDefaults = isEditMode
+        ? []
+        : hostContextDefaults(defaultContextOptions, _type, loadedModel);
       if (di && typeof di === "object") {
         const opts = [];
         if (di.full_row || di.fullRow) opts.push("dataset_row");
@@ -673,19 +1468,26 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
         if (di.session_context || di.sessionContext)
           opts.push("session_context");
         if (di.call_context || di.callContext) opts.push("call_context");
+        for (const opt of hostDefaults) if (!opts.includes(opt)) opts.push(opt);
         if (opts.length > 0) {
           setContextOptions(opts);
         } else if (di.variables_only || di.variablesOnly) {
           setContextOptions(["variables_only"]);
         }
+      } else if (hostDefaults.length > 0) {
+        setContextOptions([...hostDefaults]);
       } else if (source === "task") {
         const seeded = contextOptionsForRowType(sourceRowType);
         if (seeded) setContextOptions(seeded);
       }
-      setErrorLocalizerEnabled(
+      const localizationDefault =
         config.error_localizer_enabled ??
-          fullEval.error_localizer_enabled ??
-          false,
+        fullEval.error_localizer_enabled ??
+        false;
+      setErrorLocalizerEnabled(
+        isEditMode
+          ? bindingErrorLocalizerOf(evalData, localizationDefault)
+          : localizationDefault,
       );
 
       // Edit mode: keep the saved name. Create mode: generate a unique name
@@ -696,6 +1498,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       // uniqueness check for same-source same-day repeats.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
+        if (isEditMode) setEvalDescription(readInstanceDescription(evalData));
       } else {
         const baseName =
           fullEval.name ||
@@ -717,20 +1520,498 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
 
       initialLoadDone.current = true;
       setDataReady(true);
+      setHydratedVersionId(null);
+      setHydrationInputs({ detail: fullEval, access: hydrationAccess });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    bindingEdit,
+    hydrationReady,
+    hydrationAccess,
+    initialBindingDraft,
     fullEval,
     normalizedFullEval,
     normalizedEvalData,
     isEditMode,
     selectedVersionId,
+    versionSelectionChanged,
+  ]);
+
+  // L7c g7 (editor:pass-threshold, editor:allow-na, editor:prompt,
+  // test:editor): every judge's Test sends the definition on screen
+  // (the bar, the prompt as edited, the N/A switch), so Test scores
+  // what Update / Add will run, before anything is saved. A decision
+  // judge's typed settings go with it as runConfig.
+  const naShown =
+    !isComposite &&
+    allowNaApplies({
+      evalType,
+      isSystemEval,
+      decisionModel: decision.active,
+      supportsNa: fullEval?.supports_na,
+    });
+  const decisionTest = useMemo(() => {
+    const def = {
+      ...(outputType !== "pass_fail" && passThreshold != null
+        ? { threshold: passThreshold }
+        : {}),
+      ...(evalType !== "code" && !isSystemEval && instructions?.trim()
+        ? { rule_prompt: instructions }
+        : {}),
+      ...(naShown ? { allow_na: Boolean(allowNa) } : {}),
+    };
+    return Object.keys(def).length ? def : null;
+  }, [
+    instructions,
+    passThreshold,
+    outputType,
+    evalType,
+    isSystemEval,
+    naShown,
+    allowNa,
+  ]);
+
+  const handleTestResult = useCallback((success, result) => {
+    setTestPassed(true);
+    setTestError(
+      success
+        ? null
+        : typeof result === "string"
+          ? result
+          : JSON.stringify(result),
+    );
+    setIsTesting(false);
+  }, []);
+
+  const handleClearTestResult = useCallback(() => {
+    setTestPassed(false);
+    setTestError(null);
+  }, []);
+
+  const handleTestEvaluation = useCallback(() => {
+    if (decision.blockedReason) {
+      enqueueSnackbar(decision.blockedReason, { variant: "error" });
+      return;
+    }
+    if (fagiLocked && evalType !== "code" && !model && !isComposite) {
+      enqueueSnackbar("Please select a model.", { variant: "error" });
+      setOpenModelMenuSignal((n) => n + 1);
+      return;
+    }
+    setIsTesting(true);
+    setTestError(null);
+    setTestPassed(false);
+    sourceRef.current?.runTest?.(templateId);
+    // Safety timeout
+    setTimeout(() => setIsTesting((v) => (v ? false : v)), 60000);
+  }, [
+    templateId,
+    fagiLocked,
+    evalType,
+    model,
+    isComposite,
+    decision.blockedReason,
+  ]);
+
+  // Build the prospective save once, before both the button and its handler.
+  const draftSelection = useMemo(() => {
+    const dataInjection = buildDataInjection(sentContextOptions);
+    const tools = build_tools_payload(connectorIds);
+
+    const templateType =
+      fullEval?.template_type ||
+      fullEval?.templateType ||
+      evalData?.template_type;
+
+    const resolvedConfig = buildEvalTemplateConfig({
+      baseConfig: {
+        ...selectedBaseConfig,
+        ...(isEditMode ? evalData?.bindingConfig || {} : {}),
+        ...(decision.active
+          ? { ...decision.payload, model, run_config: decisionRunConfig }
+          : {}),
+      },
+      evalType,
+      instructions,
+      code,
+      codeLanguage,
+      messages,
+      fewShotExamples,
+      outputType,
+      passThreshold,
+      choiceScores,
+      multiChoice,
+      templateFormat,
+    });
+
+    if (!selectedVersionId) delete resolvedConfig.version_pin;
+
+    // When the picker was opened in edit mode (initialEval came from a
+    // saved-evals row or the column-menu Edit Eval action), evalData
+    // carries `userEvalId` — the existing UserEvalMetric id. The host
+    // (EvaluationDrawer) reads this to route to /edit_and_run_user_eval
+    // instead of /add_user_eval, preventing duplicate bindings.
+    const userEvalId = evalData?.userEvalId;
+
+    // In edit mode: the (possibly renamed) instance name wins for every
+    // source, composite included; evalData.name is the saved instance name
+    // fallback. Never fall back to fullEval.name (the template name) there.
+    const resolvedName = isEditMode
+      ? evalName || evalData?.name
+      : source === "composite"
+        ? fullEval?.name || evalData?.name || evalName
+        : evalName || fullEval?.name || evalData?.name;
+
+    if (templateType === "composite") {
+      // Composite metrics don't carry prompt/model/output-type/choice-score
+      // state — those live on each child template. Emit only the fields
+      // the host needs to create a UserEvalMetric plus the per-binding
+      // weight overrides.
+      return {
+        templateId,
+        evalTemplateId: templateId,
+        userEvalId,
+        name: resolvedName,
+        mapping: taskMapping,
+        evalTemplate: fullEval || evalData,
+        evalType,
+        templateType,
+        config: stripLaunchAllowNa(fullEval?.config || evalData?.config),
+        // shared-edit(F68): pin the version shown by Latest, not a moving alias.
+        versionId:
+          selectedVersionId === "latest"
+            ? versions[0]?.id ?? null
+            : selectedVersionId,
+        ...(selectedVersionId
+          ? {
+              pinned_version_id:
+                selectedVersionId === "latest"
+                  ? versions[0]?.id ?? null
+                  : selectedVersionId,
+            }
+          : {}),
+        data_injection: dataInjection,
+        error_localizer_enabled: errorLocalizerActive,
+        composite_weight_overrides: compositeChildWeights,
+        ...(showInstanceDescription ? { description: evalDescription } : {}),
+      };
+    }
+
+    return {
+      templateId,
+      evalTemplateId: templateId,
+      userEvalId,
+      name: resolvedName,
+      // integration S10c: a typed eval names the judge its own questions ask
+      // (none for a tree of checks), never the picker's default model.
+      model: isTypedEvalType(evalType) ? typedOwnJudgeOf(fullEval) : model,
+      mapping: sourceMapping,
+      evalTemplate: fullEval || evalData,
+      evalType,
+      templateType,
+      outputType,
+      ...versionPinOf(selectedVersionId, versions),
+      config: {
+        ...resolvedConfig,
+        ...(versionPinOf(selectedVersionId, versions).versionPin
+          ? {
+              version_pin: versionPinOf(selectedVersionId, versions).versionPin,
+            }
+          : {}),
+        ...(allowNaApplies({
+          evalType,
+          isSystemEval,
+          decisionModel: decision.active,
+          supportsNa: fullEval?.supports_na,
+        })
+          ? { allow_na: allowNa }
+          : {}),
+      },
+      ...decision.payload,
+      versionId: selectedVersionId,
+      ...(selectedVersionId
+        ? {
+            pinned_version_id:
+              selectedVersionId === "latest"
+                ? versions[0]?.id ?? null
+                : selectedVersionId,
+          }
+        : {}),
+      instructions,
+      messages,
+      pass_threshold: passThreshold,
+      choice_scores: choiceScores,
+      multi_choice: multiChoice,
+      // Code-eval static params (function_params_schema inputs, e.g.
+      // min_words / max_words). Persisted so the backend writes them onto
+      // UserEvalMetric.config.params and future runs can read them via
+      // kwargs. Empty object is fine — backend treats it the same as
+      // "no static params" (eval body then reads kwargs.get(...) → None).
+      params: evalType === "code" ? codeParams : {},
+      // Runtime overrides — these become config.run_config on the backend.
+      agent_mode: agentMode,
+      check_internet: useInternet,
+      summary:
+        summaryType === "custom"
+          ? { type: "custom", custom: "" }
+          : { type: summaryType },
+      tools,
+      knowledge_bases: knowledgeBaseIds,
+      data_injection: dataInjection,
+      error_localizer_enabled: errorLocalizerActive,
+      ...(showInstanceDescription ? { description: evalDescription } : {}),
+    };
+  }, [
+    templateId,
+    fullEval,
+    selectedBaseConfig,
+    evalData,
+    evalName,
+    evalDescription,
+    showInstanceDescription,
+    isEditMode,
+    model,
+    sourceMapping,
+    taskMapping,
+    evalType,
+    outputType,
+    selectedVersionId,
+    instructions,
+    code,
+    codeLanguage,
+    messages,
+    fewShotExamples,
+    passThreshold,
+    choiceScores,
+    multiChoice,
+    allowNa,
+    isSystemEval,
+    versions,
+    codeParams,
+    agentMode,
+    useInternet,
+    summaryType,
+    connectorIds,
+    knowledgeBaseIds,
+    sentContextOptions,
+    isComposite,
+    compositeChildWeights,
+    errorLocalizerActive,
+    templateFormat,
+    source,
+    decision.active,
+    decision.payload,
+    decisionRunConfig,
+  ]);
+
+  const draftBinding = useMemo(
+    () => buildBindingSavePayload(draftSelection),
+    [draftSelection],
+  );
+  useEffect(() => {
+    if (
+      bindingEdit &&
+      hydrationReady &&
+      versionReady &&
+      hydrationInputs?.detail === fullEval &&
+      hydrationInputs?.access === hydrationAccess &&
+      dataReady &&
+      hydratedVersionId === selectedVersionId &&
+      (!isComposite || compositeReady) &&
+      !initialBindingDraft
+    ) {
+      // No editor or mapping panel is mounted until this baseline exists.
+      // Capture only a hydration pass using the loaded detail and settled gates;
+      // Save version must never reset the still-unsaved binding's baseline.
+      // Let derived control effects (e.g. the decision question) settle too.
+      if (baselineCandidate !== draftBinding)
+        setBaselineCandidate(draftBinding);
+      else {
+        setInitialBindingDraft(draftBinding);
+        setStoredVersionConfig(selectedBaseConfig);
+      }
+    }
+  }, [
+    bindingEdit,
+    hydrationReady,
+    versionReady,
+    hydrationInputs,
+    fullEval,
+    hydrationAccess,
+    dataReady,
+    hydratedVersionId,
+    selectedVersionId,
+    isComposite,
+    compositeReady,
+    initialBindingDraft,
+    baselineCandidate,
+    draftBinding,
+    selectedBaseConfig,
+  ]);
+  const storedBinding = useMemo(
+    () =>
+      savedBindingPayload ||
+      (initialBindingDraft &&
+        storedBindingPayload(evalData, initialBindingDraft)),
+    [savedBindingPayload, initialBindingDraft, evalData],
+  );
+  const bindingUpdate = useMemo(() => {
+    if (!bindingEdit || !initialBindingDraft)
+      return { payload: draftBinding, changed: !bindingEdit };
+    return reconcileBindingSave(
+      storedBinding,
+      initialBindingDraft,
+      draftBinding,
+      isSystemEval,
+      selectedBaseConfig,
+      savedVersionBaseline,
+      storedVersionConfig,
+    );
+  }, [
+    bindingEdit,
+    initialBindingDraft,
+    draftBinding,
+    storedBinding,
+    isSystemEval,
+    selectedBaseConfig,
+    savedVersionBaseline,
+    storedVersionConfig,
+  ]);
+  const canUpdate = !bindingEdit || bindingUpdate.changed;
+  const hasPendingChanges = bindingEdit ? bindingUpdate.changed : isDirty;
+  const versionConfig = useMemo(
+    () =>
+      bindingEdit && initialBindingDraft
+        ? stripLaunchAllowNa(
+            buildBindingVersionConfig(
+              savedVersionBaseline
+                ? { config: { config: savedVersionBaseline.config } }
+                : storedBinding,
+              savedVersionBaseline?.draft ?? initialBindingDraft,
+              draftBinding,
+              savedVersionBaseline?.config ?? selectedBaseConfig,
+            ),
+          )
+        : {
+            ...stripLaunchAllowNa(selectedBaseConfig),
+            ...draftBinding.config.config,
+            ...draftBinding.config.run_config,
+          },
+    [
+      bindingEdit,
+      initialBindingDraft,
+      storedBinding,
+      savedVersionBaseline,
+      draftBinding,
+      selectedBaseConfig,
+    ],
+  );
+
+  const handleAdd = useCallback(async () => {
+    if (!canUpdate || taskMappingBlocked) return;
+    if (decision.blockedReason) {
+      enqueueSnackbar(decision.blockedReason, { variant: "error" });
+      return;
+    }
+    if (fagiLocked && evalType !== "code" && !model && !isComposite) {
+      enqueueSnackbar("Please select a model.", { variant: "error" });
+      setOpenModelMenuSignal((n) => n + 1);
+      return;
+    }
+    // When opened from an optimization context, enforce that the optimized
+    // column is mapped to at least one eval input field. Without this the
+    // backend's get_metrics_by_column filter would exclude the eval from the
+    // optimization's eval list.
+    if (requiredColumnId) {
+      const mappingValues = Object.values(sourceMapping || {});
+      if (!mappingValues.includes(requiredColumnId)) {
+        const requiredCol = sourceColumns?.find(
+          (col) => (col?.field || col?.id || col?.col?.id) === requiredColumnId,
+        );
+        const colLabel =
+          requiredCol?.headerName ||
+          requiredCol?.col?.name ||
+          requiredCol?.label ||
+          "the optimization column";
+        enqueueSnackbar(
+          `At least one field must be mapped to "${colLabel}" to use this evaluation in the optimization`,
+          { variant: "error" },
+        );
+        return;
+      }
+      if (evalType === "llm" && !hasValidPromptMessages) {
+        const errorMessage = "Prompt message is required";
+        setPromptMessageError(errorMessage);
+        enqueueSnackbar(errorMessage, { variant: "error" });
+        return;
+      }
+    }
+
+    // The selected version runs its saved prompt and model: a change to
+    // either is saved as a new version or left out, as the person chooses,
+    // never silently.
+    if (pinnedEditKind) {
+      setPinnedEditPromptOpen(true);
+      return;
+    }
+
+    if (source === "task" && onFiltersChange) {
+      onFiltersChange(localFilterForm.getValues("filters") || []);
+    }
+
+    try {
+      const saved = await onSave(
+        bindingEdit
+          ? {
+              ...draftSelection,
+              versionId: bindingUpdate.payload.pinned_version_id,
+              bindingPayload: bindingUpdate.payload,
+            }
+          : draftSelection,
+      );
+      if (bindingEdit && saved !== false) {
+        // A host may keep the drawer open. Rebase to what was submitted, not
+        // any newer in-flight edits; rejected saves keep the previous baseline.
+        setSavedBindingPayload(bindingUpdate.payload);
+        setInitialBindingDraft(draftBinding);
+        setStoredVersionConfig(
+          bindingUpdate.payload.pinned_version_id ? selectedBaseConfig : null,
+        );
+        setSavedVersionBaseline({ draft: draftBinding, config: versionConfig });
+      }
+    } catch {
+      // The host owns error reporting; leave edits available for retry.
+    }
+  }, [
+    draftBinding,
+    versionConfig,
+    selectedBaseConfig,
+    canUpdate,
+    taskMappingBlocked,
+    bindingEdit,
+    bindingUpdate,
+    draftSelection,
+    onSave,
+    decision.blockedReason,
+    fagiLocked,
+    evalType,
+    model,
+    isComposite,
+    requiredColumnId,
+    sourceMapping,
+    sourceColumns,
+    hasValidPromptMessages,
+    pinnedEditKind,
+    source,
+    onFiltersChange,
+    localFilterForm,
   ]);
 
   // ── Version selection ──
   const handleVersionChange = useCallback(
     (e) => {
       const vId = e.target.value;
+      setVersionSelectionChanged(true);
       setSelectedVersionId(vId || null);
       if (!vId && fullEval) {
         // Type-aware split — see initial-load effect above.
@@ -745,11 +2026,29 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           setCode("");
         }
         setModel(fullEval.config?.model || fullEval.model || "turing_large");
+        setDecisionMapping(fullEval.config?.jev_mapping || {});
+        setOutputType(
+          normalizeDecisionOutput(
+            fullEval.output_type || fullEval.config?.output,
+          ),
+        );
+        setChoiceScores(
+          orderChoiceScores(
+            fullEval.choice_scores || fullEval.config?.choice_scores || {},
+            fullEval.config?.jev_mapping?.choice?.labels,
+          ),
+        );
         if (fullEval.config?.messages?.length > 0) {
           setMessages(fullEval.config.messages);
         } else if (_type === "llm" && promptText) {
           setMessages([{ role: "system", content: promptText }]);
         }
+        // The evaluation's own few-shot examples come with its prompt.
+        setFewShotExamples(
+          Array.isArray(fullEval.config?.few_shot_examples)
+            ? fullEval.config.few_shot_examples
+            : [],
+        );
         setAgentMode(fullEval.config?.agent_mode || "agent");
         setSummaryType(fullEval.config?.summary?.type || "concise");
         if (Array.isArray(fullEval.config?.tools)) {
@@ -801,12 +2100,31 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           setInstructions(promptText);
           setCode("");
         }
-        setModel(config.model || "turing_large");
+        // A version's saved settings may leave out its model (the create
+        // page keeps it on the version), so the version's own model comes
+        // next, then the evaluation's.
+        setModel(
+          config.model || version.model || fullEval?.model || "turing_large",
+        );
+        setDecisionMapping(config.jev_mapping || {});
+        setOutputType(normalizeDecisionOutput(config.output));
+        setChoiceScores(
+          orderChoiceScores(
+            config.choice_scores || {},
+            config.jev_mapping?.choice?.labels,
+          ),
+        );
         if (config.messages?.length > 0) {
           setMessages(config.messages);
         } else if (_type === "llm" && promptText) {
           setMessages([{ role: "system", content: promptText }]);
         }
+        // The picked version's own few-shot examples come with its prompt.
+        setFewShotExamples(
+          Array.isArray(config.few_shot_examples)
+            ? config.few_shot_examples
+            : [],
+        );
         setAgentMode(config.agent_mode || "agent");
         setSummaryType(config.summary?.type || config.summary || "concise");
         if (Array.isArray(config.tools)) {
@@ -842,7 +2160,11 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
   // the user can Apply it to the dataset with the existing
   // "Add Evaluation" button.
   const handleSaveVersion = useCallback(async () => {
-    if (isSystemEval) return;
+    if (decision.blockedReason) {
+      enqueueSnackbar(decision.blockedReason, { variant: "error" });
+      return;
+    }
+    if (isSystemEval || (bindingEdit && !initialBindingDraft)) return;
     if (agentEvalLocked && evalType === "agent") {
       enqueueSnackbar(
         "Agent evaluations aren't enabled for this workspace. Use LLM-as-a-Judge or Code evaluations instead.",
@@ -865,6 +2187,15 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     }
     try {
       const payload = {
+        ...decision.payload,
+        ...(decision.active && evalType === "agent"
+          ? {
+              mode: agentMode,
+              tools: build_tools_payload(connectorIds),
+              knowledge_bases: knowledgeBaseIds,
+              data_injection: buildDataInjection(sentContextOptions),
+            }
+          : {}),
         instructions:
           evalType === "code" ? undefined : instructions || undefined,
         code: evalType === "code" ? code : undefined,
@@ -876,15 +2207,14 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           Object.keys(choiceScores || {}).length > 0 ? choiceScores : null,
         multi_choice: multiChoice,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples:
-          evalType === "llm" && fewShotExamples.length > 0
-            ? fewShotExamples
-            : undefined,
+        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
       };
       await updateEval.mutateAsync(payload);
 
       const configSnapshot = {
-        ...(fullEval?.config || evalData?.config || {}),
+        ...versionConfig,
+        ...(decisionRunConfig || {}),
+        ...decision.payload,
         rule_prompt: evalType === "code" ? "" : instructions,
         code: evalType === "code" ? code : undefined,
         language: evalType === "code" ? codeLanguage : undefined,
@@ -900,11 +2230,10 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           Object.keys(choiceScores || {}).length > 0 ? choiceScores : undefined,
         multi_choice: multiChoice,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples:
-          evalType === "llm" && fewShotExamples.length > 0
-            ? fewShotExamples
-            : undefined,
+        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
       };
+      // A version saved for any other model carries no decision mapping.
+      if (!decision.payload.jev_mapping) delete configSnapshot.jev_mapping;
       const newVersion = await createVersion.mutateAsync({
         config_snapshot: configSnapshot,
         criteria: evalType === "code" ? code : instructions,
@@ -917,15 +2246,32 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       setIsDirty(false);
       // Jump to the new version so the Apply button picks it up
       if (newVersion?.id) {
+        // The async versions refresh must not hydrate old binding overrides
+        // over the settings just saved in this version.
+        locallySavedVersion.current = {
+          ...newVersion,
+          config_snapshot: configSnapshot,
+        };
+        setSavedVersionBaseline({
+          draft: { ...draftBinding, pinned_version_id: newVersion.id },
+          config: configSnapshot,
+        });
+        setVersionSelectionChanged(true);
         setSelectedVersionId(newVersion.id);
       }
+      return newVersion;
     } catch (err) {
       enqueueSnackbar(
         getSafeActionErrorMessage(err, "Failed to save version"),
         { variant: "error" },
       );
     }
+    return null;
   }, [
+    bindingEdit,
+    initialBindingDraft,
+    draftBinding,
+    versionConfig,
     isSystemEval,
     agentEvalLocked,
     fagiLocked,
@@ -940,221 +2286,63 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
     multiChoice,
     messages,
     fewShotExamples,
-    fullEval,
-    evalData,
     updateEval,
     createVersion,
-  ]);
-
-  const handleTestResult = useCallback((success, result) => {
-    setTestPassed(true);
-    setTestError(
-      success
-        ? null
-        : typeof result === "string"
-          ? result
-          : JSON.stringify(result),
-    );
-    setIsTesting(false);
-  }, []);
-
-  const handleClearTestResult = useCallback(() => {
-    setTestPassed(false);
-    setTestError(null);
-  }, []);
-
-  const handleTestEvaluation = useCallback(() => {
-    if (fagiLocked && evalType !== "code" && !model && !isComposite) {
-      enqueueSnackbar("Please select a model.", { variant: "error" });
-      setOpenModelMenuSignal((n) => n + 1);
-      return;
-    }
-    setIsTesting(true);
-    setTestError(null);
-    setTestPassed(false);
-    sourceRef.current?.runTest?.(templateId);
-    // Safety timeout
-    setTimeout(() => setIsTesting((v) => (v ? false : v)), 60000);
-  }, [templateId, fagiLocked, evalType, model, isComposite]);
-
-  const handleAdd = useCallback(() => {
-    if (fagiLocked && evalType !== "code" && !model && !isComposite) {
-      enqueueSnackbar("Please select a model.", { variant: "error" });
-      setOpenModelMenuSignal((n) => n + 1);
-      return;
-    }
-    // When opened from an optimization context, enforce that the optimized
-    // column is mapped to at least one eval input field. Without this the
-    // backend's get_metrics_by_column filter would exclude the eval from the
-    // optimization's eval list.
-    if (requiredColumnId) {
-      const mappingValues = Object.values(sourceMapping || {});
-      if (!mappingValues.includes(requiredColumnId)) {
-        const requiredCol = sourceColumns?.find(
-          (col) => (col?.field || col?.id || col?.col?.id) === requiredColumnId,
-        );
-        const colLabel =
-          requiredCol?.headerName ||
-          requiredCol?.col?.name ||
-          requiredCol?.label ||
-          "the optimization column";
-        enqueueSnackbar(
-          `At least one field must be mapped to "${colLabel}" to use this evaluation in the optimization`,
-          { variant: "error" },
-        );
-        return;
-      }
-      if (evalType === "llm" && !hasValidPromptMessages) {
-        const errorMessage = "Prompt message is required";
-        setPromptMessageError(errorMessage);
-        enqueueSnackbar(errorMessage, { variant: "error" });
-        return;
-      }
-    }
-
-    if (source === "task" && onFiltersChange) {
-      onFiltersChange(localFilterForm.getValues("filters") || []);
-    }
-
-    const dataInjection = buildDataInjection(contextOptions);
-    const tools = build_tools_payload(connectorIds);
-
-    const templateType =
-      fullEval?.template_type ||
-      fullEval?.templateType ||
-      evalData?.template_type;
-
-    const resolvedConfig = buildEvalTemplateConfig({
-      baseConfig: fullEval?.config || evalData?.config || {},
-      evalType,
-      instructions,
-      code,
-      codeLanguage,
-      messages,
-      fewShotExamples,
-      outputType,
-      passThreshold,
-      choiceScores,
-      multiChoice,
-      templateFormat,
-    });
-
-    // When the picker was opened in edit mode (initialEval came from a
-    // saved-evals row or the column-menu Edit Eval action), evalData
-    // carries `userEvalId` — the existing UserEvalMetric id. The host
-    // (EvaluationDrawer) reads this to route to /edit_and_run_user_eval
-    // instead of /add_user_eval, preventing duplicate bindings.
-    const userEvalId = evalData?.userEvalId;
-
-    // In edit mode: evalData.name is the saved instance name — skip
-    // fullEval.name (template name) so it never overwrites the instance name.
-    const resolvedName =
-      source === "composite"
-        ? fullEval?.name || evalData?.name || evalName
-        : isEditMode
-          ? evalName || evalData?.name
-          : evalName || fullEval?.name || evalData?.name;
-
-    if (templateType === "composite") {
-      // Composite metrics don't carry prompt/model/output-type/choice-score
-      // state — those live on each child template. Emit only the fields
-      // the host needs to create a UserEvalMetric plus the per-binding
-      // weight overrides.
-      onSave({
-        templateId,
-        evalTemplateId: templateId,
-        userEvalId,
-        name: resolvedName,
-        mapping: sourceMapping,
-        evalTemplate: fullEval || evalData,
-        evalType,
-        templateType,
-        config: fullEval?.config || evalData?.config,
-        versionId: selectedVersionId,
-        data_injection: dataInjection,
-        error_localizer_enabled: errorLocalizerActive,
-        composite_weight_overrides: compositeChildWeights,
-      });
-      return;
-    }
-
-    onSave({
-      templateId,
-      evalTemplateId: templateId,
-      userEvalId,
-      name: resolvedName,
-      model,
-      mapping: sourceMapping,
-      evalTemplate: fullEval || evalData,
-      evalType,
-      templateType,
-      outputType,
-      config: resolvedConfig,
-      versionId: selectedVersionId,
-      instructions,
-      messages,
-      pass_threshold: passThreshold,
-      choice_scores: choiceScores,
-      multi_choice: multiChoice,
-      // Code-eval static params (function_params_schema inputs, e.g.
-      // min_words / max_words). Persisted so the backend writes them onto
-      // UserEvalMetric.config.params and future runs can read them via
-      // kwargs. Empty object is fine — backend treats it the same as
-      // "no static params" (eval body then reads kwargs.get(...) → None).
-      params: evalType === "code" ? codeParams : {},
-      // Runtime overrides — these become config.run_config on the backend.
-      agent_mode: agentMode,
-      check_internet: useInternet,
-      summary:
-        summaryType === "custom"
-          ? { type: "custom", custom: "" }
-          : { type: summaryType },
-      tools,
-      knowledge_bases: knowledgeBaseIds,
-      data_injection: dataInjection,
-      error_localizer_enabled: errorLocalizerActive,
-    });
-  }, [
-    templateId,
-    fullEval,
-    evalData,
-    evalName,
-    isEditMode,
-    fagiLocked,
-    model,
-    sourceMapping,
-    evalType,
-    outputType,
-    selectedVersionId,
-    instructions,
-    code,
-    codeLanguage,
-    messages,
-    fewShotExamples,
-    passThreshold,
-    choiceScores,
-    multiChoice,
-    codeParams,
+    decision.payload,
+    decision.blockedReason,
+    decision.active,
+    decisionRunConfig,
     agentMode,
-    useInternet,
-    summaryType,
     connectorIds,
     knowledgeBaseIds,
-    contextOptions,
-    isComposite,
-    compositeChildWeights,
-    errorLocalizerActive,
-    hasValidPromptMessages,
-    templateFormat,
-    onSave,
-    requiredColumnId,
-    sourceColumns,
-    source,
-    onFiltersChange,
-    localFilterForm,
+    sentContextOptions,
   ]);
 
-  if (isLoading) {
+  // Save the edit as a new version (the Save version path), then add with
+  // that version selected.
+  const handleSaveEditsAndAdd = useCallback(async () => {
+    setPinnedEditPromptOpen(false);
+    const newVersion = await handleSaveVersion();
+    if (newVersion?.id) setAddWhenVersionSelected(newVersion.id);
+  }, [handleSaveVersion]);
+
+  // Leave the changes out: the prompt fields and the model show the loaded
+  // version's saved prompt and model again, and the add sends the selected
+  // version.
+  const handleAddAsSaved = useCallback(() => {
+    setPinnedEditPromptOpen(false);
+    setInstructions(savedPrompt.instructions);
+    if (evalType === "llm") {
+      setMessages(savedPrompt.messages);
+      setFewShotExamples(savedPrompt.fewShotExamples);
+    }
+    if (versionModel) setModel(versionModel);
+    setPromptResetCount((n) => n + 1);
+    setAddWhenVersionSelected(selectedVersionId);
+  }, [savedPrompt, evalType, versionModel, selectedVersionId]);
+
+  useEffect(() => {
+    if (
+      !addWhenVersionSelected ||
+      selectedVersionId !== addWhenVersionSelected ||
+      !versionPinOf(selectedVersionId, versions).versionPin ||
+      pinnedEditKind
+    )
+      return;
+    setAddWhenVersionSelected(null);
+    handleAdd();
+  }, [
+    addWhenVersionSelected,
+    selectedVersionId,
+    versions,
+    pinnedEditKind,
+    handleAdd,
+  ]);
+
+  if (
+    isLoading ||
+    (refreshingInputs && !hasUsableSchema && !childInputsFailed)
+  ) {
     return (
       <Box
         sx={{
@@ -1165,12 +2353,16 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           py: 8,
         }}
       >
-        <CircularProgress size={32} />
+        <ContentSkeleton variant="panel" />
       </Box>
     );
   }
 
-  if (!templateId || (isError && !fullEval)) {
+  if (
+    !templateId ||
+    (isError && !fullEval) ||
+    (childInputsFailed && !hasUsableSchema)
+  ) {
     return (
       <Box
         sx={{
@@ -1184,22 +2376,89 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
         }}
       >
         <Iconify
-          icon="mdi:alert-circle-outline"
+          icon="solar:danger-circle-linear"
           width={40}
           sx={{ color: "text.disabled" }}
         />
-        <Typography variant="body2" color="text.secondary">
+        <Typography role="alert" variant="body2" color="text.secondary">
           {!templateId
             ? "No template ID found for this evaluation."
-            : "Failed to load evaluation details."}
+            : childInputsFailed
+              ? "Failed to load child evaluation inputs."
+              : "Failed to load evaluation details."}
         </Typography>
+        {templateId && isError && !fullEval && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => refetchTemplate()}
+          >
+            Retry
+          </Button>
+        )}
+        {childInputsFailed && (
+          <Button size="small" variant="outlined" onClick={retrySchema}>
+            Retry loading inputs
+          </Button>
+        )}
         <Button
           size="small"
           variant="outlined"
           onClick={onBack}
           startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
-          sx={{ textTransform: "none" }}
         >
+          Back to list
+        </Button>
+      </Box>
+    );
+  }
+
+  // Keep all mutable controls unmounted until their comparison baseline is
+  // established. A delayed version response must never absorb a user's edit.
+  if (bindingEdit && !initialBindingDraft) {
+    const versionFailed = Boolean(versionsError && !versionReady);
+    const versionUnavailable = Boolean(
+      storedPinReference && !versionsLoading && versionsData && !versionReady,
+    );
+    const compositeFailed = isComposite && compositeError && !compositeDetail;
+    const recoveryMessage = compositeFailed
+      ? "Failed to load evaluation details."
+      : versionFailed
+        ? "Failed to load evaluation versions."
+        : versionUnavailable
+          ? "Saved evaluation version is unavailable."
+          : null;
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          height: "100%",
+          gap: 2,
+          py: 8,
+        }}
+      >
+        {recoveryMessage ? (
+          <>
+            <Typography role="alert" variant="body2" color="text.secondary">
+              {recoveryMessage}
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() =>
+                compositeFailed ? refetchComposite() : refetchVersions()
+              }
+            >
+              Retry
+            </Button>
+          </>
+        ) : (
+          <CircularProgress size={32} aria-label="Loading" />
+        )}
+        <Button size="small" variant="outlined" onClick={onBack}>
           Back to list
         </Button>
       </Box>
@@ -1216,81 +2475,185 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
       }}
     >
       {/* ── Header ── */}
+      {/* On a phone the name and badges take their own row and the version
+          controls wrap below it, so neither is drawn over the other. */}
       <Box
-        sx={{
+        sx={(theme) => ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
           pb: 1.5,
           flexShrink: 0,
-        }}
+          [theme.breakpoints.down("md")]: { flexWrap: "wrap", rowGap: 1 },
+        })}
       >
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}
+          sx={(theme) => ({
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            minWidth: 0,
+            [theme.breakpoints.down("md")]: {
+              flexWrap: "wrap",
+              flexBasis: "100%",
+            },
+          })}
         >
           <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-            <Iconify icon="solar:arrow-left-linear" width={18} />
+            <Iconify icon="solar:arrow-left-linear" width={20} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600} noWrap>
             {fullEval?.name || evalData?.name}
           </Typography>
           <ShowComponent condition={!isSystemEval}>
-            <VersionBadge version={currentVersion} />
+            {/* L7c g7 (editor:header): the badge names the version being
+                configured (the select's), else the template's current; where
+                the default version runs, that version. */}
+            <span title={RECORDED_VERSION_TOOLTIP}>
+              <VersionBadge version={`Version label: ${shownVersion}`} />
+            </span>
           </ShowComponent>
           <EvalTypeBadge type={evalType} />
-          {isDirty && (
+          {hasPendingChanges && (
             <Chip
               label="Edited"
               size="small"
               color="warning"
               variant="outlined"
-              sx={{ fontSize: "10px", height: 18 }}
             />
           )}
         </Box>
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+        {/* Save version is legacy for every source; execution-pin isolation
+            belongs at the creation payload boundary, not around this action. */}
+        <Box
+          sx={(theme) => ({
+            display: "flex",
+            gap: 1,
+            alignItems: "center",
+            [theme.breakpoints.down("md")]: { flexWrap: "wrap", minWidth: 0 },
+          })}
+        >
+          {/* Host-supplied progress (multi-eval queue walk). Built-in evals
+              hide the version controls, so a bar floating mid-header reads as
+              misplaced — it sits with the version controls instead. */}
+          {progress}
           {/* Save-as-new-version — user evals only. System evals are
               read-only by product policy (editing triggers Copy flow).
               Sits beside the existing version dropdown so the user can
               edit, save a new version, then pick it from the dropdown
               and click Add Evaluation. */}
-          {!isSystemEval && !isComposite && (
+          {/* integration S10b: a typed eval saves its versions in its own editor
+              (Edit definition); H-A2 lets a run pin one. */}
+          {!isSystemEval && !isComposite && !isTypedEvalType(evalType) && (
             <LoadingButton
               size="small"
               variant="outlined"
               color="primary"
               loading={updateEval.isPending || createVersion.isPending}
-              disabled={updateEval.isPending || createVersion.isPending}
+              disabled={
+                updateEval.isPending ||
+                createVersion.isPending ||
+                Boolean(decision.blockedReason)
+              }
               onClick={handleSaveVersion}
               startIcon={<Iconify icon="solar:diskette-bold" width={14} />}
-              sx={{
-                textTransform: "none",
-                fontSize: "12px",
-                height: 30,
-                px: 1.25,
-              }}
             >
               Save version
             </LoadingButton>
           )}
-          {versions.length > 0 && (
-            <Select
-              size="small"
-              value={selectedVersionId || ""}
-              onChange={handleVersionChange}
-              displayEmpty
-              sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
-            >
-              <MenuItem value="" sx={{ fontSize: "12px" }}>
-                Default version
-              </MenuItem>
-              {versions.map((v) => (
-                <MenuItem key={v.id} value={v.id} sx={{ fontSize: "12px" }}>
-                  V{v.version_number}
-                  {v.is_default ? " (default)" : ""}
-                </MenuItem>
-              ))}
-            </Select>
+          {/* The version choice, where the host saves a picked version and
+              runs it (versionPickHosts.js). */}
+          {versionChoice === "pick" && versions.length > 0 && (() => {
+            const defaultNum =
+              defaultVersion?.version_number ??
+              versions[0]?.version_number ??
+              null;
+            const isExplicitPin = Boolean(
+              selectedVersionId &&
+                selectedVersionId !== "latest" &&
+                selectedVersion,
+            );
+            const isLegacyLatest = selectedVersionId === "latest";
+            const pinBadgeLabel = isExplicitPin
+              ? `Pinned · V${selectedVersion.version_number}`
+              : isLegacyLatest
+                ? "Pinned · Latest"
+                : defaultNum
+                  ? `Auto · Default (V${defaultNum})`
+                  : "Auto · Default";
+            const pinBadgeTooltip = isExplicitPin
+              ? `Explicitly pinned to V${selectedVersion.version_number}. Later edits to this evaluator will not change runs using this binding.`
+              : isLegacyLatest
+                ? "Tracks the newest saved version until pinned to a numbered version."
+                : "Automatically uses the evaluator's current default version.";
+            return (
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                <Select
+                  size="small"
+                  value={selectedVersionId || ""}
+                  onChange={handleVersionChange}
+                  displayEmpty
+                  inputProps={{ "aria-label": "Saved eval version" }}
+                  SelectDisplayProps={{
+                    "aria-label": "Saved eval version",
+                    "data-testid": "eval-picker-version-select",
+                  }}
+                  sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+                >
+                  <MenuItem value="">Default version</MenuItem>
+                  {/* A stored latest pin is shown as it is; it is not offered. */}
+                  {selectedVersionId === "latest" && (
+                    <MenuItem value="latest" disabled>
+                      Latest
+                    </MenuItem>
+                  )}
+                  {versions.map((v) => (
+                    <MenuItem key={v.id} value={v.id}>
+                      V{v.version_number}
+                      {v.is_default ? " (default)" : ""}
+                    </MenuItem>
+                  ))}
+                </Select>
+                <CustomTooltip title={pinBadgeTooltip} arrow>
+                  <Chip
+                    size="small"
+                    variant={isExplicitPin ? "filled" : "outlined"}
+                    color={
+                      isExplicitPin
+                        ? "primary"
+                        : isLegacyLatest
+                          ? "warning"
+                          : "default"
+                    }
+                    label={pinBadgeLabel}
+                    data-testid="eval-picker-pin-status"
+                  />
+                </CustomTooltip>
+              </Box>
+            );
+          })()}
+          {/* Where the host sends no version, it runs the evaluation's current
+              settings: the choice names no version and cannot be changed. */}
+          {versionChoice === "default only" && (
+            <>
+              <Select
+                size="small"
+                value=""
+                disabled
+                displayEmpty
+                sx={{ fontSize: "12px", minWidth: 130, height: 30 }}
+              >
+                <MenuItem value="">Current settings</MenuItem>
+              </Select>
+              <Typography variant="caption" color="text.secondary">
+                {DEFAULT_VERSION_RUNS_LINE}
+              </Typography>
+            </>
+          )}
+          {showClose && (
+            <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
+              <Iconify icon="solar:close-linear" width={16} />
+            </IconButton>
           )}
         </Box>
       </Box>
@@ -1306,7 +2669,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           size="small"
           placeholder="e.g. toxicity-check, my-custom-eval"
           value={evalName}
-          disabled={isEditMode} // Name is not editable in edit mode — it's the name of the UserEvalMetric instance, not the template
+          disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
             const raw = e.target.value
@@ -1316,23 +2679,81 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             setEvalName(raw);
             setIsDirty(true);
           }}
-          error={!isEditMode && evalName.length >= 51}
+          error={!nameLocked && evalName.length >= 51}
           helperText={
-            isEditMode
+            nameLocked
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
                 : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
-          FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
-          sx={{ "& .MuiInputBase-root": { fontSize: "13px", height: 34 } }}
+          FormHelperTextProps={{ sx: { fontSize: "12px", mt: 0.25, mx: 0 } }}
+          sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
         />
       </Box>
+
+      {showInstanceDescription && (
+        <Box sx={{ pb: 1.5, flexShrink: 0 }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            Description
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Enter a description for this evaluation"
+            value={evalDescription}
+            onChange={(e) => {
+              setEvalDescription(e.target.value);
+              setIsDirty(true);
+            }}
+            multiline
+            minRows={3}
+            helperText={
+              fullEval?.description ||
+              normalizedEvalData?.description ||
+              "Optional. Saved with this evaluation."
+            }
+            FormHelperTextProps={{ sx: { mt: 0.25, mx: 0 } }}
+          />
+        </Box>
+      )}
 
       <Divider />
 
       {/* ── Two-panel layout (same as EvalDetailPage) ── */}
-      <Box sx={{ flex: 1, minHeight: 0, pt: 1.5 }}>
+      {/* On a phone the side-by-side split leaves each panel too narrow to
+          read, so the config panel and the variable mapping panel stack at
+          full width and scroll together; the resize handle is hidden. */}
+      <Box
+        sx={(theme) => ({
+          flex: 1,
+          minHeight: 0,
+          pt: 1.5,
+          [theme.breakpoints.down("sm")]: {
+            overflowY: "auto",
+            "& > .panels-container": {
+              flexDirection: "column !important",
+              height: "auto !important",
+              overflow: "visible !important",
+            },
+            "& > .panels-container > .first-panel, & > .panels-container > .second-panel":
+              {
+                width: "100% !important",
+                height: "auto !important",
+                overflow: "visible !important",
+              },
+            "& > .panels-container > .first-panel > *": { pr: 0 },
+            "& > .panels-container > .second-panel > *": {
+              pl: 0,
+              pt: 2,
+              mt: 2,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            },
+            "& > .panels-container > .divider-handle": { display: "none" },
+          },
+        })}
+      >
         <ResizablePanels
           initialLeftWidth={55}
           minLeftWidth={35}
@@ -1365,10 +2786,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                       borderRadius: 1,
                       border: "1px solid",
                       borderColor: "divider",
-                      backgroundColor: (t) =>
-                        t.palette.mode === "dark"
-                          ? "rgba(255,255,255,0.02)"
-                          : "rgba(0,0,0,0.01)",
+                      backgroundColor: "background.neutral",
                     }}
                   >
                     <Typography
@@ -1451,7 +2869,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                               <Typography
                                 variant="caption"
                                 color="text.secondary"
-                                sx={{ fontSize: "11px" }}
+                                sx={{ fontSize: "12px" }}
                               >
                                 Weight
                               </Typography>
@@ -1477,8 +2895,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                                   padding: "2px 6px",
                                   fontSize: "12px",
                                   borderRadius: 4,
-                                  border:
-                                    "1px solid var(--mui-palette-divider, #444)",
+                                  border: "1px solid var(--border-default)",
                                   background: "transparent",
                                   color: "inherit",
                                   textAlign: "center",
@@ -1511,13 +2928,13 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                     }}
                   >
                     <Iconify
-                      icon="eva:info-outline"
+                      icon="solar:info-circle-linear"
                       width={14}
                       sx={{ flexShrink: 0 }}
                     />
                     <Typography
                       variant="caption"
-                      sx={{ fontSize: "11px", lineHeight: 1.4 }}
+                      sx={{ fontSize: "12px", lineHeight: 1.4 }}
                     >
                       Built-in evaluation: prompt is pre-configured and shown
                       for reference only.
@@ -1525,12 +2942,23 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                   </Box>
                 )}
 
+              {/* integration S10: a typed eval is edited in Evals; its summary here */}
+              {!isComposite && isTypedEvalType(evalType) && (
+                <TypedEvalBindingConfig
+                  evalType={evalType}
+                  evalData={fullEval}
+                  templateId={templateId}
+                />
+              )}
+
               {/* Agent type — only render after data loads so Quill
                   initializes with the actual instructions content */}
               {!isComposite && evalType === "agent" && dataReady && (
                 <InstructionEditor
                   openModelMenuSignal={openModelMenuSignal}
-                  key={`agent-${templateId}`}
+                  outputType={normalizeDecisionOutput(outputType)}
+                  choiceCount={Object.keys(choiceScores || {}).length}
+                  key={`agent-${templateId}-${promptResetCount}`}
                   value={instructions}
                   onChange={(v) => {
                     setInstructions(v);
@@ -1590,7 +3018,9 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 <>
                   <LLMPromptEditor
                     openModelMenuSignal={openModelMenuSignal}
-                    key={`llm-${templateId}`}
+                    outputType={normalizeDecisionOutput(outputType)}
+                    choiceCount={Object.keys(choiceScores || {}).length}
+                    key={`llm-${templateId}-${promptResetCount}`}
                     messages={messages}
                     onMessagesChange={(msgs) => {
                       setMessages(msgs);
@@ -1614,6 +3044,8 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                     modelSelectorDisabled={false}
                   />
                   <FewShotExamples
+                    isJevModel={decision.active}
+                    modelLabel={decision.label}
                     selectedDatasets={fewShotExamples}
                     onChange={(v) => {
                       setFewShotExamples(v);
@@ -1648,7 +3080,8 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
               )}
 
               {/* Output Type (not applicable to composites) */}
-              {isComposite ? null : evalType === "code" ? (
+              {isComposite || isTypedEvalType(evalType) ? null : evalType ===
+                "code" ? (
                 <Box>
                   <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                     Scoring
@@ -1701,6 +3134,8 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 </Box>
               ) : (
                 <OutputTypeConfig
+                  isJevModel={decision.active}
+                  modelLabel={decision.label}
                   outputType={outputType}
                   onOutputTypeChange={(v) => {
                     setOutputType(v);
@@ -1726,11 +3161,66 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 />
               )}
 
+              {decision.active && (
+                <>
+                  {decisionQuestionLabel && (
+                    <Typography
+                      variant="body2"
+                      data-testid="decision-question-type"
+                    >
+                      {`Question type: ${decisionQuestionLabel}`}
+                    </Typography>
+                  )}
+                  <JevOutputConfig
+                    outputType={normalizeDecisionOutput(outputType)}
+                    choiceScores={choiceScores}
+                    mapping={decisionMapping}
+                    onChange={(next) => {
+                      setDecisionMapping(next);
+                      setIsDirty(true);
+                    }}
+                    errors={decision.errors}
+                    locked={decision.locked}
+                    modelLabel={decision.label}
+                    hasExtraMessages={hasExtraJevMessages(
+                      evalType === "llm" ? messages : [],
+                    )}
+                  />
+                  {hasDataInjection && (
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setContextOptions(["variables_only"]);
+                        setIsDirty(true);
+                      }}
+                    >
+                      Use only mapped variables
+                    </Button>
+                  )}
+                </>
+              )}
+              {!isComposite &&
+                allowNaApplies({
+                  evalType,
+                  isSystemEval,
+                  decisionModel: decision.active,
+                  supportsNa: fullEval?.supports_na,
+                }) && (
+                  <AllowNaSwitch
+                    checked={allowNa}
+                    onChange={(v) => {
+                      setAllowNa(v);
+                      setIsDirty(true);
+                    }}
+                  />
+                )}
+
               {/* Single-eval concern, LLM/Agent only — code evals don't produce
                   the model traces the feature introspects. */}
               {errorLocalizerAvailable &&
                 !isComposite &&
-                evalType !== "code" && (
+                evalType !== "code" &&
+                !isTypedEvalType(evalType) && (
                   <CustomTooltip
                     show={agentEvalLocked}
                     type=""
@@ -1792,19 +3282,19 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "13px" }}
+                  sx={{ fontSize: "12px" }}
                 >
                   {source === "composite"
                     ? "Test Playground"
-                    : `${SOURCE_LABELS[source] || "Preview"} — Variable Mapping`}
+                    : SOURCE_LABELS[source]
+                      ? `${SOURCE_LABELS[source]} — Variable Mapping`
+                      : "Variable mapping"}
                 </Typography>
                 {source === "task" && ROW_TYPE_LABELS[sourceRowType] && (
                   <Chip
                     label={ROW_TYPE_LABELS[sourceRowType]}
                     size="small"
                     sx={{
-                      height: 18,
-                      fontSize: "10px",
                       bgcolor: "background.neutral",
                       color: "text.secondary",
                       "& .MuiChip-label": { px: 0.75 },
@@ -1812,6 +3302,20 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                   />
                 )}
               </Box>
+
+              {source === "task" && sourceRowType === "sessions" && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ mb: 1.5 }}
+                >
+                  conversation_complete includes every turn without shortening.
+                  transcript and transcript_full are bounded summaries. If the
+                  complete conversation exceeds the model&apos;s context limit,
+                  the evaluation reports an error instead of scoring fewer
+                  turns.
+                </Typography>
+              )}
 
               {source === "task" && sourceId && (
                 <Box sx={{ mb: 1.5 }}>
@@ -1836,7 +3340,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 </Box>
               )}
 
-              <Box sx={{ flex: 1, overflow: "auto", pb: 2 }}>
+              <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", pb: 2 }}>
                 {(source === "dataset" ||
                   source === "experiment" ||
                   source === "workbench" ||
@@ -1844,10 +3348,13 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                   source === "run-optimization") && (
                   <DatasetTestMode
                     ref={sourceRef}
+                    decisionTest={decisionTest}
                     templateId={templateId}
-                    variables={variables}
-                    model={model}
+                    // shared-edit(F68): include structured jury inputs in dataset mappings.
+                    variables={datasetModeVariables}
+                    model={evalType === "code" ? "" : model}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1866,10 +3373,12 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 {source === "tracing" && (
                   <TracingTestMode
                     ref={sourceRef}
+                    decisionTest={decisionTest}
                     templateId={templateId}
-                    model={model}
+                    model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1883,10 +3392,12 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 {(source === "simulation" || source === "test") && (
                   <SimulationTestMode
                     ref={sourceRef}
+                    decisionTest={decisionTest}
                     templateId={templateId}
-                    model={model}
+                    model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1894,6 +3405,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
                     initialRunTestId={sourceId}
+                    sourceColumns={sourceColumns}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -1912,10 +3424,12 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 {source === "task" && (
                   <TracingTestMode
                     ref={sourceRef}
+                    decisionTest={decisionTest}
                     templateId={templateId}
-                    model={model}
+                    model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1923,9 +3437,17 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                     hasDataInjection={hasDataInjection}
                     initialProjectId={sourceId}
                     initialRowType={sourceRowType}
-                    initialMapping={evalData?.mapping}
+                    requiredVariables={taskRequiredVariables}
+                    initialMapping={
+                      taskComposite
+                        ? { ...evalData?.mapping, ...taskPathEdits }
+                        : evalData?.mapping
+                    }
+                    onMappingEdit={taskComposite ? rememberTaskPath : undefined}
                     errorLocalizerEnabled={errorLocalizerActive}
                     localFilters={localApiFilters}
+                    onReadinessChange={handleReadinessChange}
+                    taskMapping
                     allowCustomFieldPath
                     {...compositeSourceModeProps}
                   />
@@ -1933,10 +3455,12 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 {source === "custom" && (
                   <DatasetTestMode
                     ref={sourceRef}
+                    decisionTest={decisionTest}
                     templateId={templateId}
                     variables={variables}
-                    model={model}
+                    model={evalType === "code" ? "" : model}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
@@ -1965,11 +3489,13 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                     showVersions={!(isSystemEval && evalType === "code")}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
+                    onReadyChange={handleSourceReadyChange}
                     isComposite={false}
                     model={model}
                     functionParamsSchema={functionParamsSchema}
                     configParamsDesc={configParamsDesc}
                     codeParams={codeParams}
+                    runConfig={decisionRunConfig}
                     onCodeParamsChange={setCodeParams}
                   />
                 )}
@@ -2025,9 +3551,22 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
         />
       </Box>
 
+      {isEditMode &&
+        normalizedFullEval?.owner === "user" &&
+        (source === "dataset" ||
+          source === "experiment" ||
+          source === "run-optimization") && (
+          <Typography variant="caption" color="text.secondary">
+            Saving settings can create a new template-wide default version.
+          </Typography>
+        )}
+
       {/* ── Bottom action bar (same as EvalDetailPage) ── */}
+      {/* On a phone a status line takes its own row above the buttons
+          instead of being squeezed into a narrow column beside them. */}
       <Box
-        sx={{
+        data-testid="eval-config-action-bar"
+        sx={(theme) => ({
           display: "flex",
           justifyContent: "flex-end",
           alignItems: "center",
@@ -2037,7 +3576,11 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
           borderColor: "divider",
           flexShrink: 0,
           pb: 0.5,
-        }}
+          [theme.breakpoints.down("sm")]: {
+            flexWrap: "wrap",
+            "& > .MuiTypography-root": { flexBasis: "100%" },
+          },
+        })}
       >
         {testError && (
           <Typography
@@ -2054,7 +3597,7 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: "auto" }}
           >
             <Iconify
-              icon="mdi:check-circle"
+              icon="solar:check-circle-bold"
               width={16}
               sx={{ color: "success.main" }}
             />
@@ -2079,24 +3622,45 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ mr: "auto", fontSize: "11px" }}
+              sx={{ mr: "auto", fontSize: "12px" }}
             >
-              Map all variables to enable testing & adding
+              {source === "task" && sourceBlocker
+                ? sourceBlocker
+                : "Map all variables to enable testing & adding"}
             </Typography>
           )}
-        {isDirty && sourceReady && !testPassed && !testError && (
+        {schemaBlocker && (
           <Typography
             variant="caption"
-            color="warning.main"
-            sx={{ mr: "auto", fontSize: "11px" }}
+            role="status"
+            color="text.secondary"
+            sx={{ fontSize: "12px" }}
           >
-            Unsaved changes
+            {schemaBlocker}
+            {childInputsFailed && (
+              <Button size="small" onClick={retrySchema}>
+                Retry loading inputs
+              </Button>
+            )}
           </Typography>
         )}
+        {hasPendingChanges &&
+          (bindingEdit || (sourceReady && !testPassed && !testError)) && (
+            <Typography
+              variant="caption"
+              color="warning.main"
+              sx={{ mr: "auto", fontSize: "12px" }}
+            >
+              Unsaved changes
+            </Typography>
+          )}
 
         {source !== "composite" &&
           source !== "workbench" &&
           source !== "create-simulate" &&
+          // W7 (H-S10b): a remote scorer is tested on one row in Evals
+          // (Edit in Evals); this panel's test has nothing to run for it.
+          evalType !== "remote" &&
           (() => {
             // LLM evals may keep prompt content in User / Assistant turns
             // even if the System-derived instructions field is empty.
@@ -2108,8 +3672,8 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             const hasVariables =
               Array.isArray(variables) && variables.length > 0;
 
-            let testDisabled = false;
-            let testDisabledReason = "";
+            let testDisabled = Boolean(decision.blockedReason);
+            let testDisabledReason = decision.blockedReason;
 
             if (isTesting) {
               testDisabled = true;
@@ -2155,7 +3719,10 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
 
             if (!testDisabled && !sourceReady && !hasDataInjection) {
               testDisabled = true;
-              testDisabledReason = "Map all variables before running a test.";
+              testDisabledReason =
+                source === "task" && sourceBlocker
+                  ? sourceBlocker
+                  : "Map all variables before running a test.";
             }
 
             return (
@@ -2172,15 +3739,14 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                       color="primary"
                       size="small"
                       onClick={handleTestEvaluation}
-                      disabled={testDisabled}
+                      disabled={testDisabled || taskMappingBlocked}
                       startIcon={
                         isTesting ? (
                           <CircularProgress size={14} />
                         ) : (
-                          <Iconify icon="mdi:play-circle-outline" width={16} />
+                          <Iconify icon="solar:play-circle-linear" width={16} />
                         )
                       }
-                      sx={{ textTransform: "none" }}
                     >
                       {isTesting ? "Testing..." : "Test Evaluation"}
                     </Button>
@@ -2206,12 +3772,14 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                 ? "updating this evaluation"
                 : "adding this evaluation";
 
-          let addDisabled = false;
-          let addDisabledReason = "";
+          let addDisabled = Boolean(decision.blockedReason);
+          let addDisabledReason = decision.blockedReason;
 
-          if (isComposite) {
+          if (isComposite || isTypedEvalType(evalType)) {
             // Composite templates have no instructions/variables of their
             // own — they're driven by child evaluations + required_keys.
+            // W7 (H-S10b): a typed eval (a decision tree, a remote scorer)
+            // is defined on its own tab in Evals, not by instructions here.
             // Skip the content checks; sourceReady below still applies.
           } else if (evalType === "code") {
             if (!(code || "").trim()) {
@@ -2243,10 +3811,22 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             addDisabledReason = `Add instructions before ${actionLabel}.`;
           } else if (!hasVariables && !hasDataInjection) {
             addDisabled = true;
+            // A system eval's template can't be edited here (isSystemEval
+            // locks it read-only), so with requireInputs on, telling the
+            // user to add a {{variable}} to it is a dead end — say why the
+            // add is actually blocked instead.
             addDisabledReason =
-              templateFormat === "jinja"
-                ? `Your Jinja template has no variables. Reference an input with a {{ variable }} expression or a {% ... %} block (e.g. {{ input }}) before ${actionLabel}.`
-                : `Your Mustache template has no variables. Add a {{variable}} placeholder (e.g. {{input}}) before ${actionLabel}.`;
+              requireInputs && isSystemEval
+                ? "This evaluation has no inputs to map, so it can't run in an environment."
+                : templateFormat === "jinja"
+                  ? `Your Jinja template has no variables. Reference an input with a {{ variable }} expression or a {% ... %} block (e.g. {{ input }}) before ${actionLabel}.`
+                  : `Your Mustache template has no variables. Add a {{variable}} placeholder (e.g. {{input}}) before ${actionLabel}.`;
+          }
+
+          if (!addDisabled && requireInputs && variables.length === 0) {
+            addDisabled = true;
+            addDisabledReason =
+              "This evaluation has no inputs to map, so it can't run in an environment.";
           }
 
           if (
@@ -2256,7 +3836,14 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
             !hasDataInjection
           ) {
             addDisabled = true;
-            addDisabledReason = `Map all variables before ${actionLabel}.`;
+            addDisabledReason =
+              source === "task" && sourceBlocker
+                ? sourceBlocker
+                : `Map all variables before ${actionLabel}.`;
+          }
+          if (!addDisabled && !canUpdate) {
+            addDisabled = true;
+            addDisabledReason = "No changes to save.";
           }
 
           return (
@@ -2273,20 +3860,86 @@ const EvalPickerConfigFull = ({ evalData, onBack, onSave, isSaving }) => {
                   size="small"
                   loading={isSaving}
                   onClick={handleAdd}
-                  disabled={addDisabled}
-                  sx={{ textTransform: "none" }}
+                  disabled={addDisabled || !canUpdate || taskMappingBlocked}
                 >
-                  {source === "composite"
-                    ? "Add to Composite"
-                    : isEditMode
-                      ? "Update Evaluation"
-                      : "Add Evaluation"}
+                  {primaryLabel ||
+                    (source === "composite"
+                      ? "Add to Composite"
+                      : isEditMode
+                        ? "Update Evaluation"
+                        : "Add Evaluation")}
                 </LoadingButton>
               </span>
             </CustomTooltip>
           );
         })()}
       </Box>
+      <ConfirmDialog
+        open={pinnedEditPromptOpen}
+        onClose={() => setPinnedEditPromptOpen(false)}
+        title={PINNED_EDIT_COPY.title[pinnedEditKind || "prompt"](
+          confirmVersion,
+        )}
+        cancelLabel={PINNED_EDIT_COPY.cancel}
+        content={
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+            <Typography variant="body2">
+              {runsDefaultVersion
+                ? PINNED_EDIT_COPY.defaultBody(confirmVersion)
+                : PINNED_EDIT_COPY.body(confirmVersion)}
+            </Typography>
+            {isSystemEval ? (
+              <Typography variant="body2">
+                {PINNED_EDIT_COPY.systemNote}
+              </Typography>
+            ) : (
+              <Box>
+                <Typography variant="body2" fontWeight={600}>
+                  {PINNED_EDIT_COPY.save[pinnedEditAction]}
+                </Typography>
+                <Typography variant="body2">
+                  {runsDefaultVersion
+                    ? PINNED_EDIT_COPY.defaultSaveLine(confirmVersion)
+                    : PINNED_EDIT_COPY.saveLine[pinnedEditAction]}
+                </Typography>
+              </Box>
+            )}
+            <Box>
+              <Typography variant="body2" fontWeight={600}>
+                {PINNED_EDIT_COPY.asSaved[pinnedEditAction](confirmVersion)}
+              </Typography>
+              <Typography variant="body2">
+                {PINNED_EDIT_COPY.asSavedLine(
+                  confirmVersion,
+                  modelDisplayNameOf(versionModel),
+                )}
+              </Typography>
+            </Box>
+          </Box>
+        }
+        action={
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              color="primary"
+              onClick={handleAddAsSaved}
+            >
+              {PINNED_EDIT_COPY.asSaved[pinnedEditAction](confirmVersion)}
+            </Button>
+            {!isSystemEval && (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                onClick={handleSaveEditsAndAdd}
+              >
+                {PINNED_EDIT_COPY.save[pinnedEditAction]}
+              </Button>
+            )}
+          </>
+        }
+      />
     </Box>
   );
 };
@@ -2296,6 +3949,23 @@ EvalPickerConfigFull.propTypes = {
   onBack: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
   isSaving: PropTypes.bool,
+  progress: PropTypes.node,
+  primaryLabel: PropTypes.string,
+  showClose: PropTypes.bool,
 };
 
-export default EvalPickerConfigFull;
+/**
+ * W1: the evaluator picker's model menus list decision models (BYOK), and
+ * the picker saves the decision question with the eval.
+ */
+const EvalPickerConfigFullWithDecisions = (props) => (
+  <DecisionJudgesContext.Provider value>
+    <EvalPickerConfigFull
+      key={props.evalData?.userEvalId || props.evalData?.id}
+      {...props}
+    />
+  </DecisionJudgesContext.Provider>
+);
+EvalPickerConfigFullWithDecisions.propTypes = EvalPickerConfigFull.propTypes;
+
+export default EvalPickerConfigFullWithDecisions;

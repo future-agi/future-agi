@@ -1,6 +1,9 @@
 """Tests for cascade soft-delete utilities."""
 
+from unittest.mock import patch
+
 import pytest
+from django.db import OperationalError, transaction
 
 from agent_playground.models.choices import (
     GraphExecutionStatus,
@@ -25,8 +28,9 @@ from agent_playground.utils.cascade_delete import (
     cascade_soft_delete_version_content,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
-# Use fixtures from conftest.py: node_template, graph, graph_version, etc.
+_CANCEL_EXECUTION = "agent_playground.utils.cascade_delete.cancel_graph_execution"
 
 
 @pytest.fixture
@@ -221,7 +225,9 @@ class TestCascadeSoftDeleteGraph:
         assert row.deleted is True
         assert all(column.deleted for column in dataset_columns)
         assert all(cell.deleted for cell in cells)
-        assert not GraphDataset.no_workspace_objects.filter(id=graph_dataset.id).exists()
+        assert not GraphDataset.no_workspace_objects.filter(
+            id=graph_dataset.id
+        ).exists()
         assert not Dataset.no_workspace_objects.filter(id=dataset.id).exists()
         assert not Row.no_workspace_objects.filter(id=row.id).exists()
         assert not Column.no_workspace_objects.filter(
@@ -248,6 +254,145 @@ class TestCascadeSoftDeleteGraph:
 
         execution_data.refresh_from_db()
         assert execution_data.deleted is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cascade_deletes_writer_only_dataset_link_and_contents(
+    graph,
+    dataset,
+    dataset_columns,
+    dataset_row_with_cells,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    settings.READ_REPLICA_OPT_IN = ["GraphDataset"]
+    lagging_replica.freeze()
+    link = GraphDataset.no_workspace_objects.create(graph=graph, dataset=dataset)
+    assert not GraphDataset.no_workspace_objects.filter(pk=link.pk).exists()
+
+    with transaction.atomic():
+        cascade_soft_delete_graph(graph)
+
+    row, cells = dataset_row_with_cells
+    for instance in (link, dataset, row, *dataset_columns, *cells):
+        instance.refresh_from_db(using="default")
+        assert instance.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cascade_validates_connected_outputs_on_writer(
+    graph_version,
+    edge,
+    second_node_output_port,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    # Only the second output is exposed, so sharing its name is valid.
+    assert edge.source_port.display_name == second_node_output_port.display_name
+    settings.READ_REPLICA_OPT_IN = ["Port"]
+    lagging_replica.freeze()
+    with transaction.atomic():
+        cascade_soft_delete_version_content(graph_version)
+
+    graph_version.refresh_from_db(using="default")
+    assert graph_version.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cascade_cancels_writer_only_execution_after_commit(
+    graph,
+    active_graph_version,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    settings.READ_REPLICA_OPT_IN = ["GraphExecution"]
+    lagging_replica.freeze()
+    execution = GraphExecution.no_workspace_objects.create(
+        graph_version=active_graph_version, status=GraphExecutionStatus.RUNNING
+    )
+    assert not GraphExecution.no_workspace_objects.filter(pk=execution.pk).exists()
+
+    with patch(_CANCEL_EXECUTION) as cancel:
+        with transaction.atomic():
+            cascade_soft_delete_graph(graph)
+            cancel.assert_not_called()
+        cancel.assert_called_once_with(str(execution.pk))
+    execution.refresh_from_db(using="default")
+    assert execution.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rolled_back_graph_delete_does_not_cancel_execution(
+    graph, running_graph_execution
+):
+    with patch(_CANCEL_EXECUTION) as cancel:
+        with transaction.atomic():
+            cascade_soft_delete_graph(graph)
+            transaction.set_rollback(True)
+        cancel.assert_not_called()
+    running_graph_execution.refresh_from_db(using="default")
+    assert not running_graph_execution.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cascade_retires_descendant_executions_of_referenced_graph(
+    graph,
+    graph_execution,
+    node_execution,
+    active_referenced_graph_version,
+    node_template,
+):
+    ref_node = Node.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        type=NodeType.ATOMIC,
+        name="Referenced Node",
+        node_template=node_template,
+    )
+    child = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+        parent_node_execution=node_execution,
+    )
+    child_node_execution = NodeExecution.no_workspace_objects.create(
+        graph_execution=child, node=ref_node, status=NodeExecutionStatus.RUNNING
+    )
+    grandchild = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+        parent_node_execution=child_node_execution,
+    )
+    grandchild_node_execution = NodeExecution.no_workspace_objects.create(
+        graph_execution=grandchild, node=ref_node, status=NodeExecutionStatus.RUNNING
+    )
+    unrelated = GraphExecution.no_workspace_objects.create(
+        graph_version=active_referenced_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+    )
+
+    with patch(_CANCEL_EXECUTION) as cancel:
+        with transaction.atomic():
+            cascade_soft_delete_graph(graph)
+            cancel.assert_not_called()
+
+    cancelled = {call.args[0] for call in cancel.call_args_list}
+    assert cancelled == {
+        str(graph_execution.pk),
+        str(child.pk),
+        str(grandchild.pk),
+    }
+    for row in (
+        graph_execution,
+        node_execution,
+        child,
+        child_node_execution,
+        grandchild,
+        grandchild_node_execution,
+    ):
+        row.refresh_from_db(using="default")
+        assert row.deleted
+    for row in (active_referenced_graph_version, ref_node, unrelated):
+        row.refresh_from_db(using="default")
+        assert not row.deleted
 
 
 class TestCascadeSoftDeleteVersionContent:
@@ -307,3 +452,96 @@ class TestCascadeSoftDeleteVersionContent:
 
         execution_data.refresh_from_db()
         assert execution_data.deleted is True
+
+
+CANCEL_MOCK_PATH = "agent_playground.utils.cascade_delete.cancel_graph_execution"
+
+
+def _delete_graph(data):
+    cascade_soft_delete_graph(data["graph"])
+
+
+def _delete_version(data):
+    cascade_soft_delete_version_content(data["version"])
+
+
+@pytest.fixture
+def two_executions(graph_with_executions):
+    """Add a second, running execution to the version."""
+    second = GraphExecution.no_workspace_objects.create(
+        graph_version=graph_with_executions["version"],
+        status=GraphExecutionStatus.RUNNING,
+    )
+    graph_with_executions["executions"] = [
+        graph_with_executions["graph_execution"],
+        second,
+    ]
+    return graph_with_executions
+
+
+@pytest.mark.parametrize(
+    "delete", [_delete_graph, _delete_version], ids=["graph", "version"]
+)
+class TestCascadeDeleteCancelsWorkflowsAfterCommit:
+    """Temporal cancels run only once the delete transaction commits."""
+
+    def test_rolled_back_delete_does_not_cancel_workflows(
+        self, two_executions, delete, django_capture_on_commit_callbacks
+    ):
+        """A delete aborted after its cascade cancels nothing; rows stay live."""
+        with (
+            patch(CANCEL_MOCK_PATH) as mock_cancel,
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(OperationalError),
+            transaction.atomic(),
+        ):
+            delete(two_executions)
+            # Not issued inside the delete transaction.
+            mock_cancel.assert_not_called()
+            raise OperationalError("deadlock detected")
+
+        mock_cancel.assert_not_called()
+        version = two_executions["version"]
+        version.refresh_from_db()
+        assert version.deleted is False
+        for execution in two_executions["executions"]:
+            execution.refresh_from_db()
+            assert execution.deleted is False
+
+    def test_committed_delete_cancels_each_workflow_once_after_commit(
+        self, two_executions, delete, django_capture_on_commit_callbacks
+    ):
+        """Each execution's workflow is cancelled exactly once, after commit."""
+        expected = sorted(str(e.id) for e in two_executions["executions"])
+
+        with (
+            patch(CANCEL_MOCK_PATH) as mock_cancel,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete(two_executions)
+            mock_cancel.assert_not_called()
+
+        assert mock_cancel.call_count == len(expected)
+        cancelled = sorted(call.args[0] for call in mock_cancel.call_args_list)
+        assert cancelled == expected
+
+    def test_failed_cancel_is_logged_not_raised(
+        self, two_executions, delete, django_capture_on_commit_callbacks
+    ):
+        """A failing cancel does not fail the delete or skip later cancels."""
+        with (
+            patch(
+                CANCEL_MOCK_PATH, side_effect=[RuntimeError("unreachable"), True]
+            ) as mock_cancel,
+            patch("agent_playground.utils.cascade_delete.logger") as mock_logger,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete(two_executions)
+
+        assert mock_cancel.call_count == 2
+        failed_id = mock_cancel.call_args_list[0].args[0]
+        mock_logger.exception.assert_called_once()
+        assert mock_logger.exception.call_args.kwargs["execution_id"] == failed_id
+        version = two_executions["version"]
+        version.refresh_from_db()
+        assert version.deleted is True

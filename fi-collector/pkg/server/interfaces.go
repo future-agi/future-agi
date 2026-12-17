@@ -4,8 +4,7 @@ import (
 	"context"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
-	"github.com/future-agi/future-agi/fi-collector/pkg/catalogwriter"
-	"github.com/future-agi/future-agi/fi-collector/pkg/propertycatalog"
+	"github.com/future-agi/future-agi/fi-collector/pkg/observedcatalog"
 )
 
 // UsageEmitter is the billing emission contract the server depends on.
@@ -13,30 +12,59 @@ type UsageEmitter interface {
 	EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string)
 }
 
+// DedupUsageEmitter is an optional extension implemented by *auth.UsageEmitter
+// when trajectory dedup or dedup-aware storage billing is active. Kept optional
+// so existing UsageEmitter test doubles continue to compile unchanged.
+type DedupUsageEmitter interface {
+	UsageEmitter
+	EmitIngestionDedup(
+		orgID string,
+		numTraces, numSpans int,
+		rawBytes, storedBytes, newItemBytes, savedBytes int64,
+		newItems, reusedItems int,
+		billDeduped bool,
+		dedupKey string,
+	)
+}
+
+// ContextDedupUsageEmitter lets the drain bound backpressure while admitting
+// deferred dedup events to the bounded usage queue.
+type ContextDedupUsageEmitter interface {
+	EmitIngestionDedupContext(
+		ctx context.Context,
+		orgID string,
+		numTraces, numSpans int,
+		rawBytes, storedBytes, newItemBytes, savedBytes int64,
+		newItems, reusedItems int,
+		billDeduped bool,
+		dedupKey string,
+	)
+}
+
 // Metering is the quota enforcement contract the server depends on.
 type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult
 }
 
-// AttributeCatalogWriter is the deliberately narrow, optional ingestion seam
-// for the independent span-attribute catalog. Implementations compact the
-// already-canonical span rows and durably stage their own work; they must never
-// share the span dead-letter or surface catalog failures as span failures.
-//
-// The interface intentionally excludes replay, coverage, and activation. The
-// server only produces catalog work after ClickHouse acknowledged the canonical
-// span insert; a separate worker owns catalog delivery. With no option supplied
-// (the production default in this change), the path is completely dormant.
-type AttributeCatalogWriter interface {
-	StageCanonicalSpansByProject([]map[string]any) []catalogwriter.StagedProjectJob
-	Enqueue(catalogwriter.Job) error
+// IngestMeter is implemented by *auth.Metering so pre-body and post-decode
+// admission enforce quota and pause flags on the dimension the organization
+// bills and pauses on ("storage" by default, or "tracing_events" in events mode).
+type IngestMeter interface {
+	CheckIngest(ctx context.Context, orgID string, amount int64) auth.CheckResult
+	CheckIngestPayload(ctx context.Context, orgID string, tracingUnits, payloadBytes int64) auth.CheckResult
+}
+
+// IngestBytesMeter is implemented by *auth.Metering to enforce the Developer
+// 1 GB/month byte-based admission cap once decoded payload bytes are known.
+type IngestBytesMeter interface {
+	CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) auth.CheckResult
 }
 
 // PropertyCatalogWriter receives canonical rows plus authenticated tenant
 // scope out-of-band. It must not require workspace metadata to be persisted in
 // the existing spans table.
 type PropertyCatalogWriter interface {
-	EnqueueCanonicalSpans([]propertycatalog.ScopedSpan) error
+	EnqueueCanonicalSpans([]observedcatalog.ScopedSpan) error
 }
 
 // NoopUsageEmitter is used when Redis is not configured — all calls are silent no-ops.

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "meltano-cloud"
+version: "1.0.1"
+name: "Meltano"
+description: "Declarative Singer-based ELT DataOps platform for taps, targets, and plugins."
+vendor:
+  name: "Meltano"
+  domains:
+    - "meltano.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "elt"
+  - "dataops"
+  - "singer"
+tags:
+  - "meltano"
+  - "singer"
+  - "taps"
+  - "targets"
+docsUrl: "https://docs.meltano.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.meltano.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

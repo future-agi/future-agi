@@ -1,0 +1,185 @@
+# shellcheck shell=bash
+# Checks against an install running on this machine, shared by the install
+# smoke test and the upgrade job in .github/workflows/standalone-ci.yml.
+# Source it, then call the functions. They read FAGI_ADMIN_EMAIL and
+# FAGI_ADMIN_PASSWORD (the account ./bin/install created), SMOKE_API and
+# SMOKE_OTLP, and keep their scratch files in RUNNER_TEMP.
+
+SMOKE_API=${SMOKE_API:-http://127.0.0.1:8000}
+SMOKE_OTLP=${SMOKE_OTLP:-http://127.0.0.1:4318}
+
+# seconds, command...: rerun the command until it succeeds
+eventually() {
+  local deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    (( SECONDS < deadline )) || return 1
+    sleep 5
+  done
+}
+
+# Prints an access token for the account (POST /accounts/token/).
+smoke_sign_in() {
+  curl -fsS --max-time 30 -X POST "$SMOKE_API/accounts/token/" \
+      -H 'Content-Type: application/json' \
+      -d "$(jq -n --arg email "$FAGI_ADMIN_EMAIL" --arg password "$FAGI_ADMIN_PASSWORD" '{$email, $password}')" \
+    | jq -er '.access'
+}
+
+# token: prints the account's API key, then its secret key (GET /accounts/keys/).
+smoke_keys() {
+  curl -fsS --max-time 30 "$SMOKE_API/accounts/keys/" -H "Authorization: Bearer $1" \
+    | jq -er '.data | select(.api_key and .secret_key) | .api_key, .secret_key'
+}
+
+# project, API key, secret key: sends a two-span OTLP/HTTP trace (an agent run
+# with one LLM call answering "Paris") to fi-collector, which must answer 200.
+smoke_send_trace() {
+  local project=$1 api_key=$2 secret_key=$3 start code
+  start=$(date +%s%N)
+  jq -n --arg trace "$(openssl rand -hex 16)" --arg root "$(openssl rand -hex 8)" \
+    --arg child "$(openssl rand -hex 8)" --arg project "$project" \
+    --arg t0 "$start" --arg t1 "$((start + 500000000))" \
+    --arg t2 "$((start + 1500000000))" --arg t3 "$((start + 2000000000))" '
+    def attr($k; $v): {key: $k, value: {stringValue: $v}};
+    {resourceSpans: [{
+      resource: {attributes: [attr("service.name"; $project),
+        attr("project_name"; $project), attr("project_type"; "observe")]},
+      scopeSpans: [{scope: {name: "ci-smoke"}, spans: [
+        {traceId: $trace, spanId: $root, name: "agent.run", kind: 1,
+         startTimeUnixNano: $t0, endTimeUnixNano: $t3, status: {code: 1},
+         attributes: [attr("fi.span.kind"; "AGENT"),
+           attr("input.value"; "What is the capital of France?"),
+           attr("output.value"; "Paris")]},
+        {traceId: $trace, spanId: $child, parentSpanId: $root, name: "llm.call",
+         kind: 3, startTimeUnixNano: $t1, endTimeUnixNano: $t2, status: {code: 1},
+         attributes: [attr("fi.span.kind"; "LLM"), attr("llm.model_name"; "gpt-4o-mini"),
+           attr("input.value"; "capital of France?"), attr("output.value"; "Paris"),
+           {key: "llm.token_count.prompt", value: {intValue: "12"}},
+           {key: "llm.token_count.completion", value: {intValue: "3"}}]}
+      ]}]
+    }]}' > "$RUNNER_TEMP/otlp.json"
+  code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/otlp-response.txt" -w '%{http_code}' \
+    -X POST "$SMOKE_OTLP/v1/traces" -H 'Content-Type: application/json' \
+    -H "X-Api-Key: $api_key" -H "X-Secret-Key: $secret_key" \
+    --data @"$RUNNER_TEMP/otlp.json") || true
+  if [ "$code" != 200 ]; then
+    echo "OTLP/HTTP ingest on $SMOKE_OTLP answered ${code:-nothing}: $(head -c 300 "$RUNNER_TEMP/otlp-response.txt" || true)" >&2
+    return 1
+  fi
+}
+
+# token, project: the trace smoke_send_trace sent reads back through the
+# Observe API.
+smoke_trace_readable() {
+  local token=$1 project=$2 project_id
+  project_id=$(curl -fsS --max-time 30 -G "$SMOKE_API/tracer/project/" \
+      -H "Authorization: Bearer $token" --data-urlencode "name=$project" \
+    | jq -er --arg name "$project" '[.result.projects[] | select(.name == $name)][0].id') \
+    || return 1
+  curl -fsS --max-time 30 -G "$SMOKE_API/tracer/observation-span/list_spans_observe/" \
+      -H "Authorization: Bearer $token" --data-urlencode "project_id=$project_id" \
+      --data-urlencode page_number=0 --data-urlencode page_size=10 \
+    > "$RUNNER_TEMP/spans.json" || return 1
+  grep -q '"llm.call"' "$RUNNER_TEMP/spans.json" && grep -q 'Paris' "$RUNNER_TEMP/spans.json"
+}
+
+# tag, service...: every running container of each service (docker compose ps
+# in the install's directory) was created from an image with that tag. Names
+# the first one that was not on stderr.
+smoke_services_run_tag() {
+  local tag=$1 service ids id image
+  shift
+  for service in "$@"; do
+    ids=$(docker compose ps -q "$service") || return 1
+    if [ -z "$ids" ]; then
+      echo "$service has no running container" >&2
+      return 1
+    fi
+    for id in $ids; do
+      image=$(docker inspect --format '{{.Config.Image}}' "$id") || return 1
+      if [ "${image##*:}" != "$tag" ]; then
+        echo "$service runs $image, not :$tag" >&2
+        return 1
+      fi
+    done
+  done
+}
+
+# [timeout seconds]: restarts the app container's gateway the way a crash
+# would, and returns once supervisord runs a new gateway process (default
+# timeout 60 s). `supervisorctl restart gateway` cannot do it: supervisord runs
+# as root but without CAP_KILL (docker-compose.yml drops every capability the
+# app does not need), so it may not signal the gateway, which runs as appuser
+# ("unknown problem killing gateway"). appuser sends the SIGTERM instead, and
+# the gateway's autorestart=true starts it again.
+smoke_restart_gateway() {
+  local timeout=${1:-60} old new deadline
+  local -a ctl=(supervisorctl -c /etc/futureagi/supervisord.conf)
+  old=$(docker compose exec -T app "${ctl[@]}" pid gateway 2>/dev/null) || true
+  if [[ ! $old =~ ^[1-9][0-9]*$ ]]; then
+    echo "gateway is not running (supervisorctl pid gateway: ${old:-no answer})" >&2
+    return 1
+  fi
+  if ! docker compose exec -T -u appuser app sh -c 'kill -TERM "$1"' sh "$old"; then
+    echo "could not send SIGTERM to the gateway (pid $old) as appuser" >&2
+    return 1
+  fi
+  deadline=$((SECONDS + timeout))
+  while true; do
+    new=$(docker compose exec -T app "${ctl[@]}" pid gateway 2>/dev/null) || true
+    if [[ $new =~ ^[1-9][0-9]*$ && $new != "$old" ]]; then
+      echo "gateway restarted (pid $old, then $new)"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "gateway not restarted within ${timeout} s of SIGTERM to pid $old (supervisorctl pid gateway: ${new:-no answer})" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# gateway URL [budget seconds] [bind grace seconds]: after a gateway (re)start,
+# /readyz must turn 200 within the budget (default 15 s), and every answer
+# before that must be a 503 with Retry-After: the port answers while the
+# connector catalog loads instead of resetting connections (OME-1643). Only
+# in the first seconds after a restart (the bind grace, default 5 s), before
+# the process has bound its port, may a connection fail; one that fails later,
+# or after the gateway has answered, fails the check.
+smoke_gateway_startup_budget() {
+  local url=${1:-http://127.0.0.1:${AGENTCC_GATEWAY_PORT:-8090}} budget=${2:-15} grace=${3:-5}
+  local start=$SECONDS hdr="$RUNNER_TEMP/gateway-readyz.hdr" code answered=0 refused=0
+  while true; do
+    if ! code=$(curl -sS --max-time 5 -D "$hdr" -o /dev/null -w '%{http_code}' "$url/readyz" 2>/dev/null); then
+      if (( answered )) || (( SECONDS - start >= grace )); then
+        echo "gateway $url/readyz: connection failed $((SECONDS - start)) s after the restart (reset or refused, not a 503)" >&2
+        return 1
+      fi
+      refused=$((refused + 1))
+    else
+      answered=1
+      case $code in
+        200)
+          echo "gateway ready in $((SECONDS - start)) s (budget ${budget} s; $refused refused before it bound its port)"
+          return 0
+          ;;
+        503)
+          if ! grep -qi '^retry-after:' "$hdr"; then
+            echo "gateway $url/readyz answered 503 without Retry-After" >&2
+            return 1
+          fi
+          ;;
+        *)
+          echo "gateway $url/readyz answered $code while starting (want 503 with Retry-After, then 200)" >&2
+          return 1
+          ;;
+      esac
+    fi
+    if (( SECONDS - start >= budget )); then
+      echo "gateway $url/readyz not ready within ${budget} s" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}

@@ -10,6 +10,10 @@ class AuthTokenType(models.TextChoices):
     REFRESH = "refresh"
 
 
+class AuthTokenOrigin(models.TextChoices):
+    SAML = "saml"
+
+
 class AuthToken(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
@@ -20,6 +24,32 @@ class AuthToken(BaseModel):
         max_length=255, blank=True, null=True, choices=AuthTokenType.choices
     )
     is_active = models.BooleanField(default=True)
+    auth_origin = models.CharField(
+        max_length=16, choices=AuthTokenOrigin.choices, null=True, blank=True
+    )
+    scoped_organization = models.ForeignKey(
+        "accounts.Organization",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="scoped_auth_tokens",
+    )
+    origin_idp = models.ForeignKey(
+        "saml2_auth.SAMLMetadataModel",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="saml_auth_tokens",
+    )
+    origin_idp_generation = models.IntegerField(null=True, blank=True)
+    refresh_family = models.UUIDField(null=True, blank=True)
+    # When FutureAGI itself last checked this person's credential interactively
+    # (password, passkey or a second factor) for the session this ACCESS row is.
+    # Only those sign-in steps write it, with the server clock. A refresh, an SSO
+    # or invite sign-in, a support session and a reset link leave it null. The
+    # Omega session exchange refuses a browser token whose check is missing or
+    # too old (accounts.omega_session_authentication).
+    interactive_auth_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
@@ -30,4 +60,36 @@ class AuthToken(BaseModel):
 
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
+PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES = 60
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
+
+# The ``purpose`` a password reset link carries inside its encrypted payload.
+# Only such a token sets a password, and it never signs a request in; a
+# sign-in token carries no purpose.
+PASSWORD_RESET_PURPOSE: str = "password_reset"
+
+# The ``auth_origin`` of the row a password reset link names. Such a row only
+# backs the link: it is never a session, so it never authenticates a request
+# and its ``last_used_at`` never moves. Kept outside ``AuthTokenOrigin`` so the
+# field's choices, and with them the migration state, stay as they are.
+PASSWORD_RESET_ORIGIN: str = "password_reset"
+
+# The ``auth_origin`` of a session a support operator starts for a user (SOS).
+# Such a session signs in as the user, but it is not the user's own sign-in: it
+# never adds a sign-in factor, mints a key or approves a connected app. A new
+# support session is one access row with no refresh row. Older sessions also
+# had a refresh row with this origin; an access row a refresh exchange issues
+# keeps its refresh row's origin. Kept outside ``AuthTokenOrigin`` for the same
+# reason as the reset origin.
+SOS_ORIGIN: str = "sos"
+
+# A support session's access row authenticates for at most this long after it
+# was created, however recently it was used, and it cannot be renewed.
+SOS_SESSION_LIFETIME_MINUTES = 60
+
+# The ``auth_origin`` values for OAuth sign-in access rows, which are minted
+# without a refresh sibling. Kept outside ``AuthTokenOrigin`` so the field's
+# choices, and with them the migration state, stay as they are.
+OAUTH_GOOGLE_ORIGIN: str = "oauth_google"
+OAUTH_GITHUB_ORIGIN: str = "oauth_github"
+OAUTH_MICROSOFT_ORIGIN: str = "oauth_microsoft"

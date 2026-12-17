@@ -1,7 +1,13 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,6 +178,35 @@ func TestEngineProviderError(t *testing.T) {
 	}
 }
 
+func TestEngineDecisionFailureLogOmitsVendorText(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	engine := NewEngine()
+	for _, endpoint := range []string{"decision", "chat"} {
+		logs.Reset()
+		rc := models.AcquireRequestContext()
+		rc.EndpointType = endpoint
+		engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+			return models.ErrUpstreamProvider(422, "question q1 quotes PRIVATE-STATE")
+		})
+		rc.Release()
+
+		leaked := strings.Contains(logs.String(), "PRIVATE-STATE")
+		if endpoint == "decision" && leaked {
+			t.Errorf("decision failure log carries vendor text: %s", logs.String())
+		}
+		if endpoint == "chat" && !leaked {
+			t.Errorf("chat failure log lost its error detail: %s", logs.String())
+		}
+		if !strings.Contains(logs.String(), "provider call failed") {
+			t.Errorf("%s: no failure log line: %s", endpoint, logs.String())
+		}
+	}
+}
+
 func TestEnginePluginOrdering(t *testing.T) {
 	var order []string
 
@@ -307,11 +342,12 @@ func TestRunPostPluginsSkipOnCacheHitTimings(t *testing.T) {
 	rc := &models.RequestContext{
 		RequestID: "req",
 		StartTime: time.Now(),
-		Metadata:  map[string]string{"cache_status": "hit_exact"},
+		Metadata:  map[string]string{"cache_status": "hit_semantic"},
 		Timings:   map[string]time.Duration{},
 		Errors:    []error{},
 	}
 	rc.Flags.ShortCircuited = true
+	rc.Flags.CacheHit = true
 
 	engine.RunPostPlugins(context.Background(), rc)
 
@@ -325,6 +361,127 @@ func TestRunPostPluginsSkipOnCacheHitTimings(t *testing.T) {
 	}
 }
 
+func TestRunPostPluginsSkipOnConditionalCacheHit(t *testing.T) {
+	engine := NewEngine(
+		readOnlyPostPlugin{name: "alpha"},
+		skipOnCacheHitPostPlugin{readOnlyPostPlugin{name: "skipped"}},
+		readOnlyPostPlugin{name: "beta"},
+	)
+
+	rc := &models.RequestContext{
+		RequestID: "req-cond",
+		StartTime: time.Now(),
+		Metadata:  map[string]string{"cache_status": "hit_conditional"},
+		Timings:   map[string]time.Duration{},
+		Errors:    []error{},
+	}
+	rc.Flags.ShortCircuited = true
+	rc.Flags.CacheHit = true
+
+	engine.RunPostPlugins(context.Background(), rc)
+
+	if _, ok := rc.Timings["post_skipped"]; ok {
+		t.Error("skipped plugin ran on conditional cache hit")
+	}
+	for _, name := range []string{"post_alpha", "post_beta"} {
+		if _, ok := rc.Timings[name]; !ok {
+			t.Errorf("non-skipping post-plugin %q did not run on conditional cache hit", name)
+		}
+	}
+}
+
 type skipOnCacheHitPostPlugin struct{ readOnlyPostPlugin }
 
 func (skipOnCacheHitPostPlugin) ShouldSkipOnCacheHit() bool { return true }
+
+// RunRequestPlugins runs only the plugins named, in priority order, stops at
+// the first error and records it on rc, and runs no post-plugin.
+func TestRunRequestPluginsRunsOnlyThePluginsNamed(t *testing.T) {
+	var order []string
+	track := func(name string, result PluginResult) *mockPlugin {
+		return &mockPlugin{name: name, priority: map[string]int{"auth": 20, "budget": 40, "guardrails": 50, "logging": 900}[name],
+			onReq: func(context.Context, *models.RequestContext) PluginResult {
+				order = append(order, name)
+				return result
+			},
+			onResp: func(context.Context, *models.RequestContext) PluginResult {
+				order = append(order, "post "+name)
+				return ResultContinue()
+			}}
+	}
+	e := NewEngine(track("logging", ResultContinue()), track("guardrails", ResultContinue()),
+		track("budget", ResultContinue()), track("auth", ResultContinue()))
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	if err := e.RunRequestPlugins(context.Background(), rc, "guardrails", "auth"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(order, ","); got != "auth,guardrails" {
+		t.Errorf("ran %s, want auth,guardrails", got)
+	}
+
+	order = nil
+	refusal := models.ErrForbidden("no")
+	e = NewEngine(track("auth", ResultError(refusal)), track("guardrails", ResultContinue()))
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	if err := e.RunRequestPlugins(context.Background(), rc2, "auth", "guardrails"); err != refusal {
+		t.Errorf("error %v, want the auth plugin's", err)
+	}
+	if got := strings.Join(order, ","); got != "auth" || len(rc2.Errors) != 1 {
+		t.Errorf("ran %s with %d errors recorded, want auth alone and its error", got, len(rc2.Errors))
+	}
+	var none *Engine
+	if err := none.RunRequestPlugins(context.Background(), rc2, "auth"); err != nil {
+		t.Errorf("a nil engine: %v", err)
+	}
+}
+
+// syntheticKey has the shape of the key models' redaction tests use; it is
+// not a credential.
+const syntheticKey = "AIzaSyD-ThisIsTheShapeOfARealGoogleKey_123456"
+
+// A provider that cannot be reached fails with a *url.Error naming the URL it
+// called, and a provider that takes its key in the query string puts the key
+// in that URL. The failure log goes to the operator's log store, which must
+// not hold a provider credential.
+func TestEngineProviderFailureLogRedactsCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	keyed := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=" + syntheticKey
+	transport := &url.Error{Op: "Post", URL: keyed, Err: errors.New("dial tcp 192.0.2.1:443: connect: connection refused")}
+	failures := map[string]error{
+		"a transport error":         transport,
+		"a wrapped transport error": fmt.Errorf("gemini: request failed: %w", transport),
+		"a password in the URL":     &url.Error{Op: "Post", URL: "https://user:" + syntheticKey + "@llm.example.test/v1/chat/completions", Err: errors.New("EOF")},
+	}
+
+	engine := NewEngine()
+	for name, failure := range failures {
+		logs.Reset()
+		rc := models.AcquireRequestContext()
+		rc.EndpointType = "chat"
+		err := engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+			return failure
+		})
+		rc.Release()
+
+		if err == nil {
+			t.Fatalf("%s: Process should return the provider's error", name)
+		}
+		got := logs.String()
+		if !strings.Contains(got, "provider call failed") {
+			t.Fatalf("%s: no failure log line: %s", name, got)
+		}
+		if strings.Contains(got, syntheticKey) {
+			t.Errorf("%s: the failure log carries the provider credential:\n%s", name, got)
+		}
+		// The log is for diagnosing the failure, so what is not secret stays.
+		if !strings.Contains(got, "llm.example.test") && !strings.Contains(got, "generativelanguage.googleapis.com") {
+			t.Errorf("%s: the failure log lost the host it failed to reach:\n%s", name, got)
+		}
+	}
+}

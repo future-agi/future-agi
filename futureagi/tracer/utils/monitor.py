@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
@@ -7,16 +7,21 @@ if TYPE_CHECKING:
     )
 
 import structlog
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from slack_sdk.webhook import WebhookClient
+from opentelemetry.instrumentation.utils import suppress_http_instrumentation
 
-logger = structlog.get_logger(__name__)
+from tfc.routers import force_primary
 from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
+from tfc.utils.email_unsubscribe import MONITOR_ALERTS
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
+from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
     AlertTypeChoices,
@@ -27,6 +32,9 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.validators import validate_slack_webhook_url
+
+logger = structlog.get_logger(__name__)
 
 # Pruned monitor queries scale with the window, not table size; 30s covers the
 # historical window crossing the hot/cold TTL boundary.
@@ -42,12 +50,43 @@ _EVAL_OUTPUT_TYPE_MAP = {
 }
 
 
+def uses_choice_threshold(eval_template) -> bool:
+    """True when the eval's alert metric is the share of one chosen label.
+
+    A scoring eval may also carry labels, but its metric is the mean score, so
+    a stored choice is neither validated, displayed, nor copied for it.
+    """
+    if eval_template is None:
+        return False
+    output_type = (eval_template.config or {}).get("output")
+    return output_type in (
+        EvalOutputType.PASS_FAIL.value,
+        EvalOutputType.CHOICES.value,
+    ) and bool(eval_template.choices)
+
+
 class MonitorConfigError(Exception):
     """Monitor misconfiguration (e.g. deleted eval config); not retryable."""
 
 
 def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryBuilder":
     """Construct the routed MONITOR_METRICS builder from a monitor instance."""
+    # Monitors are project-scoped (the REST serializer and UI require one); a
+    # NULL project would otherwise bind as ``project_id = 'None'`` and fail in
+    # ClickHouse (Code 376) on every run. Checked first so a project-less eval
+    # monitor reports this cause, not a missing eval config.
+    if monitor.project_id is None:
+        raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
+
+    if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
+        from tracer.services.derived_metrics.integrations import (
+            DerivedMonitorQueryBuilder,
+        )
+
+        # Duck-types the monitor builder protocol (value/historical queries);
+        # it is not a MonitorMetricsQueryBuilder subclass.
+        return DerivedMonitorQueryBuilder(monitor)  # type: ignore[return-value]
+
     eval_config_id = None
     eval_output_type = None
     if (
@@ -104,18 +143,34 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
 
 def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) -> None:
     """Sends an email notification for an alert."""
+    # Re-read the recipients: the monitor was loaded before the metric query,
+    # and someone may have unsubscribed (or been removed) since.
+    try:
+        with force_primary():
+            monitor.refresh_from_db(fields=["notification_emails"])
+    except UserAlertMonitor.DoesNotExist:
+        return
+    except Exception:
+        # Best effort, like the Slack and webhook senders: an escape here
+        # would retry the whole monitor task and fire its alert twice.
+        logger.exception(
+            "monitor_alert_recipient_reload_failed", monitor_id=str(monitor.id)
+        )
+        return
     if not monitor.notification_emails:
         return
     try:
         email_helper(
             mail_subject=f"[{alert_type.upper()}] Alert Triggered: {monitor.name}",
             template_name="alert_user.html",
-            template_data={  # TODO: add link to the alert and change the template data
+            template_data={
                 "alert_name": monitor.name,
                 "alert_message": message,
                 "alert_type": alert_type,
             },
             to_email_list=list(monitor.notification_emails),
+            notification_category=MONITOR_ALERTS,
+            unsubscribe_scope=str(monitor.id),
         )
         logger.info(f"Sent {alert_type} alert email for monitor {monitor.id}")
     except Exception as e:
@@ -124,14 +179,52 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
         )
 
 
+def _extract_delivery_status_code(exc: Exception) -> int | None:
+    """Return an integer HTTP status code from a delivery exception, if any."""
+    direct = getattr(exc, "status_code", None)
+    if isinstance(direct, int) and not isinstance(direct, bool):
+        return direct
+    response = getattr(exc, "response", None)
+    nested = getattr(response, "status_code", None)
+    if isinstance(nested, int) and not isinstance(nested, bool):
+        return nested
+    return None
+
+
+def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
+    """Return a fixed, secret-free failure reason for webhook delivery logs."""
+    exc_name = type(exc).__name__
+    if isinstance(exc, TimeoutError) or "Timeout" in exc_name:
+        return "timeout"
+    if isinstance(exc, ValueError) and exc.args == (
+        "Webhook destination did not accept the notification.",
+    ):
+        return "unexpected_status"
+    if status_code is not None:
+        if 400 <= status_code < 500:
+            return "client_error"
+        if 500 <= status_code < 600:
+            return "server_error"
+        return "unexpected_status"
+    if isinstance(exc, OSError) or any(
+        token in exc_name for token in ("SSL", "Connection", "MaxRetry", "HTTPError")
+    ):
+        return "transport_error"
+    return "delivery_error"
+
+
 def _send_slack_notification(
     monitor: UserAlertMonitor, message: str, alert_type: str
 ) -> None:
     """Sends a Slack notification for an alert."""
-    if not monitor.slack_webhook_url:
+    url = monitor.slack_webhook_url
+    if not url:
         return
-
-    webhook = WebhookClient(monitor.slack_webhook_url)
+    try:
+        validate_slack_webhook_url(url)
+    except DjangoValidationError:
+        logger.warning("monitor_slack_destination_invalid", monitor_id=str(monitor.id))
+        return
 
     title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
 
@@ -156,22 +249,87 @@ def _send_slack_notification(
         )
 
     try:
-        webhook.send(blocks=blocks)
-        logger.info(f"Sent {alert_type} Slack notification for monitor {monitor.id}")
-    except Exception as e:
-        # Broad on purpose: network errors are not SlackApiError, and an escape
-        # here would retry the whole task and double-fire the alert.
+        # The path carries a Slack token; keep it out of HTTP spans and errors.
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
+            post_webhook(
+                url,
+                json={"blocks": blocks},
+                headers={"Content-Type": "application/json"},
+                timeout=30,
+                expected_status=200,
+            )
+        logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
+    except Exception as exc:  # noqa: BLE001 - best-effort; error text can carry the URL
+        # Best effort: a delivery failure must not retry the whole alert.
+        # Log only fixed classification metadata — never exception text, URL, or body.
+        status_code = _extract_delivery_status_code(exc)
         logger.error(
-            f"Failed to send {alert_type} Slack notification for monitor {monitor.id}: {e}"
+            "monitor_slack_failed",
+            monitor_id=str(monitor.id),
+            error_type=type(exc).__name__,
+            status_code=status_code,
+            reason=_classify_delivery_failure(exc, status_code),
         )
+
+
+def _send_webhook_notification(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    current_value: float | None = None,
+    threshold_value: float | None = None,
+) -> None:
+    """Sends a webhook notification for an alert."""
+    if not monitor.webhook_url:
+        return
+
+    app_url = (getattr(settings, "APP_URL", "") or "").rstrip("/")
+    dashboard_link = f"{app_url}/dashboard/alerts" if app_url else ""
+
+    payload = {
+        "event": "alert.triggered",
+        "alert_type": alert_type,
+        "monitor": {
+            "id": str(monitor.id),
+            "name": monitor.name,
+        },
+        "project": {
+            "id": str(monitor.project_id),
+            "name": monitor.project.name if monitor.project else None,
+        },
+        "metric": monitor.metric_type,
+        "current_value": current_value,
+        "threshold_value": threshold_value,
+        "message": message,
+        "timestamp": timezone.now().isoformat(),
+        "dashboard_url": dashboard_link,
+    }
+
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "FutureAGI-Alerts/1.0",
+    }
+
+    try:
+        post_webhook(monitor.webhook_url, json=payload, headers=headers, timeout=10)
+        logger.info("monitor_webhook_sent", monitor_id=str(monitor.id))
+    except Exception:  # noqa: BLE001 - best-effort delivery; logger.exception would log the URL's secrets
+        # Transport exceptions can embed the entire URL, including secret query
+        # parameters. Keep destination, payload and exception text out of logs.
+        logger.error("monitor_webhook_failed", monitor_id=str(monitor.id))
 
 
 def _handle_alert_trigger(
     monitor: UserAlertMonitor,
     message: str,
     alert_type: str,
-    time_window_start: Optional[datetime] = None,
-    now: Optional[datetime] = None,
+    time_window_start: datetime | None = None,
+    now: datetime | None = None,
+    current_value: float | None = None,
+    threshold_value: float | None = None,
 ) -> None:
     """Handles the actions when an alert is triggered."""
     UserAlertMonitorLog.objects.create(
@@ -189,6 +347,9 @@ def _handle_alert_trigger(
     )
     _send_alert_email(monitor, message, alert_type)
     _send_slack_notification(monitor, message, alert_type)
+    _send_webhook_notification(
+        monitor, message, alert_type, current_value, threshold_value
+    )
 
 
 @temporal_activity(
@@ -267,6 +428,11 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
 
 def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
+    if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
+        from tracer.services.derived_metrics.integrations import process_derived_monitor
+
+        return process_derived_monitor(monitor, now)
+
     time_window_start = now - timedelta(minutes=monitor.alert_frequency)
 
     # Build once: value + historical share the builder (avoids a second eval
@@ -290,7 +456,7 @@ def _get_metric_value(
     start_time: datetime,
     end_time: datetime,
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
-) -> Optional[float]:
+) -> float | None:
     """Metric value for the time window, from ClickHouse. Raises on CH errors."""
     analytics = AnalyticsQueryService()
     builder = builder or build_monitor_ch_builder(monitor)
@@ -310,6 +476,8 @@ def _get_metric_value(
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
         settings=MONITOR_CH_SETTINGS,
     )
+    if hasattr(builder, "validate_result"):
+        builder.validate_result()
     if result.data:
         return result.data[0].get("value")
     return None
@@ -320,7 +488,7 @@ def _get_historical_stats(
     start_time: datetime,
     end_time: datetime,
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
-) -> Tuple[Optional[float], Optional[float]]:
+) -> tuple[float | None, float | None]:
     """Historical (mean, stddev) for the window, from ClickHouse. Raises on CH errors."""
     analytics = AnalyticsQueryService()
     builder = builder or build_monitor_ch_builder(monitor)
@@ -366,8 +534,10 @@ def _check_static_threshold(
     current_value: float,
     time_window_start: datetime,
     now: datetime,
-) -> None:
-    """Checks for alerts based on static thresholds."""
+    *,
+    comparison_value: float | None = None,
+) -> str | None:
+    """Check static thresholds, optionally against a conservative confidence bound."""
     op = monitor.threshold_operator
     critical_val = monitor.critical_threshold_value
     warning_val = monitor.warning_threshold_value
@@ -375,10 +545,11 @@ def _check_static_threshold(
     alert_type = None
     threshold_val = None
 
-    if critical_val is not None and _compare(current_value, op, critical_val):
+    checked_value = current_value if comparison_value is None else comparison_value
+    if critical_val is not None and _compare(checked_value, op, critical_val):
         alert_type = AlertTypeChoices.CRITICAL
         threshold_val = critical_val
-    elif warning_val is not None and _compare(current_value, op, warning_val):
+    elif warning_val is not None and _compare(checked_value, op, warning_val):
         alert_type = AlertTypeChoices.WARNING
         threshold_val = warning_val
 
@@ -388,7 +559,28 @@ def _check_static_threshold(
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val})."
         )
-        _handle_alert_trigger(monitor, message, alert_type, time_window_start, now)
+        if comparison_value is not None:
+            message += f" The entire fixed-window 95% interval is beyond the threshold (nearest bound {comparison_value:.6g})."
+        _handle_alert_trigger(
+            monitor,
+            message,
+            alert_type,
+            time_window_start,
+            now,
+            current_value=current_value,
+            threshold_value=threshold_val,
+        )
+    return alert_type
+
+
+def percentage_change_threshold(
+    historical_mean: float, percent: float, sign: int
+) -> float:
+    """The value ``percent``% above (sign 1) or below (sign -1) the previous
+    period's mean. ``abs`` keeps a rise above and a fall below a negative mean.
+    A zero mean gives a threshold of zero: any move off a clean baseline in
+    the monitored direction breaches it (0 errors before, errors now)."""
+    return historical_mean + sign * abs(historical_mean) * percent / 100
 
 
 def _check_percentage_change_threshold(
@@ -417,18 +609,17 @@ def _check_percentage_change_threshold(
     op = monitor.threshold_operator
     sign = 1 if op == ComparisonOperatorChoices.GREATER_THAN else -1
 
-    critical_dev = historical_stddev * (
-        1 + (monitor.critical_threshold_value or 0) / 100
-    )
-    warning_dev = historical_stddev * (1 + (monitor.warning_threshold_value or 0) / 100)
-
     critical_threshold = (
-        (historical_mean + sign * critical_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.critical_threshold_value, sign
+        )
         if monitor.critical_threshold_value is not None
         else None
     )
     warning_threshold = (
-        (historical_mean + sign * warning_dev)
+        percentage_change_threshold(
+            historical_mean, monitor.warning_threshold_value, sign
+        )
         if monitor.warning_threshold_value is not None
         else None
     )
@@ -452,9 +643,17 @@ def _check_percentage_change_threshold(
             f"Metric '{monitor.name}' for project '{monitor.project.name}' "
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
-            f"(mean: {historical_mean:.2f}, stddev: {historical_stddev:.2f})."
+            f"(previous period mean: {historical_mean:.2f})."
         )
-        _handle_alert_trigger(monitor, message, alert_type, time_window_start, now)
+        _handle_alert_trigger(
+            monitor,
+            message,
+            alert_type,
+            time_window_start,
+            now,
+            current_value=current_value,
+            threshold_value=threshold_val,
+        )
 
 
 def _compare(value1: float, operator: str, value2: float) -> bool:

@@ -1,12 +1,6 @@
 import React, { useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Drawer,
-  useTheme,
-  CircularProgress,
-  Collapse,
-} from "@mui/material";
+import { Box, useTheme, Collapse } from "@mui/material";
 import EvaluationsSelectionGrid from "../../sections/common/EvaluationDrawer/EvaluationsSelectionGrid";
 import EvaluationMappingForm from "../../sections/common/EvaluationDrawer/EvaluationMappingForm";
 import EvaluationProvider from "../../sections/common/EvaluationDrawer/context/EvaluationProvider";
@@ -17,6 +11,8 @@ import { resetEvalStore } from "../../sections/evals/store/useEvalStore";
 import { useScenarioColumnConfig } from "src/sections/test/common";
 import { voiceEvalColumns, chatEvalColumns } from "./common";
 import { AGENT_TYPES } from "src/sections/agents/constants";
+import SideDrawer from "src/components/side-drawer";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const EvaluationSelectionContent = ({
   onClose,
@@ -152,7 +148,7 @@ const EvaluationSelectionContent = ({
           height: "100%",
         }}
       >
-        <CircularProgress />
+        <ContentSkeleton variant="panel" />
       </Box>
     );
   }
@@ -311,16 +307,15 @@ const EvaluationSelectionDialog = ({
 
   return (
     <EvaluationProvider>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
         onClose={onClose}
         PaperProps={{
           sx: {
+            width: "auto",
             padding: 2,
             height: "100vh",
-            backgroundColor: "background.paper",
-            borderRadius: "2px !important",
           },
         }}
         ModalProps={{
@@ -345,7 +340,7 @@ const EvaluationSelectionDialog = ({
           module={module}
           defaultWidth={defaultWidth}
         />
-      </Drawer>
+      </SideDrawer>
     </EvaluationProvider>
   );
 };

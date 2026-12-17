@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from simulate.models.simulation_phone_number import SimulationPhoneNumber
 
@@ -37,3 +38,16 @@ class PhoneNumberRepository:
             "provider_call_data": ce.provider_call_data or {},
             "status": ce.status,
         }
+
+    @staticmethod
+    async def numbers_in_use_by(call_id: UUID | str) -> list[str]:
+        """The IN_USE numbers currently assigned to a call execution."""
+        try:
+            call_uuid = UUID(str(call_id))
+        except ValueError:
+            return []
+        rows = SimulationPhoneNumber.objects.filter(
+            current_call_execution_id=call_uuid,
+            status=SimulationPhoneNumber.PhoneStatus.IN_USE,
+        ).values_list("phone_number", flat=True)
+        return [number async for number in rows]

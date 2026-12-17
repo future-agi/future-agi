@@ -1,21 +1,136 @@
+import concurrent.futures
+import hashlib
 import math
+import random
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections import deque
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import requests
 import structlog
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 
+from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
+from simulate.services.agent_definition import (
+    VapiConfiguration,
+    VapiConfigurationError,
+    resolve_vapi_configuration_for_version,
+)
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import VoiceCallLogs
+from tracer.utils.attribute_accessor import vapi_customer
 
 logger = structlog.get_logger(__name__)
 
 VAPI_PAGE_LIMIT = 100
 VAPI_MAX_PAGES = 10
 OBSERVABILITY_VERIFY_TIMEOUT_SECONDS = 30
-RETELL_CALL_HYDRATION_BOUND = 250
+RETELL_LIST_PAGE_LIMIT = 100
+RETELL_REQUEST_TIMEOUT_SECONDS = 30
+RETELL_MAX_ATTEMPTS = 3
+RETELL_HYDRATION_WORKERS = 4
+RETELL_RETRY_AFTER_CAP_SECONDS = 30
+
+VAPI_MAX_ATTEMPTS = 3
+VAPI_RETRY_AFTER_CAP_SECONDS = 30
+
+# Module-level so it stays patchable.
+_sleep = time.sleep
+
+
+def _retry_after_seconds(
+    response: requests.Response, *, cap_seconds: float
+) -> float | None:
+    """Parse a 429's ``Retry-After`` header (seconds only), capped at
+    ``cap_seconds``. Returns None when absent, malformed, negative, or
+    non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric
+    and treated as absent — date parsing is intentionally not implemented)."""
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, cap_seconds)
+
+
+def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a 429's ``Retry-After`` header (seconds only), capped at
+    RETELL_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=RETELL_RETRY_AFTER_CAP_SECONDS)
+
+
+def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a Vapi 429's ``Retry-After`` header (seconds only), capped at
+    VAPI_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
+
+
+def _retell_page_digest(items: list[Any]) -> str | None:
+    """sha256 over the call ids of a page in the order Retell listed them —
+    before hydration, before any drop; None for a page with no items.
+
+    v1.15 A1: the digest identifies the LISTED page, so one value serves both
+    purposes — the orchestrator detects a repeated page with it AND validates
+    that a resumed page is still the same list its earlier run stored from.
+    Order belongs to that identity because a resume skips a PREFIX by
+    position: a page with the same members in a new order would otherwise be
+    resumed over calls that had moved out of the prefix, storing those twice
+    and never storing the ones that moved in. A literal repeat comes back in
+    the same order, so `page_repeated` still sees it.
+    """
+    if not items:
+        return None
+    ids = [str(item.get("call_id")) if isinstance(item, dict) else "" for item in items]
+    return hashlib.sha256(",".join(ids).encode()).hexdigest()
+
+
+# Which slot of the orchestrator's per-page counts each kind of drop belongs
+# to. A drop is reported with the list index it happened at (`RetellPage.drops`)
+# because a page is stored over several runs: the run that resumes it re-decides
+# the fate of everything from its resume point on, so the caller can only count
+# a drop once it knows the index is behind the point it will resume from.
+_DROP_SLOT_NO_END = 3
+_DROP_SLOT_MISSING = 4
+_DROP_SLOT_FAILED = 5
+
+
+@dataclass(frozen=True)
+class RetellPage:
+    calls: list[dict]
+    has_more: bool
+    next_key: str | None
+    dropped_no_end: int
+    dropped_missing: int
+    dropped_failed: int
+    digest: str | None
+    listed: int
+    consumed: int
+    indices: tuple[int, ...]
+    drops: tuple[tuple[int, int], ...]
+    # Non-secret identity of the credential source and the provider agent.
+    listing_id: str | None = None
+
+
+class RetellConfigurationError(Exception):
+    """Agent/credential setup prevents a Retell fetch; message never carries key material or provider values."""
+
+
+class RetellCursorRejected(Exception):
+    """Retell rejected the pagination cursor or offset; the orchestrator restarts the window."""
+
+    def __init__(self, *, cause: str):
+        super().__init__(cause)
+        self.cause = cause
 
 
 def _normalize_voice_call_status(value: object) -> str | None:
@@ -74,6 +189,187 @@ def _normalize_voice_call_status(value: object) -> str | None:
     # non-empty provider states are safest as transitional/in-progress; raw
     # SPAN_ATTRIBUTE filters still expose the provider token unchanged.
     return "in-progress" if token else None
+
+
+def _binding_stamped(agent: AgentDefinition, version) -> bool:
+    """Whether the version, or the owner of its own row (else of the definition's
+    legacy row), carries a binding marker. Such a key is never read as a
+    pre-binding one. An earlier version's row is not checked here: that read
+    skips a marked owner in its own query."""
+    from simulate.services.voice_binding import MARKER
+
+    def stamped(owner) -> bool:
+        snapshot = getattr(owner, "configuration_snapshot", None)
+        return isinstance(snapshot, dict) and MARKER in snapshot
+
+    if stamped(version):
+        return True
+    row = getattr(version, "credentials", None) if version is not None else None
+    if row is None:
+        row = getattr(agent, "credentials_legacy", None)
+    return (
+        row is not None
+        and row.agent_version_id is not None
+        and stamped(row.agent_version)
+    )
+
+
+def _retell_refused(reason):
+    return RetellConfigurationError(f"Retell import credentials refused: {reason}")
+
+
+def _retell_listing_id(source_id, revision, target):
+    # Changes of credential row, its revision, or the agent invalidate a cursor.
+    # Neither key material nor a digest of a key belongs in a checkpoint.
+    return hashlib.sha256(f"{source_id}:{revision}:{target}".encode()).hexdigest()
+
+
+def _retell_version_row(agent, version, scope, rows):
+    """Find a legacy version row without decrypting or crossing an owner."""
+    from simulate.models import AgentVersion, HarnessAgentVersionRuntime
+    from simulate.services.voice_binding import (
+        MARKER,
+        RETELL_COPY_BASE,
+        Reason,
+        logical,
+        scope_matches,
+    )
+
+    versions = (
+        AgentVersion.no_workspace_objects.using("default")
+        .select_for_update()
+        .filter(agent_definition=agent)
+    )
+    preflight = HarnessAgentVersionRuntime.PreflightStatus
+    while version is not None:
+        if version.deleted:
+            raise _retell_refused(Reason.SOURCE)
+        if not scope_matches(version, agent.organization_id, scope):
+            raise _retell_refused(Reason.OWNER)
+        snapshot = version.configuration_snapshot or {}
+        if not isinstance(snapshot, dict) or MARKER in snapshot:
+            raise _retell_refused(Reason.AMBIGUOUS)
+        if logical(snapshot.get("provider") or agent.provider) != "retell":
+            raise _retell_refused(Reason.MOVED)
+        row = rows.filter(agent_version=version).first()
+        if row:
+            if row.agent_definition_id not in (None, agent.pk):
+                raise _retell_refused(Reason.OWNER)
+            return row, row.assistant_id or snapshot.get("assistant_id")
+
+        if RETELL_COPY_BASE in snapshot:
+            base = snapshot[RETELL_COPY_BASE]
+            if (
+                not isinstance(base, int)
+                or isinstance(base, bool)
+                or not 0 <= base < version.version_number
+            ):
+                raise _retell_refused(Reason.SOURCE)
+            if base == 0:  # Copied from the definition before its first version.
+                break
+            version = versions.filter(version_number=base).first()
+            if version is None or _retell_ineligible(version):
+                raise _retell_refused(Reason.SOURCE)
+            continue
+
+        # Old copies have no recorded base. Activation archives drafts AND
+        # production, so count possible owners, including those with no row.
+        possible = (
+            AgentVersion._base_manager.using("default")
+            .filter(
+                agent_definition=agent,
+                status__in=["archived", "active"],
+                version_number__lt=version.version_number,
+            )
+            .exclude(
+                harness_runtime__preflight_status__in=[
+                    preflight.PENDING,
+                    preflight.FAILED,
+                    preflight.DISCARDED,
+                ]
+            )
+        )
+        eligible = possible.filter(
+            Q(harness_runtime__isnull=True)
+            | Q(harness_runtime__preflight_status=preflight.LEGACY),
+            status="archived",
+            deleted=False,
+        ).exclude(configuration_snapshot__has_key=MARKER)
+        if not rows.filter(agent_version__in=eligible).exists():
+            break
+        # A passed or marked sibling could have been production even though
+        # its row would never be read as an unstamped legacy credential.
+        candidates = list(possible.select_for_update(of=("self",))[:2])
+        if len(candidates) != 1:
+            raise _retell_refused(Reason.AMBIGUOUS)
+        version = candidates[0]
+    return None, None
+
+
+def _retell_ineligible(version):
+    from simulate.models import HarnessAgentVersionRuntime
+
+    status = HarnessAgentVersionRuntime.PreflightStatus
+    return version.status == "deprecated" or (
+        HarnessAgentVersionRuntime.no_workspace_objects.using("default")
+        .filter(
+            agent_version=version,
+            preflight_status__in=[status.DISCARDED, status.FAILED],
+        )
+        .exists()
+    )
+
+
+def _api_key_matches_provider(agent: Any, provider: ObservabilityProvider) -> bool:
+    """Whether ``agent`` and its active binding/credentials belong to ``provider``."""
+    from simulate.models import AgentVersion
+    from simulate.services.voice_binding import MARKER, STORAGE, logical
+
+    raw_expected: object = getattr(provider, "provider", None)
+    if not isinstance(raw_expected, str):
+        return True
+    expected = logical(raw_expected)
+    if not expected:
+        return False
+    raw_agent_provider: object = getattr(agent, "provider", None)
+    if not isinstance(agent, AgentDefinition):
+        if isinstance(raw_agent_provider, str):
+            return logical(raw_agent_provider) == expected
+        return True
+    if logical(raw_agent_provider) != expected:
+        return False
+    if agent._state.adding:
+        return True
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent.pk)
+    version = (
+        versions.filter(status="active").order_by("-version_number").first()
+        or versions.order_by("-version_number").first()
+    )
+    if version is not None:
+        snapshot: object = version.configuration_snapshot
+        if isinstance(snapshot, dict):
+            snap_provider = logical(snapshot.get("provider"))
+            if snap_provider and snap_provider != expected:
+                return False
+            binding: object = snapshot.get(MARKER)
+            if isinstance(binding, dict):
+                bound_provider = logical(binding.get("provider"))
+                if bound_provider and bound_provider != expected:
+                    return False
+    row_filter = Q(agent_definition_id=agent.pk)
+    if version is not None:
+        row_filter |= Q(agent_version_id=version.pk)
+    expected_storage = STORAGE.get(expected)
+    rows = ProviderCredentials._base_manager.filter(row_filter, deleted=False)
+    for row in rows:
+        if not (row.api_key or row.api_secret):
+            continue
+        if (
+            row.provider_type in {"retell", "livekit"}
+            and row.provider_type != expected_storage
+        ):
+            return False
+    return True
 
 
 class ObservabilityService:
@@ -160,19 +456,86 @@ class ObservabilityService:
         return response.status_code
 
     @staticmethod
+    def resolve_vapi_configuration(
+        provider: ObservabilityProvider,
+    ) -> VapiConfiguration:
+        """The one pair a Vapi import run lists, fetches call logs and rehosts with.
+
+        Resolved for the connection's organization and workspace and the linked
+        agent's current version, as a Vapi destination. A connection saved
+        without a workspace reads its agent in the agent's own workspace, as Sync
+        does; the agent must still be in the connection's organization. Until
+        re-entry is enforced, a key saved before bindings is read as before; any
+        other refusal, and a keyless agent, stops the run before anything is
+        listed.
+        """
+        from simulate.services.voice_binding import (
+            CURRENT,
+            Bound,
+            Reason,
+            Refused,
+            resolve_voice_binding,
+            scope_workspace,
+        )
+        from simulate.services.voice_binding_writer import reentry_enforced
+
+        try:
+            agent = provider.agent_definition
+        except AgentDefinition.DoesNotExist:
+            raise VapiConfigurationError("Vapi import needs a linked agent") from None
+        if agent.deleted:
+            raise VapiConfigurationError("Vapi import needs a non-deleted agent")
+        # Selected once, so a refusal and a pre-binding read concern one version.
+        version = agent.active_version or agent.latest_version
+        # Older connections were saved without a workspace whatever their agent's
+        # was; such a connection names no workspace to hold the agent to.
+        workspace = provider.workspace
+        if workspace is None:
+            workspace = agent.workspace
+        binding = resolve_voice_binding(
+            organization_id=provider.organization_id,
+            workspace=scope_workspace(workspace, provider.organization_id),
+            definition_id=agent.pk,
+            expected_provider=ProviderChoices.VAPI.value,
+            purpose="import",
+            selection=version.pk if version is not None else CURRENT,
+        )
+        if isinstance(binding, Bound):
+            if not binding.api_key.strip():
+                raise VapiConfigurationError("Vapi API key is not configured")
+            return VapiConfiguration(
+                binding.api_key,
+                binding.target,
+                "version" if binding.source == "version" else "legacy",
+            )
+        if (
+            isinstance(binding, Refused)
+            and binding.reason in (Reason.AMBIGUOUS, Reason.KEY)
+            and not reentry_enforced()
+            and not _binding_stamped(agent, version)
+        ):
+            return resolve_vapi_configuration_for_version(agent, version)
+        reason = binding.reason.value if isinstance(binding, Refused) else "keyless"
+        raise VapiConfigurationError(f"Vapi import credentials refused: {reason}")
+
+    @staticmethod
     def get_call_logs(
         provider: ObservabilityProvider,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
+        *,
+        vapi_configuration: VapiConfiguration | None = None,
     ):
         """
         Fetches call logs from the specified provider.
         """
         if provider.provider == ProviderChoices.VAPI:
-            return ObservabilityService._fetch_vapi_logs(provider, start_time, end_time)
-        elif provider.provider == ProviderChoices.RETELL:
-            return ObservabilityService._fetch_retell_logs(
-                provider, start_time, end_time
+            if vapi_configuration is None:
+                vapi_configuration = ObservabilityService.resolve_vapi_configuration(
+                    provider
+                )
+            return ObservabilityService._fetch_vapi_logs(
+                provider, vapi_configuration, start_time, end_time
             )
         elif provider.provider == ProviderChoices.ELEVEN_LABS:
             return ObservabilityService._fetch_eleven_labs_logs(
@@ -189,12 +552,46 @@ class ObservabilityService:
         elif provider.provider == ProviderChoices.LIVEKIT:
             # LiveKit has no hosted call history; [] avoids a crash-loop.
             return []
+        elif provider.provider == ProviderChoices.OTHERS:
+            # A code agent's row has no hosted call history either.
+            return []
         else:
             raise NotImplementedError(f"Provider {provider.provider} not implemented.")
 
     @staticmethod
+    def _vapi_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, Any],
+        timeout: int = 120,
+    ) -> requests.Response:
+        """GET a Vapi call-log page, honouring ``Retry-After`` on 429 responses."""
+        attempt = 0
+        while True:
+            attempt += 1
+            response = requests.get(
+                url,
+                headers=headers,
+                params=params,
+                timeout=timeout,
+            )
+            if response.status_code == 429 and attempt < VAPI_MAX_ATTEMPTS:
+                retry_after = _vapi_retry_after_seconds(response)
+                delay = (
+                    retry_after
+                    if retry_after is not None
+                    else (1 if attempt == 1 else 2)
+                )
+                _sleep(delay)
+                continue
+            response.raise_for_status()
+            return response
+
+    @staticmethod
     def _fetch_vapi_logs(
         provider: ObservabilityProvider,
+        configuration: VapiConfiguration,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ):
@@ -204,23 +601,14 @@ class ObservabilityService:
         Fetches in batches of VAPI_PAGE_LIMIT, using the max `updatedAt`
         from each batch as the cursor for the next request. Stops when a
         batch returns fewer results than the limit or after VAPI_MAX_PAGES.
-
-        Returns:
-            List of logs, or empty list if API key is missing.
         """
-        agent = ObservabilityService._get_agent_definition(provider)
-        api_key = ObservabilityService._validate_agent_api_key(agent, provider, "VAPI")
-        if not api_key:
-            return []
-
-        headers = {"Authorization": f"Bearer {api_key}"}
-        assistant_id = getattr(agent, "assistant_id", None)
+        headers = {"Authorization": f"Bearer {configuration.api_key}"}
         all_logs: list[dict] = []
         current_start = start_time
 
         for page in range(VAPI_MAX_PAGES):
             params: dict[str, Any] = {
-                "assistantId": assistant_id,
+                "assistantId": configuration.assistant_id,
                 "limit": VAPI_PAGE_LIMIT,
             }
             if current_start:
@@ -228,13 +616,12 @@ class ObservabilityService:
             if end_time:
                 params["updatedAtLe"] = end_time.isoformat()
 
-            response = requests.get(
+            response = ObservabilityService._vapi_get(
                 ObservabilityRoutes.VAPI_CALL_URL.value,
                 headers=headers,
                 params=params,
                 timeout=120,
             )
-            response.raise_for_status()
             batch = response.json()
             all_logs.extend(batch)
 
@@ -261,133 +648,509 @@ class ObservabilityService:
         return all_logs
 
     @staticmethod
-    def _fetch_retell_call_detail(
-        call: dict[str, Any], headers: dict[str, str]
-    ) -> dict[str, Any]:
-        """Hydrate a lean v3 list item with fields available only from Get Call.
+    def _retell_request(method: str, url: str, **kwargs: Any) -> requests.Response:
+        """One retry helper for every Retell HTTP call.
 
-        Raises:
-            ValueError: if call has no call_id or response is not a dict.
-            requests.RequestException: on HTTP or network failure.
-            TypeError: if response JSON is not a dict.
+        429 / 5xx / connection or timeout errors retry up to RETELL_MAX_ATTEMPTS.
+        The base backoff is 1s then 2s; a 429 honours the response's
+        ``Retry-After`` header (seconds, capped at RETELL_RETRY_AFTER_CAP_SECONDS)
+        instead when present. Every retry sleep adds ``random.uniform(0, 0.5)``
+        jitter (avoids a thundering herd across the hydration pool's workers),
+        via the module-level ``_sleep``. 401/403 raise at once. Every other
+        non-2xx raises via ``raise_for_status`` (so any ``requests.HTTPError``
+        this raises carries ``.response``).
         """
-        call_id = call.get("call_id")
-        if not call_id:
-            raise ValueError("Retell call detail: missing call_id")
+        request_fn = requests.post if method == "post" else requests.get
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                response = request_fn(
+                    url, timeout=RETELL_REQUEST_TIMEOUT_SECONDS, **kwargs
+                )
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt >= RETELL_MAX_ATTEMPTS:
+                    raise
+                _sleep((1 if attempt == 1 else 2) + random.uniform(0, 0.5))
+                continue
 
-        response = requests.get(
-            f"{ObservabilityRoutes.RETELL_GET_CALL_URL.value}/{call_id}",
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-        detail = response.json()
+            if response.status_code in (401, 403):
+                response.raise_for_status()
 
-        if not isinstance(detail, dict):
-            raise TypeError(
-                f"Retell call detail response must be a dict, "
-                f"got {type(detail).__name__}"
-            )
+            retryable = response.status_code == 429 or response.status_code >= 500
+            if retryable and attempt < RETELL_MAX_ATTEMPTS:
+                base_delay = 1 if attempt == 1 else 2
+                if response.status_code == 429:
+                    retry_after = _retell_retry_after_seconds(response)
+                    if retry_after is not None:
+                        base_delay = retry_after
+                _sleep(base_delay + random.uniform(0, 0.5))
+                continue
 
-        return {**call, **detail}
+            response.raise_for_status()
+            return response
 
     @staticmethod
-    def _fetch_retell_logs(
-        provider: ObservabilityProvider,
-        start_time: datetime | None = None,
-        end_time: datetime | None = None,
-    ):
-        """
-        Fetches call logs from Retell AI.
+    def _fetch_retell_call_detail(
+        call: dict[str, Any], headers: dict[str, str]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Hydrate one list item via Get Call. Caller guarantees ``call["call_id"]``.
 
-        Returns:
-            List of logs, or empty list if API key is missing.
+        Never raises for a single call except 401/403 (propagated so the page
+        fails loudly on an auth problem). Returns ``(merged_call, None)`` on
+        success, or ``(None, "missing")`` for a 400/404/422 (bad or unknown
+        call id — permanent), or ``(None, "failed")`` for anything else after
+        retries, including a body that isn't JSON or doesn't parse to a dict.
         """
-        agent = ObservabilityService._get_agent_definition(provider)
-        api_key = ObservabilityService._validate_agent_api_key(
-            agent, provider, "Retell"
+        call_id = call.get("call_id")
+        try:
+            response = ObservabilityService._retell_request(
+                "get",
+                f"{ObservabilityRoutes.RETELL_GET_CALL_URL.value}/{call_id}",
+                headers=headers,
+            )
+            detail = response.json()
+        except requests.HTTPError as exc:
+            status = getattr(exc.response, "status_code", None)
+            if status in (401, 403):
+                raise
+            if status in (400, 404, 422):
+                return None, "missing"
+            return None, "failed"
+        except (requests.RequestException, ValueError):
+            # Covers ConnectionError/Timeout after retries and a non-JSON body
+            # (requests.JSONDecodeError subclasses both RequestException and ValueError).
+            return None, "failed"
+
+        if not isinstance(detail, dict):
+            return None, "failed"
+
+        merged = dict(call)
+        for key, value in detail.items():
+            if value is not None:
+                merged[key] = value
+        return merged, None
+
+    @staticmethod
+    def _hydrate_retell_calls(
+        items: list[dict[str, Any]],
+        headers: dict[str, str],
+        *,
+        start: int = 0,
+        deadline: datetime | None = None,
+    ) -> tuple[
+        list[dict[str, Any]],
+        tuple[int, ...],
+        int,
+        int,
+        int,
+        int,
+        tuple[tuple[int, int], ...],
+    ]:
+        """Hydrate ``items[start:]`` in list order; drop and count items that
+        never yield a usable call. Returns ``(calls, indices, dropped_no_end,
+        dropped_missing, dropped_failed, consumed, drops)``, where ``drops``
+        pairs each dropped item's LIST INDEX with its count slot and the three
+        scalars are just its totals.
+
+        Detail requests for one page run through a bounded thread pool
+        (RETELL_HYDRATION_WORKERS) so a large page's serial Get Call calls
+        cannot alone exhaust the activity deadline. A 401/403 from any item
+        still fails the whole page, but only once every submitted request has
+        finished (the pool is never cancelled early).
+
+        v1.15 A3: with a ``deadline``, a candidate is submitted only while the
+        clock is still short of it, and the first candidate NOT submitted ends
+        consumption — ``consumed`` is its index, and drops after it are not
+        counted, so the orchestrator can resume the same listed page there.
+        At most RETELL_HYDRATION_WORKERS requests are outstanding at any time
+        (submission waits for the oldest instead of queueing the whole page),
+        which is what makes the deadline check bite and bounds the overrun to
+        those few in flight.
+        """
+        listed = len(items)
+        drops: list[tuple[int, int]] = []
+        consumed = listed
+        # call_id -> (list index, merged call); a repeated id keeps the LAST
+        # occurrence and that occurrence's index.
+        hydrated: dict[str, tuple[int, dict[str, Any]]] = {}
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=RETELL_HYDRATION_WORKERS
+        ) as executor:
+            in_flight: deque[tuple[int, str, concurrent.futures.Future]] = deque()
+
+            def collect() -> None:
+                index, call_id, future = in_flight.popleft()
+                merged, reason = future.result()
+                if reason == "missing":
+                    drops.append((index, _DROP_SLOT_MISSING))
+                elif reason == "failed":
+                    drops.append((index, _DROP_SLOT_FAILED))
+                else:
+                    # Key off the list item's own id, not the merged one: a
+                    # detail body can only ever add fields, never replace an
+                    # already-hashable key.
+                    hydrated[call_id] = (index, merged)
+
+            for index in range(start, listed):
+                item = items[index]
+                if not isinstance(item, dict):
+                    # A malformed envelope entry, not a per-call HTTP outcome.
+                    drops.append((index, _DROP_SLOT_FAILED))
+                    continue
+                if item.get("end_timestamp") is None:
+                    drops.append((index, _DROP_SLOT_NO_END))
+                    continue
+                call_id = item.get("call_id")
+                if not isinstance(call_id, str) or not call_id:
+                    # No request can be made without a usable id; same bucket as a
+                    # Retell-confirmed unknown id, since retrying never helps either.
+                    drops.append((index, _DROP_SLOT_MISSING))
+                    continue
+                while len(in_flight) >= RETELL_HYDRATION_WORKERS:
+                    collect()
+                if deadline is not None and timezone.now() >= deadline:
+                    consumed = index
+                    break
+                in_flight.append(
+                    (
+                        index,
+                        call_id,
+                        executor.submit(
+                            ObservabilityService._fetch_retell_call_detail,
+                            item,
+                            headers,
+                        ),
+                    )
+                )
+            while in_flight:
+                collect()
+
+        ordered = sorted(hydrated.values(), key=lambda pair: pair[0])
+        # Drops are appended as they are decided, and a pooled one is decided
+        # when its request is collected, not when it was submitted; sort so the
+        # tuple reads in list order like `indices` does.
+        by_index = sorted(drops)
+        return (
+            [merged for _index, merged in ordered],
+            tuple(index for index, _merged in ordered),
+            sum(1 for _index, slot in by_index if slot == _DROP_SLOT_NO_END),
+            sum(1 for _index, slot in by_index if slot == _DROP_SLOT_MISSING),
+            sum(1 for _index, slot in by_index if slot == _DROP_SLOT_FAILED),
+            consumed,
+            tuple(by_index),
         )
-        if not api_key:
-            return []
 
+    @staticmethod
+    @transaction.atomic
+    def _resolve_retell_key(provider: ObservabilityProvider) -> tuple[str, str, str]:
+        """Resolve one page on the primary in the destination project's scope.
+
+        Prefer a binding. Where legacy reads are allowed, use the selected
+        version's own row, its copy source, then the Retell definition. Return
+        the target and a checkpoint identity from the same source as the key.
+        """
+        from simulate.services.voice_binding import (
+            CURRENT,
+            MARKER,
+            Bound,
+            Reason,
+            Refused,
+            locked_version,
+            logical,
+            resolve_voice_binding,
+            revision,
+            scope_matches,
+        )
+        from simulate.services.voice_binding_writer import reentry_enforced
+
+        agent = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update()
+            .filter(observability_provider_id=provider.pk)
+            .first()
+        )
+        if agent is None:
+            raise RetellConfigurationError("Retell observability needs a linked agent")
+        # This poll will export to its original project. Never authorize from
+        # the source agent's workspace or a cached connection relation.
+        connection = (
+            ObservabilityProvider.no_workspace_objects.using("default")
+            .select_related("project__workspace")
+            .filter(
+                pk=provider.pk,
+                provider=ProviderChoices.RETELL,
+                project_id=provider.project_id,
+                project__deleted=False,
+                organization_id=provider.organization_id,
+            )
+            .first()
+        )
+        if connection is None:
+            raise _retell_refused(Reason.OWNER)
+        org = connection.project.organization_id
+        scope = connection.project.workspace
+        if (
+            scope is None
+            or scope.deleted
+            or scope.organization_id != org
+            or connection.organization_id != org
+            or connection.workspace_id not in (None, scope.pk)
+            or not scope_matches(agent, org, scope)
+        ):
+            raise _retell_refused(Reason.OWNER)
+        # The downstream exporter uses provider.project. Keep that relation on
+        # the same primary-side project we just authorized (no database write).
+        provider.project = connection.project
+        version = locked_version(agent)
+        if version and not scope_matches(version, org, scope):
+            raise _retell_refused(Reason.OWNER)
+        if version and _retell_ineligible(version):
+            raise _retell_refused(Reason.SOURCE)
+        enforced = reentry_enforced()
+        binding = resolve_voice_binding(
+            organization_id=org,
+            workspace=scope,
+            definition_id=agent.pk,
+            expected_provider=ProviderChoices.RETELL,
+            purpose="import",
+            selection=version.pk if version else CURRENT,
+            defer_definition_key=not enforced,
+        )
+        if isinstance(binding, Bound):
+            if binding.source == "legacy" and (
+                logical(agent.provider) != "retell"
+                or agent.assistant_id != binding.target
+            ):
+                raise _retell_refused(Reason.MOVED)
+            return (
+                binding.api_key,
+                binding.target,
+                _retell_listing_id(binding.row_id, binding.revision, binding.target),
+            )
+        if isinstance(binding, Refused) and binding.reason == Reason.UNREADABLE:
+            raise RetellConfigurationError("Retell credential could not be decrypted")
+        snapshot = version.configuration_snapshot if version else {}
+        if not (
+            isinstance(binding, Refused)
+            and binding.reason in (Reason.AMBIGUOUS, Reason.KEY)
+            and not enforced
+            and isinstance(snapshot, dict)
+            and MARKER not in snapshot
+        ):
+            reason = binding.reason if isinstance(binding, Refused) else "keyless"
+            raise _retell_refused(reason)
+
+        rows = (
+            ProviderCredentials.objects.using("default")
+            .select_for_update()
+            .filter(provider_type=ProviderCredentials.ProviderType.RETELL)
+            .exclude(api_key="")
+        )
+        chosen, target = _retell_version_row(agent, version, scope, rows)
+        if chosen is None:
+            if logical(agent.provider) != "retell":
+                raise _retell_refused(Reason.MOVED)
+            own = rows.filter(agent_definition=agent, agent_version__isnull=True)
+            chosen = own.first()
+            target = agent.assistant_id
+            if chosen and chosen.assistant_id and chosen.assistant_id != target:
+                raise _retell_refused(Reason.MOVED)
+        if not target:
+            raise RetellConfigurationError(
+                "Retell agent id is not configured for this agent"
+            )
+        try:
+            key = chosen.get_api_key() if chosen else agent.api_key
+        except ValueError as exc:
+            raise RetellConfigurationError(
+                "Retell credential could not be decrypted"
+            ) from exc
+        if not key:
+            raise RetellConfigurationError(
+                "Retell API key is not configured for this agent"
+            )
+        owner = chosen or agent
+        return key, target, _retell_listing_id(owner.pk, revision(owner), target)
+
+    @staticmethod
+    def fetch_retell_page(
+        provider: ObservabilityProvider,
+        start_time: datetime | None,
+        end_time: datetime,
+        *,
+        pagination_key: str | None = None,
+        skip: int | None = None,
+        resume_from: int = 0,
+        resume_digest: str | None = None,
+        deadline: datetime | None = None,
+        expected_listing_id: str | None = None,
+    ) -> RetellPage:
+        """Fetch exactly ONE Retell list-calls page, hydrated up to the deadline.
+
+        Modes are defined by request shape, independent of bootstrap vs
+        windowed: offset mode = ``skip is not None``; cursor mode =
+        everything else (bootstrap or windowed, page 1 included). Bootstrap
+        mode (``start_time is None``) pages the same as windowed mode, under
+        the same one-of ``pagination_key``/``skip`` rule. Knows nothing about
+        watermarks or storage; never writes provider state.
+
+        v1.15 A2: ``resume_from``/``resume_digest`` continue a page an earlier
+        run stored only part of — the leading items are skipped only when the
+        page still hashes to ``resume_digest``, so a page that changed under us
+        is re-listed from 0 and the caller sees the mismatch on ``digest``.
+        ``deadline`` bounds hydration itself; ``None`` (manual runs, existing
+        callers) means unbounded, exactly as before.
+
+        ``expected_listing_id`` pins a saved position to its credential source
+        and agent. A mismatch rejects it before listing or hydrating any calls.
+        """
+        if end_time is None or end_time.tzinfo is None:
+            raise RetellConfigurationError("Retell fetch needs an aware end_time")
+        if start_time is not None and start_time.tzinfo is None:
+            raise RetellConfigurationError("Retell fetch needs an aware start_time")
+        if start_time is not None and start_time >= end_time:
+            raise RetellConfigurationError("Retell fetch window is empty")
+        bootstrap = start_time is None
+        if pagination_key is not None and skip is not None:
+            raise RetellConfigurationError(
+                "Retell fetch cannot use both a pagination cursor and an offset"
+            )
+
+        key, assistant_id, listing_id = ObservabilityService._resolve_retell_key(
+            provider
+        )
+        if expected_listing_id is not None and listing_id != expected_listing_id:
+            raise RetellCursorRejected(cause="target_changed")
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         }
-        agent_assistant_id = getattr(agent, "assistant_id", None) if agent else None
-        data: dict[str, Any] = {
-            "limit": RETELL_CALL_HYDRATION_BOUND,
-            "filter_criteria": {
-                # Using assistant_id as the agent identifier
-                "agent": (
-                    [{"agent_id": agent_assistant_id}] if agent_assistant_id else []
-                ),
-                "call_status": {
-                    "type": "enum",
-                    "op": "in",
-                    "value": ["ended", "error"],
+
+        end_ms = int(end_time.timestamp() * 1000)
+        if bootstrap:
+            body: dict[str, Any] = {
+                "sort_order": "descending",
+                "limit": RETELL_LIST_PAGE_LIMIT,
+                "filter_criteria": {
+                    "agent": [{"agent_id": assistant_id}],
+                    "call_status": {
+                        "type": "enum",
+                        "op": "in",
+                        "value": ["ended", "error"],
+                    },
+                    "end_timestamp": {
+                        "type": "range",
+                        "op": "bt",
+                        "value": [0, end_ms],
+                    },
                 },
-            },
-        }
-        if start_time and end_time:
-            data["filter_criteria"]["end_timestamp"] = {
-                "type": "range",
-                "op": "bt",
-                "value": [
-                    int(start_time.timestamp() * 1000),
-                    int(end_time.timestamp() * 1000),
-                ],
             }
+        else:
+            start_ms = int(start_time.timestamp() * 1000)
+            body = {
+                "sort_order": "ascending",
+                "limit": RETELL_LIST_PAGE_LIMIT,
+                "filter_criteria": {
+                    "agent": [{"agent_id": assistant_id}],
+                    "call_status": {
+                        "type": "enum",
+                        "op": "in",
+                        "value": ["ended", "error"],
+                    },
+                    "end_timestamp": {
+                        "type": "range",
+                        "op": "bt",
+                        "value": [start_ms - 1, end_ms],
+                    },
+                },
+            }
+        # Literal placement is the same in every mode, bootstrap included: at
+        # most one of the two optional top-level keys is ever present.
+        if pagination_key is not None:
+            body["pagination_key"] = pagination_key
+        elif skip is not None:
+            body["skip"] = skip
 
-        all_logs: list[dict] = []
-        pagination_key = None
-        seen_pagination_keys: set[str] = set()
-        while True:
-            request_data = dict(data)
-            if pagination_key:
-                request_data["pagination_key"] = pagination_key
-
-            response = requests.post(
+        has_cursor_or_offset = pagination_key is not None or skip is not None
+        try:
+            response = ObservabilityService._retell_request(
+                "post",
                 ObservabilityRoutes.RETELL_LIST_CALLS_URL.value,
                 headers=headers,
-                json=request_data,
-                timeout=30,
+                json=body,
             )
-            response.raise_for_status()
-            payload = response.json()
-            has_more = bool(payload.get("has_more"))
-            next_pagination_key = payload.get("pagination_key")
-            all_logs.extend(payload.get("items") or [])
+        except requests.HTTPError as exc:
+            status = getattr(exc.response, "status_code", None)
+            if has_cursor_or_offset and status in (400, 404, 422):
+                raise RetellCursorRejected(cause=f"http_{status}") from exc
+            raise
 
-            if len(all_logs) > RETELL_CALL_HYDRATION_BOUND or (
-                has_more and len(all_logs) >= RETELL_CALL_HYDRATION_BOUND
-            ):
-                raise RuntimeError(
-                    "Retell pagination did not complete within the "
-                    f"{RETELL_CALL_HYDRATION_BOUND}-call hydration bound "
-                    f"(has_more={has_more}, collected={len(all_logs)})."
-                )
+        payload = response.json()
+        has_more = bool(payload.get("has_more"))
+        raw_key = payload.get("pagination_key")
 
-            if not has_more:
-                break
-            if not next_pagination_key:
-                raise RuntimeError(
-                    "Retell pagination reported has_more without a pagination_key"
-                )
-            if next_pagination_key in seen_pagination_keys:
-                raise RuntimeError(
-                    f"Retell pagination repeated cursor {next_pagination_key!r}"
-                )
-            seen_pagination_keys.add(next_pagination_key)
-            pagination_key = next_pagination_key
+        # Offset mode (any mode, bootstrap included) never yields a cursor.
+        # Everything else is cursor mode, bootstrap page 1 included: a
+        # missing/empty key on a has_more response is a rejected cursor.
+        offset_mode = skip is not None
+        if offset_mode:
+            next_key = None
+        else:
+            if has_more and not raw_key:
+                raise RetellCursorRejected(cause="missing_key")
+            next_key = raw_key if has_more else None
 
-        if all_logs:
-            all_logs = [
-                ObservabilityService._fetch_retell_call_detail(call, headers)
-                for call in all_logs
-            ]
+        items = payload.get("items") or []
+        digest = _retell_page_digest(items)
+        listed = len(items)
+        # A resume is honoured only against the identical listed page; a
+        # different digest (or none remembered) re-hydrates from 0 and the
+        # orchestrator reconciles what it already stored (v1.15 A2/B3).
+        resume_start = (
+            resume_from
+            if resume_from > 0 and resume_digest is not None and digest == resume_digest
+            else 0
+        )
+        (
+            calls,
+            indices,
+            dropped_no_end,
+            dropped_missing,
+            dropped_failed,
+            consumed,
+            drops,
+        ) = ObservabilityService._hydrate_retell_calls(
+            items, headers, start=resume_start, deadline=deadline
+        )
+        if dropped_missing:
+            logger.warning(
+                "retell_call_detail_missing",
+                provider_id=str(provider.id),
+                count=dropped_missing,
+            )
+        if dropped_failed:
+            logger.warning(
+                "retell_call_detail_failed",
+                provider_id=str(provider.id),
+                count=dropped_failed,
+            )
 
-        return all_logs
+        return RetellPage(
+            calls=calls,
+            has_more=has_more,
+            next_key=next_key,
+            dropped_no_end=dropped_no_end,
+            dropped_missing=dropped_missing,
+            dropped_failed=dropped_failed,
+            digest=digest,
+            listed=listed,
+            consumed=consumed,
+            indices=indices,
+            drops=drops,
+            listing_id=listing_id,
+        )
 
     @staticmethod
     def _list_eleven_labs_conversations(
@@ -578,7 +1341,7 @@ class ObservabilityService:
         agent, provider: ObservabilityProvider, provider_name: str
     ) -> str | None:
         """
-        Validates that the agent and API key exist.
+        Validates that the agent and API key exist and match the provider.
 
         Args:
             agent: The agent definition object
@@ -586,12 +1349,24 @@ class ObservabilityService:
             provider_name: Human-readable provider name for error messages
 
         Returns:
-            The API key if valid, None if missing (logs a warning)
+            The API key if valid, None if missing or mismatched (logs a warning)
         """
-        api_key = getattr(agent, "api_key", None) if agent else None
-        if not api_key:
+        if not agent or getattr(agent, "deleted", False) is True:
             logger.warning(
                 "missing_api_key_for_provider",
+                provider_name=provider_name,
+            )
+            return None
+        api_key: object = getattr(agent, "api_key", None)
+        if not isinstance(api_key, str) or not api_key.strip():
+            logger.warning(
+                "missing_api_key_for_provider",
+                provider_name=provider_name,
+            )
+            return None
+        if not _api_key_matches_provider(agent, provider):
+            logger.warning(
+                "provider_mismatch_for_api_key",
                 provider_name=provider_name,
             )
             return None
@@ -621,7 +1396,7 @@ class ObservabilityService:
             return raw_log.get(key)
 
         call_id = raw_log_get("id")
-        customer = raw_log_get("customer") or {}
+        customer = vapi_customer(raw_log)
         call_type = (
             "inbound" if raw_log_get("type") == "inboundPhoneCall" else "outbound"
         )
@@ -717,7 +1492,7 @@ class ObservabilityService:
                             "role": message.get("role"),
                             "content": message.get("message"),
                             "time": datetime.fromtimestamp(
-                                message.get("time") / 1000, tz=timezone.utc
+                                message.get("time") / 1000, tz=UTC
                             ).isoformat(),
                             "duration": round(duration, 2) if duration else None,
                         }
@@ -812,12 +1587,12 @@ class ObservabilityService:
             else None
         )
         started_at = (
-            datetime.fromtimestamp(started_at_timestamp, tz=timezone.utc).isoformat()
+            datetime.fromtimestamp(started_at_timestamp, tz=UTC).isoformat()
             if started_at_timestamp
             else None
         )
         ended_at = (
-            datetime.fromtimestamp(ended_at_timestamp, tz=timezone.utc).isoformat()
+            datetime.fromtimestamp(ended_at_timestamp, tz=UTC).isoformat()
             if ended_at_timestamp
             else None
         )
@@ -1092,7 +1867,7 @@ class ObservabilityService:
         metadata = raw_log.get("metadata") or {}
         started_at = None
         if start_unix := metadata.get("start_time_unix_secs"):
-            started_at = datetime.fromtimestamp(start_unix, tz=timezone.utc).isoformat()
+            started_at = datetime.fromtimestamp(start_unix, tz=UTC).isoformat()
 
         transcripts = [
             {

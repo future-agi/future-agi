@@ -1,5 +1,6 @@
 eval_id: 95
 name: is_factually_consistent
+display_name: "Is Factually Consistent"
 description: Checks if the generated output is factually consistent with the source/context (e.g., input text or documents).
 criteria: "You are evaluating whether the output is factually consistent with the provided context and input.\n\n## Criteria\n\
   \n1. Claim verification: Every fact, name, date, number, and event in the output must match the context.\n   - Pass: \"\
@@ -14,8 +15,9 @@ criteria: "You are evaluating whether the output is factually consistent with th
   \ contradictions or fabrications. Return 'Failed' if any claim contradicts, misrepresents, or goes beyond what the context\
   \ supports.\n\n## Inputs\n\n<input>{{input}}</input>\n\n<output>{{output}}</output>\n\n<context>{{context}}</context>"
 eval_tags:
-- Hallucination
-- NLP Metrics
+- Accuracy
+- Consistency
+offered_in_environments: true
 visible_ui: false
 permissions:
   allow_edit: false

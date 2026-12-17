@@ -40,7 +40,57 @@ from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     _coerce_strict_bool,
 )
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    _legacy_ascii_lower_bloom_predicate,
+)
 from tracer.services.clickhouse.v2.query_builders import columns as cols
+
+# ─── Environment and release ─────────────────────────────────────────────────
+# What the 039 DEFAULT expressions compute from the span and resource OTEL
+# attributes (the first non-blank value wins, trimmed, span keys first). 039
+# spells each resource read getSubcolumn(resource_attrs, 'key.:`Type`') so an
+# INSERT that omits resource_attrs still works; reads use the equivalent
+# resource_attrs.`key`.:Type subcolumn. Otherwise they must stay token-identical
+# to 039 (test_observe_filter_fixes pins this).
+ENVIRONMENT_FROM_ATTRS_SQL = (
+    "multiIf("
+    "mapContains(attrs_string, 'langfuse.environment') AND (trimBoth(attrs_string['langfuse.environment']) != ''), trimBoth(attrs_string['langfuse.environment']), "
+    "mapContains(attrs_string, 'deployment.environment.name') AND (trimBoth(attrs_string['deployment.environment.name']) != ''), trimBoth(attrs_string['deployment.environment.name']), "
+    "mapContains(attrs_string, 'deployment.environment') AND (trimBoth(attrs_string['deployment.environment']) != ''), trimBoth(attrs_string['deployment.environment']), "
+    "mapContains(attrs_string, 'environment') AND (trimBoth(attrs_string['environment']) != ''), trimBoth(attrs_string['environment']), "
+    "trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')), "
+    "ifNull(toString(resource_attrs.`langfuse.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.environment`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')), "
+    "ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')), "
+    "ifNull(toString(resource_attrs.`deployment.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.environment.:String, '')) != '', trimBoth(ifNull(resource_attrs.environment.:String, '')), "
+    "ifNull(toString(resource_attrs.environment.:Date), '') != '', ifNull(toString(resource_attrs.environment.:Date), ''), "
+    "'default')"
+)
+RELEASE_FROM_ATTRS_SQL = (
+    "multiIf("
+    "mapContains(attrs_string, 'langfuse.release') AND (trimBoth(attrs_string['langfuse.release']) != ''), trimBoth(attrs_string['langfuse.release']), "
+    "mapContains(attrs_string, 'release') AND (trimBoth(attrs_string['release']) != ''), trimBoth(attrs_string['release']), "
+    "mapContains(attrs_string, 'service.version') AND (trimBoth(attrs_string['service.version']) != ''), trimBoth(attrs_string['service.version']), "
+    "trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')), "
+    "ifNull(toString(resource_attrs.`langfuse.release`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.release`.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.release.:String, '')) != '', trimBoth(ifNull(resource_attrs.release.:String, '')), "
+    "ifNull(toString(resource_attrs.release.:Date), '') != '', ifNull(toString(resource_attrs.release.:Date), ''), "
+    "trimBoth(ifNull(resource_attrs.`service.version`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`service.version`.:String, '')), "
+    "ifNull(toString(resource_attrs.`service.version`.:Date), '') != '', ifNull(toString(resource_attrs.`service.version`.:Date), ''), "
+    "'')"
+)
+# The read expressions. A row stored before 039 (or written by a pod or
+# collector that still sent the 028 constants) holds 'default' / '' in the
+# column even when its attributes name a value: parts merged under 028 keep
+# the constant, and 039 changes only the DEFAULT. Those rows fall back to the
+# attributes, so every reader sees the same value 039 computes for new rows.
+ENVIRONMENT_READ_SQL = (
+    "if(environment NOT IN ('', 'default'), toString(environment), "
+    f"{ENVIRONMENT_FROM_ATTRS_SQL})"
+)
+RELEASE_READ_SQL = f"if(release != '', toString(release), {RELEASE_FROM_ATTRS_SQL})"
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -79,6 +129,10 @@ _EVAL_LEGACY_COLUMN_MARKERS = {
     "eval_scan._peerdb_version": "eval_scan.__eval_legacy_version__",
     "latest_eval._peerdb_is_deleted": "latest_eval.__eval_legacy_cdc_deleted__",
     "latest_eval._peerdb_version": "latest_eval.__eval_legacy_version__",
+    "physical_eval._peerdb_is_deleted": "physical_eval.__eval_legacy_cdc_deleted__",
+    "physical_eval._peerdb_version": "physical_eval.__eval_legacy_version__",
+    "candidate_eval._peerdb_is_deleted": "candidate_eval.__eval_legacy_cdc_deleted__",
+    "candidate_eval._peerdb_version": "candidate_eval.__eval_legacy_version__",
 }
 
 # ``model_hub_score`` is not part of the spans migration and retains PeerDB's
@@ -222,20 +276,20 @@ _V2_REQUIRED_SETTINGS = (
     # Encourage projection auto-routing for dashboard aggregates. Falls
     # through to base-table read if no projection matches — zero risk.
     "optimize_use_projections = 1",
-    # Streaming aggregation order: when ORDER BY matches the table's ORDER
-    # BY prefix, CH can stream-aggregate without sorting. Big win on time-
-    # bucketed dashboard queries.
-    "optimize_aggregation_in_order = 1",
 )
 
 
-def _append_v2_settings(sql: str) -> str:
+def _append_v2_settings(sql: str, *, aggregation_in_order: bool = True) -> str:
     """Append the v2-required settings to a SQL string.
 
     Idempotent: if the SQL already ends with a SETTINGS clause, merge the
     v2 settings into it (don't double-apply). If not, append a fresh one.
 
     Handles trailing FORMAT clause: SETTINGS must come BEFORE FORMAT.
+    Ordered aggregation remains the default; individual helpers may opt out,
+    either through ``aggregation_in_order`` or by stating
+    ``optimize_aggregation_in_order`` in the statement's own SETTINGS clause,
+    which this boundary then leaves alone.
     """
     sql_stripped = sql.rstrip().rstrip(";").rstrip()
     # Check for an existing SETTINGS clause (case-insensitive, at end before
@@ -251,14 +305,25 @@ def _append_v2_settings(sql: str) -> str:
     else:
         format_clause = ""
 
-    settings_clause = "SETTINGS " + ", ".join(_V2_REQUIRED_SETTINGS)
+    required_settings = (
+        *_V2_REQUIRED_SETTINGS,
+        f"optimize_aggregation_in_order = {int(aggregation_in_order)}",
+    )
     existing = _re.search(r"\s+SETTINGS\s+", sql_stripped, _re.IGNORECASE)
     if existing:
         # Merge — append our settings to the existing clause (later wins on
-        # duplicate keys, which is what we want).
-        sql_stripped = sql_stripped + ", " + ", ".join(_V2_REQUIRED_SETTINGS)
+        # duplicate keys, which is what we want for the required keys). The
+        # aggregation strategy is a DEFAULT this boundary supplies, never a
+        # veto: a statement that states ``optimize_aggregation_in_order``
+        # itself has chosen its execution shape (the seeded Users acquisition
+        # opts out of in-order reads as a whole), so that key is not repeated.
+        if _re.search(
+            r"\boptimize_aggregation_in_order\s*=", sql_stripped[existing.end() :]
+        ):
+            required_settings = _V2_REQUIRED_SETTINGS
+        sql_stripped = sql_stripped + ", " + ", ".join(required_settings)
     else:
-        sql_stripped = sql_stripped + "\n" + settings_clause
+        sql_stripped = sql_stripped + "\nSETTINGS " + ", ".join(required_settings)
 
     return sql_stripped + format_clause
 
@@ -396,6 +461,237 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _ENDUSER_DIM_ID_COL = "end_user_id"
     _ENDUSER_DIM_NOT_DELETED = "is_deleted = 0"
 
+    _TRACE_TAGS_TABLE = "traces"
+    _TRACE_TAGS_VERSION = "_version"
+    _TRACE_TAGS_DELETED = "is_deleted"
+
+    # Environment and release read the stored column when it holds a value and
+    # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):
+    # rows stored with the 028 constants keep matching after 039.
+    @classmethod
+    def _environment_expr(cls) -> str:
+        return ENVIRONMENT_READ_SQL
+
+    @classmethod
+    def _release_expr(cls) -> str:
+        return RELEASE_READ_SQL
+
+    def _build_system_metric_condition(
+        self,
+        col_id: str,
+        filter_type: str | None,
+        filter_op: str | None,
+        filter_value: Any,
+    ) -> str | None:
+        if col_id in ("environment", "release"):
+            expr = (
+                self._environment_expr()
+                if col_id == "environment"
+                else self._release_expr()
+            )
+            inner: str | None
+            if filter_op == "is_null":
+                inner = (
+                    f"({expr} = '' OR {expr} = 'default')"
+                    if col_id == "environment"
+                    else f"({expr} = '')"
+                )
+            elif filter_op == "is_not_null":
+                inner = (
+                    f"({expr} != '' AND {expr} != 'default')"
+                    if col_id == "environment"
+                    else f"({expr} != '')"
+                )
+            else:
+                inner = self._build_expr_condition(
+                    expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
+            if not inner:
+                return None
+            if self.query_mode == self.QUERY_MODE_SPAN:
+                return inner
+            project_pred = (
+                "project_id IN %(project_ids)s"
+                if self._org_scoped
+                else "project_id = %(project_id)s"
+            )
+            candidate_filter = self._candidate_trace_filter()
+            if self.span_version_scope:
+                return self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    inner,
+                )
+            return (
+                f"trace_id IN ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                f"{self._span_membership_date_filter()}"
+                f" {candidate_filter} "
+                f"AND {inner})"
+            )
+        return super()._build_system_metric_condition(
+            col_id, filter_type, filter_op, filter_value
+        )
+
+    def _score_resolved_span_columns_sql(self) -> str:
+        return "project_id, id, trace_id, start_time, observation_type, service_name"
+
+    def _score_span_join_conditions_sql(self) -> tuple[str, str]:
+        scored_join, root_join = super()._score_span_join_conditions_sql()
+        if self.resolved_candidate_spans_table is None:
+            return scored_join, root_join
+        # Authorized project membership alone cannot correlate a Score with
+        # its target when multiple projects reuse an external trace/span ID.
+        # Span-backed Scores may omit trace_id (NULL/empty/NIL); a populated
+        # trace_id is authoritative and must not attach to another trace.
+        return (
+            scored_join
+            + " AND scored_sp.project_id = s.tracer_project_id"
+            + " AND (ifNull(toString(s.trace_id), '') IN "
+            "('', '00000000-0000-0000-0000-000000000000')"
+            " OR scored_sp.trace_id = toString(s.trace_id))",
+            root_join + " AND root_sp.project_id = s.tracer_project_id",
+        )
+
+    @staticmethod
+    def _score_physical_span_key_sql(
+        project: str,
+        trace: str,
+        span: str,
+        start: str,
+        observation: str,
+        service: str,
+    ) -> str:
+        """CH25 replacement identity, not the mutable exact start timestamp."""
+        return (
+            f"tuple(toString({project}), toString({trace}), toString({span}), "
+            f"toUnixTimestamp64Micro(toDateTime64(toStartOfHour({start}), 6, 'UTC')), "
+            f"toString({observation}), toString({service}))"
+        )
+
+    def _score_resolved_span_entity_sql(
+        self, score_trace_expr: str, score_span_expr: str
+    ) -> str:
+        # Both arms come from the caller's already-latest, live candidates.
+        # Select every discriminator from the same joined arm. In particular,
+        # a trace-only Score must retain root_sp's service/observation type.
+        def selected(column: str) -> str:
+            return (
+                "if(ifNull(s.observation_span_id, '') != '', "
+                f"scored_sp.{column}, root_sp.{column})"
+            )
+
+        return self._score_physical_span_key_sql(
+            selected("project_id"),
+            score_trace_expr,
+            score_span_expr,
+            selected("start_time"),
+            selected("observation_type"),
+            selected("service_name"),
+        )
+
+    def _score_entity_column(self) -> str:
+        if self.resolved_candidate_spans_table is not None:
+            return self._score_physical_span_key_sql(
+                "project_id",
+                "trace_id",
+                "id",
+                "start_time",
+                "observation_type",
+                "service_name",
+            )
+        # Unresolved candidate probes and trace-mode callers retain their
+        # existing contract; the six-part key requires a resolved v2 relation.
+        return super()._score_entity_column()
+
+    def _score_membership_condition(
+        self, extra_where: str = "", *, predicate: str = "", negate: bool = False
+    ) -> str:
+        if self.resolved_candidate_spans_table is None:
+            return super()._score_membership_condition(
+                extra_where, predicate=predicate, negate=negate
+            )
+
+        # Evaluate on the already-latest physical row, without Score/span joins.
+        # Every Score arm must still be bounded by the finite resolved domain.
+        score_trace = "ifNull(toString(s.trace_id), '')"
+        score_span = "ifNull(toString(s.observation_span_id), '')"
+        missing_trace = f"{score_trace} IN ('', '00000000-0000-0000-0000-000000000000')"
+
+        def score_set(
+            columns: str, arm: str, candidate_columns: str, *, root_only: bool = False
+        ) -> str:
+            # Reuse the candidate table/parameter restriction and project fence;
+            # the resolved relation supplies project/root columns even when the
+            # caller's narrower entity CTE contains only (trace_id, id).
+            candidates = self._scoped_spans_subquery(
+                select_cols=f"tuple(toString(project_id), {candidate_columns})",
+                extra_where="ifNull(parent_span_id, '') = ''" if root_only else "",
+            )
+            score_key = f"tuple(toString(s.tracer_project_id), {columns})"
+            return (
+                f"SELECT {score_key} "
+                "FROM model_hub_score AS s FINAL "
+                f"WHERE {self._score_live_predicate('s')}"
+                f"{self._score_project_filter('s')}{self._score_date_filter('s')} "
+                f"{extra_where}{predicate} AND ({arm}) AND {score_key} IN {candidates}"
+            )
+
+        trace_scores = score_set(
+            score_trace,
+            f"{score_span} = '' AND {score_trace} != ''",
+            "toString(trace_id)",
+            root_only=True,
+        )
+        span_scores = score_set(
+            score_span, f"{score_span} != '' AND {missing_trace}", "toString(id)"
+        )
+        trace_span_scores = score_set(
+            f"{score_trace}, {score_span}",
+            f"{score_span} != '' AND NOT ({missing_trace})",
+            "toString(trace_id), toString(id)",
+        )
+        # Preserve the old positive relation's valid-ID domain *inside* M;
+        # absence is NOT(M), not a new outer-row restriction. Root role belongs
+        # to this physical row, never a sibling service/type with the same ID.
+        membership = (
+            "(ifNull(toString(id), '') != '' AND "
+            "ifNull(toString(trace_id), '') != '' AND ("
+            "(ifNull(parent_span_id, '') = '' AND "
+            f"tuple(toString(project_id), toString(trace_id)) IN ({trace_scores})) "
+            f"OR tuple(toString(project_id), toString(id)) IN ({span_scores}) "
+            "OR tuple(toString(project_id), toString(trace_id), toString(id)) "
+            f"IN ({trace_span_scores})))"
+        )
+        return f"NOT {membership}" if negate else membership
+
+    def _score_label_completeness_condition(
+        self, label_ids: list[str], *, negate: bool = False
+    ) -> str:
+        if self.resolved_candidate_spans_table is None:
+            return super()._score_label_completeness_condition(label_ids, negate=negate)
+        # Preserve uniqExact(label) >= len(configured_labels), including its
+        # fail-closed behavior for an invalid duplicate-label configuration.
+        if len({str(label_id) for label_id in label_ids}) != len(label_ids):
+            return "1 = 1" if negate else "0 = 1"
+        conditions = []
+        for label_id in label_ids:
+            param = self._next_param("lbl")
+            self._params[param] = str(label_id)
+            conditions.append(
+                self._score_membership_condition(
+                    f"AND s.label_id = toUUID(%({param})s)"
+                )
+            )
+        # Different labels may be supplied by different Score arms. Requiring
+        # completeness separately within each arm loses those valid mixtures.
+        complete = "(" + " AND ".join(conditions) + ")"
+        return f"NOT {complete}" if negate else complete
+
     def _enduser_dimension_id_subquery(self, inner: str) -> str:
         """Expand a curated user to every old/new ID stored on spans.
 
@@ -413,42 +709,13 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         """
 
         project_scope = self._project_scope_predicate("eu")
-        return f"""
-            WITH
-            matching_end_user_ids AS (
-                SELECT DISTINCT eu.end_user_id
+        return self._expand_end_user_ids_through_remap(
+            f"""SELECT DISTINCT eu.end_user_id
                 FROM end_users AS eu FINAL
                 WHERE {project_scope}
                   AND ({inner})
-                  AND eu.is_deleted = 0
-            ),
-            matching_end_user_group_ids AS (
-                SELECT DISTINCT remap_match.new_id
-                FROM end_user_id_remap AS remap_match FINAL
-                WHERE remap_match.old_id IN (
-                    SELECT end_user_id FROM matching_end_user_ids
-                )
-                   OR remap_match.new_id IN (
-                    SELECT end_user_id FROM matching_end_user_ids
-                )
-            ),
-            expanded_matching_end_user_ids AS (
-                SELECT arrayJoin(arrayDistinct(arrayConcat(
-                    groupArray(remap.old_id),
-                    [remap.new_id]
-                ))) AS expanded_end_user_id
-                FROM end_user_id_remap AS remap FINAL
-                WHERE remap.new_id IN (
-                    SELECT new_id FROM matching_end_user_group_ids
-                )
-                GROUP BY remap.new_id
-            )
-            SELECT end_user_id AS expanded_end_user_id
-            FROM matching_end_user_ids
-            UNION DISTINCT
-            SELECT expanded_end_user_id
-            FROM expanded_matching_end_user_ids
-        """
+                  AND eu.is_deleted = 0"""
+        )
 
     @staticmethod
     def _rewrite_filter_fragment(sql: str) -> str:
@@ -464,12 +731,7 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         normalized_value: Any,
         case_insensitive: bool = False,
     ) -> str | None:
-        # The deployed text-value bloom uses ASCII-only ``lower()`` while the
-        # public text contract below uses Unicode-aware ``lowerUTF8()``. A
-        # stored non-ASCII value can fold to an ASCII filter value (for example
-        # Kelvin sign -> ``k``), so the bloom expression is not a semantic
-        # superset and must not constrain exact filter results.
-        return super()._span_attr_inner(
+        predicate = super()._span_attr_inner(
             map_column,
             attribute_key,
             exists_predicate,
@@ -477,6 +739,34 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             normalized_value,
             case_insensitive,
         )
+        if (
+            predicate is None
+            or map_column not in {"span_attr_str", cols.ATTRS_STRING}
+            or not case_insensitive
+            or filter_op not in {"equals", "in"}
+        ):
+            return predicate
+
+        raw_values = (
+            tuple(normalized_value)
+            if isinstance(normalized_value, (list, tuple))
+            else (normalized_value,)
+        )
+        normalized_values = tuple(
+            value.lower() if isinstance(value, str) else value for value in raw_values
+        )
+        bloom_predicate = _legacy_ascii_lower_bloom_predicate(
+            normalized_values=normalized_values,
+            params=self._params,
+            index=self._param_counter,
+        )
+        if not bloom_predicate:
+            return predicate
+        # Keep lowerUTF8(keyed-value) as the authoritative public comparison.
+        # The exhaustive lower(mapValues(...)) witness only enables the
+        # expression-identical deployed bloom index; it cannot remove a valid
+        # Unicode match.
+        return f"({predicate}) AND ({bloom_predicate})"
 
     def _span_membership_date_filter(self) -> str:
         # The CH25 spans table is partitioned by toDate(start_time) with
@@ -520,8 +810,43 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         return rewrite_v1_sql_to_v2(result)
 
 
+class ExactGraphTraceFilterBuilderV2(ClickHouseFilterBuilderV2):
+    """Trace membership uses the attribute of each live physical winner."""
+
+    def __init__(
+        self,
+        *args,
+        trace_membership_identity_scope: str = "",
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.trace_membership_identity_scope = trace_membership_identity_scope
+
+    def _scope_span_attr_inner(
+        self,
+        inner_predicate: str,
+        *,
+        negate_trace_membership: bool = False,
+        latest_physical_state: bool = False,
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            latest_span_membership_source_sql,
+        )
+
+        # This graph compiler always needs winning rows, not just for
+        # presence/absence. Distinct leaves may still match different siblings.
+        source = latest_span_membership_source_sql(
+            predicate=inner_predicate,
+            identity_scope=self.trace_membership_identity_scope,
+            adjacent_days=True,
+        )
+        membership = "NOT IN" if negate_trace_membership else "IN"
+        return f"trace_id {membership} (SELECT trace_id FROM ({source}) WHERE matched)"
+
+
 __all__ = [
     "ClickHouseFilterBuilderV2",
+    "ExactGraphTraceFilterBuilderV2",
     "rewrite_v1_sql_to_v2",
     "rewrite_and_apply_v2_settings",
 ]

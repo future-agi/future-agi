@@ -3,14 +3,75 @@ import copy
 import json
 import os
 import random
+import re
+from contextlib import aclosing
+from typing import Any
 
 import httpx
 import structlog
+
+from ee.falcon_ai._compat import dispatch_worker, mark_paid_dispatch
+from ee.licensing.activation_client import (
+    MAX_RETRY_AFTER_SECONDS,
+    ManagedServiceError,
+    parse_retry_after,
+)
 
 logger = structlog.get_logger(__name__)
 
 # Status codes that are safe to retry (transient errors)
 RETRYABLE_STATUS_CODES = {408, 409, 429, 500, 502, 503, 504}
+# Managed transport wraps rate limits, server errors and connection failures.
+RETRYABLE_MANAGED_CODES = {
+    "RATE_LIMITED",
+    "SERVICE_ERROR",
+    "GATEWAY_TIMEOUT",
+    "GATEWAY_UNREACHABLE",
+    "INCOMPLETE_STREAM",
+}
+# Chat keeps its retries and its own ceiling on a 429's Retry-After.
+CHAT_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _outlasts_retry(retry_after: float | None) -> bool:
+    """Whether an evaluation must give up on a rate limit instead of waiting.
+
+    An evaluation has one recovery and never spends it before Retry-After: a
+    retry sooner lands in the window that refused it. It waits out at most
+    MAX_RETRY_AFTER_SECONDS (one gateway window); a longer hint fails the run
+    now, with the recovery unspent, rather than after a doomed wait.
+    """
+    return retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS
+
+
+def _seconds_retry_after(value: str | None) -> float | None:
+    """A Retry-After given as seconds, or None (chat ignores HTTP dates)."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
+def _model_client_options():
+    from ee.falcon_ai._compat import async_client_options
+
+    # Preserve admission hooks and run ours after them, once HTTPX has
+    # successfully built the request (including JSON and headers).
+    options = async_client_options()
+    hooks = options.setdefault("event_hooks", {})
+    hooks.setdefault("request", []).append(_model_request_ready)
+    return options
+
+
+async def _model_request_ready(request):
+    mark_paid_dispatch()
+
+
+def _bedrock_request_ready(**kwargs):
+    # Botocore fires this after request serialization and credential signing.
+    mark_paid_dispatch()
 
 
 def _inline_refs(schema, _defs=None, _depth=0):
@@ -41,6 +102,59 @@ def _inline_refs(schema, _defs=None, _depth=0):
     }
 
 
+_COUNTED_USAGE = ("prompt_tokens", "completion_tokens")
+
+
+def _usage_change(chunk, reported):
+    """Return the chunk with only its usage change, and the counts passed on.
+
+    ``reported`` holds the counts one model call has passed on so far, or None
+    before its first usage report. The first report passes unchanged. A later
+    one carries its difference from ``reported``, or no usage when nothing
+    changed; a count it omits keeps its last value.
+    """
+    usage = chunk["usage"]
+    if reported is None:
+        return chunk, {key: usage.get(key) or 0 for key in _COUNTED_USAGE}
+    latest = {
+        key: reported[key] if usage.get(key) is None else usage[key]
+        for key in _COUNTED_USAGE
+    }
+    change = {key: latest[key] - reported[key] for key in _COUNTED_USAGE}
+    chunk = {key: value for key, value in chunk.items() if key != "usage"}
+    if any(change.values()):
+        chunk["usage"] = {**change, "total_tokens": sum(change.values())}
+    return chunk, latest
+
+
+_VERTEX_LOCATION_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_VERTEX_PROJECT_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
+
+
+def _clean_optional(value: str | None) -> str | None:
+    cleaned = (value or "").strip()
+    return cleaned or None
+
+
+def _vertex_openai_base_url(project_id: str, location: str) -> str:
+    """Return Google Vertex AI's OpenAI-compatible base URL for project/location."""
+    clean_project = (project_id or "").strip()
+    clean_location = (location or "us-central1").strip()
+    if not clean_project or not _VERTEX_PROJECT_RE.fullmatch(clean_project):
+        raise ValueError("Invalid Vertex AI project_id in saved credentials.")
+    if not clean_location or not _VERTEX_LOCATION_RE.fullmatch(clean_location):
+        raise ValueError("Invalid Vertex AI location in saved credentials.")
+    host = (
+        "aiplatform.googleapis.com"
+        if clean_location == "global"
+        else f"{clean_location}-aiplatform.googleapis.com"
+    )
+    return (
+        f"https://{host}/v1beta1/projects/{clean_project}"
+        f"/locations/{clean_location}/endpoints/openapi"
+    )
+
+
 class EmptyStreamError(RuntimeError):
     """Raised when an upstream streaming response closes without events."""
 
@@ -48,7 +162,23 @@ class EmptyStreamError(RuntimeError):
 class FalconLLMClient:
     """LLM client supporting Anthropic (default) and OpenAI-compatible APIs."""
 
-    def __init__(self, provider=None, model=None, max_tokens=None, temperature=None):
+    def __init__(
+        self,
+        provider=None,
+        model=None,
+        max_tokens=None,
+        temperature=None,
+        *,
+        api_key: str | None = None,
+        api_url: str | None = None,
+        bedrock_region: str | None = None,
+        aws_access_key_id: str | None = None,
+        aws_secret_access_key: str | None = None,
+        aws_session_token: str | None = None,
+        vertex_credentials: dict[str, Any] | None = None,
+        vertex_location: str | None = None,
+        require_explicit_credentials: bool = False,
+    ):
         self.use_managed_gateway = provider is None
         self.provider = provider or os.environ.get("FALCON_AI_PROVIDER", "anthropic")
         # Default 16384 (TH-4501): the old 4096 cap truncated long tool-call
@@ -71,7 +201,7 @@ class FalconLLMClient:
             "anthropic": "claude-sonnet-4-6",
             "bedrock": "us.anthropic.claude-sonnet-4-6",
             "openai": "gpt-4o-mini",
-            "vertex_ai": "vertex_ai/gemini-2.5-pro",
+            "vertex_ai": "vertex_ai/gemini-3.7-flash",
         }
         if self.use_managed_gateway:
             self.model = model or "falcon_ai"
@@ -83,60 +213,183 @@ class FalconLLMClient:
 
         # Gateway cost from agentcc.metadata SSE event (accumulated across iterations)
         self._gateway_cost = 0.0
+        self._simple_input_tokens = 0
+        self._simple_output_tokens = 0
+        # None preserves chat retries. Evaluations share one recovery budget
+        # across transport retries and the final structured-answer attempt.
+        self.retry_budget: int | None = None
 
         # Optional response format (e.g. {"type": "json_schema", ...}) — when set,
         # included in OpenAI-compatible and gateway requests to enforce
         # structured output. Used by eval paths to guarantee valid JSON.
-        self.response_format = None
+        self.response_format: dict[str, Any] | None = None
 
         # Extended thinking — disabled by default, config-only for now
         self.enable_thinking = (
             os.environ.get("FALCON_AI_EXTENDED_THINKING", "").lower() == "true"
         )
 
+        self._require_explicit_credentials = bool(require_explicit_credentials)
+        self.aws_access_key_id = _clean_optional(aws_access_key_id)
+        self.aws_secret_access_key = _clean_optional(aws_secret_access_key)
+        self.aws_session_token = _clean_optional(aws_session_token)
+        self.vertex_credentials = (
+            dict(vertex_credentials) if vertex_credentials is not None else None
+        )
+        self.bedrock_region: str = ""
+        self.api_url: str | None = None
+        self.api_key: str | None = None
+
         if self.use_managed_gateway:
             self.api_url = None
             self.api_key = None
+        elif self._require_explicit_credentials:
+            if self.provider == "bedrock":
+                self.bedrock_region = (bedrock_region or "").strip()
+                if not (
+                    self.aws_access_key_id
+                    and self.aws_secret_access_key
+                    and self.bedrock_region
+                ):
+                    raise ValueError("Explicit AWS Bedrock credentials are required.")
+            elif self.provider == "anthropic":
+                self.api_url = (api_url or "https://api.anthropic.com").rstrip("/")
+                self.api_key = (api_key or "").strip()
+                if not self.api_key:
+                    raise ValueError("Explicit Anthropic API key is required.")
+            elif self.provider == "vertex_ai":
+                if self.vertex_credentials is not None:
+                    project_id = str(
+                        self.vertex_credentials.get("project_id") or ""
+                    ).strip()
+                    location = (
+                        vertex_location
+                        or str(self.vertex_credentials.get("location") or "").strip()
+                        or "us-central1"
+                    )
+                    self.api_url = (
+                        api_url or _vertex_openai_base_url(project_id, location)
+                    ).rstrip("/")
+                    self.api_key = ""
+                elif (api_key or "").strip() and (api_url or "").strip():
+                    self.api_url = (api_url or "").strip().rstrip("/")
+                    self.api_key = (api_key or "").strip()
+                else:
+                    raise ValueError("Explicit Vertex AI credentials are required.")
+            else:
+                self.api_url = (api_url or "https://api.openai.com").rstrip("/")
+                self.api_key = (api_key or "").strip()
+                if not self.api_key:
+                    raise ValueError("Explicit OpenAI API key is required.")
         elif self.provider == "bedrock":
             # AWS Bedrock — uses boto3 with SigV4 auth, no API key needed
-            self.bedrock_region = os.environ.get("AWS_BEDROCK_REGION", "us-west-2")
+            self.bedrock_region = bedrock_region or os.environ.get(
+                "AWS_BEDROCK_REGION", "us-west-2"
+            )
             self.api_url = None
             self.api_key = None
         elif self.provider == "anthropic":
-            self.api_url = os.environ.get(
-                "FALCON_AI_LLM_URL", "https://api.anthropic.com"
+            self.api_url = (
+                api_url
+                if api_url is not None
+                else os.environ.get("FALCON_AI_LLM_URL", "https://api.anthropic.com")
             )
-            self.api_key = os.environ.get(
-                "FALCON_AI_API_KEY", os.environ.get("ANTHROPIC_API_KEY", "")
+            self.api_key = (
+                api_key
+                if api_key is not None
+                else os.environ.get(
+                    "FALCON_AI_API_KEY", os.environ.get("ANTHROPIC_API_KEY", "")
+                )
             )
         elif self.provider == "vertex_ai" or self.provider.startswith("turing"):
-            self.api_url = os.environ.get(
-                "AGENTCC_INTERNAL_URL",
-                os.environ.get("AGENTCC_GATEWAY_URL", "http://agentcc-gateway:8090"),
+            default_gw = os.environ.get(
+                "AGENTCC_GATEWAY_URL", "http://agentcc-gateway:8080"
             )
-            self.api_key = os.environ.get("AGENTCC_INTERNAL_API_KEY", "")
+            self.api_url = (
+                api_url
+                if api_url is not None
+                else os.environ.get("AGENTCC_INTERNAL_URL", default_gw)
+            )
+            self.api_key = (
+                api_key
+                if api_key is not None
+                else os.environ.get("AGENTCC_INTERNAL_API_KEY", "")
+            )
         else:
-            self.api_url = os.environ.get(
-                "FALCON_AI_LLM_URL",
-                os.environ.get("AGENTCC_GATEWAY_URL", "https://api.openai.com"),
+            self.api_url = (
+                api_url
+                if api_url is not None
+                else os.environ.get(
+                    "FALCON_AI_LLM_URL",
+                    os.environ.get("AGENTCC_GATEWAY_URL", "https://api.openai.com"),
+                )
             )
-            self.api_key = os.environ.get(
-                "FALCON_AI_API_KEY", os.environ.get("OPENAI_API_KEY", "")
+            self.api_key = (
+                api_key
+                if api_key is not None
+                else os.environ.get(
+                    "FALCON_AI_API_KEY", os.environ.get("OPENAI_API_KEY", "")
+                )
             )
+
+    def _bedrock_client(self):
+        import boto3
+
+        if self._require_explicit_credentials and not (
+            self.aws_access_key_id
+            and self.aws_secret_access_key
+            and self.bedrock_region
+        ):
+            raise ValueError("Explicit AWS Bedrock credentials are required.")
+        client_kwargs: dict[str, Any] = {"region_name": self.bedrock_region}
+        if self.aws_access_key_id and self.aws_secret_access_key:
+            client_kwargs["aws_access_key_id"] = self.aws_access_key_id
+            client_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
+            if self.aws_session_token:
+                client_kwargs["aws_session_token"] = self.aws_session_token
+        return boto3.client("bedrock-runtime", **client_kwargs)
+
+    async def _resolve_bearer_token(self) -> str:
+        if self.vertex_credentials is not None:
+            creds_info = dict(self.vertex_credentials)
+            creds_info.setdefault("token_uri", "https://oauth2.googleapis.com/token")
+
+            def _mint() -> str:
+                from google.auth.transport.requests import Request as GoogleAuthRequest
+                from google.oauth2 import service_account
+
+                creds = service_account.Credentials.from_service_account_info(
+                    creds_info,
+                    scopes=["https://www.googleapis.com/auth/cloud-platform"],
+                )
+                creds.refresh(GoogleAuthRequest())
+                if not creds.token:
+                    raise ValueError("Failed to obtain Vertex AI access token.")
+                return str(creds.token)
+
+            return await asyncio.to_thread(_mint)
+        if self._require_explicit_credentials and not self.api_key:
+            raise ValueError("Explicit provider API key is required.")
+        return self.api_key or ""
+
+    def _openai_chat_completions_url(self) -> str:
+        base = (self.api_url or "").rstrip("/")
+        if base.endswith(("/openapi", "/openai")):
+            return f"{base}/chat/completions"
+        return f"{base}/v1/chat/completions"
 
     async def stream_completion(self, messages, tools=None):
         """Yield streaming chunks in OpenAI format (normalized from any provider)."""
         if self.use_managed_gateway:
-            async for chunk in self._stream_managed(messages, tools):
-                yield chunk
+            stream = self._stream_managed(messages, tools)
         elif self.provider == "bedrock":
-            async for chunk in self._stream_bedrock(messages, tools):
-                yield chunk
+            stream = self._stream_bedrock(messages, tools)
         elif self.provider == "anthropic":
-            async for chunk in self._stream_anthropic(messages, tools):
-                yield chunk
+            stream = self._stream_anthropic(messages, tools)
         else:
-            async for chunk in self._stream_openai(messages, tools):
+            stream = self._stream_openai(messages, tools)
+        async with aclosing(stream):
+            async for chunk in stream:
                 yield chunk
 
     async def _stream_managed(self, messages, tools=None):
@@ -172,19 +425,34 @@ class FalconLLMClient:
                 )
                 payload["response_format"] = self.response_format
 
-        async for chunk in stream_chat_completion(payload):
-            metadata = chunk.get("agentcc_metadata")
-            if metadata:
-                self._gateway_cost += metadata.get("cost", 0)
+        # The gateway relays the provider's usage, then repeats its latest
+        # usage in the final frame (the one with agentcc_metadata). Callers
+        # add every usage they see, so each report passes on only its change
+        # from what this call has passed on: the yielded usage sums to the
+        # latest report, and a call stopped midway keeps what it counted.
+        # A reply is complete once the gateway sends [DONE], with or without a
+        # finish reason; a stream that ends before it is reported as incomplete
+        # by the transport (INCOMPLETE_STREAM).
+        reported = None
+        async with aclosing(stream_chat_completion(payload)) as stream:
+            async for chunk in stream:
+                metadata = chunk.get("agentcc_metadata")
+                if metadata:
+                    self._gateway_cost += metadata.get("cost", 0)
+                if chunk.get("usage"):
+                    chunk, reported = _usage_change(chunk, reported)
 
-            for choice in chunk.get("choices") or []:
-                if choice.get("finish_reason") == "length":
-                    choice["finish_reason"] = "max_tokens"
-            yield chunk
+                for choice in chunk.get("choices") or []:
+                    if choice.get("finish_reason") == "length":
+                        choice["finish_reason"] = "max_tokens"
+                yield chunk
 
     async def _stream_bedrock(self, messages, tools=None):
         """Stream from AWS Bedrock using boto3, yielding OpenAI-compatible chunks."""
-        import boto3
+        from ee.falcon_ai._compat import current_guard
+
+        if current_guard() is not None:
+            current_guard().abort("analysis_transport_not_allowed")
 
         system_content, api_messages = self._convert_messages_to_anthropic(messages)
 
@@ -216,8 +484,10 @@ class FalconLLMClient:
 
         def _invoke():
             try:
-                client = boto3.client(
-                    "bedrock-runtime", region_name=self.bedrock_region
+                client = self._bedrock_client()
+                client.meta.events.register(
+                    "before-send.bedrock-runtime.InvokeModelWithResponseStream",
+                    _bedrock_request_ready,
                 )
                 response = client.invoke_model_with_response_stream(
                     modelId=self.model,
@@ -234,7 +504,7 @@ class FalconLLMClient:
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
         loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, _invoke)
+        loop.run_in_executor(None, dispatch_worker(_invoke))
 
         # Convert Bedrock events to OpenAI-compatible format
         current_tool_use = None
@@ -466,13 +736,17 @@ class FalconLLMClient:
                 )
             payload["tools"] = anthropic_tools
 
+        if self._require_explicit_credentials and not self.api_key:
+            raise ValueError("Explicit Anthropic API key is required.")
         headers = {
             "Content-Type": "application/json",
             "x-api-key": self.api_key,
             "anthropic-version": "2023-06-01",
         }
 
-        async with httpx.AsyncClient(timeout=300.0) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
                 f"{self.api_url}/v1/messages",
@@ -490,6 +764,10 @@ class FalconLLMClient:
 
                 # Track tool use blocks being built
                 current_tool_use = None
+                # Map Anthropic content_block index → contiguous OpenAI
+                # tool_calls index so parallel tool calls stay separate.
+                block_index_to_tool_index: dict[int, int] = {}
+                next_tool_index = 0
 
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
@@ -509,10 +787,14 @@ class FalconLLMClient:
                     if event_type == "content_block_start":
                         block = event.get("content_block", {})
                         if block.get("type") == "tool_use":
+                            tool_idx = next_tool_index
+                            next_tool_index += 1
+                            block_index_to_tool_index[event.get("index", 0)] = tool_idx
                             current_tool_use = {
                                 "id": block.get("id", ""),
                                 "name": block.get("name", ""),
                                 "arguments": "",
+                                "tool_index": tool_idx,
                             }
                             # Emit tool call start in OpenAI format
                             yield {
@@ -521,7 +803,7 @@ class FalconLLMClient:
                                         "delta": {
                                             "tool_calls": [
                                                 {
-                                                    "index": 0,
+                                                    "index": tool_idx,
                                                     "id": current_tool_use["id"],
                                                     "function": {
                                                         "name": current_tool_use[
@@ -555,13 +837,17 @@ class FalconLLMClient:
                             if current_tool_use:
                                 partial = delta.get("partial_json", "")
                                 current_tool_use["arguments"] += partial
+                                tool_idx = block_index_to_tool_index.get(
+                                    event.get("index", 0),
+                                    current_tool_use["tool_index"],
+                                )
                                 yield {
                                     "choices": [
                                         {
                                             "delta": {
                                                 "tool_calls": [
                                                     {
-                                                        "index": 0,
+                                                        "index": tool_idx,
                                                         "function": {
                                                             "arguments": partial
                                                         },
@@ -638,19 +924,31 @@ class FalconLLMClient:
                 )
                 payload["response_format"] = self.response_format
 
+        token = await self._resolve_bearer_token()
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.api_key}",
-            "x-agentcc-include-metadata": "true",
+            "Authorization": f"Bearer {token}",
         }
+        if not self._require_explicit_credentials:
+            headers["x-agentcc-include-metadata"] = "true"
 
-        async with httpx.AsyncClient(timeout=300.0) as client:
+        async with httpx.AsyncClient(
+            timeout=300.0, **_model_client_options()
+        ) as client:
             async with client.stream(
                 "POST",
-                f"{self.api_url}/v1/chat/completions",
+                self._openai_chat_completions_url(),
                 json=payload,
                 headers=headers,
             ) as response:
+                if response.status_code >= 400:
+                    # Read the error body so a refusal can name the
+                    # provider's reason once the stream is closed. A failed
+                    # read must not turn the 4xx into a retried failure.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
                 response.raise_for_status()
                 last_usage = None
                 async for line in response.aiter_lines():
@@ -708,25 +1006,39 @@ class FalconLLMClient:
                         last_usage = chunk["usage"]
                     yield chunk
 
+    def take_retry(self) -> bool:
+        """Consume an optional run-wide recovery budget (not a tool iteration)."""
+        if self.retry_budget is None:
+            return True
+        if self.retry_budget <= 0:
+            return False
+        self.retry_budget -= 1
+        return True
+
     async def stream_with_retry(self, messages, tools=None, max_retries=3):
         """Stream completion with retry on retryable errors.
 
         Uses exponential backoff with 25% jitter to prevent thundering herd.
         Retries on status codes in RETRYABLE_STATUS_CODES and on connection/timeout errors.
         """
+        from ee.falcon_ai._compat import before_async_send
+
         for attempt in range(max_retries):
+            # The outer AgentLoop checkpoint does not cover retries/backoff.
+            await before_async_send()
             try:
                 yielded_any_chunk = False
-                async for chunk in self.stream_completion(messages, tools):
-                    yielded_any_chunk = True
-                    yield chunk
+                async with aclosing(self.stream_completion(messages, tools)) as stream:
+                    async for chunk in stream:
+                        yielded_any_chunk = True
+                        yield chunk
                 if not yielded_any_chunk:
                     raise EmptyStreamError(
                         "LLM upstream returned an empty stream with no chunks"
                     )
                 return
             except EmptyStreamError as e:
-                if attempt >= max_retries - 1:
+                if attempt >= max_retries - 1 or not self.take_retry():
                     raise
 
                 base_delay = min(2**attempt, 30)
@@ -740,9 +1052,52 @@ class FalconLLMClient:
                 )
                 await asyncio.sleep(delay)
                 continue
+            except ManagedServiceError as e:
+                # Evaluation-only recovery: preserve chat's error propagation,
+                # never restart partial streams or retry entitlement errors.
+                if (
+                    self.retry_budget is None
+                    or e.code not in RETRYABLE_MANAGED_CODES
+                    or attempt >= max_retries - 1
+                    or yielded_any_chunk
+                    or _outlasts_retry(e.retry_after)
+                    or not self.take_retry()
+                ):
+                    raise
+
+                base_delay = min(2**attempt, 30)
+                delay = base_delay + base_delay * 0.25 * random.random()
+                if e.retry_after is not None:
+                    delay = e.retry_after
+                logger.warning(
+                    "llm_retry_managed",
+                    error_code=e.code,
+                    attempt=attempt + 1,
+                    delay=round(delay, 2),
+                )
+                await asyncio.sleep(delay)
+                continue
             except httpx.HTTPStatusError as e:
                 status = e.response.status_code
-                if status not in RETRYABLE_STATUS_CODES or attempt >= max_retries - 1:
+                evaluation = self.retry_budget is not None
+                header = e.response.headers.get("Retry-After")
+                if status != 429:
+                    retry_after = None
+                elif evaluation:
+                    retry_after = parse_retry_after(header)
+                else:
+                    # Chat honours only a number of seconds; an HTTP date
+                    # falls back to its normal backoff, as before.
+                    retry_after = _seconds_retry_after(header)
+                if (
+                    status not in RETRYABLE_STATUS_CODES
+                    or attempt >= max_retries - 1
+                    or (
+                        evaluation
+                        and (yielded_any_chunk or _outlasts_retry(retry_after))
+                    )
+                    or not self.take_retry()
+                ):
                     raise
 
                 # Exponential backoff with 25% jitter
@@ -752,12 +1107,12 @@ class FalconLLMClient:
 
                 if status == 429:
                     # Honor Retry-After header if present
-                    retry_after = e.response.headers.get("Retry-After")
-                    if retry_after:
-                        try:
-                            delay = min(float(retry_after), 30.0)
-                        except (ValueError, TypeError):
-                            pass  # Fall through to computed delay
+                    if retry_after is not None:
+                        delay = (
+                            retry_after
+                            if evaluation
+                            else min(retry_after, CHAT_MAX_RETRY_AFTER_SECONDS)
+                        )
                     logger.warning(
                         "llm_retry_rate_limit",
                         status=429,
@@ -773,8 +1128,23 @@ class FalconLLMClient:
                     )
                 await asyncio.sleep(delay)
                 continue
-            except (httpx.TimeoutException, httpx.ConnectError) as e:
-                if attempt >= max_retries - 1:
+            except (
+                httpx.TimeoutException,
+                httpx.ConnectError,
+                httpx.RemoteProtocolError,
+                httpx.ReadError,
+            ) as e:
+                if (
+                    # Read/protocol recovery is evaluation-only; chat keeps its
+                    # existing propagation policy for these failures.
+                    (
+                        self.retry_budget is None
+                        and isinstance(e, (httpx.RemoteProtocolError, httpx.ReadError))
+                    )
+                    or attempt >= max_retries - 1
+                    or (self.retry_budget is not None and yielded_any_chunk)
+                    or not self.take_retry()
+                ):
                     raise
                 # Exponential backoff with 25% jitter
                 base_delay = min(2**attempt, 30)
@@ -817,13 +1187,30 @@ class FalconLLMClient:
                     "max_tokens": max_tokens,
                     "temperature": temperature,
                 },
+                # Without this the managed transports apply their own read
+                # timeouts (30 s self-hosted, 300 s cloud) instead of the
+                # caller's.
+                timeout=timeout,
             )
+            if isinstance(response, dict):
+                usage = response.get("usage")
+                if isinstance(usage, dict):
+                    self._simple_input_tokens += int(usage.get("prompt_tokens") or 0)
+                    self._simple_output_tokens += int(
+                        usage.get("completion_tokens") or 0
+                    )
+                cost = response.get("_agentcc_cost")
+                if isinstance(cost, (int, float)) and cost > 0:
+                    self._gateway_cost += float(cost)
             return response_content(response)
 
         model = model or self.model
 
         if self.provider == "bedrock":
-            import boto3
+            from ee.falcon_ai._compat import current_guard
+
+            if current_guard() is not None:
+                current_guard().abort("analysis_transport_not_allowed")
             from channels.db import database_sync_to_async
 
             body = {
@@ -835,8 +1222,9 @@ class FalconLLMClient:
                 body["system"] = system_prompt
 
             def _invoke():
-                client = boto3.client(
-                    "bedrock-runtime", region_name=self.bedrock_region
+                client = self._bedrock_client()
+                client.meta.events.register(
+                    "before-send.bedrock-runtime.InvokeModel", _bedrock_request_ready
                 )
                 resp = client.invoke_model(
                     modelId=model,
@@ -853,6 +1241,8 @@ class FalconLLMClient:
             return await database_sync_to_async(_invoke)()
 
         if self.provider == "anthropic":
+            if self._require_explicit_credentials and not self.api_key:
+                raise ValueError("Explicit Anthropic API key is required.")
             payload = {
                 "model": model,
                 "max_tokens": max_tokens,
@@ -866,7 +1256,9 @@ class FalconLLMClient:
                 "x-api-key": self.api_key,
                 "anthropic-version": "2023-06-01",
             }
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout, **_model_client_options()
+            ) as client:
                 resp = await client.post(
                     f"{self.api_url}/v1/messages", json=payload, headers=headers
                 )
@@ -876,6 +1268,7 @@ class FalconLLMClient:
                 if content and content[0].get("type") == "text":
                     return content[0]["text"].strip()
         else:
+            token = await self._resolve_bearer_token()
             messages = []
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -888,11 +1281,13 @@ class FalconLLMClient:
             }
             headers = {
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
+                "Authorization": f"Bearer {token}",
             }
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout, **_model_client_options()
+            ) as client:
                 resp = await client.post(
-                    f"{self.api_url}/v1/chat/completions", json=payload, headers=headers
+                    self._openai_chat_completions_url(), json=payload, headers=headers
                 )
                 resp.raise_for_status()
                 data = resp.json()
@@ -928,11 +1323,15 @@ class FalconLLMClient:
             truncated += "\n\n[... older messages omitted ...]"
 
         user_content = f"Summarize this conversation:\n\n{truncated}"
-        model = (
-            "claude-haiku-4-5-20251001"
-            if self.provider == "anthropic"
-            else "gpt-4o-mini"
-        )
+        direct_models = ("bedrock", "vertex_ai")
+        if self._require_explicit_credentials and self.provider in direct_models:
+            model = self.model
+        else:
+            model = (
+                "claude-haiku-4-5-20251001"
+                if self.provider == "anthropic"
+                else "gpt-4o-mini"
+            )
         result = await self._call_llm_simple(
             system_prompt=system_prompt,
             user_content=user_content,

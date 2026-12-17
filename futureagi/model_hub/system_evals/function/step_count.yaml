@@ -1,11 +1,13 @@
 eval_id: 176
 name: step_count
+display_name: "Step Count"
 description: Counts and validates the number of steps/actions in an agent trajectory. Can check against exact count, minimum,
   maximum, or range.
 criteria: Validates that an agent's execution uses an appropriate number of steps.
 eval_tags:
 - Agents
 - Output Validation
+- Tools
 visible_ui: true
 permissions:
   allow_edit: false

@@ -28,7 +28,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.fields import DateTimeField
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -36,6 +36,11 @@ from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_input_validation import (
+    PARTIAL_INPUT_MESSAGE,
+    PARTIAL_INPUT_WARNING_TYPE,
+)
+from tfc.routers import primary_required
 from tfc.temporal.eval_tasks.client import (
     signal_pause_eval_task_workflow,
     start_eval_task_workflow_sync,
@@ -45,18 +50,32 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_every_workspace_of
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.eval_task import EvalTask, EvalTaskLogger, EvalTaskStatus, RunType
+from tracer.models.eval_task import (
+    RESUMABLE_TASK_STATUSES,
+    EvalTask,
+    EvalTaskLogger,
+    EvalTaskStatus,
+    RowType,
+    RunType,
+)
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, ObservationSpan
 from tracer.models.project import Project
+from tracer.selectors.eval_tasks.scope import (
+    eval_tasks_in_scope,
+    project_workspace_scope_q,
+)
 from tracer.serializers.eval_task import (
     EVAL_TASK_USAGE_MAX_PAGE,
     EditEvalTaskSerializer,
     EvalTaskCreateResponseSerializer,
     EvalTaskDeleteRequestSerializer,
+    EvalTaskDetailsQuerySerializer,
+    EvalTaskDetailsResponseSerializer,
+    EvalTaskDetailsSamplingPolicySerializer,
     EvalTaskIdQuerySerializer,
     EvalTaskListQuerySerializer,
     EvalTaskListWithProjectNameQuerySerializer,
@@ -67,17 +86,54 @@ from tracer.serializers.eval_task import (
     EvalTaskUsageQuerySerializer,
     EvalTaskUsageResponseSerializer,
 )
+from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.edit_options import validate_edit_action
-from tracer.services.eval_tasks.entries import soft_delete_live
+from tracer.services.eval_tasks.entries import (
+    soft_delete_eval_results,
+    soft_delete_live,
+)
+from tracer.services.eval_tasks.sampling.policy import (
+    InvalidSamplingPolicy,
+    population_changed,
+)
+from tracer.services.eval_tasks.sampling.semantics import validate_fresh_run
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.utils.eval import (
+    GROUND_TRUTH_NOT_APPLIED_MESSAGE,
+    GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE,
+)
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import get_default_eval_task_config
+from tracer.views.eval_sampling import SamplingPreviewMixin
 
 logger = structlog.get_logger(__name__)
+
+
+class _EvalTaskCreateFailure(Exception):
+    """Local create/start failure carrying only a bounded exception type name."""
+
+    def __init__(self, error_type: str):
+        self.error_type = error_type[:80]
+        super().__init__(self.error_type)
+
+
+@contextmanager
+def _normalize_eval_task_create_failure(*, preserve_validation_errors: bool):
+    """Expose only bounded failure metadata to create's local handlers."""
+    try:
+        yield
+    except Exception as exc:
+        # Validation remains client-facing only in the precommit path.
+        if preserve_validation_errors and isinstance(
+            exc, (ValidationError, FilterPrincipalContextError)
+        ):
+            raise
+        raise _EvalTaskCreateFailure(type(exc).__name__) from None
 
 
 class _RegexpReplace(Func):
@@ -132,6 +188,16 @@ _EVAL_TASK_LIST_COMPATIBILITY_FILTER_UNITS = (
     settings.EVAL_TASK_LIST_COMPATIBILITY_FILTER_UNITS
 )
 _EVAL_TASK_ROOT_JSON_PREFLIGHT_UNITS = settings.EVAL_TASK_ROOT_JSON_PREFLIGHT_UNITS
+# The EvalLogger column that names an entry's target, per task row type. A task
+# materializes one entry per (target, eval), so its targets are the distinct
+# values here, not its entries. Trace entries also carry the root span id, so
+# they count by trace.
+_EVAL_TASK_TARGET_FIELD = {
+    RowType.SPANS: "observation_span_id",
+    RowType.VOICE_CALLS: "observation_span_id",
+    RowType.TRACES: "trace_id",
+    RowType.SESSIONS: "trace_session_id",
+}
 
 
 class _EvalTaskPageNumberPagination(ExtendedPageNumberPagination):
@@ -186,10 +252,15 @@ class _EvalTaskListRowResponseSerializer(serializers.Serializer):
     project_name = serializers.CharField(required=False)
     status = serializers.CharField(allow_null=True)
     run_type = serializers.CharField(allow_null=True)
+    row_type = serializers.CharField(allow_null=True)
     filters_applied = serializers.JSONField(allow_null=True)
     created_at = serializers.DateTimeField()
     evals_applied = serializers.ListField(child=serializers.CharField(allow_null=True))
     sampling_rate = serializers.FloatField(allow_null=True)
+    # Cohort tasks keep sampling_rate at its default; the policy is the truth.
+    sampling_policy = EvalTaskDetailsSamplingPolicySerializer(
+        allow_null=True, required=False
+    )
     last_run = serializers.DateTimeField(allow_null=True)
 
 
@@ -275,9 +346,11 @@ def _bounded_eval_task_compatibility_rows(queryset):
             "name",
             "status",
             "run_type",
+            "row_type",
             "filters",
             "created_at",
             "sampling_rate",
+            "sampling_policy",
             "last_run",
         )
     if hasattr(queryset, "annotate") and hasattr(queryset, "values_list"):
@@ -307,44 +380,15 @@ def _bounded_eval_task_compatibility_rows(queryset):
     return rows
 
 
-def _execute_eval_task_query_with_deadline(
-    deadline, execute, sql, params, many, context
-):
-    """Execute one query after shrinking its PostgreSQL statement timeout."""
-
-    remaining_ms = deadline.remaining_ms(floor_ms=1)
-    context["cursor"].cursor.execute(
-        "SELECT set_config('statement_timeout', %s, true)",
-        (f"{remaining_ms}ms",),
-    )
-    result = execute(sql, params, many, context)
-    deadline.remaining_ms(floor_ms=1)
-    return result
-
-
 @contextmanager
 def _bounded_eval_task_read_transaction(deadline):
-    """Apply the one request deadline to every PostgreSQL statement.
-
-    Django's ``statement_timeout`` is per statement.  Updating it from an
-    execute wrapper before each query makes the timeout shrink with the one
-    monotonic request wall instead of granting every count/prefetch/page query
-    a fresh 8.5 seconds.  The raw driver cursor deliberately bypasses the
-    wrapper for the ``SET LOCAL`` itself.
-    """
-
-    def execute_with_remaining_timeout(execute, sql, params, many, context):
-        return _execute_eval_task_query_with_deadline(
-            deadline, execute, sql, params, many, context
-        )
-
-    with transaction.atomic():
-        if connection.vendor != "postgresql":
-            yield
-            deadline.remaining_ms(floor_ms=1)
-            return
-        with connection.execute_wrapper(execute_with_remaining_timeout):
-            yield
+    """Keep request checks separate from uncapped PostgreSQL statements."""
+    with application_postgres_reads(
+        connection=connection,
+        atomic=transaction.atomic,
+        check_request=lambda: deadline.remaining_ms(floor_ms=1),
+    ):
+        yield
 
 
 def _bounded_eval_task_read(view_method):
@@ -355,9 +399,7 @@ def _bounded_eval_task_read(view_method):
         deadline = ReadDeadline.start(_EVAL_TASK_LIST_WALL_MS)
         try:
             with _bounded_eval_task_read_transaction(deadline):
-                response = view_method(view, request, *args, **kwargs)
-                deadline.remaining_ms(floor_ms=1)
-                return response
+                return view_method(view, request, *args, **kwargs)
         except (ReadDeadlineExceeded, DatabaseError) as exc:
             logger.warning(
                 "eval_task.read_unavailable",
@@ -380,7 +422,16 @@ def _bounded_usage_text(value):
     return f"{text[:_USAGE_DETAIL_TEXT_MAX_CHARS]} [truncated]"
 
 
-def _extract_partial_input_warnings(output_metadata):
+# Warnings persist as a bare type on the row; the copy lives here so a
+# 300-char string is not written to every EvalLogger and APICallLog.
+_WARNING_FALLBACK_MESSAGES = {
+    PARTIAL_INPUT_WARNING_TYPE: PARTIAL_INPUT_MESSAGE,
+    GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE: GROUND_TRUTH_NOT_APPLIED_MESSAGE,
+}
+
+
+def _extract_run_warnings(output_metadata):
+    """Every typed warning on one EvalLogger row, whatever its type."""
     if not isinstance(output_metadata, dict):
         return []
     warnings = output_metadata.get("warnings") or []
@@ -390,7 +441,7 @@ def _extract_partial_input_warnings(output_metadata):
         return []
     result = []
     for warning in warnings:
-        if not isinstance(warning, dict) or warning.get("type") != "partial_input":
+        if not isinstance(warning, dict) or not warning.get("type"):
             continue
 
         def bounded_keys(value):
@@ -408,7 +459,7 @@ def _extract_partial_input_warnings(output_metadata):
             message = ""
         result.append(
             {
-                "type": "partial_input",
+                "type": str(warning["type"])[:_EVAL_TASK_WARNING_KEY_MAX_CHARS],
                 "empty_keys": bounded_keys(warning.get("empty_keys")),
                 "filled_keys": bounded_keys(warning.get("filled_keys")),
                 "message": message[:_EVAL_TASK_WARNING_MESSAGE_MAX_CHARS],
@@ -616,12 +667,15 @@ def _bounded_period_usage_rows(queryset):
     return rows, sampled
 
 
-def _terminal_usage_queryset(queryset):
-    """Limit usage calls/logs to attempts which actually reached a result."""
+def _successful_usage_queryset(queryset):
+    """Limit usage calls/logs to successful runs.
 
-    return queryset.filter(
-        status__in=(EvalEntryStatus.COMPLETED, EvalEntryStatus.ERRORED)
-    )
+    Usage counts only successful runs; errored and skipped runs stay in the
+    task logs. Legacy rows keep the default COMPLETED status with error=True,
+    so success needs both columns.
+    """
+
+    return queryset.filter(status=EvalEntryStatus.COMPLETED, error=False)
 
 
 def _usage_logs_page_metadata(
@@ -798,21 +852,18 @@ def _build_eval_task_warning_groups(rows, *, group_limit):
             warning_text_truncated = True
             continue
         warnings = _parse_usage_json_preview(preview, original_length)
-        for warning in _extract_partial_input_warnings({"warnings": warnings}):
+        for warning in _extract_run_warnings({"warnings": warnings}):
+            warning_type = warning["type"]
             empty_keys = warning["empty_keys"]
             filled_keys = warning["filled_keys"]
-            key = tuple(empty_keys)
+            key = (warning_type, tuple(empty_keys))
             if key not in warning_groups_by_key:
                 warning_groups_by_key[key] = {
-                    "type": "partial_input",
+                    "type": warning_type,
                     "empty_keys": empty_keys,
                     "filled_keys": filled_keys,
                     "message": warning["message"]
-                    or (
-                        "Eval ran with some inputs empty. "
-                        "Result may be less reliable. "
-                        "Ignore if this is intentional."
-                    ),
+                    or _WARNING_FALLBACK_MESSAGES.get(warning_type, ""),
                     "count": 0,
                 }
             warning_groups_by_key[key]["count"] += 1
@@ -848,7 +899,7 @@ def _bounded_usage_logs_queryset(queryset):
         output_field=models.TextField(),
     )
     return (
-        _terminal_usage_queryset(queryset)
+        _successful_usage_queryset(queryset)
         .annotate(
             usage_reason=Left(reason_source, _USAGE_DETAIL_TEXT_MAX_CHARS),
             usage_reason_length=Length(reason_source),
@@ -1089,18 +1140,11 @@ def _aggregate_usage_chart_rows(rows, bucket_delta):
         }
     )
     for row in rows:
-        row_status = row.get("status")
-        if row_status not in (
-            EvalEntryStatus.COMPLETED,
-            EvalEntryStatus.ERRORED,
-        ):
+        if row.get("status") != EvalEntryStatus.COMPLETED:
             continue
         bucket = _floor_usage_bucket(row["created_at"], bucket_delta)
         values = buckets[bucket]
         values["calls"] += 1
-        if row_status == EvalEntryStatus.ERRORED:
-            values["fail_count"] += 1
-            continue
         if row["output_bool"] is True:
             values["pass_count"] += 1
             values["score_sum"] += 1.0
@@ -1432,12 +1476,14 @@ def _serialize_eval_task_list_page(tasks, *, include_project_name):
             "name": eval_task.name,
             "status": eval_task.status,
             "run_type": eval_task.run_type,
+            "row_type": eval_task.row_type,
             "filters_applied": eval_task.filters,
             "created_at": datetime_field.to_representation(eval_task.created_at),
             "evals_applied": [
                 eval_config.name for eval_config in eval_task._list_evals
             ],
             "sampling_rate": eval_task.sampling_rate,
+            "sampling_policy": eval_task.sampling_policy,
             "last_run": datetime_field.to_representation(eval_task.last_run)
             if eval_task.last_run is not None
             else None,
@@ -1455,6 +1501,7 @@ def _eval_task_progress_by_id(tasks):
     task.  The root route can return a large page, so serialize that field from
     one grouped query instead of allowing a page-sized N+1 query pattern.
     """
+    from tracer.selectors.eval_tasks.progress import progress_block
 
     historical_ids = [
         str(task.id) for task in tasks if task.run_type == RunType.HISTORICAL
@@ -1472,28 +1519,29 @@ def _eval_task_progress_by_id(tasks):
     for row in rows:
         counts_by_task[str(row["eval_task_id"])][row["status"]] = row["n"]
 
-    progress_by_id = {}
-    for task_id in historical_ids:
-        counts = counts_by_task[task_id]
-        done = (
-            counts.get(EvalEntryStatus.COMPLETED, 0)
-            + counts.get(EvalEntryStatus.ERRORED, 0)
-            + counts.get(EvalEntryStatus.SKIPPED, 0)
-        )
-        remaining = counts.get(EvalEntryStatus.PENDING, 0) + counts.get(
-            EvalEntryStatus.RUNNING, 0
-        )
-        total = done + remaining
-        progress_by_id[task_id] = {
-            "dispatched": total,
-            "completed": done,
-            "missing": remaining,
-            "percent": round(100.0 * done / total, 2) if total else None,
-        }
-    return progress_by_id
+    # Same arithmetic as ``EvalTaskSerializer.get_progress``, from the shared
+    # selector: this route drops the serializer's ``progress`` field and
+    # refills it from here, so a second copy of the formula meant the two
+    # endpoints answered differently about the same task. They did: this one
+    # counted skipped rows as completed, so a task that skipped every row
+    # reported 100 % on the route that renders the task table.
+    return {
+        task_id: progress_block(counts_by_task[task_id]) for task_id in historical_ids
+    }
 
 
-class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
+def _eval_task_view_context(request):
+    # The contract check runs before the view body. Passing the view lets
+    # EvalTaskSerializer resolve project and evaluator ids in the same caller
+    # scope as the detail read, the create and the edit themselves.
+    return {"view": request.parser_context["view"]}
+
+
+def _eval_task_edit_preflight_context(request):
+    return {**_eval_task_view_context(request), "sampling_edit_preflight": True}
+
+
+class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = _EvalTaskPageNumberPagination
     _gm = GeneralMethods()
@@ -1685,56 +1733,82 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             return None
         return getattr(user, "organization", None)
 
-    def _project_workspace_scope_q(self, organization_id):
+    def _reads_every_workspace_for_request(self, organization) -> bool:
+        if organization is None:
+            return False
+        cache_key = (id(self.request), getattr(organization, "pk", None))
+        cached = getattr(self, "_cached_reads_every_workspace", None)
+        if cached is not None and cached[0] == cache_key:
+            return bool(cached[1])
+        allowed = reads_every_workspace_of(self.request, organization)
+        self._cached_reads_every_workspace = (cache_key, allowed)
+        return allowed
+
+    def _project_workspace_scope_q(
+        self, organization_id, *, organization=None, project_prefix="project__"
+    ):
         workspace = getattr(self.request, "workspace", None)
-        if not workspace:
-            return Q()
-        if getattr(workspace, "is_default", False):
-            return (
-                Q(project__workspace=workspace)
-                | Q(
-                    project__workspace__is_default=True,
-                    project__workspace__organization_id=organization_id,
-                )
-                | Q(
-                    project__workspace__isnull=True,
-                    project__organization_id=organization_id,
-                )
+        if workspace is None:
+            target_org = (
+                organization
+                if organization is not None
+                else getattr(self.request, "organization", None)
             )
-        return Q(project__workspace=workspace)
+            reads_all = (
+                target_org is not None
+                and getattr(target_org, "id", None) == organization_id
+                and self._reads_every_workspace_for_request(target_org)
+            )
+        else:
+            reads_all = False
+        return project_workspace_scope_q(
+            organization_id,
+            workspace,
+            reads_every_workspace=reads_all,
+            project_prefix=project_prefix,
+        )
 
     def _scope_eval_task_queryset(self, queryset):
-        organization = self._get_request_organization()
+        # Shared with the AI tool's Resume, so a task id resolves to the same
+        # task, or to none, whichever surface asks.
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
-        organization_id = organization.id
-        return queryset.filter(
-            project__organization_id=organization_id,
-            project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+        workspace = getattr(self.request, "workspace", None)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
+        return eval_tasks_in_scope(
+            queryset,
+            organization=organization,
+            workspace=workspace,
+            reads_every_workspace=reads_all,
+        )
 
     def _scope_project_queryset(self, queryset):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         workspace = getattr(self.request, "workspace", None)
-        queryset = queryset.filter(organization_id=organization_id, deleted=False)
-        if not workspace:
-            return queryset
-        if getattr(workspace, "is_default", False):
-            return queryset.filter(
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=organization_id,
-                )
-                | Q(workspace__isnull=True, organization_id=organization_id)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
+        return queryset.filter(organization_id=organization_id, deleted=False).filter(
+            project_workspace_scope_q(
+                organization_id,
+                workspace,
+                reads_every_workspace=reads_all,
+                project_prefix="",
             )
-        return queryset.filter(workspace=workspace)
+        )
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
@@ -1742,7 +1816,11 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             deleted=False,
             project__organization_id=organization_id,
             project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+        ).filter(
+            self._project_workspace_scope_q(
+                organization_id, organization=organization, project_prefix="project__"
+            )
+        )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         return queryset
@@ -1751,35 +1829,71 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
         requested_ids = {str(eval_id) for eval_id in (eval_ids or [])}
         if not requested_ids:
             return []
+        # Primary: the configs are usually created just before the task that
+        # uses them, and a lagging replica would report them missing.
         visible_ids = {
             str(eval_id)
             for eval_id in self._scope_custom_eval_config_queryset(
-                CustomEvalConfig.objects.all(), project_id=project_id
+                CustomEvalConfig.objects.using("default"), project_id=project_id
             )
             .filter(id__in=requested_ids)
             .values_list("id", flat=True)
         }
         return sorted(requested_ids - visible_ids)
 
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        fields = getattr(serializer, "fields", None)
-        if fields is None and getattr(serializer, "child", None) is not None:
-            fields = getattr(serializer.child, "fields", None)
-        if not fields:
-            return serializer
+    def _attach_visible_evals(self, task):
+        """Show ``task`` with the evaluators visible in the caller's workspace.
+
+        The answer lists the same evaluators as the detail read, so each listed
+        id is one this request may see. Like the detail read, it reads at most
+        the relation limit and refuses a task linked to more.
+        """
+        # Primary: the answer reflects the edit saved in this request.
+        visible = list(
+            self._scope_custom_eval_config_queryset(
+                CustomEvalConfig.objects.using("default")
+            )
+            .filter(eval_tasks__id=task.pk)
+            .only("id", "name", "project_id", "created_at")
+            .order_by("-created_at", "id")[
+                : _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT + 1
+            ]
+        )
+        if len(visible) > _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT:
+            raise EvalTaskCompatibilityScopeTooBroad
+        task._prefetched_objects_cache = {
+            **getattr(task, "_prefetched_objects_cache", {}),
+            "evals": visible,
+        }
+        return task
+
+    def scope_eval_task_relations(self, fields):
+        """Resolve project and evaluator ids only within the caller's scope.
+
+        EvalTaskSerializer calls this from ``get_fields`` whenever this view is
+        in its context: every read and edit, and the edit's contract check.
+        """
         if "project" in fields:
             fields["project"].queryset = self._scope_project_queryset(
                 Project.objects.all()
             )
         if "evals" in fields:
-            fields["evals"].queryset = self._scope_custom_eval_config_queryset(
-                CustomEvalConfig.objects.all()
+            # many=True validates through the child, not ManyRelatedField itself.
+            evals_field = fields["evals"].child_relation
+            evals_field.queryset = self._scope_custom_eval_config_queryset(
+                CustomEvalConfig.objects.using("default")
             )
-        return serializer
 
     def get_queryset(self):
         eval_task_id = self.kwargs.get("pk")
+        if eval_task_id:
+            # The router also sends unknown action names here as a pk. This
+            # queryset filters by id before DRF's object lookup can catch an
+            # invalid UUID, so normalize it to a 404 before ORM coercion.
+            try:
+                eval_task_id = uuid_module.UUID(str(eval_task_id))
+            except ValueError:
+                raise NotFound() from None
 
         # Get base queryset with automatic filtering from mixin
         queryset = self._scope_eval_task_queryset(super().get_queryset())
@@ -1795,6 +1909,8 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
 
         if eval_task_id:
             queryset = queryset.filter(id=eval_task_id)
+            if getattr(self, "_locking_detail_edit", False):
+                queryset = queryset.select_for_update(of=("self",))
 
         project_id = self.request.query_params.get("project_id")
         if project_id:
@@ -1872,31 +1988,94 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             }
         return tasks
 
-    @validated_request(request_serializer=EvalTaskSerializer)
+    # Mutation contexts include contract validation, relation reads and response
+    # serialization. Keep primary_required outside validated_request; browsing
+    # deliberately retains replica-eligible prefetches.
+    @primary_required
+    @validated_request(
+        request_serializer=EvalTaskSerializer,
+        serializer_context=_eval_task_edit_preflight_context,
+    )
     def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
 
+    def _locked_detail_edit(self, request, *args, **kwargs):
+        # Validation resolves the pin and checks queued work against this exact
+        # revision. A concurrent edit/freeze must not slip in before save.
+        try:
+            with transaction.atomic():
+                self._locking_detail_edit = True
+                try:
+                    return super().update(request, *args, **kwargs)
+                finally:
+                    self._locking_detail_edit = False
+        except EvalTaskCompatibilityScopeTooBroad:
+            # Raised by the answer read inside the block above: the edit rolls
+            # back, so an edit that cannot be answered saves nothing.
+            return self._eval_task_response_too_large()
+
+    def _require_evals_in_task_project(self, serializer):
+        """Accept only evaluators of the task's resulting project.
+
+        Create and update_eval_task apply the same rule. Evaluators sent in the
+        edit are checked. When the edit moves the task to another project, its
+        live stored links are checked against that project too. An edit that
+        keeps the project and leaves the evaluators alone keeps every link.
+        """
+        task = serializer.instance
+        data = serializer.validated_data
+        project = data.get("project")
+        project_id = project.pk if project is not None else task.project_id
+        if "evals" in data:
+            eval_ids = [config.pk for config in data["evals"]]
+        elif project_id != task.project_id:
+            eval_ids = list(
+                task.evals.through.objects.using("default")
+                .filter(evaltask_id=task.pk, customevalconfig__deleted=False)
+                .values_list("customevalconfig_id", flat=True)
+            )
+        else:
+            return
+        if self._invalid_eval_ids_for_project(eval_ids, project_id):
+            raise ValidationError(
+                {"evals": "Evaluators must belong to the task project."}
+            )
+
+    def perform_update(self, serializer):
+        # Runs under the task row lock taken by _locked_detail_edit.
+        self._require_evals_in_task_project(serializer)
+        super().perform_update(serializer)
+        # The detail edit answers with the evaluators the detail read shows:
+        # those visible in the caller's workspace. An edit that does not send
+        # evaluators keeps every stored link, including links to evaluators of
+        # other workspaces; an edit that sends them replaces the set.
+        self._attach_visible_evals(serializer.instance)
+
+    @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
         partial_request_validation=True,
         strict_request_validation=False,
+        serializer_context=_eval_task_edit_preflight_context,
     )
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
-        return super().update(request, *args, **kwargs)
+        return self._locked_detail_edit(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
         # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
+        # Its Instant eval run ends with it; the workflow pauses on commit.
+        end_instant_runs([instance.id])
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
         )
-        EvalLogger.objects.filter(eval_task_id=instance.id).update(
-            deleted=True, deleted_at=now
-        )
+        soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id=instance.id))
         instance.delete()
 
+    @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
         responses={
@@ -1904,53 +2083,78 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
+        serializer_context=_eval_task_view_context,
     )
     def create(self, request, *args, **kwargs):
         try:
-            data = request.data.copy()
-            data["status"] = EvalTaskStatus.PENDING
-            filters = data.get("filters") or {}
-            project_id = data.get("project")
-            if (
-                project_id
-                and not self._scope_project_queryset(Project.objects.all())
-                .filter(id=project_id)
-                .exists()
-            ):
-                return self._gm.bad_request("Project not found")
-            if project_id:
-                filters["project_id"] = project_id
-            data["filters"] = filters
+            with _normalize_eval_task_create_failure(preserve_validation_errors=True):
+                data = request.data.copy()
+                data["status"] = EvalTaskStatus.PENDING
+                filters = data.get("filters") or {}
+                project_id = data.get("project")
+                if (
+                    project_id
+                    and not self._scope_project_queryset(Project.objects.all())
+                    .filter(id=project_id)
+                    .exists()
+                ):
+                    return self._gm.bad_request("Project not found")
+                if project_id:
+                    filters["project_id"] = project_id
+                data["filters"] = filters
 
-            data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-            serializer = self.get_serializer(data=data)
-            serializer.is_valid(raise_exception=True)
-            invalid_eval_ids = self._invalid_eval_ids_for_project(
-                [eval_config.id for eval_config in serializer.validated_data["evals"]],
-                project_id,
-            )
-            if invalid_eval_ids:
-                return self._gm.bad_request(
-                    "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
+                data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+                serializer = self.get_serializer(data=data)
+                serializer.is_valid(raise_exception=True)
+                invalid_eval_ids = self._invalid_eval_ids_for_project(
+                    [
+                        eval_config.id
+                        for eval_config in serializer.validated_data["evals"]
+                    ],
+                    project_id,
                 )
-            eval_task = serializer.save()
-
-            # The workflow's first step materializes entries, so create returns
-            # immediately even for large tasks.
-            start_eval_task_workflow_sync(eval_task)
-
-            return self._gm.success_response({"id": eval_task.id})
+                if invalid_eval_ids:
+                    return self._gm.bad_request(
+                        "Eval configs not found for project: "
+                        + ", ".join(invalid_eval_ids)
+                    )
+                # DRF saves the row before assigning its M2M relations. Both must
+                # roll back together if any part of persistence fails.
+                with transaction.atomic(using="default"):
+                    eval_task = serializer.save()
 
         except ValidationError as exc:
             return self._gm.bad_request(exc.detail)
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
-        except Exception as exc:
-            logger.exception(
+        except _EvalTaskCreateFailure as failure:
+            logger.warning(
                 "eval_task.create_failed",
-                error_type=type(exc).__name__,
+                error_type=failure.error_type,
+                exc_info=False,
             )
             return self._gm.bad_request("Evaluation task could not be created")
+
+        def dispatch_saved_task():
+            try:
+                with _normalize_eval_task_create_failure(
+                    preserve_validation_errors=False
+                ):
+                    # Initial, non-replacing start only. An uncertain acknowledgement
+                    # cannot justify a second start or any saved-state compensation.
+                    start_eval_task_workflow_sync(eval_task)
+            except _EvalTaskCreateFailure as failure:
+                logger.warning(
+                    "eval_task.create_start_unconfirmed",
+                    error_type=failure.error_type,
+                    exc_info=False,
+                )
+
+        # Outside the failed-create boundary: dispatch must see the actual
+        # primary commit, including any outer transaction. An outer rollback
+        # discards this callback. HTTP 200 acknowledges saving, not running.
+        transaction.on_commit(dispatch_saved_task, using="default", robust=True)
+        return self._gm.success_response({"id": eval_task.id})
 
     @action(detail=False, methods=["get"], pagination_class=None)
     @validated_request(
@@ -2097,21 +2301,32 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             # materialized entry (the manager already excludes soft-deleted),
             # so while a task is pending Total shows the full set and success/
             # errors start at 0 and climb as the drain executes.
-            counts = EvalLogger.objects.filter(
+            # The status above is read from the primary, so the counts, error
+            # groups and warnings are too: a replica behind the drain would pair
+            # "completed" with unfinished tallies, and the UI stops polling then.
+            entries = EvalLogger.objects.using("default")
+            counts = entries.filter(
                 eval_task_id=eval_task_id,
                 deleted=False,
             ).aggregate(
                 total_count=Count("id"),
+                # Distinct spans/traces/sessions/calls the entries cover; the
+                # UI's "Total Spans" card reads this, not the per-eval total.
+                target_count=Count(
+                    _EVAL_TASK_TARGET_FIELD.get(
+                        eval_task.row_type, "observation_span_id"
+                    ),
+                    distinct=True,
+                ),
                 success_count=Count("id", filter=Q(status=EvalEntryStatus.COMPLETED)),
                 errors_count=Count("id", filter=Q(status=EvalEntryStatus.ERRORED)),
                 # Skipped: the eval never ran (e.g. a mapped span attribute
                 # was absent). Counted separately so it stays out of the
                 # success and failure tallies.
                 skipped_count=Count("id", filter=Q(status=EvalEntryStatus.SKIPPED)),
-                # Partial-input warnings live in
-                # output_metadata.warnings as a JSON array. has_key on
-                # the JSONField gives us a cheap "any warnings?" filter
-                # without scanning the contents.
+                # Rows carrying at least one warning. A row can carry more
+                # than one, so this is not the sum of the group counts; the
+                # UI labels it "runs with warnings" for that reason.
                 warnings_count=Count(
                     "id",
                     filter=Q(
@@ -2142,7 +2357,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             # core-frontend/src/sections/common/EvalsTasks/classifyTaskError.js
             error_group_rows = list(
                 _bounded_eval_task_error_groups_queryset(
-                    EvalLogger.objects.filter(eval_task_id=eval_task_id)
+                    entries.filter(eval_task_id=eval_task_id)
                 )[: self._ERROR_GROUPS_LIMIT + 1]
             )
             error_groups = [
@@ -2162,7 +2377,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
 
             warning_rows = list(
                 _bounded_eval_task_warning_rows_queryset(
-                    EvalLogger.objects.filter(eval_task_id=eval_task_id)
+                    entries.filter(eval_task_id=eval_task_id)
                 )[: self._WARNING_LOG_SCAN_LIMIT]
             )
             (
@@ -2191,6 +2406,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 "skipped_count": counts["skipped_count"],
                 "warnings_count": counts["warnings_count"],
                 "total_count": counts["total_count"],
+                "target_count": counts["target_count"],
                 "error_groups": error_groups,
                 "warning_groups": warning_groups,
                 # Indicates whether we capped at _ERROR_GROUPS_LIMIT — the
@@ -2253,8 +2469,8 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 "id", "project_id"
             )
             if query_data["include_summary"] and not is_aggregation:
-                configured_evals_qs = CustomEvalConfig.objects.select_related(
-                    "eval_template"
+                configured_evals_qs = self._scope_custom_eval_config_queryset(
+                    CustomEvalConfig.objects.select_related("eval_template")
                 ).only(
                     "id",
                     "name",
@@ -2378,11 +2594,11 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 ]
 
             # ── Base queryset ──
-            # Match the existing get_eval_task_logs filter exactly so any
-            # task that shows logs also shows usage. Soft-deleted predecessor
-            # work items are excluded so re-evaluation never double-counts a
-            # superseded result and the partial time index stays applicable.
-            base_qs = _terminal_usage_queryset(
+            # Only successful runs are usage; get_eval_task_logs keeps
+            # reporting every run. Soft-deleted predecessor work items are
+            # excluded so re-evaluation never double-counts a superseded
+            # result and the partial time index stays applicable.
+            base_qs = _successful_usage_queryset(
                 EvalLogger.objects.filter(
                     eval_task_id=str(eval_task_id),
                     deleted=False,
@@ -2403,15 +2619,6 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 total_runs, total_runs_is_lower_bound = _bounded_usage_count(base_qs)
                 period_rows, period_sampled = _bounded_period_usage_rows(period_qs)
             runs_period = len(period_rows)
-            success_count = sum(
-                row["status"] == EvalEntryStatus.COMPLETED for row in period_rows
-            )
-            error_count = sum(
-                row["status"] == EvalEntryStatus.ERRORED for row in period_rows
-            )
-            pass_rate = (
-                round((success_count / runs_period * 100), 2) if runs_period > 0 else 0
-            )
 
             # ── Chart data — bucket by period and aggregate ──
             chart_data = []
@@ -2459,14 +2666,10 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 # the typed output columns. EvalLogger splits output across
                 # output_bool / output_float / output_str depending on the
                 # eval template's output type — see the model definition.
-                if log.status == EvalEntryStatus.ERRORED:
-                    result_label = "Error"
-                    score = None
-                    status = "error"
-                elif log.status != EvalEntryStatus.COMPLETED:
-                    # The queryset is terminal-only. Keep this defense in depth
-                    # so a future caller cannot render in-flight/skipped work as
-                    # a successful evaluation.
+                if log.status != EvalEntryStatus.COMPLETED or log.error:
+                    # The queryset is success-only. Keep this defense in depth
+                    # so a future caller cannot render failed, in-flight or
+                    # skipped work as a successful evaluation.
                     continue
                 elif log.output_bool is True:
                     result_label = "Passed"
@@ -2581,8 +2784,11 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                             if log.trace_id
                             else None
                         ),
+                        # Off the row's own FK column: the target FKs are
+                        # unconstrained, so a run can reference a session with
+                        # no PG row and must still report what it evaluated.
                         "session_id": (
-                            str(trace_session.id) if trace_session else None
+                            str(log.trace_session_id) if log.trace_session_id else None
                         ),
                         "eval_id": str(config.id) if config else None,
                         "eval_name": config.name if config else None,
@@ -2618,7 +2824,9 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                                 else None
                             ),
                             "session_id": (
-                                str(trace_session.id) if trace_session else None
+                                str(log.trace_session_id)
+                                if log.trace_session_id
+                                else None
                             ),
                             "session_name": (
                                 trace_session.name if trace_session else None
@@ -2694,9 +2902,11 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                     stats={
                         "total_runs": total_runs,
                         "runs_period": runs_period,
-                        "success_count": success_count,
-                        "error_count": error_count,
-                        "pass_rate": pass_rate,
+                        # Usage is successful runs only, so these three are
+                        # constant.
+                        "success_count": runs_period,
+                        "error_count": 0,
+                        "pass_rate": 100.0 if runs_period else 0,
                         "total_runs_is_lower_bound": total_runs_is_lower_bound,
                         "runs_period_is_lower_bound": period_sampled,
                     },
@@ -2762,16 +2972,27 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                     "Cannot delete running eval tasks. Pause them first."
                 )
 
-            eval_tasks.update(
-                deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
-            )
+            # Only the tasks found in the caller's scope, read before the update
+            # below hides them from this queryset.
+            scoped_task_ids = [
+                str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
+            ]
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=eval_task_ids).update(
-                deleted=True, deleted_at=timezone.now()
-            )
-            EvalLogger.objects.filter(eval_task_id__in=eval_task_ids).update(
-                deleted=True, deleted_at=timezone.now()
-            )
+            with transaction.atomic():
+                # Their Instant eval runs end with them; workflows pause on commit.
+                end_instant_runs(scoped_task_ids)
+                eval_tasks.update(
+                    deleted=True,
+                    deleted_at=timezone.now(),
+                    status=EvalTaskStatus.DELETED,
+                )
+
+                EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
+                    deleted=True, deleted_at=timezone.now()
+                )
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
+                )
 
             return self._gm.success_response(
                 {"message": "Eval tasks marked as deleted successfully"}
@@ -2814,7 +3035,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             eval_task.status = EvalTaskStatus.PAUSED
-            eval_task.save()
+            eval_task.save(update_fields=["status", "updated_at"])
 
             # Nudge the running workflow to stop launching new evals immediately.
             # Best-effort: the paused status above is the durable signal the
@@ -2855,18 +3076,32 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             except EvalTask.DoesNotExist:
                 return self._gm.bad_request("Eval task not found")
 
-            if eval_task.status != EvalTaskStatus.PAUSED:
+            # PAUSED and FAILED; ``RESUMABLE_TASK_STATUSES`` says why failed is
+            # in it. The AI tool and the task UIs accept the same set.
+            if eval_task.status not in RESUMABLE_TASK_STATUSES:
                 return self._gm.bad_request(
                     f"Cannot unpause eval task with status '{eval_task.status}'. "
-                    "Only paused tasks can be resumed."
+                    "Only paused or failed tasks can be resumed."
                 )
 
+            recovered_from = eval_task.status
+            undrained = EvalLogger.objects.filter(
+                eval_task_id=str(eval_task.id),
+                status__in=[EvalEntryStatus.PENDING, EvalEntryStatus.RUNNING],
+            ).count()
             eval_task.status = EvalTaskStatus.PENDING
             eval_task.save(update_fields=["status"])
 
             # Pause exits the workflow; resuming starts a fresh run that picks up
             # the remaining pending/running entries.
             start_eval_task_workflow_sync(eval_task, replace_existing=True)
+            # Counts and the previous status only — never an entry payload or
+            # any tenant-identifying value.
+            logger.info(
+                "eval_task_recovered",
+                recovered_from=str(recovered_from),
+                undrained_entries=undrained,
+            )
 
             return self._gm.success_response(
                 {"message": "Eval task unpaused successfully"}
@@ -2982,6 +3217,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Evaluation tasks could not be loaded")
 
+    @primary_required
     @validated_request(
         request_serializer=EvalTaskUpdateRequestSerializer,
         responses={
@@ -3012,11 +3248,6 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             validated_data = serializer.validated_data
-            if "filters" in validated_data:
-                validated_data["filters"] = bind_request_my_annotations_principal(
-                    request,
-                    validated_data["filters"],
-                )
             edit_type = validated_data["edit_type"]
 
             # Get eval task with row-level locking to prevent concurrent modifications
@@ -3048,9 +3279,36 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                         "Cannot update a deleted evaluation task."
                     )
 
-                original_evals = set(eval_task.evals.values_list("id", flat=True))
+                # Compare only the project's editable links. Preserve live
+                # links outside that set only within the task's organization.
+                original_evals = set(
+                    CustomEvalConfig.objects.using("default")
+                    .filter(
+                        eval_tasks=eval_task,
+                        deleted=False,
+                        project__deleted=False,
+                        project__organization_id=eval_task.project.organization_id,
+                    )
+                    .values_list("id", flat=True)
+                )
+                visible_original_evals = set(
+                    self._scope_custom_eval_config_queryset(
+                        CustomEvalConfig.objects.using("default"),
+                        project_id=eval_task.project_id,
+                    )
+                    .filter(eval_tasks=eval_task)
+                    .values_list("id", flat=True)
+                )
+                preserved_hidden_evals = original_evals - visible_original_evals
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
+                if edit_type == "fresh_run":
+                    # A fresh run deletes results even when the client sent no policy.
+                    # Refuse semantics this binary cannot interpret before *any* write.
+                    try:
+                        validate_fresh_run(eval_task)
+                    except InvalidSamplingPolicy as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Validate the requested evals belong to the task's project.
                 requested_evals = validated_data.get("evals")
@@ -3067,25 +3325,77 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 new_evals = (
                     set(requested_evals)
                     if requested_evals is not None
-                    else original_evals
+                    else visible_original_evals
                 )
                 evals_changed = (
-                    requested_evals is not None and new_evals != original_evals
+                    requested_evals is not None and new_evals != visible_original_evals
                 )
+                # Resolve against the locked task once. The guard and save must use
+                # these very same values: a second wire parse can turn an implicit
+                # integer rate of 100 into 100.0, changing the population hash.
+                update_fields["status"] = EvalTaskStatus.PENDING
+                update_fields["last_run"] = timezone.now()
+                task_serializer = self.get_serializer(
+                    eval_task, data=update_fields, partial=True
+                )
+                resolving_population = (
+                    eval_task.sampling_policy is not None
+                    or update_fields.get("sampling_policy") is not None
+                )
+                if resolving_population:
+                    task_serializer.is_valid(raise_exception=True)
+                    update_fields = task_serializer.validated_data
+                if resolving_population and "filters" not in update_fields:
+                    # Omitted filters keep the stored envelope. Like the
+                    # preview, never rerun someone else's user-relative
+                    # population under this requester's edit.
+                    stored = eval_task.filters or {}
+                    if bind_request_my_annotations_principal(request, stored) != stored:
+                        return self._gm.bad_request(
+                            "Re-select the annotation filter for the current user."
+                        )
+                comparison_filters = update_fields.get("filters")
+                if not resolving_population and "filters" in update_fields:
+                    # Compare as the model serializer will store it, without
+                    # feeding a server-bound user_id back to its wire validator.
+                    comparison_filters = bind_request_my_annotations_principal(
+                        request, comparison_filters
+                    )
                 rows_changed = any(
                     field in update_fields
-                    and update_fields[field] != getattr(eval_task, field)
-                    for field in ("filters", "sampling_rate", "spans_limit")
+                    and (
+                        comparison_filters
+                        if field == "filters"
+                        else update_fields[field]
+                    )
+                    != getattr(eval_task, field)
+                    for field in (
+                        "filters",
+                        "sampling_rate",
+                        "spans_limit",
+                        "sampling_policy",
+                    )
                 )
                 new_run_type = update_fields.get("run_type")
 
-                # Enforce which rerun action is allowed for what changed.
-                action_error = validate_edit_action(
-                    edit_type,
-                    original_run_type=original_run_type,
-                    new_run_type=new_run_type,
-                    evals_changed=evals_changed,
-                    rows_changed=rows_changed,
+                # A new sampling population must not mix completed results from
+                # the old cohort with newly selected rows under different p.
+                sampling_changed = population_changed(eval_task, update_fields)
+                if sampling_changed and edit_type != "fresh_run":
+                    return self._gm.bad_request(
+                        "Sampling population changes require Delete & rerun; duplicate the task to preserve the prior results."
+                    )
+                # Preserve historical action rules for unchanged/legacy populations.
+                action_error = (
+                    None
+                    if sampling_changed
+                    else validate_edit_action(
+                        edit_type,
+                        original_run_type=original_run_type,
+                        new_run_type=new_run_type,
+                        evals_changed=evals_changed,
+                        rows_changed=rows_changed,
+                    )
                 )
                 if action_error:
                     return self._gm.bad_request(action_error)
@@ -3097,19 +3407,38 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                     and original_run_type == RunType.CONTINUOUS
                     and not update_fields.get("spans_limit")
                     and not eval_task.spans_limit
+                    and not update_fields.get(
+                        "sampling_policy", eval_task.sampling_policy
+                    )
                 ):
                     return self._gm.bad_request(
                         "Switching to a historical task requires a row limit."
                     )
 
-                # Write the desired config (evals are an m2m the serializer sets).
-                update_fields["status"] = EvalTaskStatus.PENDING
-                update_fields["last_run"] = timezone.now()
-                task_serializer = self.get_serializer(
-                    eval_task, data=update_fields, partial=True
-                )
-                task_serializer.is_valid(raise_exception=True)
+                if not resolving_population:
+                    # Keep the legacy action/row-limit errors ahead of model
+                    # validation on percentage-only tasks, as before.
+                    task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
+                if requested_evals is not None:
+                    if preserved_hidden_evals and eval_task.sampling_policy:
+                        # A sampling task may link only its own project's
+                        # evaluators; keeping a legacy cross-project link
+                        # would fail the serializer check on the next edit.
+                        preserved_hidden_evals = set(
+                            CustomEvalConfig.objects.using("default")
+                            .filter(
+                                id__in=preserved_hidden_evals,
+                                project_id=eval_task.project_id,
+                            )
+                            .values_list("id", flat=True)
+                        )
+                    if preserved_hidden_evals:
+                        eval_task.evals.add(*preserved_hidden_evals)
+                    kept_eval_ids = new_evals | preserved_hidden_evals
+                    EvalTask.evals.through.objects.using("default").filter(
+                        evaltask_id=eval_task.id
+                    ).exclude(customevalconfig_id__in=kept_eval_ids).delete()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
                 if effective_run_type == RunType.CONTINUOUS and (
@@ -3122,10 +3451,21 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                     # rows older than the overlap may newly match (or stop
                     # matching). Reset inside this locked transaction so the
                     # next reconcile performs a complete start-time proof.
-                    EvalTask.objects.filter(id=eval_task.id).update(
-                        continuous_cursor=None
-                    )
-                    eval_task.continuous_cursor = None
+                    reset = {"continuous_cursor": None}
+                    if original_run_type == RunType.CONTINUOUS:
+                        # This explicit rerun re-activates coverage now, so
+                        # its proof starts here. Keeping the original floor
+                        # would re-evaluate, and bill, every row since the
+                        # task first activated. A conversion has already
+                        # persisted its own new floor. This edit accepts the
+                        # coverage, so it also stamps last_run, which the
+                        # serializer keeps at the floor for edits that don't.
+                        reset["start_time"] = reset["last_run"] = update_fields[
+                            "last_run"
+                        ]
+                    EvalTask.objects.filter(id=eval_task.id).update(**reset)
+                    for field, value in reset.items():
+                        setattr(eval_task, field, value)
 
                 # Delete & rerun wipes live entries first; the workflow then
                 # reconciles (materialize/diff) and drains for both cases, so the
@@ -3181,6 +3521,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
             "name",
             "filters",
             "sampling_rate",
+            "sampling_policy",
             "spans_limit",
             "evals",
             "run_type",
@@ -3188,27 +3529,29 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
 
         for field in allowed_fields:
             value = validated_data.get(field)
-            if value is not None:
+            if value is not None or (
+                field == "sampling_policy" and field in validated_data
+            ):
                 update_fields[field] = value
 
         return update_fields
 
     @validated_request(
+        query_serializer=EvalTaskDetailsQuerySerializer,
         responses={
+            200: EvalTaskDetailsResponseSerializer,
             400: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             422: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
-        }
+        },
     )
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], pagination_class=None)
     @_bounded_eval_task_read
     def get_eval_details(self, request, *args, **kwargs):
         try:
-            eval_id = self.request.query_params.get("eval_id")
-            if not eval_id:
-                return self._gm.bad_request("eval_id is required")
+            eval_id = str(request.validated_query_data["eval_id"])
 
             queryset = (
                 self._scope_eval_task_queryset(EvalTask.objects)
@@ -3216,9 +3559,14 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 .get(id=eval_id)
             )
 
+            # Primary: the task page builds its edit form from this list right
+            # after a task is created or saved, and a Save from a stale form
+            # would write the old eval set back.
             eval_configs = list(
                 self._scope_custom_eval_config_queryset(
-                    CustomEvalConfig.objects.select_related("eval_template")
+                    CustomEvalConfig.objects.using("default").select_related(
+                        "eval_template"
+                    )
                 )
                 .filter(eval_tasks=queryset)
                 .order_by("-created_at", "id")[
@@ -3264,6 +3612,7 @@ class EvalTaskView(BaseModelViewSetMixin, ModelViewSet):
                 "evals_applied": evals_rich,
                 "spans_limit": queryset.spans_limit,
                 "sampling_rate": queryset.sampling_rate,
+                "sampling_policy": queryset.sampling_policy,
                 "last_run": queryset.last_run,
                 "run_type": queryset.run_type,
                 "row_type": queryset.row_type,

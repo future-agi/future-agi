@@ -11,10 +11,30 @@ PROTOCOL_COMPATIBILITY_ALLOWLIST = {
     Path("futureagi/mcp_server/views/oauth.py"): (
         "OAuth 2.0 token endpoints must return RFC-compatible error bodies."
     ),
+    Path("futureagi/tracer/views/insights_evidence.py"): (
+        "The internal Insights evidence broker answers the Omega agent in the "
+        "insights-agent/v2 error shape ({error: {code, message}}) it parses."
+    ),
+    Path("futureagi/tracer/views/omega_run_events.py"): (
+        "The B8 deployment run-event intake implements the "
+        "omega-deploy-run-event/v1 conformance envelope ({error: {code, message}})."
+    ),
 }
 
 RAW_ERROR_DEBT_BY_FILE = {
     Path("futureagi/accounts/admin.py"): 2,
+    # A signed machine-to-machine route (no browser bearer, no API key): its four refusals are closed
+    # code words. Its one caller, the EE daemon, reads only a refusal's status.
+    Path("futureagi/accounts/views/omega_trigger_admission.py"): 4,
+    # The cap ledger refusal's documented 409 has only code, message and
+    # ledger_status (CapActivationConflictSerializer); a cap refusal.
+    Path("futureagi/agentcc/services/cap_ledger_status.py"): 1,
+    # MCP approvals: the documented error body is message only
+    # (MCPApprovalMessageSerializer); moving it needs the contract regenerated.
+    Path("futureagi/agentcc/views/mcp_approvals.py"): 4,
+    # MCP partner connections: "error" is a machine code that callers and six
+    # test files read; the envelope's "error" is the message. Its own pair.
+    Path("futureagi/agentcc/views/mcp_vendor_connections.py"): 11,
     # ee/cloud files are only visible to the scan when the private ee
     # overlay is checked out (CI, dev machines); harmless entries otherwise.
     Path("futureagi/ee/cloud/control_plane/activation.py"): 8,
@@ -22,6 +42,17 @@ RAW_ERROR_DEBT_BY_FILE = {
     Path("futureagi/model_hub/views/develop_dataset.py"): 10,
     Path("futureagi/model_hub/views/dataset_optimization.py"): 8,
     Path("futureagi/model_hub/views/experiments.py"): 1,
+    # Experiment submit refusals (autocommit, cancelled or unconfirmed
+    # admission) carry status, code and detail; the experiment create flow
+    # (createAdmission.js) reads the code.
+    Path("futureagi/model_hub/services/experiment_submit.py"): 3,
+    # Hosted harness endpoints predate the common response envelope. Keep the
+    # current counts explicit so additions still fail this guard while the
+    # existing responses are migrated without breaking UI clients.
+    Path("futureagi/simulate/services/harness_provider.py"): 52,
+    Path("futureagi/simulate/views/harness_environment.py"): 18,
+    Path("futureagi/simulate/views/harness_job.py"): 9,
+    Path("futureagi/simulate/views/hosted_harness.py"): 1,
     Path("futureagi/simulate/views/preview_pagination.py"): 1,
     Path("futureagi/tracer/views/annotation.py"): 1,
     Path("futureagi/tracer/views/charts.py"): 1,

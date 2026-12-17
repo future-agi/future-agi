@@ -4,6 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import axios, { endpoints } from "src/utils/axios";
 import { getAgentFormValues } from "./common";
+import { agentDefinitionEventFields } from "./agentDefinitionEventFields";
 import { useMutation } from "@tanstack/react-query";
 import logger from "src/utils/logger";
 import {
@@ -51,15 +52,26 @@ export const useAgentConfigForm = (schema, agentDetails) => {
   };
 };
 
+// Where a refusal's detail keys land on the form.
+const REFUSAL_FIELDS = {
+  api_key: "apiKey",
+  assistant_id: "assistantId",
+  instrumentation: "observabilityEnabled",
+};
+
 export const useAgentSubmit = ({
   agentDefinitionId,
+  agentKind,
   reset,
   queryClient,
   enqueueSnackbar,
   setError,
+  setFieldError = () => {},
+  setValue = () => {},
   setSelectedVersion,
   onClose,
 }) => {
+  const isSourceAgent = agentKind === "source";
   const { isPending, mutateAsync } = useMutation({
     mutationFn: (payload) =>
       axios.post(
@@ -98,6 +110,10 @@ export const useAgentSubmit = ({
         livekit_agent_name: data.livekitAgentName,
         livekit_config_json: data.livekitConfigJson,
         livekit_max_concurrency: data.livekitMaxConcurrency,
+        // Blank is dropped below and keeps the saved key; null removes it.
+        vapi_public_key: data.removeVapiPublicKey
+          ? null
+          : (data.vapiPublicKey ?? "").trim(),
       };
 
       // Only process and include voice-specific fields for voice agents
@@ -157,6 +173,11 @@ export const useAgentSubmit = ({
           }
         }
 
+        // Only a Vapi assistant has a public key.
+        if (data.provider !== "vapi") {
+          delete payload.vapi_public_key;
+        }
+
         voiceContactNumber = payload.contact_number;
       } else {
         // Remove voice-specific fields for non-voice agents
@@ -165,7 +186,7 @@ export const useAgentSubmit = ({
         delete payload.provider;
         delete payload.api_key;
         delete payload.assistant_id;
-        delete payload.observability_enabled;
+        if (!isSourceAgent) delete payload.observability_enabled;
         delete payload.authentication_method;
         delete payload.livekit_url;
         delete payload.livekit_api_key;
@@ -173,12 +194,13 @@ export const useAgentSubmit = ({
         delete payload.livekit_agent_name;
         delete payload.livekit_config_json;
         delete payload.livekit_max_concurrency;
+        delete payload.vapi_public_key;
       }
 
       if (payload?.authentication_method !== "api_key") {
         delete payload.api_key;
         delete payload.assistant_id;
-        delete payload.observability_enabled;
+        if (!isSourceAgent) delete payload.observability_enabled;
       }
 
       //remove empty headers
@@ -220,16 +242,29 @@ export const useAgentSubmit = ({
         payload.contact_number = voiceContactNumber;
       }
 
-      const { livekit_api_key, livekit_api_secret, ...safePayload } = payload;
+      // A code agent's description may be empty on purpose; omitting it makes
+      // the version endpoint keep the definition's placeholder text instead.
+      if (isSourceAgent) {
+        payload.description = data.description ?? "";
+      }
+
       trackEvent(Events.updateAgentDefClicked, {
         [PropertyName.id]: agentDefinitionId,
         [PropertyName.source]: "agent_def",
-        [PropertyName.formFields]: safePayload,
+        [PropertyName.formFields]: agentDefinitionEventFields(payload),
       });
 
       const response = await mutateAsync(payload);
 
-      reset(data);
+      // Never keep a typed public key in the form after it is saved.
+      reset({
+        ...data,
+        vapiPublicKey: "",
+        removeVapiPublicKey: false,
+        hasVapiPublicKey: data.removeVapiPublicKey
+          ? false
+          : Boolean(data.hasVapiPublicKey || data.vapiPublicKey?.trim()),
+      });
 
       queryClient.invalidateQueries({
         queryKey: ["agent-definition-versions", agentDefinitionId],
@@ -244,6 +279,19 @@ export const useAgentSubmit = ({
 
       if (onClose) onClose(response);
     } catch (err) {
+      const refusal = err.response?.data;
+      // Only this code names form fields; an ordinary 400 also carries details.
+      if (
+        refusal?.code === "observability_prerequisite_missing" &&
+        refusal.details &&
+        typeof refusal.details === "object"
+      ) {
+        Object.entries(REFUSAL_FIELDS).forEach(([key, field]) => {
+          const message = refusal.details[key]?.[0];
+          if (message) setFieldError(field, { type: "server", message });
+        });
+        setValue("observabilityEnabled", false);
+      }
       setError(
         err.response?.data?.error ||
           err.response?.data?.details?.non_field_errors?.[0] ||

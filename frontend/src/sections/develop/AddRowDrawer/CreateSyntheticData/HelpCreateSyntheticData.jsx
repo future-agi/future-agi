@@ -1,14 +1,14 @@
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import {
   Accordion,
   AccordionDetails,
   AccordionSummary,
   Box,
   Button,
-  Dialog,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
@@ -25,7 +25,12 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm">
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+    >
       <Box
         sx={{
           padding: 2,
@@ -51,9 +56,6 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
             >
               Steps to create Synthetic Data
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="mdi:close" color="text.primary" />
-            </IconButton>
           </Box>
         </DialogTitle>
         <Box
@@ -70,7 +72,7 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
               flex: 1,
               border: "1px solid",
               borderColor: "text.primary",
-              borderRadius: "10px",
+              borderRadius: "8px",
               height: "100%",
               minHeight: "200px",
               minWidth: "400px",
@@ -84,7 +86,7 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
                 width: "100%",
               }}
             >
-              <iframe
+              <ExternalContentFrame
                 src="https://demo.arcade.software/KkkN0EJhy0NnLNTITrQZ?embed&embed_mobile=inline&embed_desktop=inline&show_copy_link=true"
                 title="Arcade Flow (Wed Apr 30 2025)"
                 frameBorder="0"
@@ -178,7 +180,7 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
           </Box>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

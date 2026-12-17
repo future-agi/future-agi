@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ALERT_LIST_MULTI_VALUE_FIELDS,
+  buildBulkSelectionFilters,
   buildFilterParams,
 } from "../store/alertFilterState";
 
@@ -69,5 +70,55 @@ describe("alert issues filter params", () => {
   it("keeps a falsy first value rather than dropping the field", () => {
     expect(buildIssueFilterParams({ type: [""] })).toEqual({ type: "" });
     expect(buildAlertFilterParams({ status: [0] })).toEqual({ status: 0 });
+  });
+});
+
+// A select-all mute or delete must act on the rows the list shows, so it
+// sends the list's filters, as lists, alongside select_all.
+describe("alerts bulk selection filters", () => {
+  it("sends the list filters and search text", () => {
+    expect(
+      buildBulkSelectionFilters({
+        searchText: "latency",
+        activeFilters: {
+          status: ["triggered"],
+          metric_type: ["span_response_time"],
+          project_id: ["proj-1", "proj-2"],
+        },
+        scopedProjectId: null,
+      }),
+    ).toEqual({
+      search_text: "latency",
+      status: ["triggered"],
+      metric_type: ["span_response_time"],
+      project_id: ["proj-1", "proj-2"],
+    });
+  });
+
+  it("scopes to the page's project unless the panel picks projects", () => {
+    expect(
+      buildBulkSelectionFilters({
+        searchText: "",
+        activeFilters: null,
+        scopedProjectId: "proj-1",
+      }),
+    ).toEqual({ project_id: ["proj-1"] });
+    expect(
+      buildBulkSelectionFilters({
+        searchText: "",
+        activeFilters: { project_id: ["proj-2"] },
+        scopedProjectId: "proj-1",
+      }),
+    ).toEqual({ project_id: ["proj-2"] });
+  });
+
+  it("sends no filters when the list is unfiltered", () => {
+    expect(
+      buildBulkSelectionFilters({
+        searchText: "",
+        activeFilters: null,
+        scopedProjectId: null,
+      }),
+    ).toEqual({});
   });
 });

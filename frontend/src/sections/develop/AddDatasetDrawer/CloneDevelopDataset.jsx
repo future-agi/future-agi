@@ -9,14 +9,12 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { FormSelectField } from "src/components/FormSelectField";
 import { LoadingButton } from "@mui/lab";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
@@ -91,7 +89,13 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
   );
 
   return (
-    <Dialog open={open} onClose={onCloseClick} maxWidth="xs" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={onCloseClick}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 560 } }}
+      fullWidth
+    >
       <DialogTitle
         sx={{
           gap: "10px",
@@ -107,12 +111,9 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={700} fontSize="18px">
+          <Typography fontWeight={600} fontSize="16px">
             Add from existing dataset
           </Typography>
-          <IconButton onClick={onCloseClick}>
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Box>
       </DialogTitle>
 
@@ -180,7 +181,7 @@ const CloneDevelopDataset = ({ open, onClose, refreshGrid }) => {
           Done
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

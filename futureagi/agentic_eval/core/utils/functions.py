@@ -2,6 +2,7 @@ import ast
 import base64
 import io
 import json
+import mimetypes
 import os
 import re
 import traceback
@@ -11,12 +12,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 import filetype
-import requests
+import structlog
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-
-import structlog
+from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -51,6 +53,88 @@ except ImportError:
 
 model_name = "anthropic"
 _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
+# Largest media body fetched for a model call (the audio upload limit,
+# tfc.utils.storage.MAX_AUDIO_FILE_SIZE).
+_MEDIA_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024
+# Leading bytes fetched to sniff a URL's media type in ``detect_input_type``.
+_URL_SNIFF_BYTES = 8192
+_URL_SNIFF_TIMEOUT_SECONDS = 100
+# Statuses whose body is the start of the object: a full answer, or the range
+# asked for.
+_URL_SNIFF_OK_STATUSES = frozenset({200, 206})
+_MAX_MEDIA_DOWNLOAD_BYTES = 50 * 1024 * 1024
+
+
+def _sniff_url(url: str) -> tuple[int, bytes, str]:
+    """The status, leading bytes and lower-cased Content-Type of ``url``.
+
+    Fetched through the URL guard (``safe_fetch``): the connection goes to the
+    address that was checked, every redirect hop is checked again, and no hop
+    connects to a private, link-local or metadata address, or to a storage
+    endpoint's address. A refused URL raises ``SsrfBlocked`` before anything
+    is sent.
+
+    Only the first ``_URL_SNIFF_BYTES`` are asked for, so the whole object is
+    never pulled. A server that ignores the range is read no further than the
+    budget (``BodyTooLarge``); its headers are fetched instead, so the type
+    comes from Content-Type alone.
+    """
+    from tfc.utils.storage_client import storage_endpoint_address
+
+    try:
+        response = safe_fetch(
+            url,
+            method="GET",
+            timeout=_URL_SNIFF_TIMEOUT_SECONDS,
+            max_bytes=_URL_SNIFF_BYTES,
+            headers={"Range": f"bytes=0-{_URL_SNIFF_BYTES - 1}"},
+            refuse_address=storage_endpoint_address,
+        )
+        content = response.content[:_URL_SNIFF_BYTES]
+    except BodyTooLarge:
+        response = safe_fetch(
+            url,
+            method="HEAD",
+            timeout=_URL_SNIFF_TIMEOUT_SECONDS,
+            refuse_address=storage_endpoint_address,
+        )
+        content = b""
+    content_type = response.headers.get("Content-Type", "").lower()
+    return response.status_code, content, content_type
+
+
+def classify_sniffed_media(content: bytes, header_type: str) -> str | None:
+    """Media type of a fetched URL from its leading bytes, else its Content-Type.
+
+    ``header_type`` is the lower-cased Content-Type ("" when absent). Shared by
+    ``detect_input_type`` and callers that sniff a URL they then keep.
+    """
+    kind = filetype.guess(content)
+    if kind is not None:
+        if kind.mime.startswith("audio/"):
+            return "audio"
+        elif kind.mime.startswith("image/"):
+            return "image"
+        elif kind.mime.startswith("application/pdf"):
+            return "pdf"
+        elif kind.mime.startswith("video/"):
+            # Video is not an eval modality; retain the URL as text.
+            return "text"
+        else:
+            return "file"
+    elif header_type:
+        if header_type.startswith("audio/"):
+            return "audio"
+        elif header_type.startswith("image/"):
+            return "image"
+        elif header_type.startswith("application/pdf"):
+            return "pdf"
+        elif header_type.startswith("video/"):
+            return "text"
+        else:
+            return "file"
+    logger.info(" ----- KIND IS NONE ----- ")
+    return None
 
 
 def encode_image(image_path):
@@ -62,29 +146,37 @@ def get_summary_judgement(client, judgements, images=None):
     chat_conversation = ""
     for idx, judgement in enumerate(judgements):
         chat_conversation += f"""
-        <criteria_{idx+1}> {judgement['criteria']} </criteria_{idx+1}> \n <judgement_{idx+1}>{judgement['judgment']}</judgement_{idx+1}>\n\n
+        <criteria_{idx + 1}> {judgement["criteria"]} </criteria_{idx + 1}> \n <judgement_{idx + 1}>{judgement["judgment"]}</judgement_{idx + 1}>\n\n
     """
 
     prompt = summary_judgement_prompt.format(chat_conversation=chat_conversation)
     messages = [{"role": "user", "content": prompt}]
     return client._get_completion_content(messages)
 
-def get_summary_judgement_ragrank(client, judgements ,images=None):
+
+def get_summary_judgement_ragrank(client, judgements, images=None):
     query_doc_info = ""
     for idx, judgement in enumerate(judgements):
-        query_prefix = f"<subquery_{idx+1}>"
-        query_suffix = f"<subquery_{idx+1}>"
+        query_prefix = f"<subquery_{idx + 1}>"
+        query_suffix = f"<subquery_{idx + 1}>"
         doc_info = ""
-        for doc_idx,docs in enumerate(judgement):
-            doc_info = doc_info + "\n" + f"<doc_{doc_idx}>"+ docs["relevancy_explanation"] + f"<doc_{doc_idx}>" + "\n"
+        for doc_idx, docs in enumerate(judgement):
+            doc_info = (
+                doc_info
+                + "\n"
+                + f"<doc_{doc_idx}>"
+                + docs["relevancy_explanation"]
+                + f"<doc_{doc_idx}>"
+                + "\n"
+            )
         query_doc_info = query_doc_info + query_prefix + doc_info + query_suffix + "\n"
-
 
     prompt = summary_judgement_prompt_ragrank.format(query_doc_info=query_doc_info)
     messages = [{"role": "user", "content": prompt}]
     return client._get_completion_content(messages)
 
-def format_output(idx,subquery, documents):
+
+def format_output(idx, subquery, documents):
     output = ""
     output += f"SUBQUERY_{idx} : {subquery}\n"
     output += f"SUBQUERY_{idx}-DOCUMENT RELEVANCY :\n\n"
@@ -99,18 +191,32 @@ def format_output(idx,subquery, documents):
 
     return output
 
-def get_summary_judgement_ragrank_v2(client, judgements, question , context , subqueries, images=None):
+
+def get_summary_judgement_ragrank_v2(
+    client, judgements, question, context, subqueries, images=None
+):
     subquery_relevance_info = ""
-    for idx, (subquery,judgement) in enumerate(zip(subqueries,judgements, strict=False)):
+    for idx, (subquery, judgement) in enumerate(
+        zip(subqueries, judgements, strict=False)
+    ):
         try:
-            subquery_relevance_info = subquery_relevance_info +format_output(idx,subquery["subquery"],judgement)
+            subquery_relevance_info = subquery_relevance_info + format_output(
+                idx, subquery["subquery"], judgement
+            )
         except Exception:
             pass
 
-    ranked_context =[f"Document{idx+1}: {doc} , Rank: {idx+1}" for idx,doc in enumerate(context)]
-    prompt = summary_judgement_prompt_ragrank_v2.format(query = question , context = "\n".join(ranked_context) , subquery_relevance_info = subquery_relevance_info )
+    ranked_context = [
+        f"Document{idx + 1}: {doc} , Rank: {idx + 1}" for idx, doc in enumerate(context)
+    ]
+    prompt = summary_judgement_prompt_ragrank_v2.format(
+        query=question,
+        context="\n".join(ranked_context),
+        subquery_relevance_info=subquery_relevance_info,
+    )
     messages = [{"role": "user", "content": prompt}]
     return client._get_completion_content(messages)
+
 
 def expand_eval_instructions(client, eval_instructions, prompt=None):
     messages = [
@@ -148,6 +254,8 @@ def calculate_score(client, judgment, criteria=None, prompt=None, only_score=Fal
     except KeyError as e:
         logger.error(f"Missing 'summary' key in response: {e}")
         score = 0
+    except EmptyCompletionError:
+        raise
     except Exception as e:
         logger.exception(f"Unexpected error in calculate_score: {e}")
         score = 0
@@ -276,12 +384,10 @@ def get_criteria_judegement_score(eval_instructions, results):
 
     return total_score, judgments
 
+
 def get_criteria_judegement_score_ragrank(results):
     total_score = sum(result["score"] for result in results)
-    judgments = [
-        { "judgment": result["judgment"]}
-        for result in results
-    ]
+    judgments = [{"judgment": result["judgment"]} for result in results]
 
     return total_score, judgments
 
@@ -382,7 +488,7 @@ def apply_fixes_to_answer(client, answer, fixes, chat_history, evaluation):
 def generate_combined_criteria(client, user_defined_criterias):
     # convert the criterias into a bulleted list string using numbers
     user_defined_criterias = "\n".join(
-        [f"{i+1}. {criteria}" for i, criteria in enumerate(user_defined_criterias)]
+        [f"{i + 1}. {criteria}" for i, criteria in enumerate(user_defined_criterias)]
     )
     messages = [
         {
@@ -421,14 +527,60 @@ def generate_combined_subcriterias(client, criterias, user_defined_metrics):
     return json.loads(client._get_completion_content(messages))
 
 
+def fetch_media_url(url: str, headers: dict[str, str] | None = None):
+    """A caller's media ``url``, fetched through the URL guard
+    (``safe_fetch``) like the type sniff: the connection goes to the address
+    that was checked, every redirect hop is checked again, no hop connects to
+    a private, link-local or metadata address or to a storage endpoint's
+    address, and the body is bounded by ``_MEDIA_DOWNLOAD_MAX_BYTES``."""
+    from tfc.utils.storage_client import storage_endpoint_address
+
+    return safe_fetch(
+        url,
+        method="GET",
+        headers=headers,
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MEDIA_DOWNLOAD_MAX_BYTES,
+        refuse_address=storage_endpoint_address,
+    )
+
+
+def read_media_url(
+    url: str, organization_id: object, headers: dict[str, str] | None = None
+) -> tuple[bytes, str]:
+    """The body and content type of a caller's media ``url``.
+
+    A URL into the platform's own bucket (a self-hosted MinIO recording, for
+    example) is never fetched over HTTP: its key is read with the storage
+    client, and only when it belongs to ``organization_id``
+    (``read_own_storage_media``). Any other URL goes through
+    ``fetch_media_url``, and an answer other than 2xx raises."""
+    from tfc.utils.storage import names_own_storage, read_own_storage_media
+
+    if names_own_storage(url):
+        content_type = mimetypes.guess_type(urlparse(url).path)[0]
+        body = read_own_storage_media(url, organization_id)
+        return body, content_type or "application/octet-stream"
+    response = fetch_media_url(url, headers=headers)
+    if not 200 <= response.status_code < 300:
+        raise ValueError(f"Media download returned {response.status_code}")
+    content_type = response.headers.get("Content-Type", "application/octet-stream")
+    return bytes(response.content), content_type
+
+
 def download_image_to_base64(url):
-    # Download the image
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    # SSRF-guarded image download (refuses private/IMDS and own storage endpoints)
+    response = fetch_media_url(url)
 
     # Check if the request was successful
     if response.status_code == 200:
         # Get the content type from the response header
-        content_type = response.headers.get("Content-Type", "").lower()
+        content_type = (
+            (response.headers.get("Content-Type", "") or "")
+            .split(";")[0]
+            .strip()
+            .lower()
+        )
 
         # Ensure the media type is 'image/jpeg'
         if content_type == "image/jpeg":
@@ -445,13 +597,16 @@ def download_image_to_base64(url):
             f"Failed to download image. Status code: {response.status_code}"
         )
 
+
 def download_audio_to_base64(url):
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    response = fetch_media_url(url)
     if response.status_code == 200:
         audio_base64 = base64.b64encode(response.content).decode("utf-8")
         return audio_base64
     else:
-        raise Exception(f"Failed to download audio. Status code: {response.status_code}")
+        raise Exception(
+            f"Failed to download audio. Status code: {response.status_code}"
+        )
 
 
 def parse_llm_str_response(
@@ -472,6 +627,7 @@ def parse_llm_str_response(
     # return empty if no json found
     return {} if as_dict else output_schema()
 
+
 def is_uuid(v) -> bool:
     if not isinstance(v, str):
         return False
@@ -481,9 +637,13 @@ def is_uuid(v) -> bool:
     except (ValueError, AttributeError, TypeError):
         return False
 
+
 def detect_input_type(input_item: Any) -> dict:
     """
     Detect the type of input (text, image, audio, file) based on content.
+
+    Reachable video URLs remain text: downstream evaluators and embeddings
+    receive the URL string, not decoded video or an audio-duration charge.
 
     Args:
         input_item: The input to analyze. Can be a single value, dict, or list.
@@ -495,6 +655,7 @@ def detect_input_type(input_item: Any) -> dict:
               Values will be replaced with detected types: 'text', 'image', 'images', 'audio', or 'file'
               Returns 'images' for lists of image URLs.
     """
+
     # Helper function to detect a single item's type
     def detect_single_item(item):
         if isinstance(item, str) and item.startswith('"') and item.endswith('"'):
@@ -502,211 +663,221 @@ def detect_input_type(input_item: Any) -> dict:
         # logger.info(f' ----- DETECTING TYPE OF: {item} type: {type(item)} ----- ')
         try:
             # check for URLs first
-            if isinstance(item, str) and (item.startswith(('http://', 'https://')) or (urlparse(item).scheme and urlparse(item).netloc)):
-                logger.info(' ----- HANDLING URL First Condition----- ')
-                with requests.get(item, timeout=100) as response:
-                    if response.status_code == 200:
-                        content = response.content
-                        kind = filetype.guess(content)
-                        header_type = response.headers.get('Content-Type', '').lower()
-
-                        if kind is not None:
-                            if kind.mime.startswith('audio/'):
-                                return 'audio'
-                            elif kind.mime.startswith('image/'):
-                                return 'image'
-                            elif kind.mime.startswith('application/pdf'):
-                                return 'pdf'
-                            else:
-                                return 'file'
-                        elif header_type:
-                            if header_type.startswith('audio/'):
-                                return 'audio'
-                            elif header_type.startswith('image/'):
-                                return 'image'
-                            elif header_type.startswith('application/pdf'):
-                                return 'pdf'
-                            else:
-                                return 'file'
-                        logger.info(' ----- KIND IS NONE ----- ')
-                        return None
-                    else:
-                        return 'file'
+            if isinstance(item, str) and (
+                item.startswith(("http://", "https://"))
+                or (urlparse(item).scheme and urlparse(item).netloc)
+            ):
+                logger.info(" ----- HANDLING URL First Condition----- ")
+                # Sniff from the leading bytes only via SSRF-guarded _sniff_url
+                # (blocks private/IMDS and own storage endpoints before any socket opens).
+                try:
+                    status_code, content, header_type = _sniff_url(item)
+                except SsrfBlocked as exc:
+                    logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
+                    raise MediaNotAccessibleError(
+                        "Media URL is not accessible (blocked by SSRF policy)"
+                    ) from exc
+                if status_code not in _URL_SNIFF_OK_STATUSES:
+                    return "file"
+                return classify_sniffed_media(content, header_type)
                 # Handle string representation of dictionary
 
-            if isinstance(item, str) and item.strip().startswith('{') and item.strip().endswith('}'):
-                logger.info(' ----- HANDLING STRING REPRESENTATION OF DICTIONARY Second Condition ----- ')
+            if (
+                isinstance(item, str)
+                and item.strip().startswith("{")
+                and item.strip().endswith("}")
+            ):
+                logger.info(
+                    " ----- HANDLING STRING REPRESENTATION OF DICTIONARY Second Condition ----- "
+                )
                 try:
                     # Try to parse as JSON
                     dict_data = json.loads(item)
-                    if isinstance(dict_data, dict) and 'bytes' in dict_data:
+                    if isinstance(dict_data, dict) and "bytes" in dict_data:
                         # If bytes is stored as a string representation of bytes
-                        bytes_str = dict_data['bytes']
-                        if isinstance(bytes_str, str) and bytes_str.startswith("b'") and "RIFF" in bytes_str and "WAVE" in bytes_str:
-                            return 'audio'
+                        bytes_str = dict_data["bytes"]
+                        if (
+                            isinstance(bytes_str, str)
+                            and bytes_str.startswith("b'")
+                            and "RIFF" in bytes_str
+                            and "WAVE" in bytes_str
+                        ):
+                            return "audio"
                         # Return result of recursive call with the extracted dictionary
                         return detect_single_item(dict_data)
                 except json.JSONDecodeError:
                     try:
                         # Try to parse as Python literal
                         dict_data = ast.literal_eval(item)
-                        if isinstance(dict_data, dict) and 'bytes' in dict_data:
+                        if isinstance(dict_data, dict) and "bytes" in dict_data:
                             return detect_single_item(dict_data)
                     except (ValueError, SyntaxError):
                         pass
 
             # Direct bytes handling
             if isinstance(item, bytes):
-                logger.info(' ----- HANDLING BYTES 3rd Condition ----- ')
+                logger.info(" ----- HANDLING BYTES 3rd Condition ----- ")
                 kind = filetype.guess(item)
                 if kind is not None:
-                    if kind.mime.startswith('audio/'):
-                        return 'audio'
-                    elif kind.mime.startswith('image/'):
-                        return 'image'
-                    elif kind.mime.startswith('application/pdf'):
-                        return 'pdf'
+                    if kind.mime.startswith("audio/"):
+                        return "audio"
+                    elif kind.mime.startswith("image/"):
+                        return "image"
+                    elif kind.mime.startswith("application/pdf"):
+                        return "pdf"
                     else:
-                        return 'file'
+                        return "file"
 
                 # If no specific format detected, default to file
-                return 'file'
+                return "file"
 
             # Special case for dictionary with bytes and path
-            elif isinstance(item, dict) and 'bytes' in item:
-                logger.info(' ----- HANDLING DICTIONARY WITH BYTES AND PATH 4th Condition ----- ')
-                bytes_data = item['bytes']
+            elif isinstance(item, dict) and "bytes" in item:
+                logger.info(
+                    " ----- HANDLING DICTIONARY WITH BYTES AND PATH 4th Condition ----- "
+                )
+                bytes_data = item["bytes"]
                 if isinstance(bytes_data, bytes):
                     kind = filetype.guess(bytes_data)
                     if kind is not None:
-                        if kind.mime.startswith('audio/'):
-                            return 'audio'
-                        elif kind.mime.startswith('image/'):
-                            return 'image'
-                        elif kind.mime.startswith('application/pdf'):
-                            return 'pdf'
+                        if kind.mime.startswith("audio/"):
+                            return "audio"
+                        elif kind.mime.startswith("image/"):
+                            return "image"
+                        elif kind.mime.startswith("application/pdf"):
+                            return "pdf"
                         else:
-                            return 'file'
-                    return 'file'
+                            return "file"
+                    return "file"
 
             # Handle data URIs
-            
-            elif isinstance(item, str) and item.startswith('data:'):
-                logger.info(' ----- HANDLING DATA URIS 5th Condition ----- ')
-                mime_type = item.split(';')[0].split(':')[1].lower()
-                if mime_type.startswith('audio/'):
-                    return 'audio'
-                elif mime_type.startswith('image/'):
-                    return 'image'
-                return 'text'
+
+            elif isinstance(item, str) and item.startswith("data:"):
+                logger.info(" ----- HANDLING DATA URIS 5th Condition ----- ")
+                mime_type = item.split(";")[0].split(":")[1].lower()
+                if mime_type.startswith("audio/"):
+                    return "audio"
+                elif mime_type.startswith("image/"):
+                    return "image"
+                return "text"
 
             elif isinstance(item, str) and is_uuid(item):
-                logger.info(' ----- HANDLING UUID STRING Condition ----- ')
+                logger.info(" ----- HANDLING UUID STRING Condition ----- ")
                 return "knowledge_base"
-
 
             # Handle plain strings: now try to detect if the string is Base64-encoded audio.
             elif isinstance(item, str):
                 try:
-                    logger.info(' ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- ')
-                    # First try to handle as URL
-                    with requests.get(item, timeout=100) as response:
-                        logger.info(f' ----- RESPONSE downloaded :{response.status_code} {response.content[:100]}----- ')
-                        if response.status_code == 200:
-                                content = response.content
-                                kind = filetype.guess(content)
-                                if kind is not None:
-                                    if kind.mime.startswith('audio/'):
-                                        return 'audio'
-                                    elif kind.mime.startswith('image/'):
-                                        return 'image'
-                                    elif kind.mime.startswith('application/pdf'):
-                                        return 'pdf'
-                                    else:
-                                        return 'file'
-                                # FIX: If filetype detection fails but URL looks like audio/image/file, infer from URL
-                                elif '/audio' in item.lower() or item.lower().endswith(('.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac')):
-                                    logger.info(' ----- URL INFERRED AS AUDIO FROM PATH ----- ')
-                                    return 'audio'
-                                elif '/image' in item.lower() or item.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp')):
-                                    logger.info(' ----- URL INFERRED AS IMAGE FROM PATH ----- ')
-                                    return 'image'
-                        logger.info(' ----- DID NOT WORK AS URL ----- ')
-                        # Try to handle as base64 encoded data
-                        candidate_bytes = base64.b64decode(item, validate=True)
-                        kind = filetype.guess(candidate_bytes)
-                        if kind is not None:
-                            if kind.mime.startswith('audio/'):
-                                return 'audio'
-                            elif kind.mime.startswith('image/'):
-                                return 'image'
-                            elif kind.mime.startswith('application/pdf'):
-                                return 'pdf'
-                            return 'file'
-                        else:
-                            return 'text'
+                    logger.info(
+                        " ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- "
+                    )
+                    # Try to handle as base64 encoded data (HTTP(S) URLs were
+                    # already handled via SSRF-guarded _sniff_url above).
+                    candidate_bytes = base64.b64decode(item, validate=True)
+                    kind = filetype.guess(candidate_bytes)
+                    if kind is not None:
+                        if kind.mime.startswith("audio/"):
+                            return "audio"
+                        elif kind.mime.startswith("image/"):
+                            return "image"
+                        elif kind.mime.startswith("application/pdf"):
+                            return "pdf"
+                        return "file"
+                    else:
+                        return "text"
                 except Exception:
                     pass
 
-                logger.info(' ----- HANDLING PLAIN STRINGS AS TEXT 7th Condition ----- ')
-                return 'text'
+                logger.info(
+                    " ----- HANDLING PLAIN STRINGS AS TEXT 7th Condition ----- "
+                )
+                return "text"
 
             # Default fallback
-            logger.info(' ----- DEFAULT FOR OTHER TYPES 8th Condition ----- ')
-            return 'text'
+            logger.info(" ----- DEFAULT FOR OTHER TYPES 8th Condition ----- ")
+            return "text"
 
         except ImportError:
             # Fallback if required libraries are not available
             bytes_data = None
-            if isinstance(item, dict) and 'bytes' in item:
-                bytes_data = item['bytes']
+            if isinstance(item, dict) and "bytes" in item:
+                bytes_data = item["bytes"]
             elif isinstance(item, bytes):
                 bytes_data = item
 
             if bytes_data is not None and isinstance(bytes_data, bytes):
-                if bytes_data.startswith(b'RIFF') and b'WAVE' in bytes_data[0:12]:
-                    return 'audio'
-                elif bytes_data.startswith(b'ID3'):
-                    return 'audio'
-                elif any(bytes_data.startswith(bytes([0xFF, header])) for header in range(0xE0, 0xF0)):
-                    return 'audio'
-                elif bytes_data.startswith(b'OggS'):
-                    return 'audio'
-                elif bytes_data.startswith(b'fLaC'):
-                    return 'audio'
-                elif bytes_data.startswith(b'\xFF\xF1') or bytes_data.startswith(b'\xFF\xF9'):
-                    return 'audio'
-                elif b'ftypM4A' in bytes_data[0:32] or b'ftypaac' in bytes_data[0:32]:
-                    return 'audio'
-                return 'image'
+                if bytes_data.startswith(b"RIFF") and b"WAVE" in bytes_data[0:12]:
+                    return "audio"
+                elif bytes_data.startswith(b"ID3"):
+                    return "audio"
+                elif any(
+                    bytes_data.startswith(bytes([0xFF, header]))
+                    for header in range(0xE0, 0xF0)
+                ):
+                    return "audio"
+                elif bytes_data.startswith(b"OggS"):
+                    return "audio"
+                elif bytes_data.startswith(b"fLaC"):
+                    return "audio"
+                elif bytes_data.startswith(b"\xff\xf1") or bytes_data.startswith(
+                    b"\xff\xf9"
+                ):
+                    return "audio"
+                elif b"ftypM4A" in bytes_data[0:32] or b"ftypaac" in bytes_data[0:32]:
+                    return "audio"
+                return "image"
 
             elif isinstance(item, str):
-                if item.startswith(('http://', 'https://')):
+                if item.startswith(("http://", "https://")):
                     url_path = urlparse(item).path.lower()
-                    if any(url_path.endswith(ext) for ext in ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.wma']):
-                        return 'audio'
-                    elif any(url_path.endswith(ext) for ext in ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']):
-                        return 'image'
-                    return 'text'
-                elif item.startswith('data:'):
-                    mime_type = item.split(';')[0].split(':')[1].lower()
-                    if mime_type.startswith('audio/'):
-                        return 'audio'
-                    elif mime_type.startswith('image/'):
-                        return 'image'
-                    return 'text'
-                elif '.' in item:
+                    if any(
+                        url_path.endswith(ext)
+                        for ext in [
+                            ".mp3",
+                            ".wav",
+                            ".ogg",
+                            ".m4a",
+                            ".aac",
+                            ".flac",
+                            ".wma",
+                        ]
+                    ):
+                        return "audio"
+                    elif any(
+                        url_path.endswith(ext)
+                        for ext in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]
+                    ):
+                        return "image"
+                    return "text"
+                elif item.startswith("data:"):
+                    mime_type = item.split(";")[0].split(":")[1].lower()
+                    if mime_type.startswith("audio/"):
+                        return "audio"
+                    elif mime_type.startswith("image/"):
+                        return "image"
+                    return "text"
+                elif "." in item:
                     file_ext = os.path.splitext(item)[1].lower()
-                    if file_ext in ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.wma']:
-                        return 'audio'
-                    elif file_ext in ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']:
-                        return 'image'
-                return 'text'
-            return 'text'
+                    if file_ext in [
+                        ".mp3",
+                        ".wav",
+                        ".ogg",
+                        ".m4a",
+                        ".aac",
+                        ".flac",
+                        ".wma",
+                    ]:
+                        return "audio"
+                    elif file_ext in [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]:
+                        return "image"
+                return "text"
+            return "text"
+        except MediaNotAccessibleError:
+            raise
         except Exception as e:
             # If any error occurs during detection, default to text
             logger.error(f"Error detecting input type: {e}\n{traceback.format_exc()}")
-            return 'text'
+            return "text"
 
     try:
         # If input_item is a dictionary, process each value
@@ -741,7 +912,7 @@ def detect_input_type(input_item: Any) -> dict:
             logger.warning(
                 "detect_input_type_mixed_list",
                 detected_types=detected_types,
-                message="List contains mixed types, defaulting to text"
+                message="List contains mixed types, defaulting to text",
             )
             return {"type": "text"}
         # Handle JSON array string (e.g., '["url1", "url2"]')
@@ -758,5 +929,7 @@ def detect_input_type(input_item: Any) -> dict:
             return {"type": detect_single_item(input_item)}
         else:
             return {"type": detect_single_item(input_item)}
+    except MediaNotAccessibleError:
+        raise
     except Exception as e:
         return {"type": "text", "error": str(e)}

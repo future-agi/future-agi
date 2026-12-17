@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
 import { useShallow } from "zustand/react/shallow";
 
 /**
@@ -62,8 +62,10 @@ function createUrlSyncedState(urlKey, defaultValue = null) {
           } else {
             url.searchParams.delete(urlKey);
           }
-          // Use replaceState to update URL without page refresh, preserving all other params
-          window.history.replaceState({}, "", url.toString());
+          // Use replaceState to update URL without page refresh, preserving all other params.
+          // Keep the router's history.state ({ usr, key, idx }): erasing it
+          // leaves the entry unidentifiable on a later Back/Forward.
+          window.history.replaceState(window.history.state, "", url.toString());
         }
       },
       // Initializer that reads from URL (can be called manually if needed)
@@ -94,9 +96,11 @@ export const useLLMTracingStore = create((set, get) => ({
   ...createUrlSyncedState("compareCollapsed", true)(set, get),
   // Display panel: visualization mode — "graph" | "agentGraph" | "agentPath"
   ...createUrlSyncedState("viewMode", "graph")(set, get),
-  // Visible trace IDs from the grid — used for prev/next navigation in drawer
-  visibleTraceIds: [],
-  setVisibleTraceIds: (ids) => set({ visibleTraceIds: ids }),
+  // Visible trace rows from the grid ({ traceId, projectId }) — used for
+  // prev/next navigation in the drawers. A trace id alone is not a row: the
+  // cross-project user page lists the same trace id once per project.
+  visibleTraces: [],
+  setVisibleTraces: (traces) => set({ visibleTraces: traces }),
   resetStates: () => {
     set({
       traceDetailDrawerOpen: null,
@@ -104,7 +108,7 @@ export const useLLMTracingStore = create((set, get) => ({
       primaryCollapsed: true,
       compareCollapsed: true,
       viewMode: "graph",
-      visibleTraceIds: [],
+      visibleTraces: [],
     });
   },
 }));

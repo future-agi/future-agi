@@ -56,10 +56,10 @@ class SeedInstructionAgent:
 
     def __init__(
         self,
-        model_name: str = ModelConfigs.VERTEX_GEMINI_2_5_PRO.model_name,
-        temperature: float = ModelConfigs.VERTEX_GEMINI_2_5_PRO.temperature,
-        max_tokens: int = ModelConfigs.VERTEX_GEMINI_2_5_PRO.max_tokens,
-        provider: str = ModelConfigs.VERTEX_GEMINI_2_5_PRO.provider,
+        model_name: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name,
+        temperature: float = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.temperature,
+        max_tokens: int = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens,
+        provider: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
         llm: Optional[LLM] = None,
     ):
         """
@@ -74,11 +74,22 @@ class SeedInstructionAgent:
         if llm:
             self.llm = llm
         else:
-            self.llm = LLM(
+            from ee.agenthub.synthetic_data_agent.provider_resolver import (
+                resolve_synthetic_llm_config,
+            )
+
+            resolved = resolve_synthetic_llm_config(
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 provider=provider,
+            )
+            self.llm = LLM(
+                model_name=resolved.model_name,
+                temperature=resolved.temperature,
+                max_tokens=resolved.max_tokens,
+                provider=resolved.provider,
+                api_key=resolved.api_key,
             )
 
     async def infer_payload(

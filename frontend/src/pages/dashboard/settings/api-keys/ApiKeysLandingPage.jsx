@@ -1,17 +1,43 @@
-import { Box, Button, Divider, Typography } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
-import { format } from "date-fns";
-import React, { useMemo, useRef, useState } from "react";
+import { Box, Button, useMediaQuery } from "@mui/material";
+import PageHeader from "src/components/page-header";
+import ListToolbar from "src/components/list-toolbar";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import "src/utils/ag-grid-setup";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { ShowComponent } from "src/components/show";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import axios, { endpoints } from "src/utils/axios";
+import { fDateLocal } from "src/utils/format-time";
+import { LocalDateTime } from "src/components/date-time/LocalDateTime";
 import Iconify from "src/components/iconify";
-import Image from "src/components/image";
+import KeysEmptyState from "src/sections/keys/view/KeysEmptyState";
+import { personalKeyRows } from "src/sections/keys/view/personalKeys";
+import {
+  keyNameColumnWidth,
+  MAX_KEY_NAME_WIDTH,
+} from "src/sections/keys/view/keyNameColumnWidth";
+import SecretKeyRenderer from "src/sections/keys/view/SecretKeyRenderer";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import CreateApiKey from "./CreateApiKey";
 import CellRenderer from "./CellRenderer";
+import ApiKeyCard, { API_KEY_CARD_HEIGHT } from "./ApiKeyCard";
+import KeyStatusCell from "./KeyStatusCell";
+
+const MIN_KEY_NAME_WIDTH = 220;
+// Leave room for the full 18-character masked hint, including its identifying
+// suffix and the grid's padding, after the fixed-width columns take their share.
+const MIN_KEY_HINT_WIDTH = 150;
 
 const defaultColDef = {
   lockVisible: true,
@@ -22,13 +48,35 @@ const defaultColDef = {
   suppressHeaderContextMenu: true,
 };
 
+// Below 640 px the table columns cut values to a few letters: each key is
+// one card in a single full-width column, with no header row.
+const cardColumnDefs = [
+  {
+    headerName: "API keys",
+    colId: "card",
+    field: "id",
+    flex: 1,
+    sortable: false,
+    resizable: false,
+    cellRenderer: ApiKeyCard,
+    cellStyle: { padding: 0 },
+  },
+];
+
 const ApiKeysLandingPage = () => {
+  const { user } = useSafeAuthContext();
+  const { currentOrganizationId } = useOrganization();
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.withColumnBorder);
+  const stacked = useMediaQuery("(max-width:639.95px)");
   const [searchQuery, setSearchQuery] = useState("");
   const [hasData, setHasData] = useState(true);
   const gridRef = useRef(null);
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
+
+  useEffect(() => {
+    setHasData(true);
+  }, [user?.id, currentOrganizationId]);
 
   const dataSource = useMemo(
     () => ({
@@ -48,7 +96,11 @@ const ApiKeysLandingPage = () => {
             params: apiParams,
           });
 
-          const rows = data?.status ? data?.result?.table : [];
+          // Each row keeps the masked hints the list answer sent, so an Owner
+          // can tell keys apart.
+          const rows = personalKeyRows(
+            (data?.status ? data?.result?.table : []) ?? [],
+          );
           if (rows.length === 0 && !debouncedSearchQuery) {
             setHasData(false);
           }
@@ -62,31 +114,35 @@ const ApiKeysLandingPage = () => {
       },
       getRowId: (data) => data.id,
     }),
-    [debouncedSearchQuery, hasData],
+    [debouncedSearchQuery, user?.id, currentOrganizationId],
   );
 
   const columnDefs = useMemo(
     () => [
       {
-        headerName: "Key Name",
+        headerName: "Key name",
         field: "key_name",
-        flex: 1,
+        width: MIN_KEY_NAME_WIDTH,
+        minWidth: MIN_KEY_NAME_WIDTH,
+        maxWidth: MAX_KEY_NAME_WIDTH,
         cellRenderer: CellRenderer,
       },
       {
-        headerName: "API Key",
+        headerName: "API key",
         field: "api_key",
         flex: 1,
-        cellRenderer: CellRenderer,
+        minWidth: MIN_KEY_HINT_WIDTH,
+        cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
-        headerName: "Secret Key",
+        headerName: "Secret key",
         field: "secret_key",
         flex: 1,
-        cellRenderer: CellRenderer,
+        minWidth: MIN_KEY_HINT_WIDTH,
+        cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
-        headerName: "Created By",
+        headerName: "Created by",
         field: "created_by",
         flex: 1,
         cellRenderer: CellRenderer,
@@ -95,21 +151,65 @@ const ApiKeysLandingPage = () => {
         headerName: "Created at",
         field: "created_at",
         flex: 1,
-        valueFormatter: (p) => {
-          if (!p.value) return "";
-          const date = new Date(p.value);
-          return isNaN(date.getTime()) ? "" : format(date, "MM-dd-yyyy");
-        },
+        valueFormatter: (params) => fDateLocal(params.value),
+        cellRenderer: (params) => (
+          <LocalDateTime
+            value={params.value}
+            emptyText="No creation date recorded"
+          />
+        ),
       },
       {
+        // The list answer carries each key's expires_at (null: no expiry).
+        headerName: "Expires",
+        field: "expires_at",
+        flex: 1,
+        // The data source sends no sort order, so a sort arrow here would
+        // not reorder the keys.
+        sortable: false,
+        cellRenderer: CellRenderer,
+      },
+      {
+        // Active, Disabled or Expired at a glance, for every key.
+        headerName: "Status",
+        colId: "status",
+        field: "enabled",
+        width: 120,
+        sortable: false,
+        cellRenderer: KeyStatusCell,
+      },
+      {
+        // Each row's button reads "Actions" and is named "Actions for
+        // <key name>" for screen readers.
         headerName: "Actions",
         field: "id",
-        flex: 1,
+        width: 140,
+        sortable: false,
         cellRenderer: CellRenderer,
+        cellRendererParams: { showLabel: true },
       },
     ],
     [],
   );
+
+  const resizeNameColumn = useCallback(({ api }) => {
+    const column = api.getColumn("key_name");
+    if (!column) return; // The phone grid has a single card column.
+
+    const rows = [];
+    api.forEachNode(({ data }) => {
+      if (data) rows.push(data);
+    });
+    if (!rows.length) return; // Wait for the server block, including after refresh.
+
+    const width = keyNameColumnWidth(rows, {
+      minWidth: MIN_KEY_NAME_WIDTH,
+      fontSize: 11,
+    });
+    if (width !== column.getActualWidth()) {
+      api.setColumnWidths([{ key: column, newWidth: width }]);
+    }
+  }, []);
 
   const handleCreateClick = () => {
     setOpenCreateApiKey(true);
@@ -122,74 +222,86 @@ const ApiKeysLandingPage = () => {
   };
 
   return (
-    <Box sx={{ height: "100%" }}>
+    <Box sx={{ height: "100%", pb: 9, display: "flex", flexDirection: "column" }}>
+      {/* On a wide screen this is one row; on a phone the description and the
+          controls wrap onto their own rows, so nothing scrolls sideways. */}
       <Box
+        data-testid="api-keys-header"
         sx={{
           display: "flex",
+          flexWrap: "wrap",
           justifyContent: "space-between",
           alignItems: "center",
+          gap: 1.5,
         }}
       >
-        <Typography
-          typography={"s3"}
-          fontWeight={"fontWeightRegular"}
-          color="text.primary"
-        >
-          Your secret API keys are listed below. These keys are encrypted
-        </Typography>
-        <Box
+        <PageHeader
+          title="API keys (SDK)"
+          description="Create and manage SDK API keys to send traces and call Future AGI from your code. For LLM proxy keys, use Gateway API keys."
+          sx={{ mb: 0, flex: "1 1 260px", minWidth: 0 }}
+        />
+        <ListToolbar
+          data-testid="api-keys-controls"
           sx={{
             display: "flex",
-            justifyContent: "space-between",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
             alignItems: "center",
             gap: 1.5,
+            flex: "1 1 100%",
+            minWidth: 0,
           }}
         >
           <FormSearchField
             size="small"
             placeholder="Search"
             sx={{
-              minWidth: "250px",
+              flex: "1 1 160px",
+              minWidth: 0,
+              maxWidth: "250px",
               "& .MuiOutlinedInput-root": { height: "30px" },
             }}
             autoFocus
             searchQuery={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          <Divider orientation="vertical" variant="middle" flexItem />
-          <Box>
-            <Button
-              onClick={handleCreateClick}
-              variant="contained"
-              color="primary"
-              startIcon={
-                <Iconify
-                  icon="octicon:plus-24"
-                  color="background.paper"
-                  sx={{
-                    width: "20px",
-                    height: "20px",
-                  }}
-                />
-              }
-              sx={{ px: "24px", typography: "s1" }}
-            >
-              Add API Key
-            </Button>
-          </Box>
-        </Box>
+          <Box sx={{ flex: 1 }} />
+          <Button
+            onClick={handleCreateClick}
+            variant="contained"
+            color="primary"
+            startIcon={
+              <Iconify
+                width={16}
+                icon="solar:add-linear"
+                color="background.paper"
+              />
+            }
+            sx={{
+              typography: "s1",
+              flexShrink: 0,
+              whiteSpace: "nowrap",
+            }}
+          >
+            Add API key
+          </Button>
+        </ListToolbar>
       </Box>
       <ShowComponent condition={hasData}>
+        {/* Takes the height the header leaves, however many rows it wraps to. */}
         <Box
           className="ag-theme-quartz"
-          style={{ height: "calc(100% - 40px)", paddingTop: "12px" }}
+          style={{ flex: 1, minHeight: 0, paddingTop: "12px" }}
         >
           <AgGridReact
+            key={`${user?.id}:${currentOrganizationId}:${stacked ? "cards" : "table"}`}
             ref={gridRef}
-            getRowHeight={40}
+            {...(stacked
+              ? { rowHeight: API_KEY_CARD_HEIGHT, headerHeight: 0 }
+              : { rowHeight: 40 })}
             rowSelection="none"
             theme={agTheme}
-            columnDefs={columnDefs}
+            columnDefs={stacked ? cardColumnDefs : columnDefs}
             defaultColDef={defaultColDef}
             pagination={false}
             suppressServerSideFullWidthLoadingRow={true}
@@ -199,6 +311,7 @@ const ApiKeysLandingPage = () => {
             suppressRowClickSelection={true}
             rowModelType="serverSide"
             serverSideDatasource={dataSource}
+            onModelUpdated={resizeNameColumn}
             isApplyServerSideTransaction={() => true}
             getRowId={({ data }) => data.id}
           />
@@ -213,43 +326,19 @@ const ApiKeysLandingPage = () => {
         }}
       />
       <ShowComponent condition={!hasData}>
-        <Box
-          display="flex"
-          flexDirection={"column"}
-          justifyContent={"center"}
-          alignItems={"center"}
-          gap={2}
-          height={"100%"}
-        >
-          <Image
-            src="/assets/icons/blank_table_icon.png"
-            sx={{ width: 68, height: 68 }}
-          />
-          <Box
-            display="flex"
-            flexDirection={"column"}
-            gap={"2px"}
-            textAlign={"center"}
-          >
-            <Typography
-              typography={"m3"}
-              fontWeight={"fontWeightMedium"}
-              color="text.primary"
-            >
-              No keys has been added yet
-            </Typography>
-            <Typography
-              typography={"s1"}
-              fontWeight={"fontWeightRegular"}
-              color="text.primary"
-            >
-              Click on + Add API Key to create and manage your API key
-            </Typography>
-          </Box>
-        </Box>
+        <KeysEmptyState onCreate={handleCreateClick} />
       </ShowComponent>
     </Box>
   );
 };
 
-export default ApiKeysLandingPage;
+export default function ScopedApiKeysPage() {
+  const { user } = useSafeAuthContext();
+  const { currentOrganizationId } = useOrganization();
+  const { currentWorkspaceId } = useWorkspace();
+  return (
+    <ApiKeysLandingPage
+      key={`${user?.id}:${currentOrganizationId}:${currentWorkspaceId}`}
+    />
+  );
+}

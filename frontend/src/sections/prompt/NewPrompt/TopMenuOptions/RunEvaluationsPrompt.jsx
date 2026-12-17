@@ -1,10 +1,11 @@
-import { Box, Collapse, Drawer } from "@mui/material";
+import { Box, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import EvaluationListPage from "../../../develop-detail/Evaluation/EvaluationListPage";
 import EvaluationTypes from "../../../develop-detail/Common/EvaluationType/EvaluationTypes";
 import ConfiguredEvaluationType from "../../../develop-detail/Common/ConfiguredEvaluationType/ConfiguredEvaluationType";
 import EvaluationConfigureForm from "../../../develop-detail/Common/EvaluationConfigure/EvaluationConfigureForm";
+import SideDrawer from "src/components/side-drawer";
 
 const RunEvaluationChild = ({
   onClose,
@@ -112,8 +113,8 @@ const RunEvaluationsPrompt = ({
   hideSaveAndRun,
 }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       // onClose={onClose}
       PaperProps={{
@@ -121,8 +122,6 @@ const RunEvaluationsPrompt = ({
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -140,7 +139,7 @@ const RunEvaluationsPrompt = ({
         setEvalsConfigs={setEvalsConfigs}
         hideSaveAndRun={hideSaveAndRun}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1,14 +1,31 @@
 import uuid
+from collections.abc import Callable
 
 import structlog
-from django.db.models import Q
+from django.conf import settings
+from django.db import transaction
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-from model_hub.models.choices import DatasetSourceChoices, ModelTypes, SourceChoices
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    ModelTypes,
+    SourceChoices,
+)
 from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.utils.dataset_limit import DatasetLimitOutcome
+from model_hub.views.utils.dataset_limit import (
+    DatasetLimitCheckFailed,
+    DatasetLimitReached,
+    dataset_limit_check_failed_response,
+    dataset_limit_reached_response,
+)
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -18,15 +35,58 @@ from tracer.serializers.dataset import (
     AddToNewDatasetObserveSerializer,
     ObserveDatasetSerializer,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.dataset_bulk import SPANS_UNAVAILABLE, import_spans_bulk
+from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
+from tracer.services.dataset_sources import (
+    DatasetSourcePreviewSerializer,
+    DatasetSourceResponseSerializer,
+    preview_sources,
+    validate_import_mapping,
+)
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
 logger = structlog.get_logger(__name__)
 
+_BULK_VALIDATION_MESSAGES = frozenset(
+    {
+        "Select between 1 and 200 spans for a bulk import",
+        "Invalid span ID",
+        "Project unavailable in this workspace",
+        "Dataset unavailable in this workspace",
+        "Column unavailable in this dataset",
+        SPANS_UNAVAILABLE,
+        "Selected span IDs are ambiguous across traces",
+        "A nonempty column name of at most 255 characters is required",
+        "Unsupported column data type",
+        "Invalid source field",
+        "Column names must be unique",
+    }
+)
+
 try:
-    from ee.usage.utils.usage_entries import check_if_dataset_creation_is_allowed
+    from ee.usage.utils.usage_entries import (
+        check_if_dataset_creation_is_allowed,
+        send_dataset_limit_alert,
+    )
 except ImportError:
     check_if_dataset_creation_is_allowed = None
+    send_dataset_limit_alert = None  # type: ignore[assignment]
+
+# A select-all that carries the grid's filters resolves through the same bounded
+# resolvers as the annotation-queue filter mode, one page of ids at a time. The
+# page ceiling keeps the synchronous request finite (10 x 10,000 ids by default);
+# a larger selection is refused before any dataset is created.
+_FILTERED_SELECT_ALL_PAGE_SIZE = getattr(settings, "BULK_SELECTION_MAX_CAP", 10_000)
+_FILTERED_SELECT_ALL_MAX_PAGES = 10
+# One wall for every resolver page of a request, the same budget the
+# annotation-queue filter mode gives its resolve.
+_FILTERED_SELECT_ALL_WALL_MS = getattr(
+    settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000
+)
+# Trace ids per ClickHouse root-span lookup.
+_ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -49,70 +109,143 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         return queryset
 
+    def _export_scope(self, request, organization, workspace):
+        """The scope the export worker re-checks before it writes, or None when
+        the request resolved no workspace and the user does not hold the Admin
+        or Owner grant over every workspace: such a request reads nothing."""
+        if workspace is None and not self._no_workspace_read_allowed(request):
+            return None
+        return export_scope(organization, workspace, request.user)
+
+    @validated_request(
+        request_serializer=DatasetSourcePreviewSerializer,
+        responses={200: DatasetSourceResponseSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def preview_sources(self, request, *args, **kwargs):
+        validated_data = request.validated_data
+
+        org = _request_organization(request)
+        workspace = _request_workspace(request)
+        if self._export_scope(request, org, workspace) is None:
+            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+
+        project = Project.no_workspace_objects.filter(
+            workspace_scope_q("workspace", workspace, org),
+            id=validated_data["project"],
+            organization=org,
+            deleted=False,
+        ).first()
+        if project is None:
+            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+
+        return self._gm.success_response(
+            preview_sources(project, validated_data, request=request)
+        )
+
+    @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
     @action(detail=False, methods=["post"])
     def add_to_new_dataset(self, request, *args, **kwargs):
+        org = None
         try:
             serializer = AddToNewDatasetObserveSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
 
             span_ids = serializer.validated_data.get("span_ids")
             trace_ids = serializer.validated_data.get("trace_ids")
+            session_ids = serializer.validated_data.get("session_ids")
             mapping_config = serializer.validated_data.get("mapping_config")
             new_dataset_name = serializer.validated_data.get("new_dataset_name")
             select_all = serializer.validated_data.get("select_all", False)
+            filters = serializer.validated_data.get("filters")
             project = serializer.validated_data.get("project")
+            bulk_sync = serializer.validated_data.get("bulk_sync", False)
+            source_kind = serializer.validated_data.get("source_kind")
+
+            if bulk_sync:
+                validate_import_mapping(mapping_config, new_columns=True)
 
             org = _request_organization(request)
             workspace = _request_workspace(request)
+            scope = self._export_scope(request, org, workspace)
+            if scope is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
-                    trace_ids, span_ids, org, workspace
+                    trace_ids,
+                    span_ids,
+                    org,
+                    workspace,
+                    session_ids=session_ids,
                 )
 
             if not project:
                 raise ValueError("Project id cannot be null")
 
             if not Project.no_workspace_objects.filter(
-                _workspace_scope_q("workspace", workspace, org),
+                workspace_scope_q("workspace", workspace, org),
                 id=project,
                 organization=org,
             ).exists():
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
-            span_id_list: list[str] = []
-            if select_all:
-                span_id_list = _span_ids_for_select_all(
-                    request, project, trace_ids, span_ids
-                )
-
-            elif trace_ids and len(trace_ids) > 0:
-                span_id_list = _root_span_ids_for_trace_ids(
-                    request, trace_ids, project_id=project
-                )
-            elif span_ids and len(span_ids) > 0:
-                span_id_list = _span_ids_for_span_ids(
-                    request, span_ids, project_id=project
-                )
-            else:
-                raise ValueError("No trace or span ids provided")
-
-            # Creating Dataset
-            dataset = create_new_dataset(
-                new_dataset_name,
-                org,
-                workspace,
-                str(request.user.id),
+            span_id_list = _resolve_selected_span_ids(
+                request,
+                project,
+                select_all=select_all,
+                trace_ids=trace_ids,
+                span_ids=span_ids,
+                session_ids=session_ids,
+                filters=filters,
+                raw_span_ids_for_bulk=bulk_sync,
             )
-            column_span_mapping = create_new_columns(dataset, mapping_config)
+            if bulk_sync and not span_id_list:
+                raise ValueError(SPANS_UNAVAILABLE)
 
-            # Submit batch tasks asynchronously - returns nothing
-            create_new_cells(
-                span_id_list,
-                dataset,
-                column_span_mapping,
-                project_id=project,
-                org_id=org.id,
-            )
+            with transaction.atomic():
+                dataset = create_new_dataset(
+                    new_dataset_name,
+                    org,
+                    workspace,
+                    str(request.user.id),
+                )
+                column_span_mapping = create_new_columns(dataset, mapping_config)
+
+                if bulk_sync:
+                    bulk_result = import_spans_bulk(
+                        dataset_id=dataset.id,
+                        project_id=project,
+                        organization=org,
+                        workspace=workspace,
+                        span_ids=span_id_list,
+                        column_span_mapping=_serialize_column_mapping(
+                            column_span_mapping
+                        ),
+                        source_context=_bulk_source_context(source_kind, project),
+                    )
+
+            if not bulk_sync:
+                # Submit batch tasks only after the dataset/column transaction
+                # commits so workers checking scope on another connection see them.
+                create_new_cells(
+                    span_id_list,
+                    dataset,
+                    column_span_mapping,
+                    project_id=project,
+                    org_id=org.id,
+                    scope=scope,
+                )
+
+            if bulk_sync:
+                return self._gm.success_response(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "dataset_name": dataset.name,
+                        "status": "completed",
+                        "message": "Dataset creation completed.",
+                        **bulk_result,
+                    }
+                )
 
             return self._gm.success_response(
                 {
@@ -122,6 +255,18 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "message": "Dataset creation started. Data is being processed in background.",
                 }
             )
+
+        except DatasetLimitCheckFailed:
+            return dataset_limit_check_failed_response()
+
+        except DatasetLimitReached as reached:
+            # The sibling routes' refusal: 429 plus the upgrade alert, which is
+            # how the frontend tells the user about a 429. Unlike them this
+            # route records no DATASET_ADD usage row: it never has, and the
+            # limit counts Dataset rows, not usage rows.
+            if send_dataset_limit_alert is not None:
+                send_dataset_limit_alert(org, reached.limit)
+            return dataset_limit_reached_response()
 
         except (ValidationError, ValueError) as e:
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
@@ -141,18 +286,34 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             span_ids = serializer.validated_data.get("span_ids")
             trace_ids = serializer.validated_data.get("trace_ids")
+            session_ids = serializer.validated_data.get("session_ids")
             mapping_config = serializer.validated_data.get("mapping_config") or []
             new_mapping_config = (
                 serializer.validated_data.get("new_mapping_config") or []
             )
             dataset_id = serializer.validated_data.get("dataset_id")
             select_all = serializer.validated_data.get("select_all", False)
+            filters = serializer.validated_data.get("filters")
             project = serializer.validated_data.get("project")
+            bulk_sync = serializer.validated_data.get("bulk_sync", False)
+            source_kind = serializer.validated_data.get("source_kind")
+
+            if bulk_sync:
+                if not mapping_config and not new_mapping_config:
+                    raise ValueError("Mapping config cannot be empty or null")
+                if mapping_config:
+                    validate_import_mapping(mapping_config, new_columns=False)
+                if new_mapping_config:
+                    validate_import_mapping(new_mapping_config, new_columns=True)
+
             org = _request_organization(request)
             workspace = _request_workspace(request)
+            scope = self._export_scope(request, org, workspace)
+            if scope is None:
+                return self._gm.bad_request(get_error_message("DATASET_NOT_FOUND"))
             try:
                 dataset = Dataset.no_workspace_objects.get(
-                    _workspace_scope_q("workspace", workspace, org),
+                    workspace_scope_q("workspace", workspace, org),
                     id=dataset_id,
                     organization=org,
                     deleted=False,
@@ -164,7 +325,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if (
                 project
                 and not Project.no_workspace_objects.filter(
-                    _workspace_scope_q("workspace", workspace, org),
+                    workspace_scope_q("workspace", workspace, org),
                     id=project,
                     organization=org,
                 ).exists()
@@ -173,73 +334,108 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
-                    trace_ids, span_ids, org, workspace
+                    trace_ids,
+                    span_ids,
+                    org,
+                    workspace,
+                    session_ids=session_ids,
                 )
                 if not project:
                     raise ValueError("Project id cannot be null")
 
-            span_id_list: list[str] = []
-            if select_all:
-                span_id_list = _span_ids_for_select_all(
-                    request, project, trace_ids, span_ids
-                )
+            span_id_list = _resolve_selected_span_ids(
+                request,
+                project,
+                select_all=select_all,
+                trace_ids=trace_ids,
+                span_ids=span_ids,
+                session_ids=session_ids,
+                filters=filters,
+                raw_span_ids_for_bulk=bulk_sync,
+            )
+            if bulk_sync and not span_id_list:
+                raise ValueError(SPANS_UNAVAILABLE)
 
-            elif trace_ids and len(trace_ids) > 0:
-                span_id_list = _root_span_ids_for_trace_ids(
-                    request, trace_ids, project_id=project
-                )
-            elif span_ids and len(span_ids) > 0:
-                span_id_list = _span_ids_for_span_ids(
-                    request, span_ids, project_id=project
-                )
-            else:
-                raise ValueError("No trace or span ids provided")
+            with transaction.atomic():
+                columns_to_span_fields = []
+                column_to_span_dict = {}
 
-            columns_to_span_fields = []
-            column_to_span_dict = {}
+                for obj in mapping_config:
+                    try:
+                        column_name = obj.get("col_name")
+                        span_field = obj.get("span_field") or column_name
+                        column = Column.no_workspace_objects.get(
+                            name=column_name, dataset=dataset, deleted=False
+                        )
+                        columns_to_span_fields.append(
+                            {"column": column, "span_field": span_field}
+                        )
+                        column_to_span_dict[column_name] = span_field
+                    except Column.DoesNotExist as e:
+                        logger.exception(
+                            "dataset_column_does_not_exist",
+                            column_name=column_name,
+                        )
+                        raise ValueError(
+                            f"Column with name {column_name} does not exist."
+                        ) from e
 
-            for obj in mapping_config:
-                try:
-                    column_name = obj.get("col_name")
-                    span_field = obj.get("span_field") or column_name
-                    column = Column.objects.get(
-                        name=column_name, dataset=dataset, deleted=False
+                if new_mapping_config and len(new_mapping_config) > 0:
+                    column_span_mapping = create_new_columns(
+                        dataset, new_mapping_config
                     )
-                    columns_to_span_fields.append(
-                        {"column": column, "span_field": span_field}
-                    )
-                    column_to_span_dict[column_name] = span_field
-                except Column.DoesNotExist as e:
-                    logger.exception(f"Column with name {column_name} does not exist.")
-                    raise ValueError(
-                        f"Column with name {column_name} does not exist."
-                    ) from e
+                    if column_span_mapping and len(column_span_mapping) > 0:
+                        columns_to_span_fields.extend(column_span_mapping)
+                        for item in column_span_mapping:
+                            column_to_span_dict[item.get("column").name] = item.get(
+                                "span_field"
+                            )
 
-            if new_mapping_config and len(new_mapping_config) > 0:
-                column_span_mapping = create_new_columns(dataset, new_mapping_config)
-                if column_span_mapping and len(column_span_mapping) > 0:
-                    columns_to_span_fields.extend(column_span_mapping)
-                    for item in column_span_mapping:
-                        column_to_span_dict[item.get("column").name] = item.get(
-                            "span_field"
+                columns = Column.no_workspace_objects.filter(
+                    dataset=dataset, deleted=False
+                )
+
+                for column in columns:
+                    if column.name not in column_to_span_dict:
+                        columns_to_span_fields.append(
+                            {"column": column, "span_field": None}
                         )
 
-            columns = Column.no_workspace_objects.filter(dataset=dataset, deleted=False)
-
-            for column in columns:
-                if column.name not in column_to_span_dict:
-                    columns_to_span_fields.append(
-                        {"column": column, "span_field": None}
+                if bulk_sync:
+                    bulk_result = import_spans_bulk(
+                        dataset_id=dataset.id,
+                        project_id=project,
+                        organization=org,
+                        workspace=workspace,
+                        span_ids=span_id_list,
+                        column_span_mapping=_serialize_column_mapping(
+                            columns_to_span_fields
+                        ),
+                        source_context=_bulk_source_context(source_kind, project),
                     )
 
-            # Submit batch tasks asynchronously - returns nothing
-            create_new_cells(
-                span_id_list,
-                dataset,
-                columns_to_span_fields,
-                project_id=project,
-                org_id=org.id,
-            )
+            if not bulk_sync:
+                # Submit batch tasks only after new columns commit so workers
+                # inspecting scope on another connection see the committed rows.
+                create_new_cells(
+                    span_id_list,
+                    dataset,
+                    columns_to_span_fields,
+                    project_id=project,
+                    org_id=org.id,
+                    scope=scope,
+                )
+
+            if bulk_sync:
+                return self._gm.success_response(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "dataset_name": dataset.name,
+                        "status": "completed",
+                        "message": "Data added to existing dataset.",
+                        **bulk_result,
+                    }
+                )
 
             return self._gm.success_response(
                 {
@@ -268,26 +464,57 @@ def _request_workspace(request):
     return getattr(request, "workspace", None)
 
 
-def _workspace_scope_q(field_name, workspace, organization):
-    if not workspace:
-        return Q()
+def _bulk_source_context(source_kind, project_id):
+    if not source_kind:
+        return None
+    return {"kind": source_kind, "project_id": str(project_id)}
 
-    if getattr(workspace, "is_default", False):
-        return (
-            Q(**{field_name: workspace})
-            | Q(
-                **{
-                    f"{field_name}__is_default": True,
-                    f"{field_name}__organization": organization,
-                }
-            )
-            | Q(**{f"{field_name}__isnull": True})
+
+def _serialize_column_mapping(column_span_mapping):
+    return [
+        {
+            "column_id": str(item["column"].id),
+            "column_name": item["column"].name,
+            "span_field": item["span_field"],
+            **(
+                {"created_by_export": bool(item["created_by_export"])}
+                if "created_by_export" in item
+                else {}
+            ),
+        }
+        for item in column_span_mapping
+    ]
+
+
+def _resolve_selected_span_ids(
+    request,
+    project,
+    *,
+    select_all=False,
+    trace_ids=None,
+    span_ids=None,
+    session_ids=None,
+    filters=None,
+    raw_span_ids_for_bulk=False,
+):
+    if select_all:
+        return _span_ids_for_select_all(
+            request, project, trace_ids, span_ids, filters=filters
         )
+    if trace_ids and len(trace_ids) > 0:
+        return _root_span_ids_for_trace_ids(request, trace_ids, project_id=project)
+    if span_ids and len(span_ids) > 0:
+        if raw_span_ids_for_bulk:
+            return [str(span_id) for span_id in span_ids]
+        return _span_ids_for_span_ids(request, span_ids, project_id=project)
+    if session_ids and len(session_ids) > 0:
+        return _root_span_ids_for_session_ids(request, session_ids, project_id=project)
+    raise ValueError("No trace or span ids provided")
 
-    return Q(**{field_name: workspace})
 
-
-def _project_id_from_selected_ids(trace_ids, span_ids, organization, workspace):
+def _project_id_from_selected_ids(
+    trace_ids, span_ids, organization, workspace, *, session_ids=None
+):
     if trace_ids:
         with get_reader() as reader:
             spans = reader.roots_by_trace_ids(
@@ -308,6 +535,20 @@ def _project_id_from_selected_ids(trace_ids, span_ids, organization, workspace):
             [span.project_id for span in spans], organization, workspace
         )
 
+    if session_ids:
+        allowed_project_ids = list(
+            Project.no_workspace_objects.filter(
+                workspace_scope_q("workspace", workspace, organization),
+                organization=organization,
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+        session_id_list = [str(session_id) for session_id in session_ids]
+        with get_reader() as reader:
+            for pid in allowed_project_ids:
+                if reader.roots_by_session_ids(session_id_list, project_id=str(pid)):
+                    return pid
+
     return None
 
 
@@ -317,7 +558,7 @@ def _first_allowed_project_id(project_ids, organization, workspace):
         return None
     return (
         Project.no_workspace_objects.filter(
-            _workspace_scope_q("workspace", workspace, organization),
+            workspace_scope_q("workspace", workspace, organization),
             id__in=ids,
             organization=organization,
         )
@@ -333,7 +574,7 @@ def _allowed_project_id_strings(project_ids, organization, workspace):
     return {
         str(project_id)
         for project_id in Project.no_workspace_objects.filter(
-            _workspace_scope_q("workspace", workspace, organization),
+            workspace_scope_q("workspace", workspace, organization),
             id__in=ids,
             organization=organization,
         ).values_list("id", flat=True)
@@ -397,10 +638,47 @@ def _span_ids_for_span_ids(request, span_ids, project_id=None):
     return []
 
 
-def _span_ids_for_select_all(request, project_id, trace_ids, span_ids):
+def _root_span_ids_for_session_ids(request, session_ids, project_id=None):
+    session_id_list = [str(session_id) for session_id in session_ids or []]
+    if not session_id_list:
+        return []
+
+    org = _request_organization(request)
+    workspace = _request_workspace(request)
+    if not project_id:
+        project_id = _project_id_from_selected_ids(
+            None, None, org, workspace, session_ids=session_id_list
+        )
     if not project_id:
         return []
 
+    with get_reader() as reader:
+        ch_spans = reader.roots_by_session_ids(
+            session_id_list, project_id=str(project_id)
+        )
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for span in ch_spans:
+        sid = str(span.id)
+        if sid not in seen:
+            seen.add(sid)
+            ordered.append(sid)
+    return ordered
+
+
+def _span_ids_for_select_all(request, project_id, trace_ids, span_ids, filters=None):
+    if not project_id:
+        return []
+
+    if filters is not None:
+        return _span_ids_for_filtered_select_all(
+            request, project_id, filters, trace_ids, span_ids
+        )
+
+    # Legacy payload without ``filters``: every live row in the project minus
+    # the exclusions. The grid always sends its filters now, because this path
+    # ignores the time window and filters the user's count was taken under.
     org = _request_organization(request)
     with get_reader() as reader:
         if trace_ids is not None:
@@ -421,20 +699,143 @@ def _span_ids_for_select_all(request, project_id, trace_ids, span_ids):
     return ch_span_ids
 
 
+def _span_ids_for_filtered_select_all(
+    request, project_id, filters, trace_ids, span_ids
+):
+    """Resolve a grid select-all to exactly the rows the grid counted.
+
+    ``filters`` is the grid's own list filter payload (time window included);
+    ``trace_ids`` / ``span_ids`` carry the rows deselected under select-all.
+    Trace selections resolve to one root span per trace, so a trace becomes
+    one dataset row. Every page shares one request wall; an empty result is
+    refused here, before the caller creates a dataset.
+    """
+    from model_hub.services.bulk_selection import (
+        BulkSelectionAmbiguousIdentity,
+        BulkSelectionReadIncomplete,
+        ResolveResult,
+        resolve_filtered_span_ids,
+        resolve_filtered_trace_ids,
+    )
+
+    resolver: Callable[..., ResolveResult]
+    if trace_ids is not None:
+        resolver = resolve_filtered_trace_ids
+        exclude_ids = {str(trace_id) for trace_id in trace_ids}
+    elif span_ids is not None:
+        resolver = resolve_filtered_span_ids
+        exclude_ids = {str(span_id) for span_id in span_ids}
+    else:
+        raise ValueError("No trace or span ids provided")
+
+    selected_ids: list[str] = []
+    seen: set[str] = set()
+    cursor = None
+    # A page that ends on a read-budget checkpoint returns fewer ids than the
+    # page size. Running out of pages is only "too large" when none did.
+    every_page_full = True
+    deadline = ReadDeadline.start(_FILTERED_SELECT_ALL_WALL_MS)
+    try:
+        for _page in range(_FILTERED_SELECT_ALL_MAX_PAGES):
+            result = resolver(
+                project_id=project_id,
+                filters=filters,
+                exclude_ids=exclude_ids,
+                organization=_request_organization(request),
+                workspace=_request_workspace(request),
+                cap=_FILTERED_SELECT_ALL_PAGE_SIZE,
+                user=request.user,
+                cursor=cursor,
+                resumable=True,
+                deadline=deadline,
+            )
+            for raw_id in result.ids:
+                selected_id = str(raw_id)
+                if selected_id not in seen:
+                    seen.add(selected_id)
+                    selected_ids.append(selected_id)
+            if result.continuation is None:
+                break
+            if result.continuation == cursor:
+                raise ValueError("The selection could not be read completely.")
+            if len(result.ids) < _FILTERED_SELECT_ALL_PAGE_SIZE:
+                every_page_full = False
+            cursor = result.continuation
+        else:
+            if every_page_full:
+                raise ValueError(
+                    "The selection is too large to add at once. Narrow the "
+                    "filters or the time range and try again."
+                )
+            raise ValueError(
+                "The selection could not be read completely. Narrow the filters "
+                "or the time range and try again."
+            )
+    except Project.DoesNotExist as exc:
+        raise ValueError(get_error_message("PROJECT_NOT_FOUND")) from exc
+    except ReadDeadlineExceeded as exc:
+        logger.warning(
+            "dataset_select_all_resolve_timed_out",
+            project_id=str(project_id),
+            wall_ms=_FILTERED_SELECT_ALL_WALL_MS,
+        )
+        raise ValueError(
+            "The selection took too long to read. Narrow the filters or the "
+            "time range and try again."
+        ) from exc
+    except (BulkSelectionReadIncomplete, BulkSelectionAmbiguousIdentity) as exc:
+        logger.warning(
+            "dataset_select_all_resolve_incomplete",
+            project_id=str(project_id),
+            error_code=str(exc),
+        )
+        raise ValueError(
+            "The selection could not be read completely. Narrow the filters or "
+            "the time range and try again."
+        ) from exc
+
+    if trace_ids is not None:
+        span_id_list = _first_root_span_id_per_trace(selected_ids, project_id)
+    else:
+        span_id_list = selected_ids
+    if not span_id_list:
+        raise ValueError("No rows match the selection.")
+    return span_id_list
+
+
+def _first_root_span_id_per_trace(trace_ids, project_id):
+    """Return one root span id per trace, in ``trace_ids`` order.
+
+    A trace with several parentless spans still yields a single row; the
+    earliest root wins (``roots_by_trace_ids`` orders by start_time, id).
+    """
+    root_by_trace: dict[str, str] = {}
+    with get_reader() as reader:
+        for start in range(0, len(trace_ids), _ROOT_SPAN_LOOKUP_CHUNK_SIZE):
+            chunk = trace_ids[start : start + _ROOT_SPAN_LOOKUP_CHUNK_SIZE]
+            for span in reader.roots_by_trace_ids(chunk, project_id=str(project_id)):
+                root_by_trace.setdefault(str(span.trace_id), str(span.id))
+    return [
+        root_by_trace[trace_id] for trace_id in trace_ids if trace_id in root_by_trace
+    ]
+
+
 def create_new_dataset(new_dataset_name, organization, workspace, user_id):
     if Dataset.no_workspace_objects.filter(
-        _workspace_scope_q("workspace", workspace, organization),
+        workspace_scope_q("workspace", workspace, organization),
         name=new_dataset_name,
         organization=organization,
         deleted=False,
     ).exists():
         raise ValueError(get_error_message("DATASET_EXIST_IN_ORG"))
 
-    if (
-        check_if_dataset_creation_is_allowed is not None
-        and not check_if_dataset_creation_is_allowed(organization)
-    ):
-        raise ValueError(get_error_message("DATASET_CREATE_LIMIT_REACHED"))
+    if check_if_dataset_creation_is_allowed is not None:
+        # Observe creations are never SDK uploads, so the limit binds them.
+        check = check_if_dataset_creation_is_allowed(organization)
+        if check.outcome == DatasetLimitOutcome.UNVERIFIED:
+            raise DatasetLimitCheckFailed
+        if check.outcome == DatasetLimitOutcome.LIMIT_REACHED:
+            raise DatasetLimitReached(check.limit)
 
     return Dataset.no_workspace_objects.create(
         id=uuid.uuid4(),
@@ -463,11 +864,19 @@ def create_new_columns(dataset, mapping_config):
         span_col_name = obj.get("span_field") or new_col_name
         new_col_data_type = obj.get("data_type")
 
+        new_col_data_type = new_col_data_type or DataTypeChoices.TEXT.value
+
         try:
             column = Column.objects.get(
                 name=new_col_name, dataset=dataset, deleted=False
             )
-            column_span_mapping.append({"column": column, "span_field": span_col_name})
+            column_span_mapping.append(
+                {
+                    "column": column,
+                    "span_field": span_col_name,
+                    "created_by_export": False,
+                }
+            )
         except Column.DoesNotExist:
             column = Column(
                 id=uuid.uuid4(),
@@ -489,6 +898,7 @@ def create_new_columns(dataset, mapping_config):
             {
                 "column": column,
                 "span_field": column_span_mapping_dict.get(column.name, None),
+                "created_by_export": True,
             }
         )
 
@@ -515,6 +925,7 @@ def _submit_or_run_sync(
     *,
     project_id=None,
     org_id=None,
+    scope=None,
 ):
     """Submit task via Temporal, fall back to synchronous execution."""
     try:
@@ -524,6 +935,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
+            scope=scope,
         )
     except Exception:
         logger.warning(
@@ -538,6 +950,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
+            scope=scope,
         )
 
 
@@ -548,6 +961,7 @@ def create_new_cells(
     *,
     project_id=None,
     org_id=None,
+    scope=None,
 ):
     """Submit Celery/Temporal batches of span ids for cell processing.
 
@@ -566,6 +980,8 @@ def create_new_cells(
             list it received).
         dataset: ``Dataset`` model instance.
         column_span_mapping: list of ``{column, span_field}`` dicts.
+        scope: the request's authorized scope, which the worker re-checks
+            before it reads and again before it writes.
     """
     span_ids_list = [str(sid) for sid in span_ids or []]
     if len(span_ids_list) == 0:
@@ -576,14 +992,7 @@ def create_new_cells(
 
     # Prepare serializable column mapping
     # Send both column_id and column_name for fallback
-    column_span_mapping_data = [
-        {
-            "column_id": str(item["column"].id),
-            "column_name": item["column"].name,
-            "span_field": item["span_field"],
-        }
-        for item in column_span_mapping
-    ]
+    column_span_mapping_data = _serialize_column_mapping(column_span_mapping)
 
     # Split into batches
     batch_size = CHUNK_SIZE
@@ -600,6 +1009,7 @@ def create_new_cells(
                 column_span_mapping_data,
                 project_id=project_id,
                 org_id=org_id,
+                scope=scope,
             )
             batch = []
 
@@ -611,6 +1021,7 @@ def create_new_cells(
             column_span_mapping_data,
             project_id=project_id,
             org_id=org_id,
+            scope=scope,
         )
 
     logger.info(

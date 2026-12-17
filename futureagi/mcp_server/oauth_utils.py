@@ -1,13 +1,97 @@
 """OAuth token utilities using Fernet encryption."""
 
 import base64
+import binascii
 import hashlib
+import hmac
 import json
+import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qsl, urlsplit
 
 from cryptography.fernet import Fernet
 from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
+
+# Private-use URI schemes (RFC 8252 section 7.1) that MCP clients register as
+# OAuth redirect URIs. Any other non-http(s) scheme is refused. Compared in
+# lower case.
+ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES = frozenset(
+    {
+        "cursor",
+        "vscode",
+        "vscode-insiders",
+        "claude",
+        "windsurf",
+    }
+)
+
+# Hosts for which a plain http redirect URI is accepted (RFC 8252 section 7.3,
+# loopback interface redirection; any port). urlsplit() gives the IPv6 host
+# without brackets.
+LOOPBACK_REDIRECT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+# OAuth authorization response parameters (RFC 6749 sections 4.1.2 / 4.1.2.1).
+# Registered redirect URIs must not carry these query names or consent
+# redirects would append duplicate parameters that shadow the OAuth response.
+RESERVED_REDIRECT_QUERY_PARAMS = frozenset(
+    {"code", "state", "error", "error_description", "error_uri"}
+)
+
+
+def _has_control_or_space(value: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _has_reserved_query_param(query: str) -> bool:
+    if not query:
+        return False
+    return any(
+        name.lower() in RESERVED_REDIRECT_QUERY_PARAMS
+        for name, _ in parse_qsl(query, keep_blank_values=True)
+    )
+
+
+def _port_is_valid(parts) -> bool:
+    # Reading .port raises ValueError for a malformed or out-of-range port.
+    try:
+        return bool(parts.port != 0)
+    except ValueError:
+        return False
+
+
+def is_allowed_redirect_uri(uri) -> bool:
+    """Whether ``uri`` may be used as an OAuth redirect URI.
+
+    Allowed: https with a host; http with a loopback host; a private-use
+    scheme from ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES. Refused: every other
+    scheme, a missing scheme or host, user information, a fragment (RFC 6749
+    section 3.1.2), reserved OAuth response query parameters, backslashes,
+    and whitespace or control characters.
+    """
+    if not isinstance(uri, str) or not uri:
+        return False
+    if _has_control_or_space(uri) or "\\" in uri or "#" in uri:
+        return False
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return False
+    scheme = parts.scheme.lower()
+    if (
+        not scheme
+        or "@" in parts.netloc
+        or not _port_is_valid(parts)
+        or _has_reserved_query_param(parts.query)
+    ):
+        return False
+    if scheme in ("https", "http"):
+        host = parts.hostname
+        if not host:
+            return False
+        return scheme == "https" or host in LOOPBACK_REDIRECT_HOSTS
+    return scheme in ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES
 
 
 def _get_fernet():
@@ -27,10 +111,23 @@ def generate_authorization_code() -> str:
 
 
 def generate_oauth_token(
-    user_id, org_id, workspace_id, client_id, scope, expires_in=3600
+    user_id,
+    org_id,
+    workspace_id,
+    client_id,
+    scope,
+    expires_in=3600,
+    *,
+    session_hash: str | None = None,
+    grant_id: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    cache_backed=False,
+    db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+    expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
     payload = {
         "type": "mcp_oauth",
         "user_id": str(user_id),
@@ -40,39 +137,119 @@ def generate_oauth_token(
         "scope": scope,
         "expires_at": expires_at.isoformat(),
     }
+    if session_hash:
+        payload["session_hash"] = session_hash
+    if grant_id:
+        payload["grant_id"] = grant_id
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
+    if cache_backed:
+        payload["cache_backed"] = True
+    if db_backed:
+        payload["db_backed"] = True
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
 
 
-def generate_refresh_token(user_id, org_id, client_id):
-    """Generate encrypted refresh token (no expiry)."""
+# Workers that accept "mcp_refresh" ignore the scope claim. A distinct wire
+# type makes those workers reject a scoped grant during a rollout or rollback.
+SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
+REFRESH_TOKEN_EXPIRY_SECONDS = 30 * 24 * 3600
+
+
+def generate_refresh_token(
+    user_id,
+    org_id,
+    client_id,
+    scope,
+    *,
+    session_hash: str | None = None,
+    connection_id=None,
+    connection_generation=None,
+    api_key_id=None,
+    expires_in: int = REFRESH_TOKEN_EXPIRY_SECONDS,
+):
+    """Generate an encrypted refresh token bound to the original grant."""
+    now = datetime.now(UTC)
     payload = {
-        "type": "mcp_refresh",
+        "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
-        "issued_at": datetime.now(timezone.utc).isoformat(),
+        "scope": scope,
+        "issued_at": now.isoformat(),
+        "expires_at": (now + timedelta(seconds=expires_in)).isoformat(),
     }
+    if session_hash:
+        payload["session_hash"] = session_hash
+    if connection_id is not None:
+        payload["connection_id"] = str(connection_id)
+    if connection_generation is not None:
+        payload["connection_generation"] = str(connection_generation)
+    if api_key_id is not None:
+        payload["api_key_id"] = str(api_key_id)
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()
 
 
+def session_hash_matches(user, token_session_hash: object) -> bool:
+    """Whether a token's bound session auth hash still matches ``user``.
+
+    A password change or reset rotates ``user.get_session_auth_hash()``, so any
+    grant carrying a pre-reset hash stops matching.
+    """
+    if not isinstance(token_session_hash, str) or not token_session_hash:
+        return False
+    current = user.get_session_auth_hash()
+    return bool(current) and hmac.compare_digest(current, token_session_hash)
+
+
+def is_canonical_oauth_token(token: object) -> bool:
+    """Whether ``token`` is canonical ASCII URL-safe base64.
+
+    Fernet uses ``base64.urlsafe_b64decode``, whose underlying decoder ignores
+    non-base64 bytes (for example spaces or Unicode). Reject non-canonical
+    spellings up front so cache keys and revocation digests cannot diverge.
+    """
+    if not isinstance(token, str) or not token:
+        return False
+    try:
+        encoded = token.encode("ascii")
+        decoded = base64.b64decode(encoded, altchars=b"-_", validate=True)
+    except (UnicodeEncodeError, binascii.Error):
+        return False
+    return base64.urlsafe_b64encode(decoded) == encoded
+
+
 def decrypt_oauth_token(token):
     """Decrypt and validate an OAuth token. Returns payload dict or None."""
+    if not is_canonical_oauth_token(token):
+        return None
     try:
         f = _get_fernet()
         decrypted = f.decrypt(token.encode())
         payload = json.loads(decrypted)
 
-        if payload.get("type") not in ("mcp_oauth", "mcp_refresh"):
+        if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
 
-        # Check expiry for access tokens
+        # Check expiry for access tokens and refresh tokens carrying expires_at
         if payload.get("type") == "mcp_oauth":
             expires_at = datetime.fromisoformat(payload["expires_at"])
-            if datetime.now(timezone.utc) > expires_at:
+            if datetime.now(UTC) > expires_at:
+                return None
+        elif (
+            payload.get("type") == SCOPED_REFRESH_TOKEN_TYPE
+            and payload.get("expires_at") is not None
+        ):
+            expires_at = datetime.fromisoformat(payload["expires_at"])
+            if datetime.now(UTC) > expires_at:
                 return None
 
         return payload
@@ -80,11 +257,42 @@ def decrypt_oauth_token(token):
         return None
 
 
+_LEGACY_SHA256_HEX_RE = re.compile(
+    r"[0-9a-f]{64}"
+)  # bare unsalted SHA-256 hex digest (pre-salting format)
+
+
 def hash_client_secret(secret):
-    """Hash a client secret using SHA-256."""
-    return hashlib.sha256(secret.encode()).hexdigest()
+    """Hash a client secret with Django's salted, work-factored password KDF.
+
+    Client secrets are authentication credentials, not integrity digests, so
+    they get the same treatment as passwords and recovery codes
+    (accounts/services/recovery_service.py).
+    """
+    return make_password(secret)
 
 
 def verify_client_secret(secret, stored_hash):
-    """Verify a client secret against a stored hash."""
-    return hashlib.sha256(secret.encode()).hexdigest() == stored_hash
+    """Verify a client secret against a stored hash (constant-time).
+
+    Hashes stored before salting was introduced (bare unsalted SHA-256 hex)
+    are still accepted so existing clients keep working; newly stored hashes
+    always use the salted format.
+
+    Returns False, never raises, for a non-string secret, a secret that
+    cannot be encoded as UTF-8, or a stored hash that names a known hasher
+    but has a malformed body.
+    """
+    if not isinstance(secret, str):
+        return False
+    try:
+        if isinstance(stored_hash, str) and _LEGACY_SHA256_HEX_RE.fullmatch(
+            stored_hash
+        ):
+            return hmac.compare_digest(
+                hashlib.sha256(secret.encode()).hexdigest(), stored_hash
+            )
+        return check_password(secret, stored_hash)
+    except (ValueError, TypeError, IndexError, OverflowError):
+        # UnicodeEncodeError (a lone surrogate) is a ValueError.
+        return False

@@ -52,7 +52,7 @@ const ExpandedRulePrompt = ({
           onClick={onClose}
         >
           <Iconify
-            icon="line-md:close"
+            icon="solar:close-linear"
             sx={{
               width: theme.spacing(3),
               height: theme.spacing(3),
@@ -99,7 +99,8 @@ const ExpandedRulePrompt = ({
             },
             inputProps: {
               style: {
-                minHeight: "100%",
+                // Fill the box minus the textarea's own top and bottom padding, so it never scrolls.
+                minHeight: "calc(100% - 12px)",
               },
             },
           }}

@@ -118,3 +118,133 @@ func TestStore_Count(t *testing.T) {
 		t.Errorf("Count = %d, want 2", s.Count())
 	}
 }
+
+// An org id of "" is the no-org tenant (single-tenant or ops keys), not a
+// wildcard: it reaches only jobs that have no org, and an org never reaches
+// another org's jobs or the no-org ones.
+func TestStore_GetForOrgIsStrict(t *testing.T) {
+	s := NewStore()
+	expires := time.Now().Add(time.Hour)
+	s.Put(&Job{ID: "a1", OrgID: "org-a", ExpiresAt: expires})
+	s.Put(&Job{ID: "none1", ExpiresAt: expires})
+
+	cases := []struct {
+		id, caller string
+		ok         bool
+	}{
+		{"a1", "org-a", true},
+		{"none1", "", true},
+		{"a1", "org-b", false},
+		{"a1", "", false},
+		{"none1", "org-a", false},
+		{"missing", "", false},
+	}
+	for _, tc := range cases {
+		if got := s.GetForOrg(tc.id, tc.caller); (got != nil) != tc.ok {
+			t.Errorf("GetForOrg(%s, %q) found=%v, want %v", tc.id, tc.caller, got != nil, tc.ok)
+		}
+	}
+}
+
+func TestStore_GetDoesNotLeakCancelFn(t *testing.T) {
+	s := NewStore()
+	s.Put(&Job{
+		ID:       "job-1",
+		Status:   StatusProcessing,
+		CancelFn: func() {},
+	})
+
+	got := s.Get("job-1")
+	if got == nil {
+		t.Fatal("expected job snapshot, got nil")
+	}
+	if got.CancelFn != nil {
+		t.Fatal("Get snapshot leaked CancelFn")
+	}
+	got = s.GetForOrg("job-1", "")
+	if got == nil || got.CancelFn != nil {
+		t.Fatal("GetForOrg snapshot leaked CancelFn")
+	}
+}
+
+func TestStore_CancelInvokesLiveCancelFn(t *testing.T) {
+	s := NewStore()
+	called := false
+	s.Put(&Job{
+		ID:     "job-1",
+		Status: StatusProcessing,
+		CancelFn: func() {
+			called = true
+		},
+	})
+
+	// The snapshot path used by GET (and previously by DELETE) must not
+	// be enough to cancel: CancelFn is stripped.
+	snap := s.Get("job-1")
+	if snap == nil {
+		t.Fatal("expected snapshot")
+	}
+	if snap.CancelFn != nil {
+		t.Fatal("Get snapshot leaked CancelFn")
+	}
+
+	if !s.Cancel("job-1") {
+		t.Fatal("Cancel returned false for existing job")
+	}
+	if !called {
+		t.Fatal("live CancelFn was not invoked")
+	}
+	if s.Get("job-1") != nil {
+		t.Fatal("job should be removed after Cancel")
+	}
+}
+
+func TestStore_CancelMissing(t *testing.T) {
+	s := NewStore()
+	if s.Cancel("missing") {
+		t.Fatal("expected false for missing job")
+	}
+}
+
+func TestStore_CancelQueuedWithoutCancelFn(t *testing.T) {
+	s := NewStore()
+	s.Put(&Job{ID: "job-1", Status: StatusQueued})
+	if !s.Cancel("job-1") {
+		t.Fatal("Cancel queued job should succeed")
+	}
+	if s.Get("job-1") != nil {
+		t.Fatal("job should be deleted")
+	}
+}
+
+// An org's job belongs to the org, whatever principal it was stored with;
+// a job with no org belongs to its principal only.
+func TestStore_OwnerIsTheOrgOrTheKeyWithoutAnOrg(t *testing.T) {
+	s := NewStore()
+	expires := time.Now().Add(time.Hour)
+	s.Put(&Job{ID: "org-job", OrgID: "org-a", ExpiresAt: expires})
+	s.Put(&Job{ID: "key-job", Principal: "key:k1", ExpiresAt: expires})
+	cases := []struct {
+		id, org, principal string
+		ok                 bool
+	}{
+		{"org-job", "org-a", "org:org-a", true},
+		{"org-job", "org-b", "org:org-b", false},
+		{"org-job", "", "key:k1", false},
+		{"key-job", "", "key:k1", true},
+		{"key-job", "", "key:k2", false},
+		{"key-job", "", "", false},
+		{"key-job", "org-a", "org:org-a", false},
+	}
+	for _, tc := range cases {
+		if got := s.GetForOwner(tc.id, tc.org, tc.principal); (got != nil) != tc.ok {
+			t.Errorf("GetForOwner(%s, %q, %q) found=%v, want %v", tc.id, tc.org, tc.principal, got != nil, tc.ok)
+		}
+	}
+	if s.DeleteForOwner("key-job", "", "key:k2") || s.Get("key-job") == nil {
+		t.Error("another key without an org deleted the job")
+	}
+	if !s.DeleteForOwner("org-job", "org-a", "org:org-a") || s.Get("org-job") != nil {
+		t.Error("the org could not delete its own job")
+	}
+}

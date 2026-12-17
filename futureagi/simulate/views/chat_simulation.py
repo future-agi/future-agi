@@ -1,9 +1,16 @@
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
 import structlog
+from django.db import DatabaseError, transaction
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -11,11 +18,16 @@ from accounts.utils import get_request_organization
 from simulate.constants.installation_guide import CHAT_SDK_CODE, INSTALLATION_GUIDE
 from simulate.models import (
     CallExecution,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
     RunTest,
     Scenarios,
     SimulatorAgent,
     TestExecution,
 )
+from simulate.models.chat_message import ChatMessageModel
+from simulate.models.run_test import CreateCallExecution
 from simulate.pydantic_schemas.chat import ChatSendMessageViewResponse, SendChatRequest
 from simulate.serializers.chat_simulation import (
     ChatSDKCodeResponseSerializer,
@@ -25,7 +37,26 @@ from simulate.serializers.chat_simulation import (
     SendChatRequestSerializer,
     TestExecutionChatBatchResponseSerializer,
 )
-from simulate.services.chat_sim import initiate_chat, send_message_to_chat
+from simulate.services.alk_simulate_ingestion import (
+    FINISHED_CALL_WRITE_REFUSAL,
+    PLATFORM_RESULT_SINKS,
+    RESULT_SINK_KEY,
+    is_terminal_call,
+)
+from simulate.services.chat_sim import (
+    ChatStartClaimLost,
+    initiate_chat,
+    lookup_sdk_chat_send,
+    send_message_to_chat,
+)
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
+from simulate.services.sdk_prompt_chat_send import (
+    SDKPromptChatSendConflict,
+    SDKPromptChatSendOutcomeUnknown,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -36,8 +67,150 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tracer.utils.sdk_urls import sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
+
+# How long a start claim may stand with no message stored under it before it
+# is taken as abandoned (the process holding it died or could not release it)
+# and a new initiate may claim the call. Only a liveness bound: initiate_chat
+# fences every write on the start it holds, so a slow live initiate whose claim
+# was taken over writes nothing. Below the 30-minute chat-timeout sweep, so an
+# abandoned claim can be reclaimed before the sweep fails the call. On a FAILED
+# call that holds only while its run is open: the run monitor fails a run whose
+# calls are all final with none completed.
+CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=15)
+
+
+def _messages_since(start):
+    """Chat messages of the outer call stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=OuterRef("id"), created_at__gte=start
+    )
+
+
+def _has_messages_since(call_execution_id, start):
+    """Whether the call has a chat message stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=call_execution_id, created_at__gte=start
+    ).exists()
+
+
+def _is_abandoned_claim(call_execution_id, start):
+    """Whether `start` is a start claim left behind by an initiate that never
+    finished (its process died, or its release failed): no message stored
+    since it and older than any initiate takes. Nothing is charged under it,
+    so the call may be claimed again."""
+    if start > timezone.now() - CHAT_START_CLAIM_TIMEOUT:
+        return False
+    return not _has_messages_since(call_execution_id, start)
+
+
+def _is_retryable_failed_start(call_execution) -> bool:
+    """Whether a FAILED call is a start that failed, which may be initiated
+    again, and not a chat that ran. A call the abandoned-chat sweep closed
+    (completed_at set) is not one. Otherwise the failed initiate either
+    released its start (no started_at: the release clears it only when no
+    message was stored since the claim; messages an attempt before a rerun
+    left do not count, as for the claim), or its release failed and left an
+    abandoned claim. A chat that ran keeps its start, with messages since.
+
+    The retry is possible only while the run is still open: the chat run
+    monitor counts every FAILED call as final, so once all of a run's calls
+    are final with none completed it fails the run, and an initiate is then
+    refused because the run is not running (see
+    monitor_test_execution_for_chat)."""
+    if (
+        call_execution.status != CallExecution.CallStatus.FAILED
+        or call_execution.completed_at is not None
+    ):
+        return False
+    start = call_execution.started_at
+    return start is None or _is_abandoned_claim(call_execution.id, start)
+
+
+def _is_moved_retry_claim(call_execution) -> bool:
+    """A claim that moved a failed start to PENDING: it keeps the failure's
+    ended_at, which a rerun reset clears."""
+    pending = call_execution.status == CallExecution.CallStatus.PENDING
+    return pending and None not in (call_execution.started_at, call_execution.ended_at)
+
+
+def exclude_platform_owned_calls(queryset, *, exclude_prompt: bool = True):
+    """Narrow ``queryset`` to calls not owned or placed by the platform.
+
+    Platform-owned calls include calls queued through ``CreateCallExecution``,
+    executions linked to a ``HostedHarnessJob``, prompt-sourced executions,
+    older hosted-harness executions carrying ``environment_job_id`` or
+    ``harness_executions`` metadata, and calls or executions carrying a
+    platform ``result_sink`` marker.
+    """
+    placed_by_platform = Exists(
+        CreateCallExecution._base_manager.filter(call_execution_id=OuterRef("pk"))
+    )
+    owned_by_harness = Exists(
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=OuterRef("test_execution_id")
+        )
+    )
+    queryset = queryset.filter(~placed_by_platform, ~owned_by_harness)
+    if exclude_prompt:
+        queryset = queryset.exclude(
+            test_execution__run_test__source_type=RunTest.SourceTypes.PROMPT
+        )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="environment_job_id"
+    )
+    queryset = queryset.exclude(
+        test_execution__execution_metadata__has_key="harness_executions"
+    )
+    for sink in PLATFORM_RESULT_SINKS:
+        platform_sink = {RESULT_SINK_KEY: sink}
+        queryset = queryset.exclude(call_metadata__contains=platform_sink)
+        queryset = queryset.exclude(
+            test_execution__execution_metadata__contains=platform_sink
+        )
+    return queryset
+
+
+def _is_platform_owned_execution(test_execution: TestExecution) -> bool:
+    """Return True if ``test_execution`` is owned/run by the platform."""
+    metadata = test_execution.execution_metadata or {}
+    if metadata.get(RESULT_SINK_KEY) in PLATFORM_RESULT_SINKS:
+        return True
+    if test_execution.run_test.source_type == RunTest.SourceTypes.PROMPT:
+        return True
+    if metadata.get("environment_job_id") or metadata.get("harness_executions"):
+        return True
+    if HostedHarnessJob._base_manager.filter(
+        test_execution_id=test_execution.id
+    ).exists():
+        return True
+    return CreateCallExecution._base_manager.filter(
+        call_execution__test_execution_id=test_execution.id
+    ).exists()
+
+
+def _is_hosted_call(call_execution) -> bool:
+    """Whether a hosted runner drives this call. Its turns and tool calls come
+    only from the runner's sealed receipt, never from a client, so the chat
+    endpoints refuse it. The test the chat timeout sweep uses (the runner
+    marker on the call, or any hosted job on its run, soft-deleted or not),
+    plus the call's own hosted trial and scenario links."""
+    metadata = call_execution.call_metadata
+    if isinstance(metadata, dict) and metadata.get("external_runner") == "alk":
+        return True
+    return (
+        HostedHarnessJob._base_manager.filter(
+            test_execution_id=call_execution.test_execution_id
+        ).exists()
+        or HostedHarnessExecution._base_manager.filter(
+            call_execution_id=call_execution.id
+        ).exists()
+        or HostedHarnessScenario._base_manager.filter(
+            call_execution_id=call_execution.id
+        ).exists()
+    )
 
 
 class RunTestNameView(APIView):
@@ -65,10 +238,14 @@ class RunTestNameView(APIView):
                 getattr(request, "organization", None) or request.user.organization
             )
 
+            # Same workspace scope as chat-execute, so the id returned here is
+            # one the caller can run; another workspace's run test of the same
+            # name is not a match.
             qs = RunTest.no_workspace_objects.filter(
+                run_test_workspace_filter(request),
                 name=run_test_name,
                 organization=organization,
-            )
+            ).order_by("-created_at")
             count = qs.count()
             if count > 1:
                 logger.warning(
@@ -76,6 +253,10 @@ class RunTestNameView(APIView):
                     run_test_name=run_test_name,
                     organization_id=str(organization.id),
                     count=count,
+                )
+                return self.gm.bad_request(
+                    f"{count} run tests are named '{run_test_name}' in your "
+                    "workspace. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:
@@ -158,6 +339,9 @@ class RunTestChatExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
 
             return self.gm.success_response(
@@ -214,11 +398,24 @@ class TestExecutionChatBatchView(APIView):
         hasMore is true until ALL row_ids of ALL scenarios have CallExecution objects created.
         """
         try:
+            # Scoped to the caller's organization and workspace, as send-message
+            # is: another workspace's run reads exactly like a missing one, and
+            # nothing below (the hosted-run refusal included) sees it.
             try:
                 test_execution = TestExecution.objects.select_related(
                     "run_test", "run_test__agent_definition", "agent_version"
-                ).get(id=test_execution_id, deleted=False)
+                ).get(
+                    run_test_workspace_filter(request, "run_test"),
+                    id=test_execution_id,
+                    deleted=False,
+                    run_test__organization=get_request_organization(request),
+                    run_test__deleted=False,
+                )
             except TestExecution.DoesNotExist:
+                return self.gm.bad_request("Test execution not found")
+
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            if not is_internal_runner and _is_platform_owned_execution(test_execution):
                 return self.gm.bad_request("Test execution not found")
 
             run_test = test_execution.run_test
@@ -283,7 +480,11 @@ class TestExecutionChatBatchView(APIView):
                 try:
                     scenario = Scenarios.objects.select_related(
                         "simulator_agent", "dataset", "agent_definition"
-                    ).get(id=scenario_id, deleted=False)
+                    ).get(
+                        id=scenario_id,
+                        organization=run_test.organization,
+                        deleted=False,
+                    )
 
                     # Step 1: Resolve SimulatorAgent (cache it per scenario)
                     if scenario_id not in simulator_agent_cache:
@@ -476,24 +677,77 @@ class ChatSendMessageView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
+    @staticmethod
+    def _release_start_claim(call_execution_id, claimed_at, own_start, moved=False):
+        """Clear a start this initiate wrote (its claim, or initiate_chat's
+        own start, `own_start`) when it stored no message, so the call can
+        be initiated again. Only those two values are cleared, never a start
+        another initiate wrote. Runs for any failure, including one after
+        initiate_chat wrote its own start. If the release itself fails, the
+        claim is taken as abandoned once CHAT_START_CLAIM_TIMEOUT passes,
+        also on a call the failed initiate left FAILED, provided its run is
+        still open then (see _is_retryable_failed_start). A claim that
+        `moved` a failed start to PENDING puts FAILED back, only while the
+        row is still PENDING on this claim: any other write since wins."""
+        if moved:
+            try:
+                CallExecution.objects.filter(
+                    ~Exists(_messages_since(claimed_at)),
+                    id=call_execution_id,
+                    started_at=claimed_at,
+                    status=CallExecution.CallStatus.PENDING,
+                    completed_at__isnull=True,
+                ).update(status=CallExecution.CallStatus.FAILED, started_at=None)
+            except DatabaseError:
+                logger.exception(
+                    "chat_start_claim_restore_failed",
+                    call_execution_id=str(call_execution_id),
+                )
+        try:
+            CallExecution.objects.filter(
+                ~Exists(_messages_since(claimed_at)),
+                id=call_execution_id,
+                started_at__in=[claimed_at, own_start],
+            ).update(started_at=None)
+        except DatabaseError:
+            logger.exception(
+                "chat_start_claim_release_failed",
+                call_execution_id=str(call_execution_id),
+            )
+
     @validated_request(
         request_serializer=SendChatRequestSerializer,
         responses={
             200: ChatSendMessageResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request, call_execution_id, *args, **kwargs):
-        """Send a message to a chat execution"""
+        """Send a message to a chat execution.
+
+        Pass a fresh canonical UUIDv4 in ``Idempotency-Key`` for each new send
+        to make retries within the same chat session idempotent.
+        """
         try:
             user_organization = get_request_organization(request)
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
 
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
+            calls_qs = (
+                CallExecution.objects.all()
+                if is_internal_runner
+                else exclude_platform_owned_calls(
+                    CallExecution.objects.all(),
+                    exclude_prompt=not asks_initiate,
+                )
+            )
             call_execution = get_object_or_404(
-                CallExecution,
+                calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
                 deleted=False,
@@ -506,6 +760,31 @@ class ChatSendMessageView(APIView):
                 != CallExecution.SimulationCallType.TEXT
             ):
                 return self.gm.bad_request("Call execution is not a chat execution")
+
+            # A hosted call's transcript is the runner's alone: refused in
+            # every status and before any write, so no client turn or tool
+            # call is stored as the agent's, or graded.
+            if _is_hosted_call(call_execution):
+                return self.gm.custom_error_response(
+                    409,
+                    "This chat is run by the hosted runner and cannot be "
+                    "started or sent to here.",
+                )
+
+            send_options: dict[str, Any] = {}
+            raw_send_key = request.headers.get("Idempotency-Key")
+            if raw_send_key is not None:
+                try:
+                    if len(raw_send_key) != 36:
+                        raise ValueError
+                    send_key = UUID(raw_send_key)
+                    if str(send_key) != raw_send_key or send_key.version != 4:
+                        raise ValueError
+                except ValueError:
+                    return self.gm.bad_request(
+                        "Idempotency-Key must be a canonical UUIDv4"
+                    )
+                send_options["sdk_send_key"] = send_key
 
             request_data = request.validated_data
 
@@ -534,22 +813,171 @@ class ChatSendMessageView(APIView):
                     f"Invalid request data format. Expected SendChatRequest schema. Errors: {error_details}"
                 )
 
+            asks_initiate = bool(chat_request.initiate_chat)
+            retries_failed_start = asks_initiate and _is_retryable_failed_start(
+                call_execution
+            )
+            # A finished call takes no further messages, whether the request
+            # starts the chat or continues it. Refused before anything is
+            # written. The trusted internal runner is not refused, and neither
+            # is an initiate of a start that failed (see
+            # _is_retryable_failed_start): it may be initiated again.
+            # A retry's claim holds its failed start PENDING: a send is refused.
+            in_retry_claim = not asks_initiate and _is_moved_retry_claim(call_execution)
+            terminal_refusal = (
+                not is_internal_runner
+                and not retries_failed_start
+                and (is_terminal_call(call_execution) or in_retry_claim)
+            )
+            if terminal_refusal:
+                if "sdk_send_key" in send_options and not asks_initiate:
+                    replay = lookup_sdk_chat_send(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        sdk_send_key=send_options["sdk_send_key"],
+                        messages=chat_request.messages or [],
+                        metrics=chat_request.metrics,
+                    )
+                    if replay is not None:
+                        response_data = ChatSendMessageViewResponse(
+                            input_message=replay["input_message"],
+                            output_message=replay["output_message"],
+                            message_history=replay["message_history"],
+                            chat_ended=replay["chat_ended"],
+                        )
+                        return self.gm.success_response(
+                            response_data.model_dump(exclude_none=True)
+                        )
+                return self.gm.custom_error_response(409, FINISHED_CALL_WRITE_REFUSAL)
+
             if chat_request.initiate_chat:
-                if call_execution.test_execution.status not in [
+                # A started chat is not initiated again: that would move
+                # started_at past the turns already stored, and the charge
+                # counts only messages stored since started_at. Checked before
+                # any write. Prompt chats start only through
+                # run_single_prompt_chat, which calls initiate_chat itself, so
+                # they are refused here in every status: a rerun resets a
+                # running prompt call to PENDING with no started_at while its
+                # attempt still runs. A rerun of an SDK chat resets the call
+                # to PENDING with no started_at, so it can start again.
+                started_statuses = (
+                    CallExecution.CallStatus.ONGOING,
+                    CallExecution.CallStatus.ANALYZING,
+                    CallExecution.CallStatus.COMPLETED,
+                    CallExecution.CallStatus.CANCELLED,
+                )
+                source_type = call_execution.test_execution.run_test.source_type
+                # A start claim left behind by an initiate that never finished
+                # may be claimed again (see _is_abandoned_claim).
+                started_at = call_execution.started_at
+                abandoned_claim = started_at is not None and _is_abandoned_claim(
+                    call_execution.id, started_at
+                )
+                if (
+                    (started_at is not None and not abandoned_claim)
+                    or call_execution.status in started_statuses
+                    or source_type == RunTest.SourceTypes.PROMPT
+                ):
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+
+                run_statuses = [
                     TestExecution.ExecutionStatus.RUNNING,
                     TestExecution.ExecutionStatus.EVALUATING,
                     TestExecution.ExecutionStatus.PENDING,
-                ]:
+                ]
+                if call_execution.test_execution.status not in run_statuses:
                     return self.gm.bad_request(
                         "Test execution is not running, evaluating, or pending so no call to be made"
                     )
 
-                message = initiate_chat(
-                    call_execution=call_execution,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    workspace=request.workspace,
+                # The check above reads an unlocked row: claim the first start
+                # in one UPDATE, so two first initiates cannot both start the
+                # chat (the later one would move started_at past turns stored
+                # under the earlier one). The claim matches the start that was
+                # read (none, or an abandoned claim) and holds only while no
+                # message is stored since it. initiate_chat then writes its own
+                # start before its first message, as on the prompt path. The
+                # claim also matches the completed_at that was read, so a call
+                # a sweep closed after the read is not claimed. A retried failed
+                # start, or a stranded claim of one, is claimed PENDING: an outside
+                # FAILED breaks initiate_chat's fence; the release restores it.
+                claimed_at = timezone.now()
+                moved = _is_moved_retry_claim(call_execution) or (
+                    call_execution.status == CallExecution.CallStatus.FAILED
+                    and call_execution.completed_at is None
                 )
+                claim: dict[str, Any] = {"started_at": claimed_at}
+                if moved:
+                    claim["status"] = CallExecution.CallStatus.PENDING
+                claim_qs = CallExecution.objects.filter(
+                    ~Exists(_messages_since(OuterRef("started_at"))),
+                    id=call_execution.id,
+                    status=call_execution.status,
+                    started_at=started_at,
+                    completed_at=call_execution.completed_at,
+                )
+                if not is_internal_runner:
+                    claim_qs = exclude_platform_owned_calls(claim_qs)
+                claimed = claim_qs.update(**claim)
+                if not claimed and _is_moved_retry_claim(call_execution):
+                    # The chat timeout sweep may have put this stranded claim
+                    # back to its failed start since the read: claim that, only
+                    # while the run is open (its roll-up may have failed it).
+                    run_open = TestExecution.all_objects.filter(
+                        id=OuterRef("test_execution_id"), status__in=run_statuses
+                    )
+                    retry_claim_qs = CallExecution.objects.filter(
+                        Exists(run_open),
+                        id=call_execution.id,
+                        status=CallExecution.CallStatus.FAILED,
+                        started_at__isnull=True,
+                        completed_at__isnull=True,
+                    )
+                    if not is_internal_runner:
+                        retry_claim_qs = exclude_platform_owned_calls(retry_claim_qs)
+                    claimed = retry_claim_qs.update(**claim)
+                if not claimed:
+                    if (
+                        not is_internal_runner
+                        and not exclude_platform_owned_calls(
+                            CallExecution.objects.filter(
+                                id=call_execution.id, deleted=False
+                            )
+                        ).exists()
+                    ):
+                        return self.gm.not_found("Call execution not found")
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+                for name, value in claim.items():
+                    setattr(call_execution, name, value)
+
+                message = None
+                try:
+                    message = initiate_chat(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        claimed_at=claimed_at,
+                    )
+                except ChatStartClaimLost:
+                    # Another initiate took over the claim and owns the start.
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+                finally:
+                    if message is None:
+                        self._release_start_claim(
+                            call_execution.id,
+                            claimed_at,
+                            call_execution.started_at,
+                            moved,
+                        )
                 if message is None:
                     return self.gm.bad_request("Failed to initiate chat")
 
@@ -565,6 +993,26 @@ class ChatSendMessageView(APIView):
                 TestExecution.ExecutionStatus.RUNNING,
                 TestExecution.ExecutionStatus.EVALUATING,
             ]:
+                if "sdk_send_key" in send_options:
+                    replay = lookup_sdk_chat_send(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        sdk_send_key=send_options["sdk_send_key"],
+                        messages=chat_request.messages or [],
+                        metrics=chat_request.metrics,
+                    )
+                    if replay is not None:
+                        response_data = ChatSendMessageViewResponse(
+                            input_message=replay["input_message"],
+                            output_message=replay["output_message"],
+                            message_history=replay["message_history"],
+                            chat_ended=replay["chat_ended"],
+                        )
+                        return self.gm.success_response(
+                            response_data.model_dump(exclude_none=True)
+                        )
                 return self.gm.bad_request(
                     "Test execution is not running or evaluating so no call to be made"
                 )
@@ -584,6 +1032,51 @@ class ChatSendMessageView(APIView):
                     )
                     return self.gm.bad_request("Empty messages are not allowed")
 
+            if not is_internal_runner:
+                # Recheck platform ownership and terminal status under a lock on
+                # the call row only, so a send never waits on run-level work.
+                with transaction.atomic():
+                    locked_call = (
+                        exclude_platform_owned_calls(
+                            CallExecution.objects.select_for_update(of=("self",))
+                        )
+                        .filter(
+                            id=call_execution.id,
+                            deleted=False,
+                            test_execution__run_test__organization=user_organization,
+                            test_execution__run_test__deleted=False,
+                        )
+                        .first()
+                    )
+                    if locked_call is None:
+                        return self.gm.not_found("Call execution not found")
+                    if is_terminal_call(locked_call) or _is_moved_retry_claim(
+                        locked_call
+                    ):
+                        if "sdk_send_key" in send_options:
+                            replay = lookup_sdk_chat_send(
+                                call_execution=call_execution,
+                                organization=getattr(request, "organization", None)
+                                or request.user.organization,
+                                workspace=request.workspace,
+                                sdk_send_key=send_options["sdk_send_key"],
+                                messages=chat_request.messages,
+                                metrics=chat_request.metrics,
+                            )
+                            if replay is not None:
+                                response_data = ChatSendMessageViewResponse(
+                                    input_message=replay["input_message"],
+                                    output_message=replay["output_message"],
+                                    message_history=replay["message_history"],
+                                    chat_ended=replay["chat_ended"],
+                                )
+                                return self.gm.success_response(
+                                    response_data.model_dump(exclude_none=True)
+                                )
+                        return self.gm.custom_error_response(
+                            409, FINISHED_CALL_WRITE_REFUSAL
+                        )
+
             response = send_message_to_chat(
                 call_execution=call_execution,
                 organization=getattr(request, "organization", None)
@@ -591,6 +1084,8 @@ class ChatSendMessageView(APIView):
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
+                final_turn=bool(chat_request.final_turn),
+                **send_options,
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")
@@ -606,6 +1101,12 @@ class ChatSendMessageView(APIView):
 
         except (CallExecution.DoesNotExist, Http404):
             return self.gm.not_found("Call execution not found")
+        except SDKPromptChatSendOutcomeUnknown as e:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT, str(e), code=e.code
+            )
+        except SDKPromptChatSendConflict as e:
+            return self.gm.bad_request(str(e))
         except ValidationError as e:
             return self.gm.bad_request(
                 f"Invalid request data format. Expected SendChatRequest schema. Errors: {str(e)}"
@@ -656,7 +1157,11 @@ class ChatSDKCodeView(APIView):
             except RunTest.DoesNotExist:
                 return self.gm.not_found("Run test not found")
 
-            rendered_code = CHAT_SDK_CODE.format(run_id=run_test.id)
+            # The SDK defaults to Future AGI Cloud: off it, name this install's
+            # API next to the keys.
+            rendered_code = CHAT_SDK_CODE.format(
+                run_id=run_test.id, base_url_export=sdk_base_url_export()
+            )
 
             return self.gm.success_response(
                 {

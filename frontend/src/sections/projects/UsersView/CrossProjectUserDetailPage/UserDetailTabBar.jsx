@@ -15,6 +15,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetWorkspaceSavedViews,
@@ -32,13 +33,13 @@ const FIXED_TABS = [
   {
     key: "sessions",
     label: "Sessions",
-    icon: "mdi:account-group-outline",
+    icon: "solar:users-group-rounded-linear",
     shortcut: "1",
   },
   {
     key: "traces",
     label: "Trace",
-    icon: "mdi:link-variant",
+    icon: "solar:link-linear",
     shortcut: "2",
   },
 ];
@@ -202,8 +203,13 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             setSaveViewAnchor(null);
             setIsSavingView(false);
           },
-          onError: () => {
-            enqueueSnackbar("Failed to create view", { variant: "error" });
+          onError: (err) => {
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to create view"),
+              {
+                variant: "error",
+              },
+            );
             setIsSavingView(false);
           },
         },
@@ -244,7 +250,19 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
 
   const handleRenameSubmit = useCallback(
     (viewId, newName) => {
-      updateSavedView({ id: viewId, name: newName });
+      updateSavedView(
+        { id: viewId, name: newName },
+        {
+          onError: (err) =>
+            enqueueSnackbar(
+              getRequestErrorMessage(err, "Failed to rename view"),
+              {
+                variant: "error",
+              },
+            ),
+        },
+      );
+      // Always exit edit mode — a lingering rename state would re-submit on blur.
       setRenamingId(null);
     },
     [updateSavedView],
@@ -257,8 +275,9 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
         alignItems: "center",
         minHeight: 36,
         gap: 1,
-        flex: 1,
-        minWidth: 0,
+        // No zero floor: the bar keeps its tabs' size and the scroller below
+        // takes the squeeze, as in ObserveTabBar.
+        flex: "1 1 auto",
       }}
     >
       <Box
@@ -286,9 +305,20 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               // display state back into the URL before the apply useEffect
               // gets a chance to clear it.
               setActiveViewConfig(null);
-              setSearchParams(new URLSearchParams({ userTab: key }), {
-                replace: true,
-              });
+              const next = new URLSearchParams({ userTab: key });
+              // Keep the date window when moving between Sessions and Trace,
+              // so a range the user widened (or one carried over from the
+              // Users list) does not snap back to Today. A saved view's
+              // window stays with that view.
+              if (FIXED_TABS.some((t) => t.key === activeTab)) {
+                ["sessionDateFilter", "primaryTraceDateFilter"].forEach(
+                  (param) => {
+                    const value = searchParams.get(param);
+                    if (value) next.set(param, value);
+                  },
+                );
+              }
+              setSearchParams(next, { replace: true });
               onTabChange?.(key, key);
             }}
           />
@@ -309,7 +339,9 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
           alignItems: "center",
           gap: "4px",
           flex: 1,
-          minWidth: 0,
+          width: 0,
+          // A smaller floor on narrow screens keeps the toolbar beside it.
+          minWidth: customViews.length > 0 ? { xs: 80, md: 160 } : 0,
           overflowX: "auto",
           overflowY: "hidden",
           scrollbarWidth: "thin",
@@ -371,7 +403,11 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             "&:hover": { bgcolor: "background.neutral" },
           }}
         >
-          <Iconify icon="mdi:plus" width={16} sx={{ color: "text.primary" }} />
+          <Iconify
+            icon="solar:add-linear"
+            width={16}
+            sx={{ color: "text.primary" }}
+          />
         </ButtonBase>
       </CustomTooltip>
 
@@ -381,6 +417,7 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
         onClose={() => setSaveViewAnchor(null)}
         onSave={handleSaveViewConfirm}
         isLoading={isSavingView}
+        existingNames={customViews.map((v) => v.name)}
       />
     </Box>
   );

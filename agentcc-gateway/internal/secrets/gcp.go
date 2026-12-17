@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // GCPConfig configures the GCP Secret Manager backend.
@@ -82,7 +84,7 @@ func (g *GCPBackend) Resolve(uri string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("gcp: HTTP %d: %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("gcp: HTTP %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
 	}
 
 	var result struct {

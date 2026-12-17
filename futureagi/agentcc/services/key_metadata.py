@@ -1,0 +1,124 @@
+"""Gateway API key metadata names that only the platform may set.
+
+The gateway's auth plugin copies every stored metadata entry ``name`` into
+the request as ``key_<name>``. These names land on slots the gateway reads
+as the key's identity and permissions after authentication:
+
+* ``org_id`` -> ``key_org_id``: which organization's config and provider
+  credentials serve the request (tenant/resolve.go, cache/scope.go).
+* ``user_id`` -> ``key_user_id``: the person the key acts for (the key
+  store's Identity). The platform sets it from the user it provisions the
+  key for, and from the stored key's user on sync.
+* ``type`` -> ``key_type``: internal, managed or byok, which picks the
+  providers allowed and whether credits apply (provider_failover.go,
+  handlers.go, plugins/credits/credits.go).
+* ``access_groups`` -> ``key_access_groups``: model alias access.
+* ``team`` and ``role`` -> ``key_team`` and ``key_role``: RBAC, budgets and
+  audit (plugins/rbac/rbac.go, plugins/audit/audit.go).
+* ``allow_policy_override`` -> ``key_allow_policy_override``: per-request
+  guardrail policy overrides (guardrails/plugin.go).
+* ``workspace_id``, ``end_users``, ``billing``, ``scopes``,
+  ``budget_limit_usd`` and ``budget_period``: the workspace a key is issued
+  for, whether it may act for the organization's end users, who pays for it,
+  and a platform-minted key's scope and spend budget. The gateway takes
+  these, with ``org_id``, ``user_id`` and ``allow_policy_override``, from the
+  platform alone (platformSetMetadataKeys in internal/auth/keystore.go).
+
+The reserved names are the gateway's whole list, ``RESERVED_KEY_METADATA`` in
+``agentcc/validators.py``, which also covers the key's own fields (``id``,
+``name``, ``owner``, ``key_type``) and the platform's account markers.
+Names starting with ``auth_`` or ``key_`` are reserved as well, so a later
+slot cannot be reached the same way. One of them is the platform's speech
+marker, ``auth_platform_speech`` -> ``key_auth_platform_speech``: whether a
+key limited to its organization's providers may use the platform's speech
+credentials (server/handlers_speech.go). The platform stores it on its own
+keys (the hosted harness's simulated caller) as a value bound to the key and
+to this deployment's secret, and sends the gateway ``"true"`` only when the
+stored value matches, so neither a value a caller stored before the prefix
+was reserved nor a guessed one is ever sent.
+"""
+
+import hashlib
+import hmac
+
+from django.conf import settings
+
+from agentcc.validators import RESERVED_KEY_METADATA
+
+# One list for the API, the key sync and the gateway: every name the gateway
+# reserves, the ones it takes from the platform included.
+RESERVED_KEY_METADATA_NAMES = RESERVED_KEY_METADATA
+RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_")
+RESERVED_KEY_METADATA_MESSAGE = (
+    "Metadata names "
+    + ", ".join(sorted(RESERVED_KEY_METADATA_NAMES))
+    + ", and names starting with "
+    + " or ".join(RESERVED_KEY_METADATA_PREFIXES)
+    + ", are reserved for the platform."
+)
+
+PLATFORM_SPEECH_RELAY = "auth_platform_speech"
+# The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
+# the platform's simulator calls, charged on the episode, never billed as gateway requests.
+RL_SESSION_METERING_PURPOSE = "rl_session_metering"
+
+
+def platform_speech_marker(gateway_key_id):
+    """The value the platform stores to mark a key for its speech relay.
+
+    Bound to the key and to this deployment's secret, so it cannot be copied
+    to another key or guessed.
+    """
+    message = f"platform-speech:{gateway_key_id}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
+
+
+def platform_speech_relay(metadata, gateway_key_id):
+    """Whether a key's stored metadata carries the platform's speech marker
+    for that key."""
+    if not gateway_key_id or not isinstance(metadata, dict):
+        return False
+    value = metadata.get(PLATFORM_SPEECH_RELAY)
+    # Compared as bytes: a stored value is caller data, and compare_digest on
+    # str raises on any non-ASCII character, which would fail every key's sync.
+    return isinstance(value, str) and hmac.compare_digest(
+        value.encode("utf-8", "surrogatepass"),
+        platform_speech_marker(gateway_key_id).encode(),
+    )
+
+
+def reserved_key_metadata_names(metadata):
+    """The reserved names present in ``metadata``, sorted."""
+    if not isinstance(metadata, dict):
+        return []
+    return sorted(
+        name
+        for name in metadata
+        if str(name) in RESERVED_KEY_METADATA_NAMES
+        or str(name).startswith(RESERVED_KEY_METADATA_PREFIXES)
+    )
+
+
+def platform_key_metadata(
+    metadata, organization_id, *, user_id=None, speech_relay=False
+):
+    """Key metadata as the platform sends it to the gateway.
+
+    Reserved names are dropped and ``org_id`` is always the key's own
+    organization, so a stored value can never point a key at another
+    organization or change what kind of key it is. ``user_id`` is sent only
+    from ``user_id``, the person the platform issues the key for, never from
+    the metadata passed in. The platform's speech marker is sent only when
+    ``speech_relay`` says the platform marked the key, never from the
+    metadata passed in.
+    """
+    metadata = metadata if isinstance(metadata, dict) else {}
+    reserved = set(reserved_key_metadata_names(metadata))
+    cleaned = {name: value for name, value in metadata.items() if name not in reserved}
+    if organization_id:
+        cleaned["org_id"] = str(organization_id)
+    if user_id:
+        cleaned["user_id"] = str(user_id)
+    if speech_relay:
+        cleaned[PLATFORM_SPEECH_RELAY] = "true"
+    return cleaned

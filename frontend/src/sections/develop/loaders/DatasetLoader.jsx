@@ -21,7 +21,7 @@ const textStatusMapper = {
   "failed-to-generate-synthetic": {
     title: "Failed to generate synthetic data",
     description:
-      "Something went wrong while generating synthetic data. Please click on configure rto re-generate or edit configuration",
+      "Something went wrong while generating synthetic data. Please click on configure to re-generate or edit configuration.",
     buttonTitle: "Configure Synthetic Data ",
   },
   "regenerating-synthetic": {
@@ -36,6 +36,7 @@ export default function DatasetLoader({
   icon = "/assets/icons/action_buttons/ic_configure.svg",
   onAction = () => {},
   status = "default-synthetic",
+  errorMessage = null,
   gridApiRef,
   isSyntheticDataset,
   updateProcessingSyntheticData,
@@ -47,9 +48,13 @@ export default function DatasetLoader({
     title,
     description: fallbackDescription,
     buttonTitle,
-  } = textStatusMapper[status];
+  } = textStatusMapper[status] || textStatusMapper["default-synthetic"];
   const description = failureReason || fallbackDescription;
   const hideProgress = status === "failed-to-generate-synthetic";
+  const shownDescription =
+    hideProgress && typeof errorMessage === "string" && errorMessage.trim()
+      ? errorMessage.trim()
+      : description;
 
   useEffect(() => {
     if (hideProgress || !isSyntheticDataset) return;
@@ -98,7 +103,7 @@ export default function DatasetLoader({
               justifyContent: "center",
               alignItems: "center",
               borderRadius: "50%",
-              bgcolor: "red.o5",
+              bgcolor: "status.danger.bg",
               height: "68px",
               width: "68px",
             }}
@@ -107,7 +112,7 @@ export default function DatasetLoader({
               sx={{
                 height: "29px",
                 width: "29px",
-                bgcolor: "red.500",
+                bgcolor: "status.danger.solid",
               }}
               src="/assets/icons/ic_critical.svg"
             />
@@ -125,17 +130,21 @@ export default function DatasetLoader({
             variant="s1"
             color={"text.primary"}
             fontWeight={"fontWeightRegular"}
+            data-testid={hideProgress ? "synthetic-generation-error" : undefined}
             sx={{
               maxWidth: "432px",
+              textAlign: "center",
             }}
           >
-            {description}
+            {shownDescription}
           </Typography>
         </Stack>
         <ShowComponent condition={!hideProgress}>
           <LinearProgress
             variant="determinate"
             value={progress}
+            aria-label="Dataset progress"
+            aria-valuetext={`${progress}% completed`}
             sx={{
               height: theme.spacing(0.5),
               borderRadius: theme.spacing(2),
@@ -163,10 +172,9 @@ export default function DatasetLoader({
           onClick={onAction}
           startIcon={
             <SvgColor
+              width={16}
               src={icon}
               sx={{
-                height: 16,
-                width: 16,
                 color: "text.primary",
               }}
             />
@@ -186,6 +194,7 @@ DatasetLoader.propTypes = {
   icon: PropTypes.string,
   onAction: PropTypes.func,
   status: PropTypes.string,
+  errorMessage: PropTypes.string,
   gridApiRef: PropTypes.any,
   isSyntheticDataset: PropTypes.bool,
   updateProcessingSyntheticData: PropTypes.func,
