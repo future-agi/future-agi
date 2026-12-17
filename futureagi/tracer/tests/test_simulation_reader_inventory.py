@@ -911,6 +911,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="feedbacks",
         ),
     },
+    "model_hub.services.dataset_imports": {
+        "trace_match_items": filed(
+            PROJECT_SET,
+            why=(
+                "dataset import from traces: root spans of one project, which the "
+                "source resolver takes from Project.no_workspace_objects scoped to the "
+                "request's workspace and organization; bounded and refused past the cap"
+            ),
+        ),
+    },
     "model_hub.services.skills_hub.v11.adoption": {
         "adoption_summary": filed(
             NO_SPAN_TABLE,
@@ -3313,13 +3323,16 @@ ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
     # tracer.utils.request_authority.project_queryset_for_request, a manager
     # that leaves out simulation projects, and takes no run scope, so it never
-    # opens a hidden project.
+    # opens a hidden project. Task comparison trace steps take the same
+    # manager's ids (model_hub.views.experiment_run_traces._project_ids) and
+    # refuse any project id outside them.
     "read_trace_detail": (
         None,
         frozenset(
             {
                 _DETAIL_FILE,
                 "model_hub/services/eval_log_source_navigation.py",
+                "model_hub/services/task_trace_steps.py",
                 "tracer/services/clickhouse/v2/query_builders/trace_detail.py",
                 "tracer/views/trace.py",
             }
