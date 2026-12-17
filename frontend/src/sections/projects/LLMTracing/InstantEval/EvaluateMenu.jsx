@@ -1,9 +1,20 @@
 import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Menu, MenuItem, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Divider,
+  Menu,
+  MenuItem,
+  Typography,
+} from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
+import { Link as RouterLink } from "react-router-dom";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
 import { unitMeta } from "./instantEvalUnits";
 import { pillSx } from "../toolbarStyles";
 
@@ -25,22 +36,33 @@ ActionLock.propTypes = {
  * given; with none, nothing renders. Instant eval and Insights are
  * Enterprise: without them an action is marked and still opens, onto the
  * upgrade gate its page shows.
+ *
+ * With the Insights hub on, each item says in one short line what it does
+ * and its tooltip says the rest and where the result lands (Insights › Ask,
+ * Reports or Topics). `topicsHref` then adds, after a divider, "Sort into
+ * topics · Always on", a link to the project's Topics.
  */
 export default function EvaluateMenu({
   unit,
   onAsk,
   onFindPatterns,
   onAddEvaluators,
+  topicsHref,
 }) {
   const [anchor, setAnchor] = useState(null);
   const menuId = useId();
+  const hub = useInsightsHubEnabled();
+  const sortIntoTopics = hub ? topicsHref : undefined;
   const meta = unitMeta(unit);
   const actions = [
     onAsk && {
       key: "ask",
       icon: "solar:magic-stick-3-linear",
       title: "Ask a question",
-      detail: `Jev answers it for a sample or every ${meta.noun} in view; the first answers come in seconds.`,
+      detail: hub
+        ? "AI judge answers it"
+        : `Jev answers it for a sample or every ${meta.noun} in view; the first answers come in seconds.`,
+      tip: `Jev, the AI judge, answers it for a sample or every ${meta.noun} in view. Result: Insights › Ask`,
       feature: CAPABILITY.INSTANT_EVAL,
       onClick: onAsk,
     },
@@ -48,7 +70,10 @@ export default function EvaluateMenu({
       key: "patterns",
       icon: "solar:chart-square-linear",
       title: "Find patterns",
-      detail: `Start an Insights report on these ${meta.plural}.`,
+      detail: hub
+        ? "New report"
+        : `Start an Insights report on these ${meta.plural}.`,
+      tip: `A report on these ${meta.plural}. Result: Insights › Reports`,
       feature: CAPABILITY.INSIGHTS,
       onClick: onFindPatterns,
     },
@@ -56,12 +81,70 @@ export default function EvaluateMenu({
       key: "evaluators",
       icon: "solar:list-check-linear",
       title: "Add evaluators",
-      detail: "Run saved evaluators on this view, once or continuously.",
+      detail: hub
+        ? "Saved evaluators"
+        : "Run saved evaluators on this view, once or continuously.",
+      tip: "Run saved evaluators on this view, once or continuously",
       onClick: onAddEvaluators,
+    },
+    sortIntoTopics && {
+      key: "topics",
+      divider: true,
+      icon: "solar:widget-4-linear",
+      title: "Sort into topics",
+      detail: "Always on",
+      tip: `Groups every ${meta.noun} by itself. Result: Insights › Topics`,
+      feature: CAPABILITY.INSIGHTS,
+      // A way to another page is a link, so it opens in a new tab too.
+      link: { component: RouterLink, to: sortIntoTopics },
     },
   ].filter(Boolean);
   if (!actions.length) return null;
   const open = Boolean(anchor);
+
+  const itemBody = (action) => (
+    <Box
+      sx={{ display: "flex", alignItems: "flex-start", gap: 1.25, minWidth: 0 }}
+    >
+      <Box
+        sx={{
+          width: 28,
+          height: 28,
+          borderRadius: "6px",
+          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "text.secondary",
+          bgcolor: "action.hover",
+        }}
+      >
+        <Iconify icon={action.icon} width={16} />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" fontWeight={600}>
+          {action.title}
+          {action.feature && (
+            <ActionLock feature={action.feature} sx={{ ml: 0.75 }} />
+          )}
+        </Typography>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          component="p"
+          sx={{ lineHeight: 1.4 }}
+        >
+          {action.detail}
+          {/* The tooltip's words, for a reader that never hovers. */}
+          {hub && (
+            <Box component="span" sx={visuallyHidden}>
+              {`. ${action.tip}`}
+            </Box>
+          )}
+        </Typography>
+      </Box>
+    </Box>
+  );
 
   return (
     <>
@@ -97,57 +180,37 @@ export default function EvaluateMenu({
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         MenuListProps={{ "aria-labelledby": `${menuId}-button`, dense: true }}
         slotProps={{
-          paper: { sx: { mt: 0.5, borderRadius: "8px", width: 400 } },
+          // With the hub on each line is short, so the menu is narrower.
+          paper: {
+            sx: { mt: 0.5, borderRadius: "8px", width: hub ? 280 : 400 },
+          },
         }}
       >
-        {actions.map((action) => (
-          <MenuItem
-            key={action.key}
-            onClick={() => {
-              setAnchor(null);
-              action.onClick();
-            }}
-            sx={{
-              alignItems: "flex-start",
-              gap: 1.25,
-              py: 1,
-              px: 1.5,
-              whiteSpace: "normal",
-            }}
-          >
-            <Box
-              sx={{
-                width: 28,
-                height: 28,
-                borderRadius: "6px",
-                flexShrink: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "text.secondary",
-                bgcolor: "action.hover",
+        {actions
+          .flatMap((action) => [
+            action.divider && <Divider key={`${action.key}-divider`} />,
+            <MenuItem
+              key={action.key}
+              {...action.link}
+              onClick={() => {
+                setAnchor(null);
+                action.onClick?.();
               }}
+              sx={{ py: 1, px: 1.5, whiteSpace: "normal" }}
             >
-              <Iconify icon={action.icon} width={16} />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography variant="body2" fontWeight={600}>
-                {action.title}
-                {action.feature && (
-                  <ActionLock feature={action.feature} sx={{ ml: 0.75 }} />
-                )}
-              </Typography>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                component="p"
-                sx={{ lineHeight: 1.4 }}
+              {/* With the hub on, the tooltip says the rest and where the
+                  result lands. */}
+              <CustomTooltip
+                show={hub}
+                describeChild
+                title={action.tip}
+                placement="left"
               >
-                {action.detail}
-              </Typography>
-            </Box>
-          </MenuItem>
-        ))}
+                {itemBody(action)}
+              </CustomTooltip>
+            </MenuItem>,
+          ])
+          .filter(Boolean)}
       </Menu>
     </>
   );
@@ -158,4 +221,6 @@ EvaluateMenu.propTypes = {
   onAsk: PropTypes.func,
   onFindPatterns: PropTypes.func,
   onAddEvaluators: PropTypes.func,
+  // The project's Topics in the Insights hub (shown with the hub on).
+  topicsHref: PropTypes.string,
 };

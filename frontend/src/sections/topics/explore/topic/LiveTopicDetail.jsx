@@ -59,6 +59,7 @@ import TopicFacts, { headerChips } from "./TopicFacts";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
+import { checkQuestion, explainQuestion } from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -897,6 +898,19 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
+  // The overview row's ⋯ › Explain in Reports opens this page with
+  // ?action=report: once the topic has read, its sessions go to a new
+  // report as this page's own New report sends them. `startReport` is set
+  // below, on each render that has the topic.
+  const startReport = useRef(null);
+  const asksReport = params.get("action") === "report";
+  useEffect(() => {
+    if (!asksReport || !startReport.current) return;
+    const next = new URLSearchParams(params);
+    next.delete("action");
+    setParams(next, { replace: true });
+    startReport.current();
+  }, [asksReport, data, params, setParams]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
@@ -1016,10 +1030,15 @@ function ScopedTopic({ cohort, filters, start, end }) {
     href: path(topic.id),
     from: `From topic: ${topic.name}`,
   };
+  // Written from the topic's reported cause when Topics found one, as the
+  // topic's other hand-offs write it; else whether its requests resolved.
+  const cause = cohort ? "" : String(topic.root_cause?.text || "").trim();
   const askQuestions = [
     {
       answerType: "yes_no",
-      question: `Was the request for “${topic.name}” resolved?`,
+      question: cause
+        ? checkQuestion({ name: topic.name, insight: { root_cause: cause } })
+        : `Was the request for “${topic.name}” resolved?`,
     },
   ];
   // Starts an explanation of a move that fits a change by timing (the
@@ -1067,6 +1086,9 @@ function ScopedTopic({ cohort, filters, start, end }) {
     if (whyHref) return () => navigate(whyHref, { state: whyState });
     return null;
   };
+  const writtenFrom = cause ? "root_cause" : "resolution";
+  // The answer you want less of: the cause showing, or not resolving.
+  const problem = cause ? "Yes" : "No";
   const handoff = async (ask) => {
     if (busy) return;
     setError(null);
@@ -1094,6 +1116,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
             source: "Topics",
             back: backToTopic,
             questions: askQuestions,
+            writtenFrom,
+            problem,
           },
           { target: "hub" },
         ),
@@ -1142,14 +1166,19 @@ function ScopedTopic({ cohort, filters, start, end }) {
         ask
           ? askLink(
               projectId,
-              { ...base, questions: askQuestions },
+              { ...base, questions: askQuestions, writtenFrom, problem },
               { target: "hub" },
             )
           : insightsReportLink(
               projectId,
               {
                 ...base,
-                question: `What prevents resolution for “${topic.name}”?`,
+                // As the design words a report from a topic, and its banner.
+                question: explainQuestion(lens, topic.name),
+                back: {
+                  ...backToTopic,
+                  from: `From Topics: ${data.lens?.name || lens} · ${topic.name}`,
+                },
               },
               { target: "hub" },
             ),
@@ -1161,6 +1190,10 @@ function ScopedTopic({ cohort, filters, start, end }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   };
+  // What ?action=report starts (above), for those who may start runs (as the
+  // ⋯ menu's New report): nothing for a topic with no sessions.
+  startReport.current =
+    canRun && topic.sessions > 0 ? () => handoff(false) : null;
   // The ⋯ menu's changes, each with its message, where the page goes after
   // it, and where Undo brings it back.
   const editTopic = (body, extra = {}) => {
@@ -1480,6 +1513,26 @@ function ScopedTopic({ cohort, filters, start, end }) {
                 {...range}
               />
             ))}
+          {/* Without explanations, the header keeps the design's Explain:
+              a new report on the topic's sessions. */}
+          {canRun && topic.sessions > 0 && !why.on && (
+            <Tooltip
+              title={`New report on these ${formatCount(topic.sessions)} ${units}`}
+              arrow
+              describeChild
+            >
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                disabled={busy}
+                startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
+                onClick={() => handoff(false)}
+              >
+                Explain
+              </Button>
+            </Tooltip>
+          )}
           {canRun && topic.sessions > 0 && (
             <Button
               size="small"

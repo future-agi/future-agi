@@ -114,6 +114,8 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     loadMore: () => {},
     refetch: () => {},
   }),
+  // No question is answered live in these pages.
+  useInstantEvalLive: () => ({ runs: [], isLoading: false }),
 }));
 vi.mock("../useAskRun", async (importOriginal) => {
   const actual = await importOriginal();
@@ -1226,6 +1228,25 @@ describe("the Ask page", () => {
       unit: "sessions",
       tab: "sessions",
     });
+  });
+
+  // A reviewer reaches the first question of a project that has runs.
+  it("previews nothing asked yet in the hub with ?state=empty", async () => {
+    fakes.runs = [historyItem("task-sessions", "sessions", QUESTION)];
+    fakes.askRuns["task-sessions"] = doneRun;
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`, { hub: true });
+    // No run opens over it: the composer waits for the first question.
+    expect(where().params).toEqual({ state: "empty" });
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toBeInTheDocument();
+    // The rail lists no past question.
+    const show = screen.queryByRole("button", { name: "Show past questions" });
+    if (show) fireEvent.click(show);
+    expect(screen.getByText("No questions yet")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: `Open the run: ${QUESTION}` }),
+    ).toBeNull();
   });
 
   it("walks the table's traces with the drawer's Next and Previous", () => {

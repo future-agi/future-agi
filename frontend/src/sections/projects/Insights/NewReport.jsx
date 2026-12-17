@@ -70,14 +70,21 @@ import {
   spreadPick,
   storedScope,
   toPopulation,
+  topicCostNote,
 } from "./insightsScope";
 import NewReportTune from "./NewReportTune";
+import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
+import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "./PreviewExamples";
 import ActionCreditNote from "./ActionCreditNote";
 
 const DRAFT_EXAMPLES = 5;
+const capitalise = (text) =>
+  text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 const PREVIEW_EXAMPLES = 3;
 const SMALL_POPULATION = 20;
 
@@ -285,6 +292,7 @@ LensPicker.propTypes = {
 export default function NewReport({
   projectId,
   seed,
+  sourceShown = false,
   initialLens,
   configs,
   onCancel,
@@ -292,6 +300,18 @@ export default function NewReport({
 }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
+  // A report on a topic's units says, by its sample, why it costs more than
+  // Topics did to sort them, with the project's prices where it is billed.
+  const sourceText = String(seed?.source ?? "");
+  const fromTopic =
+    inHub && (Boolean(seed?.topic) || /^Topics(:|$)/.test(sourceText));
+  const topicPricing = useLiveRead(
+    "pricing",
+    { project_id: projectId },
+    fromTopic,
+  );
+  const topicsConfig = useTopicsConfig(fromTopic ? projectId : null);
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");
   const fixedPopulation = useMemo(
@@ -601,7 +621,8 @@ export default function NewReport({
         sx={{ mb: 0 }}
       />
 
-      {seed?.source && (
+      {/* In the hub the page's own banner says where it came from. */}
+      {seed?.source && !sourceShown && (
         <Alert
           severity="info"
           icon={<Iconify icon="solar:link-linear" width={20} />}
@@ -764,27 +785,54 @@ export default function NewReport({
                 </Stack>
               ) : null}
             </Box>
-            <TextField
-              select
-              size="small"
-              label="Sample size"
-              value={draft.sampleSize}
-              onChange={(event) =>
-                update({ sampleSize: Number(event.target.value) })
-              }
-              disabled={busy}
-              sx={{ width: 140 }}
-            >
-              {sampleSizeOptions(draft.sampleSize).map((size) => (
-                <MenuItem key={size} value={size}>
-                  {formatCount(size)}
-                </MenuItem>
-              ))}
-            </TextField>
+            {inHub ? (
+              // One big number, as the design draws the sample; its tooltip
+              // says what share of the scope that is.
+              <SampleSizePicker
+                value={draft.sampleSize}
+                options={sampleSizeOptions(draft.sampleSize)}
+                total={total}
+                isLowerBound={Boolean(population?.isLowerBound)}
+                unit={draft.unit}
+                handedOver={fixed}
+                costNote={
+                  fromTopic
+                    ? topicCostNote({
+                        one: UNITS[draft.unit]?.noun,
+                        pricing: topicPricing.data,
+                        model: topicsConfig.data?.reading_model,
+                        basic: topicsConfig.data?.reading_mode === "basic",
+                      })
+                    : undefined
+                }
+                disabled={busy}
+                onChange={(size) => update({ sampleSize: size })}
+              />
+            ) : (
+              <TextField
+                select
+                size="small"
+                label="Sample size"
+                value={draft.sampleSize}
+                onChange={(event) =>
+                  update({ sampleSize: Number(event.target.value) })
+                }
+                disabled={busy}
+                sx={{ width: 140 }}
+              >
+                {sampleSizeOptions(draft.sampleSize).map((size) => (
+                  <MenuItem key={size} value={size}>
+                    {formatCount(size)}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
             {sentence && (
               <Typography variant="body2" color="text.secondary">
-                {sentence}
-                {estimate ? ` · ${estimate}` : ""}
+                {/* In the hub the sample is the one number: the line keeps
+                    the time and the cost. */}
+                {inHub ? capitalise(estimate) : sentence}
+                {estimate && !inHub ? ` · ${estimate}` : ""}
                 {credits?.estimate > 0
                   ? ` · ${creditWords(credits.estimate)}`
                   : ""}
@@ -1097,6 +1145,8 @@ export default function NewReport({
 NewReport.propTypes = {
   projectId: PropTypes.string.isRequired,
   seed: PropTypes.object,
+  // The page already shows where the seed came from (the hub's banner).
+  sourceShown: PropTypes.bool,
   initialLens: PropTypes.string,
   configs: PropTypes.array,
   onCancel: PropTypes.func.isRequired,

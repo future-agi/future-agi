@@ -19,6 +19,14 @@ const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   // The project's Topics settings read (E01), for "How Topics counts".
   topicsConfig: { data: undefined, isLoading: true, isError: false },
+  // The project's prices (E38), for the popover's cost line.
+  pricing: { data: undefined, isLoading: true, isError: false },
+}));
+
+vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useLiveRead: (kind) =>
+    kind === "pricing" ? state.pricing : { data: undefined },
 }));
 
 vi.mock("src/sections/topics/why/useChangeCount", async (importOriginal) => ({
@@ -64,6 +72,7 @@ function LocationProbe() {
 const renderFrame = ({
   url = "/dashboard/insights/p1/topics",
   projectId = "p1",
+  projectSource,
   activeTab = "topics",
   tabs = ALL_TABS,
   children = <div>tab page</div>,
@@ -72,7 +81,12 @@ const renderFrame = ({
     <HelmetProvider>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[url]}>
-          <HubFrame projectId={projectId} activeTab={activeTab} tabs={tabs}>
+          <HubFrame
+            projectId={projectId}
+            projectSource={projectSource}
+            activeTab={activeTab}
+            tabs={tabs}
+          >
             {children}
           </HubFrame>
           <LocationProbe />
@@ -121,6 +135,7 @@ beforeEach(() => {
     isError: false,
   };
   state.topicsConfig = { data: undefined, isLoading: true, isError: false };
+  state.pricing = { data: undefined, isLoading: true, isError: false };
   setTopicsTabOverride(true);
   setWhyExplainerOverride(true);
 });
@@ -330,6 +345,59 @@ describe("the How they fit together popover", () => {
     expect(window.getComputedStyle(dialog).width).toBe("420px");
   });
 
+  // The prices a billed project reads (E38): per 1,000 units.
+  const BILLED = {
+    billed: true,
+    per_1k: {
+      topics: { fast: 1.5, balanced: 2.2, thorough: 3 },
+      ask: 59,
+      reports: 1000,
+    },
+  };
+
+  it("says what each tab costs for 1,000 of the project's units", () => {
+    state.pricing = { data: BILLED, isLoading: false };
+    state.topicsConfig = {
+      data: { ...LIVE_CONFIG, reading_model: "balanced" },
+      isLoading: false,
+    };
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    const dialog = openFit();
+    expect(
+      within(dialog).getByText(
+        "Credits per 1,000 sessions: Topics ~2.2 · Ask ~59 · Reports ~1,000",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the project's unit and leaves out a tab it does not have", () => {
+    state.pricing = { data: BILLED, isLoading: false };
+    state.topicsConfig = {
+      data: { unit_label: { one: "call", many: "calls" } },
+      isLoading: false,
+    };
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      tabs: ["ask", "reports"],
+    });
+    expect(
+      within(openFit()).getByText(
+        "Credits per 1,000 calls: Ask ~59 · Reports ~1,000",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["nothing is billed", { billed: false, per_1k: BILLED.per_1k }],
+    ["the prices are unread", undefined],
+  ])("has no cost line while %s", (_label, data) => {
+    state.pricing = { data, isLoading: false };
+    state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    expect(within(openFit()).queryByText(/^Credits per/)).toBeNull();
+  });
+
   it("opens the Topics settings from Open Settings and closes", async () => {
     state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
     renderFrame({ url: "/dashboard/insights/p1/topics?lens=short" });
@@ -429,5 +497,106 @@ describe("the header's inert scope controls", () => {
     renderFrame({ url, projectId, activeTab: projectId ? "topics" : "ask" });
     expect(screen.getByText("Past 7D").closest("button")).toBeDisabled();
     expect(screen.queryByText("Date range")).toBeNull();
+  });
+
+  // The changes list reads this week against last; an explanation reads the
+  // change it explains.
+  it.each([
+    [
+      "the changes list",
+      "/dashboard/insights/p1/reports/why",
+      "This week against last",
+    ],
+    [
+      "an explanation",
+      "/dashboard/insights/p1/reports/why/e1",
+      "Set by the change being explained",
+    ],
+    ["Ask", "/dashboard/insights/p1/ask", "Set in the question’s scope"],
+  ])("says why they rest on %s", async (_label, url, tip) => {
+    renderFrame({ url, activeTab: url.includes("/ask") ? "ask" : "reports" });
+    fireEvent.mouseOver(
+      screen.getByText("Date range").closest("button").parentElement,
+    );
+    expect(await screen.findByText(tip)).toBeInTheDocument();
+  });
+});
+
+// The Observe tab bar's keys work in the hub too.
+describe("the hub's keyboard shortcuts", () => {
+  const press = (key, init = {}, target = document.body) =>
+    fireEvent.keyDown(target, { key, ...init });
+
+  it("opens Reports on A and Topics on T", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    press("a");
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    press("T");
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it.each([
+    ["1", "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace"],
+    ["2", "/dashboard/observe/p1/sessions?tab=sessions"],
+    ["3", "/dashboard/observe/p1/users?tab=users"],
+  ])("opens the project's view on %s", (key, to) => {
+    renderFrame({
+      url: "/dashboard/insights/p1/reports",
+      activeTab: "reports",
+    });
+    press(key);
+    expect(location()).toBe(to);
+  });
+
+  it("has no Sessions or Users to open on a voice project", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      projectSource: "simulator",
+    });
+    press("2");
+    press("3");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    press("1");
+    expect(location()).toBe(
+      "/dashboard/observe/p1/llm-tracing?tab=traces&selectedTab=trace",
+    );
+  });
+
+  it("keeps the open tab's report", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/reports?report=r1",
+      activeTab: "reports",
+    });
+    press("a");
+    expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
+  });
+
+  it("leaves a key typed into a field, with a modifier or held down", () => {
+    renderFrame({
+      url: "/dashboard/insights/p1/ask",
+      activeTab: "ask",
+      children: <input aria-label="Question" />,
+    });
+    const field = screen.getByRole("textbox", { name: "Question" });
+    field.focus();
+    press("a", {}, field);
+    field.blur();
+    press("a", { metaKey: true });
+    press("a", { repeat: true });
+    press("t", { ctrlKey: true });
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+
+  it("opens the pick pages with no project picked, and no view", () => {
+    renderFrame({
+      url: "/dashboard/insights/ask",
+      projectId: null,
+      activeTab: "ask",
+    });
+    press("1");
+    expect(location()).toBe("/dashboard/insights/ask");
+    press("a");
+    expect(location()).toBe("/dashboard/insights/reports");
   });
 });

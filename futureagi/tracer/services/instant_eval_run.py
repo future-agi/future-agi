@@ -209,6 +209,7 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
         live=_status(task, run) in ACTIVE,
+        project_id=str(task.project_id),
     )
     return view, questions
 
@@ -390,7 +391,8 @@ def _summary_key(task, run, status: str, view) -> str:
         f"{task.id}:{status}:{run.answers_version}:{view.unit}:"
         f"{','.join(view.config_ids)}:{view.tz.key}"
     )
-    return "ie-summary:v10:" + hashlib.sha1(raw.encode()).hexdigest()
+    # v11: a summary carries its origin and Topics' groups.
+    return "ie-summary:v11:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _summary_payload(task, run, view, questions, price: float | None) -> dict:
@@ -461,6 +463,11 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     topic = (task.filters or {}).get("instant_topic")
     if not isinstance(topic, dict):
         topic = None
+    # Where the question came from (its way back, its split by version and
+    # what it checks), as the start kept it.
+    origin = (task.filters or {}).get("instant_origin")
+    if not isinstance(origin, dict):
+        origin = None
     asked_ids: list[str] | None = None
     if topic is None:
         asked_ids = (
@@ -521,6 +528,7 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "sample_size": run.sample_size,
             "ids": asked_ids,
             "topic": topic,
+            "origin": origin,
         },
         "questions": questions,
     }

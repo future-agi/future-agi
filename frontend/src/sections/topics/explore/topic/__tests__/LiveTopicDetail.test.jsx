@@ -279,6 +279,7 @@ function mount({
   goal,
   example,
   client,
+  action,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
   const url = liveTopicPath(
@@ -292,7 +293,7 @@ function mount({
       end,
     },
     { id: "t1", ...(goal != null ? { goal } : {}) },
-    undefined,
+    action,
     example,
   );
   const page = (
@@ -519,6 +520,31 @@ describe("live topic page header", () => {
     );
   });
 
+  // Without explanations the header keeps the design's Explain → Reports.
+  it("explains the topic in Reports from the header while explanations are off", async () => {
+    h.whyOn = false;
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1"],
+      truncated: false,
+    });
+    mount();
+    const explain = screen.getByRole("button", { name: "Explain" });
+    fireEvent.mouseOver(explain);
+    expect(
+      await screen.findByText("New report on these 12,480 sessions"),
+    ).toBeInTheDocument();
+    fireEvent.click(explain);
+    await waitFor(() =>
+      expect(pathname()).toBe("/dashboard/insights/p1/reports"),
+    );
+  });
+
+  it("leaves Explain to the explanation while explanations are on", () => {
+    mount();
+    expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  });
+
   it("keeps Ask and New report in the ⋯ menu, not the header", () => {
     mount();
     expect(screen.queryByRole("button", { name: "New report" })).toBeNull();
@@ -623,6 +649,33 @@ describe("live topic page header", () => {
     });
     expect(seed).not.toHaveProperty("population");
     expect(seed).not.toHaveProperty("ids");
+    expect(seed.writtenFrom).toBe("resolution");
+  });
+
+  it("writes Ask's question from the topic's reported cause", async () => {
+    clockAt(JUST_AFTER);
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "The agent says a refund is done too early." },
+        },
+      }),
+    });
+    mount({ start: START_7D });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(pathname()).toBe("/dashboard/insights/p1/ask"));
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.writtenFrom).toBe("root_cause");
+    // The cause showing is the answer you want less of.
+    expect(seed.problem).toBe("Yes");
+    expect(seed.questions).toEqual([
+      {
+        answerType: "yes_no",
+        question:
+          "Does this session show the cause found for “Refund status”? The agent says a refund is done too early.",
+      },
+    ]);
   });
 
   // A 30-day range ending now goes as "30D". Any other range goes as its
@@ -737,6 +790,29 @@ describe("live topic page header", () => {
     expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
     expect(seed).not.toHaveProperty("topic");
     expect(h.ask).not.toHaveBeenCalled();
+  });
+
+  // The overview row's ⋯ › Explain in Reports opens the page this way.
+  it("hands its sessions to a new report when opened to explain it in Reports", async () => {
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1", "u2"],
+      truncated: false,
+    });
+    mount({ action: "report" });
+    await waitFor(() =>
+      expect(pathname()).toBe("/dashboard/insights/p1/reports"),
+    );
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.question).toBe("Why is “Refund status” unresolved?");
+    expect(seed.back).toMatchObject({
+      label: "Back to topic",
+      from: "From Topics: What users want · Refund status",
+    });
+    // The way back opens the topic, not another report.
+    expect(seed.back.href).not.toContain("action=");
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
+    expect(h.units).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
   MAX_POPULATION,
@@ -7,8 +7,11 @@ import {
 } from "src/sections/projects/observePopulation";
 import {
   datePresetOf,
+  presetWindow,
   scopeApiFilters,
+  withDate,
 } from "src/sections/projects/observeScope";
+import { formatCount } from "../instantEvalUnits";
 import { estimateAsk } from "../useInstantEval";
 
 // What a new question is about, as the server counts it: the view's rows
@@ -376,6 +379,57 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
         typedSize != null && (settledSize !== typedSize || sized.isFetching),
     },
   };
+}
+
+// The date presets whose counts the hub's date menu shows beside them.
+export const COUNTED_PRESETS = ["Today", "Yesterday", "7D", "30D"];
+
+/**
+ * Each counted date preset's count of the scope's rows, as the server counts
+ * them, for the date menu ({"7D": "1,280"}). Read only while `enabled` (the
+ * menu is open), never for rows handed over by id, and kept a minute.
+ */
+export function useAskPresetCounts({ projectId, unit, scope, enabled }) {
+  const topic = topicRef(scope);
+  const handed = Boolean(scope?.ids?.length) && !topic;
+  const on = Boolean(projectId) && Boolean(enabled) && !handed;
+  const search = unit === "users" ? scope?.search || undefined : undefined;
+  const key = JSON.stringify({
+    filters: scope?.filters || [],
+    search: search || null,
+    topic: topic || null,
+  });
+  const results = useQueries({
+    queries: COUNTED_PRESETS.map((option) => ({
+      queryKey: ["ask-preset-count", projectId, unit, option, key],
+      enabled: on,
+      queryFn: ({ signal }) =>
+        estimateAsk({
+          projectId,
+          unit,
+          filters: scopeApiFilters(
+            withDate(scope, option, presetWindow(option)),
+          ),
+          topic: topic || undefined,
+          search,
+          datePreset: datePresetOf(option),
+          signal,
+        }),
+      staleTime: 60_000,
+      retry: false,
+      meta: { errorHandled: true },
+    })),
+  });
+  const counts = {};
+  results.forEach((result, at) => {
+    const estimate = result.data;
+    if (estimate && Number.isFinite(estimate.population))
+      counts[COUNTED_PRESETS[at]] = formatCount(
+        estimate.population,
+        estimate.population_is_lower_bound,
+      );
+  });
+  return counts;
 }
 
 /**

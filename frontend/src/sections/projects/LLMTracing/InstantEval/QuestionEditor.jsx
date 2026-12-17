@@ -2,6 +2,7 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
+  Chip,
   IconButton,
   Stack,
   TextField,
@@ -121,6 +122,109 @@ CategoryEditor.propTypes = {
   maxCategories: PropTypes.number,
 };
 
+// Inside the Insights hub the labels are deletable chips with an "Add a
+// label, then Enter" box after them, and an ⓘ that says how they are used.
+function CategoryChips({
+  categories,
+  definitions,
+  onChange,
+  maxCategories = MAX_CATEGORIES,
+  noun,
+}) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const value = draft.trim();
+    if (!value || categories.length >= maxCategories) return;
+    setDraft("");
+    if (categories.some((c) => c.toLowerCase() === value.toLowerCase())) return;
+    onChange({ categories: [...categories, value], definitions });
+  };
+  const remove = (label) => {
+    const rest = { ...definitions };
+    delete rest[label];
+    onChange({
+      categories: categories.filter((c) => c !== label),
+      definitions: rest,
+    });
+  };
+  return (
+    <Stack
+      direction="row"
+      spacing={0.75}
+      useFlexGap
+      flexWrap="wrap"
+      alignItems="center"
+      role="group"
+      aria-label="Labels"
+    >
+      {categories.map((label) => (
+        <Chip
+          key={label}
+          size="small"
+          variant="outlined"
+          label={label}
+          title={definitions?.[label] || label}
+          onDelete={() => remove(label)}
+          deleteIcon={
+            <Iconify
+              icon="solar:close-linear"
+              width={12}
+              aria-label={`Remove ${label}`}
+            />
+          }
+        />
+      ))}
+      {categories.length < maxCategories && (
+        <TextField
+          size="small"
+          placeholder="Add a label, then Enter"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === ",") {
+              event.preventDefault();
+              add();
+            }
+          }}
+          onBlur={add}
+          inputProps={{ "aria-label": "Add a label", maxLength: 200 }}
+          sx={{ width: 200, "& .MuiInputBase-input": { py: 0.5 } }}
+        />
+      )}
+      <Tooltip
+        arrow
+        describeChild
+        title={`Up to ${maxCategories} labels. Each ${noun} gets exactly one. Jev can say it is unsure.`}
+      >
+        <Box
+          component="span"
+          tabIndex={0}
+          aria-label="How labels are used"
+          sx={{
+            display: "inline-flex",
+            color: "text.disabled",
+            cursor: "help",
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          }}
+        >
+          <Iconify icon="solar:info-circle-linear" width={14} />
+        </Box>
+      </Tooltip>
+    </Stack>
+  );
+}
+
+CategoryChips.propTypes = {
+  categories: PropTypes.arrayOf(PropTypes.string).isRequired,
+  definitions: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+  maxCategories: PropTypes.number,
+  noun: PropTypes.string,
+};
+
 // A toggle shows no keyboard focus of its own: ring it like the size cards.
 const answerTypeSx = {
   px: 1.5,
@@ -150,9 +254,27 @@ export default function QuestionEditor({
   answerLabel,
   // The heading, when not "Question N".
   label,
+  // Labels as chips (the hub), and the labels Categories starts with when
+  // it is picked with none yet.
+  chips = false,
+  presetLabels,
+  // What each answered row is called in the labels' ⓘ ("session").
+  noun = "row",
 }) {
   const answerLabelId = useId();
   const update = (patch) => onChange({ ...value, ...patch });
+  const pickType = (answerType) => {
+    if (!answerType) return;
+    const fill =
+      answerType === ANSWER_TYPES.CATEGORY &&
+      !(value.categories || []).length &&
+      presetLabels?.length;
+    update(
+      fill
+        ? { answerType, categories: presetLabels.slice(0, maxCategories) }
+        : { answerType },
+    );
+  };
   return (
     <Box
       sx={
@@ -220,7 +342,7 @@ export default function QuestionEditor({
           exclusive
           size="small"
           value={value.answerType}
-          onChange={(_, answerType) => answerType && update({ answerType })}
+          onChange={(_, answerType) => pickType(answerType)}
           aria-label={
             answerLabel ? undefined : `Answer type for question ${index + 1}`
           }
@@ -236,12 +358,22 @@ export default function QuestionEditor({
       </Stack>
       {value.answerType === ANSWER_TYPES.CATEGORY && (
         <Box sx={{ mt: 1.25 }}>
-          <CategoryEditor
-            categories={value.categories || []}
-            definitions={value.definitions || {}}
-            onChange={update}
-            maxCategories={maxCategories}
-          />
+          {chips ? (
+            <CategoryChips
+              categories={value.categories || []}
+              definitions={value.definitions || {}}
+              onChange={update}
+              maxCategories={maxCategories}
+              noun={noun}
+            />
+          ) : (
+            <CategoryEditor
+              categories={value.categories || []}
+              definitions={value.definitions || {}}
+              onChange={update}
+              maxCategories={maxCategories}
+            />
+          )}
         </Box>
       )}
     </Box>
@@ -265,4 +397,7 @@ QuestionEditor.propTypes = {
   bare: PropTypes.bool,
   answerLabel: PropTypes.string,
   label: PropTypes.string,
+  chips: PropTypes.bool,
+  presetLabels: PropTypes.arrayOf(PropTypes.string),
+  noun: PropTypes.string,
 };

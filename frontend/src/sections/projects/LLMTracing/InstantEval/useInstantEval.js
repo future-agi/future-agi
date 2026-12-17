@@ -386,6 +386,7 @@ export async function startAskRun({
   confirmedRows,
   datePreset,
   label,
+  origin,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -415,6 +416,9 @@ export async function startAskRun({
         : {}),
       ...(datePreset ? { date_preset: datePreset } : {}),
       ...(label ? { label: String(label).slice(0, 300) } : {}),
+      // Where the question came from: the run's way back, its split by
+      // version and what it checks.
+      ...(origin ? { origin } : {}),
     });
   } catch (error) {
     const known = askError(error);
@@ -742,7 +746,41 @@ export function historyRun(run, configsById = {}) {
     pending: run.pending || 0,
     // When it last moved: its last answer, or its task's last change.
     lastActivityAt: run.last_activity_at || null,
+    // A random sample of the view: the rows it read of how many.
+    isSample: Boolean(run.is_sample),
+    population: typeof run.population === "number" ? run.population : null,
   };
+}
+
+export const LIVE_KEY = "instant-eval-live";
+// Live questions are read again this often while the rail shows them.
+const LIVE_REFRESH_MS = 30_000;
+
+/**
+ * The questions this project answers live ("Keep answering" tasks still
+ * running), newest first, each with what it answered so far: the hub's
+ * "Always on" cards.
+ */
+export function useInstantEvalLive(projectId, configsById, { enabled = true }) {
+  const query = useQuery({
+    queryKey: [LIVE_KEY, projectId],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.instantEvalRuns(), {
+        params: { project_id: projectId, live: true, page_size: 20 },
+        signal,
+      });
+      return result(response)?.runs || [];
+    },
+    staleTime: 10_000,
+    refetchInterval: LIVE_REFRESH_MS,
+    meta: { errorHandled: true },
+  });
+  const runs = useMemo(
+    () => (query.data || []).map((run) => historyRun(run, configsById)),
+    [query.data, configsById],
+  );
+  return { runs, isLoading: query.isLoading };
 }
 
 /**

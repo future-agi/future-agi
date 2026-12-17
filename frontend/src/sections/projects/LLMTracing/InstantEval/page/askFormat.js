@@ -1,6 +1,19 @@
-import { formatSeconds } from "../instantEvalUnits";
+import { unitWord } from "src/sections/projects/observePopulation";
+import { formatAgo, formatSeconds } from "../instantEvalUnits";
 
 // Words and numbers the Ask page shows.
+
+// What a rail card's first line says in the hub: the rows it read and when,
+// "Random 1,000 · just now" for a sample, "49 sessions · 2 h ago" otherwise.
+export function hubCardMeta(runItem, now = Date.now()) {
+  const rows = runItem.rows;
+  const age = formatAgo(runItem.createdAt, now);
+  if (rows == null) return age;
+  const size = runItem.isSample
+    ? `Random ${rows.toLocaleString()}`
+    : `${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`;
+  return [size, age].filter(Boolean).join(" · ");
+}
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -71,6 +84,29 @@ export function facetLine(facets = {}) {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+// Inside the hub the answers table starts short, then grows 25 rows a click.
+export const HUB_FIRST_ROWS = 10;
+export const HUB_MORE_ROWS = 25;
+
+// Jev's reason for an answer, its first two sentences at most.
+export function answerReason(record, configId) {
+  const text = String(record?.answers?.[configId]?.explanation || "").trim();
+  if (!text) return "";
+  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.slice(0, 2).join(" ");
+}
+
+// Inside the hub the answers table sits below the charts: a group chosen on
+// a chart scrolls to it.
+export const ANSWERS_ID = "ask-answers";
+export function scrollToAnswers() {
+  setTimeout(() => {
+    globalThis.document
+      ?.getElementById(ANSWERS_ID)
+      ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, 30);
 }
 
 // How long a run has been answering: the time it actually ran, with the time

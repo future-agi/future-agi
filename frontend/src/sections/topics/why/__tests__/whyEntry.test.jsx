@@ -245,17 +245,17 @@ describe("a release line on the topic chart", () => {
     );
     fireEvent.click(label);
     expect(onOpen).toHaveBeenCalledTimes(1);
-    // The readout of the release's day names the release too.
+    // The hover card of the release's day names the release too.
     const chart = screen.getByRole("slider", {
       name: "Inspect daily sessions",
     });
     fireEvent.focus(chart);
-    expect(screen.getByTestId("detail-readout")).toHaveTextContent(
-      /· Release: Prompt v2\.4$/,
+    expect(screen.getByTestId("detail-chart-tip")).toHaveTextContent(
+      "Prompt v2.4",
     );
     fireEvent.keyDown(chart, { key: "ArrowLeft" });
-    expect(screen.getByTestId("detail-readout")).not.toHaveTextContent(
-      "Release",
+    expect(screen.getByTestId("detail-chart-tip")).not.toHaveTextContent(
+      "Prompt v2.4",
     );
   });
 

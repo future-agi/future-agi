@@ -174,11 +174,20 @@ TopicNumbers.propTypes = {
   run: PropTypes.object.isRequired,
 };
 
-const pointLabel = ({ day, resolution, sessions }) =>
+// "+3 pts", "−2 pts", "±0 pts": a day's resolution against the day before.
+function dayChange(point, before) {
+  if (point?.resolution == null || before?.resolution == null) return null;
+  const points = Math.round((point.resolution - before.resolution) * 100);
+  const sign = points > 0 ? "+" : points < 0 ? "−" : "±";
+  return `${sign}${Math.abs(points)} pts vs the day before`;
+}
+
+const pointLabel = ({ day, resolution, sessions }, before) =>
   [
     dayLabel(day),
     `${formatCount(sessions)} ${sessions === 1 ? "session" : "sessions"}`,
     resolution != null && `${formatPercent(resolution)} resolved`,
+    dayChange({ resolution }, before),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -222,6 +231,104 @@ function linePath(series, x, y, smooth) {
     })
     .join(" ");
 }
+
+// One value of the hovered day: its key (a line or a bar), its name and the
+// value, which leads.
+function TipRow({ mark, name, value }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75}>
+      {mark}
+      <Typography variant="s1" color="text.secondary" sx={{ flexGrow: 1 }}>
+        {name}
+      </Typography>
+      <Typography variant="s1" sx={{ ...numbers, fontWeight: 600, pl: 1.5 }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
+TipRow.propTypes = {
+  mark: PropTypes.node.isRequired,
+  name: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+};
+
+/**
+ * The hovered day beside the crosshair, as a hover card: its date (and the
+ * release first seen that day), its resolution with the change against the
+ * day before, and its sessions. It stays clear of the pointer and flips to
+ * the left of the crosshair in the chart's right half. The slider's value
+ * text says the same to a screen reader.
+ */
+function PointTip({ point, before, marker, left, stroke, rate }) {
+  const theme = useTheme();
+  const change = dayChange(point, before);
+  return (
+    <Box
+      aria-hidden="true"
+      data-testid="detail-chart-tip"
+      sx={{
+        position: "absolute",
+        top: 0,
+        left: `${left}%`,
+        transform:
+          left > 55 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
+        zIndex: 2,
+        pointerEvents: "none",
+        minWidth: 150,
+        p: 1.5,
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        border: "1px solid",
+        borderColor: theme.palette.border?.default || "divider",
+        boxShadow: theme.customShadows?.dropdown,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <Typography
+        variant="s1"
+        sx={{ display: "block", fontWeight: 600, mb: 0.5 }}
+      >
+        {dayLabel(point.day)}
+        {marker ? ` · ${marker.label}` : ""}
+      </Typography>
+      <Stack spacing={0.5}>
+        {rate && point.resolution != null && (
+          <TipRow
+            mark={
+              <Box
+                component="span"
+                sx={{ width: 12, height: 2, borderRadius: 1, bgcolor: stroke }}
+              />
+            }
+            name="Resolved"
+            value={formatPercent(point.resolution)}
+          />
+        )}
+        {change && (
+          <Typography variant="s3" color="text.secondary">
+            {change}
+          </Typography>
+        )}
+        <TipRow
+          mark={<Swatch size={8} color={theme.palette.status.neutral.border} />}
+          name="Sessions"
+          value={formatCount(point.sessions)}
+        />
+      </Stack>
+    </Box>
+  );
+}
+
+PointTip.propTypes = {
+  point: PropTypes.object.isRequired,
+  before: PropTypes.object,
+  marker: PropTypes.object,
+  left: PropTypes.number.isRequired,
+  stroke: PropTypes.string.isRequired,
+  rate: PropTypes.bool,
+};
 
 /**
  * The daily resolution chart. By default it reads as it always has. On the
@@ -287,7 +394,6 @@ export function DetailChart({
     (group, i) => i > 0 && group.date <= releases[i - 1].last,
   );
   const markers = releases.slice(1).filter((group) => group.index >= 0);
-  const releasedOn = (day) => markers.find((group) => group.date === day);
   const y = (r) => 100 * (1 - share(r));
   const path = linePath(series, x, y, smooth);
   // A smooth line shows a dot only where it is read, and on a day with no
@@ -321,14 +427,9 @@ export function DetailChart({
         <Typography component="h3" variant="m3" sx={{ fontWeight: 600 }}>
           {lineLabel}
         </Typography>
-        {selection ? (
-          <Typography variant="s1" sx={numbers} data-testid="detail-readout">
-            {pointLabel(selection)}
-            {/* The hovered day's release, as the chart's line names it. */}
-            {releasedOn(selection.day) &&
-              ` · Release: ${releasedOn(selection.day).label}`}
-          </Typography>
-        ) : periodShown && rate ? (
+        {/* The hovered day, with its release, reads in the card beside the
+            crosshair (PointTip). */}
+        {periodShown && rate ? (
           <Typography
             variant="s1"
             sx={numbers}
@@ -571,7 +672,7 @@ export function DetailChart({
           aria-valuemin={1}
           aria-valuemax={series.length}
           aria-valuenow={cursor + 1}
-          aria-valuetext={pointLabel(series[cursor])}
+          aria-valuetext={pointLabel(series[cursor], series[cursor - 1])}
           tabIndex={0}
           onPointerMove={inspect}
           onPointerDown={inspect}
@@ -604,6 +705,16 @@ export function DetailChart({
             },
           }}
         />
+        {selection && (
+          <PointTip
+            point={selection}
+            before={series[hover - 1]}
+            marker={markers.find((group) => group.date === selection.day)}
+            left={x(hover)}
+            stroke={stroke}
+            rate={rate}
+          />
+        )}
       </Box>
       {comparable && (
         <Box sx={{ pt: 1.5 }}>

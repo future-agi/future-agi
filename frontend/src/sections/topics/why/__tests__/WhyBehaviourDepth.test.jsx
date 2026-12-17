@@ -492,6 +492,13 @@ describe("See all", () => {
         value: "3f1c9a52-0000-4000-8000-000000000024",
         label: "Prompt v2.4",
       },
+      problem: "Yes",
+      // The run leads back to this explanation.
+      back: {
+        label: "Back to the explanation",
+        href: expect.any(String),
+        from: "From the explanation",
+      },
       questions: [
         {
           question: "Did this trace fail Task completion?",

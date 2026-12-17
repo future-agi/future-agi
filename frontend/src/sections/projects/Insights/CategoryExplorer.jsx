@@ -24,7 +24,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
@@ -63,6 +63,7 @@ import {
   sortNotable,
 } from "./insightsNotable";
 import { useReport } from "./reportContext";
+import { categoryReportBack } from "./reportSeedBanner";
 import {
   AttributePills,
   ErrorState,
@@ -992,6 +993,7 @@ export default function CategoryExplorer({
   onBack,
 }) {
   const navigate = useNavigate();
+  const here = useLocation();
   const { inHub } = useInsightsHub();
   const handoff = inHub ? { target: HUB_TARGET } : undefined;
   const report = useReport();
@@ -1077,6 +1079,9 @@ export default function CategoryExplorer({
             question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
             label: `${category.name} · ${reportName}`,
             source: reportName,
+            // In the hub the new report says it came from this category,
+            // with the way back to it.
+            ...(inHub && { back: categoryReportBack(here, category.name) }),
           },
           handoff,
         ),

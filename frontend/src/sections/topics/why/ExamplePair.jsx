@@ -290,7 +290,14 @@ export default function ExamplePair({
   const openAsk = () => {
     const seed = seeAllSeed(explanation);
     if (projectId && seed) {
-      navigate(askLink(projectId, seed, { target: "hub" }));
+      // Its run leads back here, to the explanation it was asked from.
+      const { pathname = "", search = "" } = globalThis.location || {};
+      const back = {
+        label: "Back to the explanation",
+        href: `${pathname}${search}`,
+        from: "From the explanation",
+      };
+      navigate(askLink(projectId, { ...seed, back }, { target: "hub" }));
     }
   };
   return (

@@ -298,6 +298,91 @@ def test_a_run_keeps_at_most_the_rows_one_run_reads_picked_by_hash_not_time(
     assert response.json()["result"]["population"] == 13
 
 
+TOPIC_ORIGIN = {
+    "kind": "topic",
+    "label": "Refund status",
+    "href": "/dashboard/insights/p1/topics/want/t1",
+    "check": "resolution",
+    "split": {"by": "prompt_version", "value": "v-24", "label": "Prompt v2.4"},
+    "problem": "",
+}
+
+
+def test_a_start_keeps_where_the_question_came_from_and_the_summary_says_it(
+    auth_client, observe_project, refunds, yes_no, started
+):
+    refund, _old, _ids = refunds
+    response = _start(
+        auth_client, observe_project, refund, yes_no, sample_size=5, origin=TOPIC_ORIGIN
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    task = EvalTask.objects.get(id=response.json()["result"]["task_id"])
+    # Blanks are dropped; the rest is kept as said.
+    kept = {key: value for key, value in TOPIC_ORIGIN.items() if value}
+    assert task.filters["instant_origin"] == kept
+    resolve_desired_rows(task)
+    _read_everything(task)
+    summary = _summary(auth_client, observe_project, task)
+    assert summary["scope"]["origin"] == kept
+
+
+def test_a_start_without_an_origin_keeps_none(
+    auth_client, observe_project, refunds, yes_no, started
+):
+    refund, _old, _ids = refunds
+    response = _start(auth_client, observe_project, refund, yes_no, sample_size=5)
+    task = EvalTask.objects.get(id=response.json()["result"]["task_id"])
+    assert "instant_origin" not in task.filters
+    resolve_desired_rows(task)
+    _read_everything(task)
+    assert _summary(auth_client, observe_project, task)["scope"]["origin"] is None
+
+
+@pytest.mark.parametrize(
+    "origin, field",
+    [
+        ({**TOPIC_ORIGIN, "href": "https://example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "href": "//example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "href": "/\\example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "href": "/\t/example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "split": {"by": "prompt_version"}}, "split"),
+        ({**TOPIC_ORIGIN, "split": {"by": "window"}}, "split"),
+        ({**TOPIC_ORIGIN, "kind": "elsewhere"}, "kind"),
+        ({**TOPIC_ORIGIN, "check": "tone"}, "check"),
+    ],
+)
+def test_an_origin_that_leads_out_of_the_app_or_cannot_be_split_is_refused(
+    origin, field
+):
+    body = {
+        "project_id": str(uuid.uuid4()),
+        "unit": "sessions",
+        "config_ids": [str(uuid.uuid4())],
+        "origin": origin,
+    }
+    serializer = instant_eval_scale.InstantEvalStartRequestSerializer(data=body)
+    assert not serializer.is_valid()
+    assert field in serializer.errors["origin"]
+
+
+def test_an_origin_is_kept_without_its_blanks():
+    assert instant_eval_scale.clean_origin(None) is None
+    said = {
+        "kind": "why",
+        "label": "The explanation",
+        "href": "",
+        "split": {"by": "window", "at": "2026-11-24T22:00:00Z", "value": ""},
+        "problem": "Yes",
+    }
+    kept = instant_eval_scale.clean_origin(said)
+    assert kept == {
+        "kind": "why",
+        "label": "The explanation",
+        "split": {"by": "window", "at": "2026-11-24T22:00:00Z"},
+        "problem": "Yes",
+    }
+
+
 def test_the_summary_names_the_topic_and_reading_more_reads_every_one(
     auth_client, observe_project, refunds, yes_no, started
 ):

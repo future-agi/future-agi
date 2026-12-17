@@ -8,7 +8,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import {
   Alert,
@@ -28,7 +28,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
@@ -37,13 +37,17 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import {
   HUB_TARGET,
+  askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
+import { splitWindow } from "src/sections/projects/observeScope";
+import { askReportBack } from "src/sections/projects/Insights/reportSeedBanner";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -62,10 +66,20 @@ import {
   AskKeyMissing,
   AskNoCredits,
   AskRefused,
+  HISTORY_KEY,
   askError,
   findContinuousTask,
+  useInstantEvalHistory,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
+import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
+import { originBack } from "./askOrigin";
+import {
+  agreement,
+  useAskSplit,
+  useRowTopic,
+  useTopicsResolution,
+} from "./useAskOrigin";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
@@ -103,6 +117,8 @@ import {
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
 const CONTENT_WIDTH = 1180;
+// History read for the same question asked again, without its evaluators.
+const NO_CONFIGS = {};
 
 // An alert's reason takes the room beside its buttons. Where the buttons
 // don't fit beside it they drop below it together, each label on one line;
@@ -183,6 +199,7 @@ function sampleWords(run) {
 }
 
 function StatusLine({ run, unit, creating }) {
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   const live = LIVE_STATES.has(run.status);
   const noun = (n) => (n === 1 ? meta.noun : meta.plural);
@@ -255,52 +272,73 @@ function StatusLine({ run, unit, creating }) {
       : run.summary?.credits_estimate
         ? creditWords(run.summary.credits_estimate)
         : null;
+  // Who started it, when and what it cost: a caption on Observe, the ⓘ
+  // beside the status inside the hub.
+  const startedBy = run.createdBy
+    ? [
+        `Started by ${run.createdBy.name || run.createdBy.email}`,
+        run.startedAt ? formatWhen(run.startedAt) : null,
+        credits,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  const badge = (
+    <StatusBadge
+      variant="dot"
+      status={
+        run.status === "failed" || nothing
+          ? "failed"
+          : run.status === "stalled"
+            ? "stalled"
+            : live || creating
+              ? "running"
+              : run.status === "done"
+                ? "completed"
+                : run.status
+      }
+      role={run.status === "stalled" ? "warning" : undefined}
+      aria-live="polite"
+      title={[text, failedRows].filter(Boolean).join(" · ")}
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+      label={
+        <>
+          {/* A status label is fg.secondary beside its dot (design
+              system · status dot); red when the run answered nothing. */}
+          <Box
+            component="span"
+            sx={{
+              color:
+                run.status === "failed" || nothing
+                  ? "status.danger.fg"
+                  : "text.secondary",
+            }}
+          >
+            {text}
+          </Box>
+          {failedRows && run.status !== "loading" && (
+            <Box component="span" sx={{ color: "status.danger.fg" }}>
+              {` · ${failedRows}`}
+            </Box>
+          )}
+        </>
+      }
+    />
+  );
   return (
     <Stack spacing={0.75} sx={{ width: "100%" }}>
       {/* The run's state through the one status map; the line beside it
           says where it stands. A finished run is Completed, neutral even
           with rows it couldn't answer; only one that answered nothing is
           failed. */}
-      <StatusBadge
-        variant="dot"
-        status={
-          run.status === "failed" || nothing
-            ? "failed"
-            : run.status === "stalled"
-              ? "stalled"
-              : live || creating
-                ? "running"
-                : run.status === "done"
-                  ? "completed"
-                  : run.status
-        }
-        role={run.status === "stalled" ? "warning" : undefined}
-        aria-live="polite"
-        title={[text, failedRows].filter(Boolean).join(" · ")}
-        sx={{ fontVariantNumeric: "tabular-nums" }}
-        label={
-          <>
-            {/* A status label is fg.secondary beside its dot (design
-                system · status dot); red when the run answered nothing. */}
-            <Box
-              component="span"
-              sx={{
-                color:
-                  run.status === "failed" || nothing
-                    ? "status.danger.fg"
-                    : "text.secondary",
-              }}
-            >
-              {text}
-            </Box>
-            {failedRows && run.status !== "loading" && (
-              <Box component="span" sx={{ color: "status.danger.fg" }}>
-                {` · ${failedRows}`}
-              </Box>
-            )}
-          </>
-        }
-      />
+      {inHub && startedBy ? (
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          {badge}
+          <InfoTip tip={startedBy} name="Who started this run" />
+        </Stack>
+      ) : (
+        badge
+      )}
       {(live || creating || PAUSED_STATES.has(run.status)) && (
         <LinearProgress
           variant={
@@ -322,7 +360,7 @@ function StatusLine({ run, unit, creating }) {
           }}
         />
       )}
-      {run.createdBy && (
+      {run.createdBy && !inHub && (
         <Typography variant="caption" color="text.disabled">
           Started by {run.createdBy.name || run.createdBy.email}
           {run.startedAt ? ` · ${formatWhen(run.startedAt)}` : ""}
@@ -388,7 +426,7 @@ BigNumber.propTypes = {
  * already in those counts. What the numbers mean sits in the ⓘ (`detail`,
  * one line each), not in lines under them.
  */
-function HubAnswerNumbers({ question, split, unsure, detail }) {
+function HubAnswerNumbers({ question, split, unsure, detail, extra }) {
   const yesNo = question.answerType !== ANSWER_TYPES.CATEGORY;
   const countOf = new Map(
     split.labels.map((entry) => [entry.label, entry.count]),
@@ -474,6 +512,7 @@ function HubAnswerNumbers({ question, split, unsure, detail }) {
           />
         </Box>
       )}
+      {extra}
     </Stack>
   );
 }
@@ -483,6 +522,8 @@ HubAnswerNumbers.propTypes = {
   split: PropTypes.object.isRequired,
   unsure: PropTypes.number.isRequired,
   detail: PropTypes.arrayOf(PropTypes.string).isRequired,
+  // After the numbers: a disagreement with Topics, when there is one.
+  extra: PropTypes.node,
 };
 
 // Pause, resume, stop and retry the failed rows of a run. A stopped run is
@@ -573,6 +614,7 @@ function bannerRetries(run, question, focusAnswer) {
 }
 
 function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
+  const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
   const sample = run.sample;
   if (!sample?.is_sample) return null;
@@ -590,6 +632,14 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
     ? unansweredBounds(run, question, estimate.labels)
     : null;
   const wide = bounds && bounds.share > UNANSWERED_BOUND_SHARE;
+  // How the sample reads: a paragraph on Observe, the estimate's ⓘ inside
+  // the hub.
+  const plus = sample.population_is_lower_bound ? "+" : "";
+  const unanswered =
+    bounds && !wide
+      ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
+      : "";
+  const howRead = `${sample.read.toLocaleString()} of ${sample.population.toLocaleString()}${plus} ${meta.plural} read, picked at random, so shares are estimates for the whole view (ranges are 95% intervals). Counts on the charts are the rows read.${unanswered}`;
   return (
     <Section
       variant="panel"
@@ -624,6 +674,14 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
                 </React.Fragment>
               ))
             : "A random sample"}
+          {inHub && (
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", ml: 0.75, verticalAlign: "-2px" }}
+            >
+              <InfoTip tip={howRead} name="How the sample reads" />
+            </Box>
+          )}
         </Typography>
         {wide && (
           <Stack
@@ -668,20 +726,17 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
           flexWrap="wrap"
           sx={{ mt: 0.25 }}
         >
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ flex: 1, minWidth: 260 }}
-          >
-            {sample.read.toLocaleString()} of{" "}
-            {sample.population.toLocaleString()}
-            {sample.population_is_lower_bound ? "+" : ""} {meta.plural} read,
-            picked at random, so shares are estimates for the whole view (ranges
-            are 95% intervals). Counts on the charts are the rows read.
-            {bounds && !wide
-              ? ` ${bounds.failed.toLocaleString()} couldn't be answered.`
-              : ""}
-          </Typography>
+          {inHub ? (
+            <Box sx={{ flex: 1 }} />
+          ) : (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ flex: 1, minWidth: 260 }}
+            >
+              {howRead}
+            </Typography>
+          )}
           {remaining > 0 && !cancelled && !resumeFirst && (
             <Stack direction="row" spacing={1}>
               {sample.next_size > 0 && sample.next_size < remaining && (
@@ -918,8 +973,10 @@ export default function AskRunView({
   needsEvaluator = false,
   runAgainConfirm,
   onCancelRunAgain,
+  initialQuestion,
 }) {
   const navigate = useNavigate();
+  const runPlace = useLocation();
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
   const { user } = useSafeAuthContext();
@@ -929,7 +986,10 @@ export default function AskRunView({
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
   const { questions, records, summary } = run;
-  const [focus, setFocus] = useState({ configId: null, answer: null });
+  const [focus, setFocus] = useState({
+    configId: initialQuestion || null,
+    answer: null,
+  });
   // {filter, label} from a chart, or {ids, label} from a chart that still
   // selects rows by id (it has every row).
   const [selection, setSelection] = useState(null);
@@ -945,8 +1005,13 @@ export default function AskRunView({
   // while that selection stays.
   const [refused, setRefused] = useState(null);
 
-  // Focus the first question once the questions are known.
-  const firstConfigId = questions[0]?.configId || null;
+  // Focus the first question (or the one asked for) once the questions are
+  // known.
+  const firstConfigId =
+    (initialQuestion &&
+      questions.find((q) => q.configId === initialQuestion)?.configId) ||
+    questions[0]?.configId ||
+    null;
   useEffect(() => {
     setFocus((current) =>
       current.configId && questions.some((q) => q.configId === current.configId)
@@ -954,6 +1019,13 @@ export default function AskRunView({
         : { configId: firstConfigId, answer: null },
     );
   }, [firstConfigId, questions]);
+  // Inside the hub each question has its own rail card: one opens the run
+  // on its question.
+  useEffect(() => {
+    if (!initialQuestion) return;
+    setFocus({ configId: initialQuestion, answer: null });
+    setSelection(null);
+  }, [initialQuestion]);
 
   const question =
     questions.find((item) => item.configId === focus.configId) || questions[0];
@@ -1058,6 +1130,45 @@ export default function AskRunView({
           unit === "users" && USERS_VOTE_WORDS,
         ].filter(Boolean)
       : [];
+  // Where the question came from (kept with the run): the way back, the
+  // split by version a change explanation asked for, and for a sample of a
+  // "did it resolve?" question, how it stands against Topics.
+  const origin = summary?.scope?.origin || null;
+  const back = inHub ? originBack(origin) : null;
+  // The answer you want less of, for the charts' red ring and tones: what
+  // the origin names ("Yes" to "Did this trace fail …?"), "No" for a "did it
+  // resolve?" check, else none (a question typed here is neutral).
+  const problem =
+    origin?.problem || (origin?.check === "resolution" ? "No" : null);
+  const runDone = run.status === "done";
+  const versionSplit = useAskSplit({
+    projectId,
+    taskId: run.taskId,
+    tz: run.tz,
+    origin: inHub ? origin : null,
+    done: runDone,
+  });
+  const sampled = Boolean(run.sample?.is_sample);
+  const topicsRate = useTopicsResolution({
+    projectId,
+    origin,
+    window: run.window,
+    topic: askedTopic,
+    enabled: inHub && sampled && runDone,
+  });
+  const yesCount = split?.labels.find((entry) => entry.label === "Yes")?.count;
+  const agreed =
+    topicsRate && split && question?.answerType !== ANSWER_TYPES.CATEGORY
+      ? agreement({
+          yes: yesCount || 0,
+          answered: split.answered,
+          topics: topicsRate.value,
+        })
+      : null;
+  if (agreed && !agreed.differs)
+    numbersDetail.push(
+      `Agrees with Topics: ${(agreed.yes * 100).toFixed(1)}% Yes vs ${(agreed.topics * 100).toFixed(1)}% resolved, give or take ${agreed.margin.toFixed(1)} points.`,
+    );
   // Inside the hub the answer type is a chip at the start of the meta line.
   const answerTypeChip =
     inHub && question
@@ -1139,6 +1250,12 @@ export default function AskRunView({
     }
     setOpened(record);
   };
+  // Inside the hub a session opened from its answer shows its topic.
+  const openedTopic = useRowTopic({
+    projectId,
+    rowId: opened?.id,
+    enabled: inHub && unit === "sessions",
+  });
   // Next / Previous in the drawer walk the table's rows in their order.
   const openedAt = opened
     ? tableRows.findIndex((item) => item.id === opened.id)
@@ -1252,6 +1369,11 @@ export default function AskRunView({
                       : `What do ${subject} have in common?`,
                     label: filterLabel || question.question,
                     source: `Instant eval: ${question.question}`,
+                    // In the hub the report says it came from these
+                    // answers, with the way back to them.
+                    ...(inHub && {
+                      back: askReportBack(runPlace, question.question),
+                    }),
                   },
                   inHub ? { target: HUB_TARGET } : undefined,
                 ),
@@ -1417,6 +1539,7 @@ export default function AskRunView({
     running,
     window: run.window,
     unit,
+    problemAnswer: problem,
   };
 
   // A user question exports its users, or with `sessions` their sessions.
@@ -1437,6 +1560,85 @@ export default function AskRunView({
     }
   };
 
+  // Inside the hub, a "did it resolve?" question asked of the rows in view
+  // leads to the same question on a random 1,000: the run already asked
+  // (newest first), else a new one.
+  const resolutionInView =
+    inHub && origin?.check === "resolution" && !sampled && runDone;
+  const firstQuestion = questions[0];
+  const sameQuestion = useInstantEvalHistory(projectId, NO_CONFIGS, {
+    enabled: resolutionInView && Boolean(firstQuestion?.question),
+    search: firstQuestion?.question || "",
+  });
+  const asksTheSame = (entry) => entry.question === firstQuestion?.question;
+  const isLarger = (item) =>
+    item.taskId !== run.taskId && item.isSample && item.items.some(asksTheSame);
+  const largerRun = resolutionInView ? sameQuestion.runs.find(isLarger) : null;
+  const hubSeed = (extra) => ({
+    unit,
+    filters: splitWindow(summary?.scope?.filters).filters,
+    dateOption: summary?.scope?.date_preset || "Custom",
+    window: run.window,
+    questions: questions.map((item) => ({
+      ...item,
+      question: item.fullQuestion || item.question,
+    })),
+    ...(askedTopic
+      ? {
+          topic: {
+            lens: askedTopic.lens,
+            topicId: askedTopic.topic_id,
+            name: askedTopic.name,
+          },
+        }
+      : {}),
+    ...extra,
+  });
+  const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
+  const askOnSample = () =>
+    navigate(
+      askLink(
+        projectId,
+        {
+          ...hubSeed({ filters: [], topic: undefined }),
+          check: "resolution",
+          origin: { kind: "ask", label: "The rows in view", href: here },
+        },
+        { target: HUB_TARGET },
+      ),
+    );
+  let larger = null;
+  if (resolutionInView && largerRun)
+    larger = {
+      label: "See 1,000 run",
+      onClick: () =>
+        navigate(
+          `${hubPath(projectId, HUB_TABS.ASK)}?run=${largerRun.taskId}&unit=${largerRun.unit}`,
+        ),
+    };
+  else if (resolutionInView)
+    larger = { label: "Ask on 1,000", onClick: askOnSample };
+  const queryClient = useQueryClient();
+  const [deleting, setDeleting] = useState(false);
+  const deleteRun = async () => {
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await axios.post(endpoints.project.markEvalsDeleted(), {
+        eval_task_ids: [run.taskId],
+      });
+      queryClient.invalidateQueries({ queryKey: [HISTORY_KEY, projectId] });
+      enqueueSnackbar("Run deleted", { variant: "success" });
+      navigate(hubAskLink(projectId, unit));
+    } catch (error) {
+      setActionError(
+        getSafeActionErrorMessage(error, "The run couldn't be deleted."),
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
       <Stack spacing={2.5}>
@@ -1446,18 +1648,26 @@ export default function AskRunView({
           <Link
             component={RouterLink}
             to={
-              inHub
-                ? hubAskLink(projectId, unit)
-                : sourceViewLink(projectId, unit)
+              back
+                ? back.href
+                : inHub
+                  ? hubAskLink(projectId, unit)
+                  : sourceViewLink(projectId, unit)
             }
-            title={inHub ? "Back to a new question" : undefined}
+            title={
+              back
+                ? `Back to ${back.label}`
+                : inHub
+                  ? "Back to a new question"
+                  : undefined
+            }
             underline="hover"
             color="text.secondary"
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             <Iconify icon="solar:arrow-left-linear" width={16} />
-            {inHub ? "Ask" : sourceViewTitle(unit)}
+            {back ? back.label : inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
           <Stack
             direction="row"
@@ -1592,7 +1802,31 @@ export default function AskRunView({
                     onSaved={liveLookup ? () => liveTask.refetch() : undefined}
                   />
                 )}
-              <MoreMenu questions={questions} onCopyLink={copyLink} />
+              {inHub ? (
+                <HubRunMenu
+                  questions={questions}
+                  larger={larger}
+                  onEditAsNew={() =>
+                    navigate(
+                      askLink(projectId, hubSeed({}), { target: HUB_TARGET }),
+                    )
+                  }
+                  onOpenEvaluator={(item) =>
+                    navigate(`/dashboard/evaluations/${item.templateId}`)
+                  }
+                  onExport={run.taskId ? () => exportCsv() : undefined}
+                  onCopyLink={copyLink}
+                  onDelete={run.taskId && canRun ? deleteRun : undefined}
+                  deleting={deleting}
+                  deleteDisabledReason={
+                    ANSWERING_STATES.has(run.status)
+                      ? "Pause or stop the run first"
+                      : undefined
+                  }
+                />
+              ) : (
+                <MoreMenu questions={questions} onCopyLink={copyLink} />
+              )}
             </Stack>
           </Stack>
           {!canRun && (
@@ -1687,6 +1921,9 @@ export default function AskRunView({
               split={split}
               unsure={lowConfidence}
               detail={numbersDetail}
+              extra={
+                <AgreementChip agreement={agreed} answered={split.answered} />
+              }
             />
           )}
         {answerHeadline.length > 0 && !failedBeforeAnswering && !inHub && (
@@ -1928,6 +2165,14 @@ export default function AskRunView({
                 />
               </Box>
             )}
+            {inHub && (
+              <SplitCard
+                split={versionSplit}
+                question={question}
+                origin={origin}
+                unit={unit}
+              />
+            )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
               <AskTimeline {...chartProps} />
             </AskChartBoundary>
@@ -1942,6 +2187,8 @@ export default function AskRunView({
             <AskChartBoundary name="Heatmap" resetKey={summary}>
               <AskHeatmap
                 {...chartProps}
+                // Shaded by the problem answer, else by "No".
+                problemAnswer={problem || "No"}
                 onReadMore={
                   canRun && run.sample?.can_extend && run.status !== "cancelled"
                     ? () =>
@@ -2020,6 +2267,18 @@ export default function AskRunView({
             open
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
+            topic={
+              openedTopic
+                ? {
+                    name: openedTopic.name,
+                    href: paths.dashboard.insightsHub.topic(
+                      projectId,
+                      openedTopic.lens,
+                      openedTopic.topic_id,
+                    ),
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}
@@ -2061,4 +2320,6 @@ AskRunView.propTypes = {
     credits: PropTypes.number,
   }),
   onCancelRunAgain: PropTypes.func,
+  // The question to open on, by config id (a rail card's in the hub).
+  initialQuestion: PropTypes.string,
 };

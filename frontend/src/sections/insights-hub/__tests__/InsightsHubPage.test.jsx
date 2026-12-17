@@ -92,6 +92,12 @@ vi.mock(
     useTopicsConfig: () => state.topicsConfig,
   }),
 );
+// The project's prices (E38), unread: the popover's cost line waits for
+// them (HubFrame.test covers the line itself).
+vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useLiveRead: () => ({ data: undefined, isLoading: true, isError: false }),
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -920,7 +926,7 @@ describe("the hub's How they fit together popover", () => {
     expect(handOffs[1]).toHaveTextContent("Explain a topic");
     expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
     expect(handOffs[2]).toHaveTextContent("Track as a topic");
-    // No cost line: those numbers are not measured for Topics.
+    // No cost line while the project's prices are unread.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
     // How Topics counts is for the Topics tab only.
     expect(

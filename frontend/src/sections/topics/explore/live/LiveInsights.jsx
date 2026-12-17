@@ -1113,7 +1113,77 @@ const FIX_COLUMNS = "minmax(200px,1.3fr) minmax(160px,2fr) 88px";
 const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
 
-function FixFirstView({ data, items, limit, open }) {
+// One Fix first row: the topic, what it lost and the running share. A topic
+// failing with no error raised (a silent failure, whose action the server
+// names "ask") can be asked about directly, beside its row.
+function FixRow({ item, peak, worse, open, ask }) {
+  const silent =
+    item.action?.id === "ask" || (item.chips ?? []).includes("silent_failure");
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+      <ButtonBase
+        onClick={() => open(item, "fix")}
+        aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
+        sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
+      >
+        <NameCell name={item.name} chips={fixChips(item)} />
+        <Box
+          sx={{
+            ...trackCell,
+            display: "flex",
+            alignItems: "center",
+            gap: 0.75,
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              flexShrink: 0,
+              height: 10,
+              minWidth: 2,
+              width: `${(80 * (item.lost ?? 0)) / peak}%`,
+              borderRadius: "2px",
+              overflow: "hidden",
+            }}
+          >
+            <Box
+              sx={{
+                flex: item.unresolved ?? item.lost ?? 1,
+                bgcolor: worse ? "status.danger.solid" : "border.strong",
+              }}
+            />
+            {item.no_tool_escalated > 0 && (
+              <Box
+                sx={{
+                  flex: item.no_tool_escalated,
+                  bgcolor: "status.neutral.solid",
+                }}
+              />
+            )}
+          </Box>
+          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+            {compactCount(item.lost)}
+          </Box>
+        </Box>
+        <Box sx={{ textAlign: "right", color: "text.secondary" }}>
+          {formatPercent(item.running_share)}
+        </Box>
+      </ButtonBase>
+      {ask && silent && item.topic_id && (
+        <AskTopicButton item={item} ask={ask} />
+      )}
+    </Box>
+  );
+}
+FixRow.propTypes = {
+  item: PropTypes.object.isRequired,
+  peak: PropTypes.number.isRequired,
+  worse: PropTypes.bool,
+  open: PropTypes.func.isRequired,
+  ask: PropTypes.func,
+};
+
+function FixFirstView({ data, items, limit, open, ask }) {
   const extra = data.extra ?? {};
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
@@ -1161,56 +1231,13 @@ function FixFirstView({ data, items, limit, open }) {
       />
       {shown.map((item, i) => (
         <React.Fragment key={item.topic_id}>
-          <ButtonBase
-            onClick={() => open(item, "fix")}
-            aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
-            sx={rowStyle(FIX_COLUMNS)}
-          >
-            <NameCell name={item.name} chips={fixChips(item)} />
-            <Box
-              sx={{
-                ...trackCell,
-                display: "flex",
-                alignItems: "center",
-                gap: 0.75,
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  flexShrink: 0,
-                  height: 10,
-                  minWidth: 2,
-                  width: `${(80 * (item.lost ?? 0)) / peak}%`,
-                  borderRadius: "2px",
-                  overflow: "hidden",
-                }}
-              >
-                <Box
-                  sx={{
-                    flex: item.unresolved ?? item.lost ?? 1,
-                    bgcolor: worse(item)
-                      ? "status.danger.solid"
-                      : "border.strong",
-                  }}
-                />
-                {item.no_tool_escalated > 0 && (
-                  <Box
-                    sx={{
-                      flex: item.no_tool_escalated,
-                      bgcolor: "status.neutral.solid",
-                    }}
-                  />
-                )}
-              </Box>
-              <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                {compactCount(item.lost)}
-              </Box>
-            </Box>
-            <Box sx={{ textAlign: "right", color: "text.secondary" }}>
-              {formatPercent(item.running_share)}
-            </Box>
-          </ButtonBase>
+          <FixRow
+            item={item}
+            peak={peak}
+            worse={worse(item)}
+            open={open}
+            ask={ask}
+          />
           {i === 2 && shown.length > 3 && (
             <Box sx={rowDivider}>
               Top 3 · {formatPercent(extra.top3_share)} of everything lost
@@ -1257,6 +1284,8 @@ FixFirstView.propTypes = {
   items: PropTypes.array.isRequired,
   limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
+  // Ask these sessions for a topic, or null (filters are applied).
+  ask: PropTypes.func,
 };
 
 // ---- Where the money goes ------------------------------------------------
@@ -1421,7 +1450,7 @@ SpendView.propTypes = {
 const SILENT_COLUMNS =
   "minmax(180px,1.2fr) minmax(100px,1fr) minmax(140px,1.4fr) 56px";
 
-function SilentView({ data, items, limit, open, signals }) {
+function SilentView({ data, items, limit, open, signals, ask }) {
   const extra = data.extra ?? {};
   const signal =
     signals.find((option) => option.id === extra.signal)?.label ?? "Signal";
@@ -1461,79 +1490,88 @@ function SilentView({ data, items, limit, open, signals }) {
           : item.silent
             ? "no_errors"
             : null;
+        // A quiet topic (not one where a handover is expected) can be
+        // asked about directly.
+        const askable = ask && item.topic_id && !item.expected;
+        const row = (
+          <ButtonBase
+            onClick={() => open(item)}
+            aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
+            sx={{ ...rowStyle(SILENT_COLUMNS), flex: 1, minWidth: 0 }}
+          >
+            <NameCell name={item.name} chips={chip ? [chip] : []} />
+            <Box
+              sx={{
+                ...trackCell,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                gap: 0.75,
+              }}
+            >
+              <Box
+                component="span"
+                sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+              >
+                {formatPercent(item.error_rate)}
+              </Box>
+              <Box
+                sx={{
+                  flexShrink: 0,
+                  height: 10,
+                  width: at(item.error_rate, 80),
+                  borderRadius: "2px",
+                  bgcolor: "border.strong",
+                }}
+              />
+            </Box>
+            <Box
+              sx={{
+                ...trackCell,
+                gridRow: { xs: 3, md: "auto" },
+                position: "relative",
+                height: 18,
+                display: "flex",
+                alignItems: "center",
+                borderLeft: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Box
+                sx={{
+                  height: 10,
+                  width: at(item.signal_rate, 90),
+                  borderRadius: "0 2px 2px 0",
+                  bgcolor: item.expected
+                    ? "text.disabled"
+                    : "status.info.solid",
+                }}
+              />
+              {Number.isFinite(average) && (
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    bottom: 0,
+                    left: at(average, 90),
+                    borderLeft: "1px dashed",
+                    borderColor: "text.secondary",
+                  }}
+                />
+              )}
+            </Box>
+            <Box sx={{ textAlign: "right", fontWeight: 600 }}>
+              {formatPercent(item.signal_rate)}
+            </Box>
+          </ButtonBase>
+        );
         return (
           <React.Fragment key={item.topic_id}>
-            <ButtonBase
-              onClick={() => open(item)}
-              aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
-              sx={rowStyle(SILENT_COLUMNS)}
-            >
-              <NameCell name={item.name} chips={chip ? [chip] : []} />
-              <Box
-                sx={{
-                  ...trackCell,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  gap: 0.75,
-                }}
-              >
-                <Box
-                  component="span"
-                  sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
-                >
-                  {formatPercent(item.error_rate)}
-                </Box>
-                <Box
-                  sx={{
-                    flexShrink: 0,
-                    height: 10,
-                    width: at(item.error_rate, 80),
-                    borderRadius: "2px",
-                    bgcolor: "border.strong",
-                  }}
-                />
-              </Box>
-              <Box
-                sx={{
-                  ...trackCell,
-                  gridRow: { xs: 3, md: "auto" },
-                  position: "relative",
-                  height: 18,
-                  display: "flex",
-                  alignItems: "center",
-                  borderLeft: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box
-                  sx={{
-                    height: 10,
-                    width: at(item.signal_rate, 90),
-                    borderRadius: "0 2px 2px 0",
-                    bgcolor: item.expected
-                      ? "text.disabled"
-                      : "status.info.solid",
-                  }}
-                />
-                {Number.isFinite(average) && (
-                  <Box
-                    aria-hidden="true"
-                    sx={{
-                      position: "absolute",
-                      top: 0,
-                      bottom: 0,
-                      left: at(average, 90),
-                      borderLeft: "1px dashed",
-                      borderColor: "text.secondary",
-                    }}
-                  />
-                )}
-              </Box>
-              <Box sx={{ textAlign: "right", fontWeight: 600 }}>
-                {formatPercent(item.signal_rate)}
-              </Box>
-            </ButtonBase>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {row}
+              {askable && <AskTopicButton item={item} ask={ask} />}
+            </Box>
             {i === divideAt && <Box sx={rowDivider}>{extra.others_label}</Box>}
           </React.Fragment>
         );
@@ -1547,6 +1585,8 @@ SilentView.propTypes = {
   limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
   signals: PropTypes.array.isRequired,
+  // Ask these sessions for a topic, or null (filters are applied).
+  ask: PropTypes.func,
 };
 
 // ---- Evals vs users, and any view without its own chart ------------------
@@ -1601,18 +1641,98 @@ RowsView.propTypes = {
   open: PropTypes.func.isRequired,
 };
 
-// Ask these sessions opens the hub's Ask on this window, with a yes/no
-// question an eval would answer; Create eval opens Evals. Ask's hand-off is
-// kept in session storage, where a cohort's filter values never go, and
-// dropping them would widen the question to every session in the window, so
-// it is offered only with no filters applied.
-function EvalsActions({ scope }) {
+// The view's name in Ask's "From Explore: …" line.
+const VIEW_NAMES = {
+  fixfirst: "Fix first",
+  silent: "Silent failures",
+  evals: "Evals vs users",
+};
+
+/**
+ * Ask these sessions for one topic: the hub's Ask with a Yes/No question
+ * over every session Topics put in the topic in this window, and a way
+ * back here. A topic is read by its date range alone, so with filters
+ * applied it is not offered (null), rather than asking a wider question.
+ */
+function useAskTopic(scope, view) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const client = useQueryClient();
+  const filtered = Array.isArray(scope.filters) && scope.filters.length > 0;
+  if (filtered) return null;
+  return (item) => {
+    const config = client.getQueryData(topicsKeys.config(scope.project_id));
+    const lens = scope.lens === "short" ? "short" : "want";
+    navigate(
+      askLink(
+        scope.project_id,
+        {
+          unit: config?.unit === "traces" ? "traces" : "sessions",
+          topic: {
+            lens,
+            topicId: item.topic_id,
+            name: item.name,
+            total: Number.isFinite(item.sessions) ? item.sessions : null,
+          },
+          dateOption: "Custom",
+          window: [scope.start, scope.end],
+          label: item.name,
+          source: "Topics",
+          questions: [
+            {
+              question: `Was the request for “${item.name}” resolved?`,
+              answerType: "yes_no",
+            },
+          ],
+          writtenFrom: "resolution",
+          back: {
+            label: "Back to Explore",
+            href: `${location.pathname}${location.search}`,
+            from: `From Explore: ${VIEW_NAMES[view] || "Topics"}`,
+          },
+        },
+        { target: "hub" },
+      ),
+    );
+  };
+}
+
+// A topic row's own "Ask these sessions", beside the row it asks about.
+function AskTopicButton({ item, ask }) {
+  return (
+    <Button
+      size="small"
+      color="inherit"
+      onClick={() => ask(item)}
+      aria-label={`Ask these sessions: ${item.name}`}
+      sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+    >
+      Ask these sessions
+    </Button>
+  );
+}
+AskTopicButton.propTypes = {
+  item: PropTypes.object.isRequired,
+  ask: PropTypes.func.isRequired,
+};
+
+// Ask these sessions opens the hub's Ask on the topic the gap is widest in,
+// with a yes/no question an eval would answer; Create eval opens Evals.
+// Ask's hand-off is kept in session storage, where a cohort's filter values
+// never go, and dropping them would widen the question to every session in
+// the window, so it is offered only with no filters applied.
+function EvalsActions({ scope, lead }) {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const filtered = Array.isArray(scope.filters) && scope.filters.length > 0;
+  const askTopic = useAskTopic(scope, "evals");
   const ask = () => {
+    if (lead?.topic_id && askTopic) {
+      askTopic(lead);
+      return;
+    }
     const config = client.getQueryData(topicsKeys.config(scope.project_id));
     const seed = {
       unit: config?.unit === "traces" ? "traces" : "sessions",
@@ -1645,6 +1765,11 @@ function EvalsActions({ scope }) {
           startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
           endIcon={denied ? <EnterpriseMark compact /> : undefined}
           onClick={ask}
+          title={
+            lead?.name
+              ? `Ask a Yes/No question about every session in ${lead.name}`
+              : undefined
+          }
         >
           Ask these sessions
         </Button>
@@ -1662,6 +1787,8 @@ function EvalsActions({ scope }) {
 }
 EvalsActions.propTypes = {
   scope: PropTypes.object.isRequired,
+  // The topic the eval misses most, which Ask asks about.
+  lead: PropTypes.object,
 };
 
 const VIEWS = {
@@ -1700,6 +1827,8 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
   );
   const lens = scope.lens === "short" ? "short" : "want";
   const open = (item, action) => onOpen({ ...item, lens }, action);
+  // A topic row's "Ask these sessions" (Fix first, Silent failures).
+  const askTopic = useAskTopic(scope, view);
   const signals = extra.signals?.length ? extra.signals : SIGNALS;
   const evals = extra.evals ?? [];
   const View = VIEWS[view] ?? RowsView;
@@ -1742,7 +1871,12 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
             onApply={setAttributes}
           />
         )}
-        {view === "evals" && <EvalsActions scope={scope} />}
+        {view === "evals" && (
+          <EvalsActions
+            scope={scope}
+            lead={rows.find((item) => item.topic_id)}
+          />
+        )}
         {view === "evals" && evals.length > 1 && (
           <Choice
             label="Eval"
@@ -1804,6 +1938,7 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
               open={open}
               signals={signals}
               pairs={pairsControl}
+              ask={askTopic}
             />
           )}
           {paged > limit && (

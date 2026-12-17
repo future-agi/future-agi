@@ -9,6 +9,7 @@ import PropTypes from "prop-types";
 import { useParams } from "react-router";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import {
   Alert,
   Box,
@@ -44,6 +45,7 @@ import {
   SAVED_QUESTIONS_KEY,
   startAskRun,
   useInstantEvalHistory,
+  useInstantEvalLive,
   useInstantEvals,
 } from "../useInstantEval";
 import { answerLabels } from "../instantEvalPayloads";
@@ -53,7 +55,9 @@ import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
 import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
+import { originFromSeed } from "./askOrigin";
 import {
+  ASK_QUESTION_PARAM,
   ASK_RUN_PARAM,
   ASK_UNIT_PARAM,
   OBSERVE_TAB_PARAM,
@@ -65,7 +69,9 @@ import {
 //   ?new=1&seed=<key>&unit=<unit>   a new question about rows handed over
 //   ?run=<task id>                  a run, live or past
 //   (none)                          the latest run, or how to start one
+//   ?state=empty                    in the hub: nothing asked yet (a preview)
 const RAIL_KEY = "ask-rail-collapsed";
+const PREVIEW_PARAM = "state";
 // Below this width the rail and the charts don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
@@ -93,6 +99,7 @@ function RunPane({
   configsLoading = false,
   onProgress,
   evaluatorGone = () => false,
+  question,
 }) {
   const run = useAskRun({
     projectId,
@@ -147,6 +154,7 @@ function RunPane({
       needsEvaluator={run.questions.some(evaluatorGone)}
       runAgainConfirm={runAgainConfirm}
       onCancelRunAgain={onCancelRunAgain}
+      initialQuestion={question}
     />
   );
 }
@@ -166,6 +174,8 @@ RunPane.propTypes = {
   onProgress: PropTypes.func,
   // Whether a question's saved evaluator is gone, so it is recreated.
   evaluatorGone: PropTypes.func,
+  // The question the run opens on (its rail card's), by config id.
+  question: PropTypes.string,
 };
 
 function Welcome({ onNew }) {
@@ -202,9 +212,11 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 export default function AskPage() {
   const { observeId } = useParams();
   const { inHub } = useInsightsHub();
+  const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
   const runId = searchParams.get(ASK_RUN_PARAM);
+  const questionParam = searchParams.get(ASK_QUESTION_PARAM) || undefined;
   const isNew = searchParams.get(ASK_NEW_PARAM) === "1";
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
@@ -320,11 +332,18 @@ export default function AskPage() {
       launched.questions?.some((item) => item.configId === question.configId),
     );
 
-  // With nothing chosen, open the most recent run.
-  const latest = useInstantEvalHistory(observeId, configsById, {
-    enabled: !runId && !isNew,
+  // Inside the hub the rail also lists the questions answered live.
+  const live = useInstantEvalLive(observeId, configsById, {
+    enabled: inHub && !collapsed,
   });
-  const latestId = latest.runs[0]?.taskId;
+
+  // With nothing chosen, open the most recent run. In the hub, ?state=empty
+  // previews a project with nothing asked yet: no history, so no run opens.
+  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
+  const latest = useInstantEvalHistory(observeId, configsById, {
+    enabled: !runId && !isNew && !previewEmpty,
+  });
+  const latestId = previewEmpty ? undefined : latest.runs[0]?.taskId;
   useEffect(() => {
     if (runId || isNew || !latestId) return;
     go(
@@ -341,11 +360,15 @@ export default function AskPage() {
       if (unitParam === runUnit && (inHub || tabParam === tabForUnit(runUnit)))
         return;
       go(
-        { [ASK_RUN_PARAM]: runId, [ASK_UNIT_PARAM]: runUnit },
+        {
+          [ASK_RUN_PARAM]: runId,
+          [ASK_UNIT_PARAM]: runUnit,
+          ...(questionParam ? { [ASK_QUESTION_PARAM]: questionParam } : {}),
+        },
         { replace: true },
       );
     },
-    [inHub, unitParam, tabParam, runId, go],
+    [inHub, unitParam, tabParam, runId, questionParam, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
@@ -411,6 +434,7 @@ export default function AskPage() {
     window,
     datePreset,
     label,
+    origin,
     onNeedsConfirm,
   }) => {
     const startedAt = new Date().toISOString();
@@ -445,6 +469,7 @@ export default function AskPage() {
         confirmedRows: confirm ? rows : undefined,
         datePreset,
         label,
+        origin: origin || undefined,
       });
       setLaunches((current) => ({
         ...current,
@@ -452,6 +477,15 @@ export default function AskPage() {
       }));
       setPending(null);
       refreshHistory();
+      // Inside the hub a new run says where its answers go: each question
+      // asked has its own card on the left.
+      if (inHub && !existingItems)
+        enqueueSnackbar(
+          started.questions.length > 1
+            ? `${started.questions.length} questions are answering. Each has its own card on the left.`
+            : "Answering. Answers land on the timeline as they arrive, and the card on the left keeps them.",
+          { variant: "info" },
+        );
       // New questions were saved as evaluators.
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],
@@ -500,9 +534,11 @@ export default function AskPage() {
     }
   };
 
+  // A question handed over keeps where it came from with its run.
   const askFromComposer = (args) =>
     launchRun({
       ...args,
+      origin: originFromSeed(handedOff),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
@@ -540,6 +576,7 @@ export default function AskPage() {
         window: again.window,
         datePreset: again.datePreset,
         label: again.label,
+        origin: asked.origin || undefined,
         onNeedsConfirm: (held) =>
           setRerunConfirm({
             taskId: run.taskId,
@@ -560,9 +597,8 @@ export default function AskPage() {
     isNew ||
     (inHub &&
       !runId &&
-      !latest.isLoading &&
-      !latest.isError &&
-      !latest.runs.length);
+      (previewEmpty ||
+        (!latest.isLoading && !latest.isError && !latest.runs.length)));
   const composer = composing && (
     // Fills the pane, so the composer's action row sits at its bottom from
     // the start and the questions growing above it never move it.
@@ -668,6 +704,7 @@ export default function AskPage() {
         configsLoading={saved.isLoading}
         onProgress={setOpenProgress}
         evaluatorGone={evaluatorGone}
+        question={questionParam}
       />
     );
   } else if (latest.isError) {
@@ -698,6 +735,9 @@ export default function AskPage() {
           projectId={observeId}
           configsById={configsById}
           selectedId={isNew ? null : runId}
+          selectedQuestion={questionParam}
+          empty={previewEmpty}
+          liveRuns={inHub ? live.runs : undefined}
           openProgress={openProgress}
           collapsed={collapsed}
           onToggle={toggleRail}
@@ -705,10 +745,11 @@ export default function AskPage() {
           onRecreate={(runItem) =>
             recreateQuestions(runItem.items, runItem.unit)
           }
-          onOpen={(runItem) =>
+          onOpen={(runItem, configId) =>
             go({
               [ASK_RUN_PARAM]: runItem.taskId,
               [ASK_UNIT_PARAM]: runItem.unit,
+              ...(configId ? { [ASK_QUESTION_PARAM]: configId } : {}),
             })
           }
         />

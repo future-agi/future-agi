@@ -35,8 +35,9 @@ traces (``_insights_demo_spans``). The units the root causes and the report
 cite, and those each topic's example cards show, are always among them. Each
 unit's spans are built from its own reading: the same turns, quotes,
 attributes, cost and tokens. The transcript drawer, the hub filters, Split by
-and Observe then read them. Two completed Ask runs on support-agent are then
-seeded over those sessions (``_insights_demo_ask``). voice-concierge gets no
+and Observe then read them. Completed Ask runs are then seeded over those
+sessions and traces: three on support-agent, one on coding-agent
+(``_insights_demo_ask``). voice-concierge gets no
 spans: its call list needs call logs and recordings a seed cannot make.
 ``--span-units 0`` writes the Topics rows only, and takes out the ClickHouse
 rows of an earlier run. Rerun with ``--reset`` after a ClickHouse failure:
@@ -132,6 +133,10 @@ DEFAULT_SPAN_UNITS = 2000
 MAX_SPAN_UNITS = 20_000
 # The seeded Ask runs on support-agent, by key.
 ASK_KEYS = ("resolve", "reason")
+# The seeded Ask runs beyond those two, by project spec key and run key: the
+# check the change explanation asks of the release topic, and coding-agent's
+# question about its traces.
+MORE_ASK_KEYS = (("support", "refund-check"), ("coding", "tests"))
 # Day 13 (today) and day 6 are squeezed into the part of the day already
 # gone, so the run needs a little of today behind it.
 MIN_ELAPSED = timedelta(minutes=1)
@@ -3850,6 +3855,21 @@ def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
     return project
 
 
+def seeded_ask_ids(projects: list[Project], part: str) -> list[uuid.UUID]:
+    """The ids of every seeded Ask run's ``part`` (template, config, task or
+    run): support-agent's two, then the rest on their own projects."""
+    by_key = {
+        spec.key: project for spec, project in zip(PROJECTS, projects, strict=True)
+    }
+    ids = [ask_id(projects[0].id, key, part) for key in ASK_KEYS]
+    ids += [
+        ask_id(by_key[spec_key].id, key, part)
+        for spec_key, key in MORE_ASK_KEYS
+        if spec_key in by_key
+    ]
+    return ids
+
+
 def _seeded_extras(projects: list[Project]) -> dict:
     """The seed's rows outside the Topics tables, by model."""
     support = projects[0]
@@ -3869,9 +3889,9 @@ def _seeded_extras(projects: list[Project]) -> dict:
         ],
         InsightConfig: [report_config_id(support.id)],
         PromptTemplate: [template],
-        EvalTask: [ask_id(support.id, key, "task") for key in ASK_KEYS],
-        CustomEvalConfig: [ask_id(support.id, key, "config") for key in ASK_KEYS],
-        EvalTemplate: [ask_id(support.id, key, "template") for key in ASK_KEYS],
+        EvalTask: seeded_ask_ids(projects, "task"),
+        CustomEvalConfig: seeded_ask_ids(projects, "config"),
+        EvalTemplate: seeded_ask_ids(projects, "template"),
     }
 
 
@@ -3899,7 +3919,7 @@ def reset(projects: list[Project], batch: int) -> int:
     # the same ids again.
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
-    tasks = [ask_id(projects[0].id, key, "task") for key in ASK_KEYS]
+    tasks = seeded_ask_ids(projects, "task")
     answers = EvalLogger._base_manager.filter(
         eval_task_id__in=[str(task) for task in tasks]
     )

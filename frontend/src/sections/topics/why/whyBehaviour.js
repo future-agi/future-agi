@@ -748,6 +748,8 @@ export function seeAllSeed(explanation) {
     source: "Change explanation",
     windows: { before: windows.before, after: windows.after },
     split: versionSplitOf(explanation?.result),
+    // "Yes" to "Did this trace fail …?" is what went wrong.
+    problem: "Yes",
     questions: [
       { question: failingQuestion(explanation), answerType: "yes_no" },
     ],

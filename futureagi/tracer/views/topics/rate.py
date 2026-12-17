@@ -22,7 +22,7 @@ import math
 import uuid
 from typing import cast
 
-from django.db.models import F, QuerySet
+from django.db.models import F, Q, QuerySet
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -53,12 +53,31 @@ from tracer.views.topics._common import ERROR_RESPONSES, scoped_project
 LIVE_STATES = (TopicConfigStatus.LIVE, TopicConfigStatus.PAUSED_CREDITS)
 # The Insights report lens each built-in Topics lens reads on the bridge.
 REPORT_LENS = {"want": "usage", "short": "failures", "feel": "experience"}
+# Ask's "did it resolve?": resolved, or handed to a person the user asked
+# for, as Ask's own Yes counts it. Read here only, for the rate Ask sets
+# beside that answer; a report's sessions record no signals, so there it is
+# the resolution rate.
+ASK_RESOLUTION = "ask_resolution"
 # The outcomes that count towards each share measure.
 RATE_OUTCOMES = {
     "resolution_rate": frozenset({"resolved"}),
     "ended_badly": frozenset({"escalated", "unresolved", "abandoned"}),
     "escalation_rate": frozenset({"escalated"}),
+    ASK_RESOLUTION: frozenset({"resolved"}),
 }
+
+
+def _asked_human() -> Q:
+    """The reading saw the user ask for a person (signals stored as 1)."""
+    path = "signals__asked_human"
+    return Q(**{path: 1}) | Q(**{path: True}) | Q(**{path: "1"})
+
+
+def _ask_resolution(facts: QuerySet[TopicSessionFact], n: int) -> float:
+    served = Q(outcome="resolved") | (Q(outcome="escalated") & _asked_human())
+    return facts.filter(served).count() / n
+
+
 PCT = "pct"
 Z95 = 1.96
 NO_RATE = {"value": None, "n": 0, "margin95": None, "source": None}
@@ -103,6 +122,8 @@ def _wilson(k: int, n: int) -> tuple[float, float]:
 
 
 def _measure_unit(measure: str) -> str | None:
+    if measure == ASK_RESOLUTION:
+        return PCT
     measures = _measures()
     if measures is None:
         return PCT if measure in RATE_OUTCOMES else None
@@ -118,6 +139,8 @@ def _measure_value(
 ) -> float | None:
     if n == 0:
         return None
+    if measure == ASK_RESOLUTION:
+        return _ask_resolution(facts, n)
     measures = _measures()
     if measures is not None:
         try:

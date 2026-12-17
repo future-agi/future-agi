@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
+import { seriesColor } from "src/theme/data-colors";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { formatCount, formatShare, isYesNo, resolveFocus } from "./askAnswers";
@@ -52,6 +53,8 @@ const COUNT_FITS = 20;
 // "100" in 10px figures.
 const TOTAL_FITS = 17;
 const EACH = "__each__";
+// Colour: Count, shading each cell by its rows rather than a share.
+const COUNT = "__count__";
 // Small multiples: a panel's day labels, and how many panels share a row.
 const PANEL_DAYS = 44;
 const PANEL_MODELS = 96;
@@ -64,8 +67,9 @@ const hatch = (color) =>
 
 const pct = (share) => `${Math.round(share * 100)}%`;
 
-// The legend of a shading scale: 0% to its top, in the answer's own hue.
-function ScaleLegend({ ramp, peak, answer, extra }) {
+// The legend of a shading scale: 0% to its top, in the answer's own hue (or
+// 0 to the busiest cell's count, with `top`).
+function ScaleLegend({ ramp, peak, answer, extra, top }) {
   return (
     <Stack
       direction="row"
@@ -76,7 +80,7 @@ function ScaleLegend({ ramp, peak, answer, extra }) {
       sx={{ mt: 1.25 }}
     >
       <Typography variant="caption" color="text.disabled">
-        0%
+        {top ? "0" : "0%"}
       </Typography>
       {Array.from({ length: LEVELS }, (_, level) => (
         <Box
@@ -91,7 +95,7 @@ function ScaleLegend({ ramp, peak, answer, extra }) {
         />
       ))}
       <Typography variant="caption" color="text.disabled">
-        → {pct(peak)} {answer}
+        → {top || `${pct(peak)} ${answer}`}
       </Typography>
       {extra}
     </Stack>
@@ -103,6 +107,8 @@ ScaleLegend.propTypes = {
   peak: PropTypes.number.isRequired,
   answer: PropTypes.node,
   extra: PropTypes.node,
+  // The top of a count scale, in words ("12 sessions").
+  top: PropTypes.string,
 };
 
 /**
@@ -111,14 +117,38 @@ ScaleLegend.propTypes = {
  * cell with fewer than 3 answered rows is hatched, one with rows still being
  * read is outlined, and one with rows whose trace had an error carries a red
  * dot. Click a cell to select its rows.
+ *
+ * `byCount` shades by volume instead (each cell's rows against the busiest
+ * cell's). `flatFew` draws a cell with too few answers flat grey ("Few"),
+ * not hatched, as the hub does.
  */
-function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
+function TimeGrid({
+  grid,
+  question,
+  answer,
+  onSelect,
+  unit,
+  sample,
+  running,
+  byCount = false,
+  flatFew = false,
+}) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
   const box = useRef(null);
   const width = useWidth(box);
   const plural = rowsNoun(unit, sample, 2);
-  const ramp = answerRamp(colorOf(question, answer), theme.palette.mode);
+  const ramp = answerRamp(
+    byCount ? seriesColor(theme, 1) : colorOf(question, answer),
+    theme.palette.mode,
+  );
+  const fewFill = alpha(theme.palette.text.disabled, 0.35);
+  // A cell with too few answers: flat grey in the hub, else the palest tint
+  // under its stripes.
+  const smallFill = flatFew ? fewFill : ramp[0];
+  const footerBase =
+    { weekdayHour: "All weeks", modelDay: "All models" }[grid.pivot] ||
+    "All days";
   const peak = gridPeak(grid, answer);
   const { rows, columns, cells } = grid;
   const matchesOf = (cell) => cell?.byLabel.get(answer) || 0;
@@ -131,11 +161,12 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
         (acc, cell) =>
           cell
             ? {
+                n: acc.n + cell.n,
                 answered: acc.answered + cell.answered,
                 matches: acc.matches + (cell.byLabel.get(answer) || 0),
               }
             : acc,
-        { answered: 0, matches: 0 },
+        { n: 0, answered: 0, matches: 0 },
       );
     const rowTotals = rows.map((row) =>
       sum(columns.map((col) => cells.get(`${row.key}|${col.key}`))),
@@ -153,6 +184,9 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
       errorTotal,
       errorFloor: Math.max(0.05, (3 * errorTotal) / (rowCount || 1)),
       anyPending: all.some((cell) => cell.pending > 0),
+      // The busiest cell: the top of the count scale.
+      busiest: all.reduce((top, cell) => Math.max(top, cell.n), 0),
+      colBusiest: colTotals.reduce((top, t) => Math.max(top, t.n), 0),
     };
   }, [rows, columns, cells, answer]);
   const fewErrors = stats.errorTotal <= FEW_ERRORS;
@@ -184,61 +218,92 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
     () => (r, c) => {
       const cell = cells.get(`${rows[r].key}|${columns[c].key}`);
       if (!cell) return { fill: alpha(theme.palette.text.disabled, 0.08) };
+      const text = showCounts ? formatCount(cell.n) : null;
+      let outline = null;
+      if (cell.pending) outline = cell.answered ? "solid" : "dashed";
+      if (byCount) {
+        const fill = ramp[shareLevel(cell.n / (stats.busiest || 1), 1)];
+        return {
+          fill,
+          outline,
+          dot: dotted(cell),
+          text,
+          ink: text ? inkFor(fill) : null,
+        };
+      }
       const small = cell.answered > 0 && cell.answered < SMALL_N;
       const level = cell.answered
         ? shareLevel(matchesOf(cell) / cell.answered, peak)
         : 0;
-      const fill = cell.answered ? (small ? ramp[0] : ramp[level]) : null;
-      const text = showCounts ? formatCount(cell.n) : null;
+      let fill = null;
+      if (cell.answered) fill = small ? smallFill : ramp[level];
       return {
         fill,
-        hatch: small ? ramp[Math.max(level, 2)] : null,
-        outline: cell.pending ? (cell.answered ? "solid" : "dashed") : null,
+        hatch: small && !flatFew ? ramp[Math.max(level, 2)] : null,
+        outline,
         dot: dotted(cell),
         text,
         ink: text && fill ? inkFor(fill) : null,
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cells, rows, columns, answer, peak, showCounts, theme, stats, inkFor],
+    [
+      cells,
+      rows,
+      columns,
+      answer,
+      peak,
+      showCounts,
+      theme,
+      stats,
+      inkFor,
+      byCount,
+      flatFew,
+    ],
   );
   const footer = useMemo(
     () => ({
-      label:
-        {
-          weekdayHour: "All weeks, %",
-          modelDay: "All models, %",
-        }[grid.pivot] || "All days, %",
+      label: byCount ? footerBase : `${footerBase}, %`,
       paint: (c) => {
         const t = stats.colTotals[c];
+        if (byCount) {
+          if (!t.n) return { fill: alpha(theme.palette.text.disabled, 0.08) };
+          const fill = ramp[shareLevel(t.n / (stats.colBusiest || 1), 1)];
+          const text = cellW >= TOTAL_FITS ? formatCount(t.n) : null;
+          return { fill, text, ink: text ? inkFor(fill) : null };
+        }
         if (!t.answered)
           return { fill: alpha(theme.palette.text.disabled, 0.08) };
         const small = t.answered < SMALL_N;
         const level = shareLevel(t.matches / t.answered, peak);
-        const fill = small ? ramp[0] : ramp[level];
+        const fill = small ? smallFill : ramp[level];
         const text =
           cellW >= TOTAL_FITS
             ? String(Math.round((t.matches / t.answered) * 100))
             : null;
         return {
           fill,
-          hatch: small ? ramp[Math.max(level, 2)] : null,
+          hatch: small && !flatFew ? ramp[Math.max(level, 2)] : null,
           text,
           ink: text ? inkFor(fill) : null,
         };
       },
       describe: (c) => {
         const t = stats.colTotals[c];
+        if (byCount)
+          return `${columns[c].title}: ${formatCount(t.n)} ${plural}`;
         return t.answered
           ? `${columns[c].title}: ${formatCount(t.matches)} of ${formatCount(t.answered)} ${quoted(answer)} (${formatShare(t.matches / t.answered)}) vs ${formatShare(overallShare)} overall`
           : `${columns[c].title}: no answers yet`;
       },
-      rightText: stats.grand.answered
-        ? `${formatShare(stats.grand.matches / stats.grand.answered)} of ${formatCount(stats.grand.answered)}`
-        : "–",
+      rightText: byCount
+        ? `${formatCount(stats.grand.n)} total`
+        : stats.grand.answered
+          ? `${formatShare(stats.grand.matches / stats.grand.answered)} of ${formatCount(stats.grand.answered)}`
+          : "–",
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stats, columns, peak, cellW, theme, answer, inkFor],
+    [stats, columns, peak, cellW, theme, answer, inkFor, byCount, flatFew],
   );
 
   const describe = (r, c) => {
@@ -247,6 +312,7 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
     const cell = cells.get(`${row.key}|${col.key}`);
     const where = `${row.title} · ${col.title}`;
     if (!cell) return `${where}: no ${plural}`;
+    if (byCount) return `${where}: ${formatCount(cell.n)} ${plural}`;
     const error = cell.errors
       ? ` · ${formatCount(cell.errors)} had a trace error`
       : "";
@@ -284,33 +350,54 @@ function TimeGrid({ grid, question, answer, onSelect, unit, sample, running }) {
           colLabelAt="top"
           rightText={(r) => {
             const t = stats.rowTotals[r];
+            if (byCount) return `${formatCount(t.n)} total`;
             return t.answered
               ? `${formatShare(t.matches / t.answered)} of ${formatCount(t.answered)}`
               : "–";
           }}
           footer={footer}
-          ariaLabel={`Share of ${quoted(answer)} by ${byWhat}, ${formatShare(overallShare)} overall`}
+          ariaLabel={
+            byCount
+              ? `${plural[0].toUpperCase()}${plural.slice(1)} by ${byWhat}, ${formatCount(stats.grand.n)} in all`
+              : `Share of ${quoted(answer)} by ${byWhat}, ${formatShare(overallShare)} overall`
+          }
         />
       )}
       <ScaleLegend
         ramp={ramp}
         peak={peak}
         answer={quoted(answer)}
+        top={byCount ? `${formatCount(stats.busiest)} ${plural}` : undefined}
         extra={
           <>
-            <Box
-              aria-hidden
-              sx={{
-                width: 14,
-                height: 12,
-                ml: 1.5,
-                borderRadius: "2px",
-                background: `${hatch(ramp[3])}, ${ramp[0]}`,
-              }}
-            />
-            <Typography variant="caption" color="text.disabled">
-              Fewer than {SMALL_N} answered
-            </Typography>
+            {!byCount && (
+              <>
+                <Box
+                  aria-hidden
+                  data-few={flatFew ? "flat" : "hatched"}
+                  sx={{
+                    width: 14,
+                    height: 12,
+                    ml: 1.5,
+                    borderRadius: "2px",
+                    background: flatFew
+                      ? fewFill
+                      : `${hatch(ramp[3])}, ${ramp[0]}`,
+                  }}
+                />
+                <Typography
+                  variant="caption"
+                  color="text.disabled"
+                  title={
+                    flatFew
+                      ? `Fewer than ${SMALL_N} answered: too few to compare`
+                      : undefined
+                  }
+                >
+                  {flatFew ? "Few" : `Fewer than ${SMALL_N} answered`}
+                </Typography>
+              </>
+            )}
             {[...cells.values()].some(dotted) && (
               <>
                 <Box
@@ -363,6 +450,8 @@ TimeGrid.propTypes = {
   unit: PropTypes.string,
   sample: PropTypes.object,
   running: PropTypes.bool,
+  byCount: PropTypes.bool,
+  flatFew: PropTypes.bool,
 };
 
 // One answer's panel in the small multiples.
@@ -655,6 +744,8 @@ export default function AskHeatmap({
   // Outside the hub the card is always open.
   const drawn = !inHub || open;
   const [pivotKey, setPivotKey] = useState("dayHour");
+  // Inside the hub a time grid can be shaded by volume (Colour: Count).
+  const [countColour, setCountColour] = useState(false);
   // Redrawn for a new focus in a background render (see AskPatterns).
   const shownFocus = useDeferredValue(focus);
   const { question, answer, explicit } = resolveFocus(
@@ -685,7 +776,8 @@ export default function AskHeatmap({
     : "dayHour";
   const kind = PIVOTS.find((p) => p.value === pivot)?.kind;
   const category = question && !isYesNo(question);
-  const each = kind === "time" && category && !explicit;
+  const byCount = inHub && countColour && kind === "time";
+  const each = kind === "time" && category && !explicit && !byCount;
   const shown = each
     ? null
     : explicit
@@ -775,9 +867,11 @@ export default function AskHeatmap({
   let caption;
   if (kind === "time") {
     const blocks = grid?.step > 1 ? ` · ${grid.step}-hour blocks` : "";
-    caption = each
-      ? `One grid per answer · darker where the answer is clearly more common than usual${blocks} · click a cell for its ${plural}`
-      : `Share of ${quoted(shown)} per cell${overallShare !== null ? `, ${formatShare(overallShare)} overall` : ""}${blocks} · click a cell for its ${plural}`;
+    caption = byCount
+      ? `${plural[0].toUpperCase()}${plural.slice(1)} per cell, darker where there are more${blocks} · hover a cell for its count · click it for its ${plural}`
+      : each
+        ? `One grid per answer · darker where the answer is clearly more common than usual${blocks} · click a cell for its ${plural}`
+        : `Share of ${quoted(shown)} per cell${overallShare !== null ? `, ${formatShare(overallShare)} overall` : ""}${blocks} · click a cell for its ${plural}`;
   } else
     caption = `Answers to ${quoted(question.question)} for each ${PIVOTS.find(
       (p) => p.value === pivot,
@@ -811,11 +905,13 @@ export default function AskHeatmap({
         <TimeGrid
           grid={grid}
           question={question}
-          answer={shown}
+          answer={shown || question.labels[0] || "Yes"}
           onSelect={onSelect}
           unit={unit}
           sample={sample}
           running={running}
+          byCount={byCount}
+          flatFew={inHub}
         />
       );
   } else if (!matrix?.rows.length || !matrix.rows.some((r) => r.answered))
@@ -862,18 +958,24 @@ export default function AskHeatmap({
               select
               size="small"
               label="Colour"
-              value={shown || EACH}
-              onChange={(event) =>
-                onFocus?.({
-                  configId: question.configId,
-                  answer:
-                    event.target.value === EACH ? null : event.target.value,
-                })
-              }
+              value={byCount ? COUNT : shown || EACH}
+              onChange={(event) => {
+                const value = event.target.value;
+                setCountColour(value === COUNT);
+                if (value !== COUNT)
+                  onFocus?.({
+                    configId: question.configId,
+                    answer: value === EACH ? null : value,
+                  });
+              }}
               sx={{ width: 168 }}
               SelectProps={{
                 renderValue: (value) =>
-                  value === EACH ? "Each answer" : `% ${quoted(value)}`,
+                  value === COUNT
+                    ? "Count"
+                    : value === EACH
+                      ? "Each answer"
+                      : `% ${quoted(value)}`,
               }}
             >
               {category && <MenuItem value={EACH}>Each answer</MenuItem>}
@@ -882,6 +984,7 @@ export default function AskHeatmap({
                   % {quoted(label)}
                 </MenuItem>
               ))}
+              {inHub && <MenuItem value={COUNT}>Count</MenuItem>}
             </TextField>
           )}
         </>

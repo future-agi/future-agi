@@ -226,6 +226,37 @@ def test_live_topics_reads_the_sessions_of_the_window(auth_client, observe_proje
     assert result(get(auth_client, observe_project)) == rate
 
 
+def test_asks_resolution_counts_a_handover_the_user_asked_for(
+    auth_client, observe_project
+):
+    """Ask's "did it resolve?" counts a handover the user asked for as Yes;
+    the rate beside it counts it as resolved too, and only that one."""
+    _topics.live(observe_project)
+    now = timezone.now()
+    inside = now - timedelta(days=2)
+    asked = {"signals": {"asked_human": 1}}
+    for index in range(6):
+        fact(observe_project, f"r{index}", "resolved", inside)
+    fact(observe_project, "h1", "escalated", inside, **asked)
+    fact(observe_project, "h2", "escalated", inside, **asked)
+    # Handed over without being asked, and left unresolved: not served.
+    fact(observe_project, "e1", "escalated", inside)
+    fact(observe_project, "u1", "unresolved", inside, **asked)
+    window = {
+        "start": (now - timedelta(days=7)).isoformat(),
+        "end": now.isoformat(),
+    }
+
+    rate = result(get(auth_client, observe_project, measure="ask_resolution", **window))
+    assert rate["n"] == 10
+    assert rate["value"] == pytest.approx(0.8)
+    assert rate["margin95"] == pytest.approx(wilson_half(8, 10), abs=1e-4)
+    assert TopicsRateSerializer(data=rate).is_valid()
+    # The resolution rate itself is unchanged.
+    plain = result(get(auth_client, observe_project, **window))
+    assert plain["value"] == pytest.approx(0.6)
+
+
 def test_a_topic_narrows_to_its_sessions_and_a_merged_topic_reads_its_target(
     auth_client, observe_project
 ):

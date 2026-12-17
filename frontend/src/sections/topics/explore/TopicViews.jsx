@@ -529,6 +529,8 @@ function TopicGrid({
                       onOpen={onOpen}
                       onExplain={handoffs.explain}
                       onCheck={handoffs.check}
+                      onReport={handoffs.report}
+                      unitsWord={model.unit_label?.many}
                       onToggle={(open) => setMenuFor(open ? topic.id : null)}
                     />
                   )}

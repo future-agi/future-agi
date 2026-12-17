@@ -27,8 +27,10 @@ const INSIGHTS_API = '/tracer/insights/';
 const DENIED = 'LICENSE_MISSING';
 // InstantEval/EvaluateMenu.jsx action titles, in menu order on the Traces view.
 // An item's text runs on into its mark and description, so match the title.
-const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/];
-const LOCKED_ACTIONS = [/Ask a question/, /Find patterns/];
+// With the Insights hub and Topics on (the E2E frontend's build), the menu
+// ends with Sort into topics, which opens Topics, part of Insights.
+const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/, /Sort into topics/];
+const LOCKED_ACTIONS = [/Ask a question/, /Find patterns/, /Sort into topics/];
 // capability-gate/EnterpriseMark.jsx: the lock and this word mark a denied action.
 const ENTERPRISE = 'Enterprise';
 // oss-upgrade-gate/constants.js. LICENSE_MISSING has no REASONS entry, so the
@@ -79,7 +81,7 @@ async function openEvaluateMenu(page: Page, projectId: string): Promise<Locator>
   await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
   const items = page.getByRole('menu').getByRole('menuitem');
   await ui(items).toHaveText(ACTIONS);
-  // Exactly the two Enterprise actions carry the mark; Add evaluators does not.
+  // Exactly the Enterprise actions carry the mark; Add evaluators does not.
   await ui(items.filter({ has: page.getByText(ENTERPRISE, { exact: true }) })).toHaveText(LOCKED_ACTIONS);
   return items;
 }
@@ -117,7 +119,7 @@ test('OBS-E2E-053: without a licence, Ask a question opens the Instant eval upgr
       'the estimate API answers 402 with upgrade_required, code LICENSE_MISSING and feature instant_eval',
     ],
     browserChecks: [
-      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, and only the first two carry the Enterprise mark',
+      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators and Sort into topics, and all but Add evaluators carry the Enterprise mark',
       'Ask a question lands on the Insights hub\'s /insights/:id/ask showing the Instant eval upgrade page, its upgrade link and the Jev footnote',
       'the bookmarked Observe /observe/:id/ask link opens the hub\'s /insights/:id/ask with the same upgrade page',
       'the browser never requests an Instant eval endpoint',
@@ -137,7 +139,7 @@ test('OBS-E2E-053: without a licence, Ask a question opens the Instant eval upgr
     expect(caps.features.instant_eval).toMatchObject({ allowed: false, reason_code: DENIED });
   });
 
-  const items = await test.step('UI: the Evaluate menu marks Ask a question and Find patterns, not Add evaluators', () =>
+  const items = await test.step('UI: the Evaluate menu marks every action but Add evaluators', () =>
     openEvaluateMenu(page, projectId));
 
   await test.step('UI: Ask a question opens the Instant eval upgrade page', async () => {
@@ -181,7 +183,7 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
       'the report list API answers 402 with upgrade_required, code LICENSE_MISSING and feature insights',
     ],
     browserChecks: [
-      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators, and only the first two carry the Enterprise mark',
+      'the Evaluate menu lists Ask a question, Find patterns, Add evaluators and Sort into topics, and all but Add evaluators carry the Enterprise mark',
       'Find patterns lands on the Insights hub\'s /insights/:id/reports showing the Insights upgrade page and its upgrade link',
       'the bookmarked Observe /observe/:id/insights link opens the hub\'s /insights/:id/reports with the same upgrade page',
       'the browser never requests an Insights endpoint',
@@ -201,7 +203,7 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
     expect(caps.features.insights).toMatchObject({ allowed: false, reason_code: DENIED });
   });
 
-  const items = await test.step('UI: the Evaluate menu marks Ask a question and Find patterns, not Add evaluators', () =>
+  const items = await test.step('UI: the Evaluate menu marks every action but Add evaluators', () =>
     openEvaluateMenu(page, projectId));
 
   await test.step('UI: Find patterns opens the Insights upgrade page', async () => {

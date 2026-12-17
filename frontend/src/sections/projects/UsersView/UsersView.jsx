@@ -42,6 +42,7 @@ const PrimaryGraph = lazy(
 );
 
 // Instant eval / Insights
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { USER_FILTER_FIELDS } from "../observeFilterConfig";
 import { dateLabel, viewSeed } from "../observeScope";
@@ -888,6 +889,14 @@ const UsersView = ({
           setIsFilterOpen(true);
         }}
       />
+
+      {/* With the Insights hub and Topics on, this project's Topics is a
+          click away; the page itself works as it always has. */}
+      {observeId && (
+        <Box sx={{ px: 2, display: "flex", justifyContent: "flex-end" }}>
+          <OpenTopicsButton projectId={observeId} />
+        </Box>
+      )}
 
       {/* Graph — hidden in cross-project mode (no project context to
           aggregate metrics over) */}

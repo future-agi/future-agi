@@ -10,6 +10,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  IconButton,
   Link,
   MenuItem,
   Radio,
@@ -23,6 +24,7 @@ import {
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import SideDrawer from "src/components/side-drawer";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import QuestionEditor from "../QuestionEditor";
@@ -58,6 +60,7 @@ import {
   offeredSizes,
   parseSampleSize,
   sampleSizeProblem,
+  useAskPresetCounts,
   useAskScope,
   withSampleChoice,
 } from "./askPopulation";
@@ -69,6 +72,7 @@ import {
 } from "./askFilter";
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
+import { inAppHref } from "./askOrigin";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
 
@@ -77,9 +81,15 @@ const asDraft = (entry) => draftsFromQuestions([entry])[0];
 // of this app.
 const handoffBack = (seed) => {
   const back = seed?.back;
-  const href = typeof back?.href === "string" ? back.href : "";
-  const inApp = href.startsWith("/") && !href.startsWith("//");
-  return back?.from && inApp ? back : null;
+  return back?.from && inAppHref(back.href) ? back : null;
+};
+
+// What a topic's hand-off wrote its question from, for the banner's ⓘ.
+const WRITTEN_FROM = {
+  root_cause:
+    "The question was written from this topic’s root cause. Edit it freely.",
+  resolution:
+    "The question asks whether this topic’s requests were resolved. Edit it freely.",
 };
 
 const ALL = "all";
@@ -141,6 +151,138 @@ HubAskTip.propTypes = {
   inHub: PropTypes.bool,
   lines: PropTypes.arrayOf(PropTypes.string).isRequired,
   children: PropTypes.node,
+};
+
+// The sample the over-cap confirm offers instead of reading every row.
+const OVER_CAP_SAMPLE = 1000;
+
+/**
+ * Inside the hub, a run past the confirm size asks in a side drawer: what it
+ * reads, costs and takes, that answers keep arriving if you leave, and a
+ * random sample of 1,000 instead, or Read all.
+ */
+function OverCapDrawer({
+  open,
+  cost,
+  estimate,
+  reading,
+  plural,
+  questions,
+  billed,
+  sample,
+  starting,
+  closeRef,
+  onClose,
+  onSample,
+  onStart,
+}) {
+  if (!cost) return null;
+  const rows = cost.rows.toLocaleString();
+  const cap = estimate?.confirm_rows;
+  const each = questions > 1 ? ` for each of your ${questions} questions` : "";
+  const spend =
+    cost.credits != null
+      ? `That is ${creditWords(cost.credits)} and takes ${durationWords(cost.seconds)}.`
+      : `It takes ${durationWords(cost.seconds)}.`;
+  const sampleWords =
+    sample && sample.credits != null
+      ? ` A random sample of ${OVER_CAP_SAMPLE.toLocaleString()} gives the same shares within a few points for ${creditWords(sample.credits)}.`
+      : sample
+        ? ` A random sample of ${OVER_CAP_SAMPLE.toLocaleString()} gives the same shares within a few points.`
+        : "";
+  const title =
+    reading === "all"
+      ? `Read all ${rows} ${plural}?`
+      : `Read ${rows} ${plural}?`;
+  const every = reading === "all" ? "every one of the " : "";
+  const reads = `Reads ${every}${rows} ${plural}${each}. ${spend}`;
+  const keeps = `Answers land on the timeline as they arrive and keep coming in the background if you leave.${sampleWords}`;
+  return (
+    <SideDrawer
+      open={open}
+      onClose={onClose}
+      size="sm"
+      PaperProps={{ "aria-label": title }}
+    >
+      <Stack sx={{ height: "100%" }}>
+        <Stack
+          direction="row"
+          alignItems="flex-start"
+          spacing={1}
+          sx={{ px: 2.5, pt: 2, pb: 1.5 }}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography variant="m1" component="h2" fontWeight={600}>
+              {title}
+            </Typography>
+            {cap != null && (
+              <Typography variant="s1" color="text.secondary" component="p">
+                Above the {cap.toLocaleString()}-row cap for one question
+              </Typography>
+            )}
+          </Box>
+          <IconButton
+            ref={closeRef}
+            size="small"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <Iconify icon="solar:close-linear" width={18} />
+          </IconButton>
+        </Stack>
+        <Divider />
+        <Stack spacing={1.5} sx={{ px: 2.5, py: 2, flex: 1 }}>
+          <Typography variant="s1">{reads}</Typography>
+          <Typography variant="s1" color="text.secondary">
+            {keeps}
+          </Typography>
+        </Stack>
+        <Divider />
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ px: 2.5, py: 1.5 }}
+        >
+          <Typography variant="s3" color="text.secondary" sx={{ flex: 1 }}>
+            {billed ? "Billed as one eval run per answer" : ""}
+          </Typography>
+          {sample && (
+            <Button size="small" color="inherit" onClick={onSample}>
+              Read a sample of {OVER_CAP_SAMPLE.toLocaleString()}
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={starting}
+            onClick={onStart}
+          >
+            {reading === "all" ? `Read all ${rows}` : `Read ${rows}`}
+          </Button>
+        </Stack>
+      </Stack>
+    </SideDrawer>
+  );
+}
+
+OverCapDrawer.propTypes = {
+  open: PropTypes.bool,
+  cost: PropTypes.object,
+  estimate: PropTypes.object,
+  // Every row, or a sample past the confirm size.
+  reading: PropTypes.oneOf(["all", "sample"]).isRequired,
+  plural: PropTypes.string.isRequired,
+  questions: PropTypes.number.isRequired,
+  billed: PropTypes.bool,
+  // What a random 1,000 would cost instead, when it is offered.
+  sample: PropTypes.object,
+  starting: PropTypes.bool,
+  closeRef: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+  onSample: PropTypes.func.isRequired,
+  onStart: PropTypes.func.isRequired,
 };
 
 // An ⓘ in the hub composer: what a line used to say under it.
@@ -522,6 +664,14 @@ function ScopeCard({
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
+  // Inside the hub the date menu counts each range's rows while it is open.
+  const [dateMenuOpen, setDateMenuOpen] = useState(false);
+  const presetCounts = useAskPresetCounts({
+    projectId,
+    unit,
+    scope,
+    enabled: embedded && dateMenuOpen && !fixed,
+  });
   // Every unit of a topic, counted by the server in the date range alone.
   const { topic } = population;
   const words = fixed ? scopeWords(from) : "";
@@ -712,6 +862,8 @@ function ScopeCard({
                 scope={scope}
                 onChange={onScopeChange}
                 dateOnly={Boolean(topic)}
+                presetCounts={embedded ? presetCounts : undefined}
+                onDateMenuChange={embedded ? setDateMenuOpen : undefined}
               />
             </Box>
           )}
@@ -1060,6 +1212,12 @@ export default function AskComposer({
     sampleSize: Number.isNaN(typedSize) ? null : typedSize,
   });
   const saved = useInstantEvals(projectId, { unit });
+  // The labels of the project's newest category question, for a new
+  // Categories question to start from.
+  const presetLabels = (saved.items || []).find(
+    (item) =>
+      item.answerType === ANSWER_TYPES.CATEGORY && item.labels?.length >= 2,
+  )?.labels;
   // What was typed for another unit comes along when the unit changes.
   const [questions, setQuestions] = useState(() =>
     initialQuestions?.length
@@ -1431,10 +1589,15 @@ export default function AskComposer({
           : undefined
       }
       // In the hub each question is a part of the one panel, its answer
-      // type labelled; a lone question is just "Question".
+      // type labelled; a lone question is just "Question". Its labels are
+      // chips, and Categories starts from the project's latest category
+      // question's labels.
       bare={inHub}
       answerLabel={inHub ? "Answer as" : undefined}
       label={inHub && questions.length === 1 ? "Question" : undefined}
+      chips={inHub}
+      presetLabels={inHub ? presetLabels : undefined}
+      noun={meta.noun}
     />
   ));
   // The button's words. In the hub it is "Ask": what it reads and costs is
@@ -1571,7 +1734,15 @@ export default function AskComposer({
             </Button>
           }
         >
-          {cameFrom.from}
+          <Stack direction="row" spacing={0.75} alignItems="center">
+            <span>{cameFrom.from}</span>
+            {WRITTEN_FROM[seed?.writtenFrom] && (
+              <HubInfo
+                tip={WRITTEN_FROM[seed.writtenFrom]}
+                name="How the question was written"
+              />
+            )}
+          </Stack>
         </Alert>
       )}
 
@@ -1743,7 +1914,36 @@ export default function AskComposer({
           </Alert>
         )}
 
-        {confirming && cost && (
+        {inHub && (
+          <OverCapDrawer
+            open={Boolean(confirming && cost)}
+            cost={cost}
+            estimate={estimate}
+            reading={choice === ALL ? "all" : "sample"}
+            plural={unit === "users" ? "sessions" : meta.plural}
+            questions={filled}
+            billed={billed}
+            sample={
+              choice === ALL && sizes.includes(OVER_CAP_SAMPLE)
+                ? choiceCost(estimate, OVER_CAP_SAMPLE, filled)
+                : null
+            }
+            starting={starting}
+            closeRef={backRef}
+            onClose={() => setConfirming(false)}
+            onSample={() => {
+              setPicked(OVER_CAP_SAMPLE);
+              setLastSample(OVER_CAP_SAMPLE);
+              setConfirming(false);
+              enqueueSnackbar(
+                `Switched to a random sample of ${OVER_CAP_SAMPLE.toLocaleString()}.`,
+                { variant: "info" },
+              );
+            }}
+            onStart={() => ask(true)}
+          />
+        )}
+        {!inHub && confirming && cost && (
           <Alert
             severity="warning"
             icon={<Iconify icon="solar:wallet-money-linear" width={20} />}

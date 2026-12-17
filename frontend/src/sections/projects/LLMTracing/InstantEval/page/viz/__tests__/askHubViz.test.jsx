@@ -5,7 +5,9 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
-import { AskHeatmap, AskTimeline } from "../index";
+import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
+import { marginPoints, pointsText } from "../askAnswers";
+import { summarizeRecords } from "../askSummary";
 import { QUESTIONS, RESOLVED, syntheticRun } from "./fixtures/syntheticRun";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -137,5 +139,168 @@ describe("the heatmap inside the hub", () => {
     expect(
       screen.getByRole("img", { name: /^Share of “Yes” by day and hour/ }),
     ).toBeInTheDocument();
+  });
+
+  it("keys a cell with too few answers as a flat grey Few", () => {
+    renderViz(AskHeatmap, { hub: true });
+    const card = screen.getByRole("region", { name: "Heatmap of answers" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Heatmap: day × hour" }),
+    );
+    expect(within(card).getByText("Few")).toBeInTheDocument();
+    expect(card.querySelector('[data-few="flat"]')).not.toBeNull();
+    expect(within(card).queryByText(/^Fewer than 3 answered$/)).toBeNull();
+  });
+
+  it("shades by volume when Colour is Count", () => {
+    const onFocus = vi.fn();
+    renderViz(AskHeatmap, { hub: true, onFocus });
+    const card = screen.getByRole("region", { name: "Heatmap of answers" });
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Heatmap: day × hour" }),
+    );
+    fireEvent.mouseDown(within(card).getByRole("combobox", { name: "Colour" }));
+    fireEvent.click(screen.getByRole("option", { name: "Count" }));
+    expect(onFocus).not.toHaveBeenCalled();
+    expect(
+      within(card).getByRole("combobox", { name: "Colour" }),
+    ).toHaveTextContent("Count");
+    expect(
+      within(card).getByRole("img", { name: / by day and hour, .+ in all\./ }),
+    ).toBeInTheDocument();
+    expect(within(card).queryByText("Few")).toBeNull();
+  });
+
+  it("offers no Count colour on Observe", () => {
+    renderViz(AskHeatmap);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Colour" }));
+    expect(screen.queryByRole("option", { name: "Count" })).toBeNull();
+  });
+});
+
+describe("the timeline legend inside the hub", () => {
+  it("rings the problem answer and moves its hint into tooltips", async () => {
+    renderViz(AskTimeline, { hub: true });
+    const card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(within(card).queryByText("Click an answer to focus it.")).toBeNull();
+    const no = within(card).getByRole("button", { name: /^No/ });
+    expect(no.querySelector('[data-problem="true"]')).not.toBeNull();
+    const yes = within(card).getByRole("button", { name: /^Yes/ });
+    expect(yes.querySelector('[data-problem="true"]')).toBeNull();
+    fireEvent.mouseOver(no);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Problem answer: the one you want less of. Click to focus “No”",
+    );
+  });
+
+  it("rings Yes on a run whose problem answer is Yes, and none on a neutral one", () => {
+    const { unmount } = renderViz(AskTimeline, {
+      hub: true,
+      problemAnswer: "Yes",
+    });
+    let card = screen.getByRole("region", { name: "Timeline of answers" });
+    const yes = within(card).getByRole("button", { name: /^Yes/ });
+    expect(yes.querySelector('[data-problem="true"]')).not.toBeNull();
+    const no = within(card).getByRole("button", { name: /^No/ });
+    expect(no.querySelector('[data-problem="true"]')).toBeNull();
+    unmount();
+    renderViz(AskTimeline, { hub: true, problemAnswer: null });
+    card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(card.querySelector('[data-problem="true"]')).toBeNull();
+  });
+
+  it("keeps its hint line and plain swatches on Observe", () => {
+    renderViz(AskTimeline);
+    const card = screen.getByRole("region", { name: "Timeline of answers" });
+    expect(
+      within(card).getByText("Click an answer to focus it."),
+    ).toBeInTheDocument();
+    expect(card.querySelector('[data-problem="true"]')).toBeNull();
+  });
+});
+
+describe("what stands out inside the hub", () => {
+  it("measures a margin and a gap in points", () => {
+    expect(marginPoints(0.5, 100)).toBeCloseTo(9.8, 1);
+    expect(marginPoints(0.5, 0)).toBe(0);
+    expect(pointsText(0.123)).toBe("+12");
+    expect(pointsText(-0.08)).toBe("−8");
+  });
+
+  it("reads numbers first, with an All tick, delta chips and its test in the ⓘ", async () => {
+    const onSelect = vi.fn();
+    renderViz(AskPatterns, { hub: true, onSelect });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    const rows = within(list).getAllByRole("button");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]).toHaveTextContent(/\d+% No · \d+ of \d+/);
+    expect(rows[0].querySelector("[data-tone]")).not.toBeNull();
+    expect(rows[0].querySelector("[data-overall-tick]")).not.toBeNull();
+    expect(within(card).getByLabelText(/^All: \d+% No$/)).toBeInTheDocument();
+    expect(within(card).queryByText(/^Each holds after correcting/)).toBeNull();
+    fireEvent.mouseOver(within(card).getByLabelText("About What stands out"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Each holds after correcting for/,
+    );
+    fireEvent.click(rows[0]);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a topic group as Topic is …", async () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const topic = {
+      key: "topic-1",
+      label: "Refund status",
+      n: 30,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: 30 } },
+    };
+    renderViz(AskPatterns, {
+      hub: true,
+      records: undefined,
+      summary: { ...summary, groups: { ...summary.groups, topic: [topic] } },
+      focus: { configId: RESOLVED, answer: "No" },
+    });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    expect(
+      within(list).getByText("Topic is Refund status"),
+    ).toBeInTheDocument();
+  });
+
+  it("tones no delta on a neutral question", async () => {
+    renderViz(AskPatterns, { hub: true, problemAnswer: null });
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    const tones = [...list.querySelectorAll("[data-tone]")].map(
+      (chip) => chip.dataset.tone,
+    );
+    expect(tones.length).toBeGreaterThan(0);
+    expect(new Set(tones)).toEqual(new Set(["flat"]));
+  });
+
+  it("keeps its sentences and Show buttons on Observe", async () => {
+    renderViz(AskPatterns);
+    const card = screen.getByRole("region", { name: "Patterns" });
+    const list = await within(card).findByRole("list", {
+      name: "Strongest patterns",
+    });
+    expect(
+      within(list).getAllByRole("button", { name: /^Show \d+$/ }).length,
+    ).toBeGreaterThan(0);
+    expect(within(card).getByText(/^Each holds after correcting/)).toBeTruthy();
+    expect(within(card).queryByLabelText(/^All: /)).toBeNull();
   });
 });

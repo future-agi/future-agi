@@ -282,6 +282,145 @@ describe("the change template under the history", () => {
   });
 });
 
+describe("the rail's cards inside the hub", () => {
+  const done = (extra = {}) =>
+    item({
+      taskId: "done-task",
+      status: "completed",
+      unit: "sessions",
+      rows: 1000,
+      answered: 1000,
+      createdAt: new Date().toISOString(),
+      counts: { q1: { Yes: 708, No: 292 } },
+      ...extra,
+    });
+
+  it("leads with a sample's size and age, and its Yes count", () => {
+    history.runs = [done({ isSample: true, population: 184230 })];
+    renderRail(vi.fn(), {}, true);
+    const card = screen.getByRole("link", { name: "Open the run: Resolved?" });
+    const meta = within(card).getByText("Random 1,000 · just now");
+    expect(meta).toHaveAttribute("title", "A random 1,000 of 184,230 sessions");
+    expect(within(card).getByText("708 Yes")).toBeInTheDocument();
+  });
+
+  it("counts a whole view's rows by their noun", () => {
+    history.runs = [done({ rows: 49, counts: { q1: { Yes: 25, No: 24 } } })];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.getByText("49 sessions · just now")).toBeInTheDocument();
+  });
+
+  it("gives a category question's top answer as its share", () => {
+    history.runs = [
+      done({
+        items: [
+          {
+            configId: "q1",
+            question: "Why did they get in touch?",
+            answerType: "category",
+            labels: ["Refunds", "Orders"],
+          },
+        ],
+        counts: { q1: { Refunds: 60, Orders: 40 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.getByText("Refunds 60%")).toBeInTheDocument();
+  });
+
+  it("gives each question asked in one pass its own card", () => {
+    const run = done({
+      items: [
+        item().items[0],
+        { ...item().items[0], configId: "q2", question: "Polite?" },
+      ],
+      counts: { q1: { Yes: 3 }, q2: { No: 2 } },
+    });
+    history.runs = [run];
+    const onOpen = renderRail(
+      vi.fn(),
+      { selectedId: "done-task", selectedQuestion: "q2" },
+      true,
+    );
+    const first = screen.getByRole("link", { name: "Open the run: Resolved?" });
+    const second = screen.getByRole("link", { name: "Open the run: Polite?" });
+    expect(screen.queryByText(/more question/)).toBeNull();
+    expect(second).toHaveAttribute("aria-current", "page");
+    expect(first).not.toHaveAttribute("aria-current");
+    fireEvent.click(second);
+    expect(onOpen).toHaveBeenCalledWith(run, "q2");
+    fireEvent.click(first);
+    expect(onOpen).toHaveBeenLastCalledWith(run, undefined);
+  });
+
+  it("lists the questions answered live under Always on, after Today", () => {
+    history.runs = [done()];
+    const live = item({
+      taskId: "live-task",
+      status: "running",
+      unit: "traces",
+      createdAt: "2026-12-01T17:14:00Z",
+      answered: 312,
+      items: [
+        {
+          ...item().items[0],
+          question: "Did the agent hand over when asked?",
+        },
+      ],
+      counts: { q1: { Yes: 181, No: 131 } },
+    });
+    renderRail(vi.fn(), { liveRuns: [live] }, true);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    const names = headings.map((heading) => heading.textContent);
+    expect(names.indexOf("Always on")).toBe(names.indexOf("Today") + 1);
+    const card = screen.getByRole("link", {
+      name: "Open the live question: Did the agent hand over when asked?",
+    });
+    expect(card).toHaveAttribute("href", "/dashboard/tasks/live-task");
+    expect(within(card).getByText("Live · 312 answered")).toBeInTheDocument();
+    expect(within(card).getByText("181 Yes")).toBeInTheDocument();
+  });
+
+  it("shows no Always on group without live questions or outside the hub", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), { liveRuns: [] }, true);
+    expect(screen.queryByText("Always on")).toBeNull();
+  });
+
+  it("fills its New question button beside an open run", () => {
+    renderRail(vi.fn(), { selectedId: "task-1" }, true);
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-contained",
+    );
+  });
+
+  it("leaves the one filled button to the composer beside it", () => {
+    renderRail(vi.fn(), { selectedId: null }, true);
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-outlined",
+    );
+  });
+
+  it("keeps one card per run with its count on Observe", () => {
+    history.runs = [
+      done({
+        isSample: true,
+        population: 184230,
+        items: [
+          item().items[0],
+          { ...item().items[0], configId: "q2", question: "Polite?" },
+        ],
+      }),
+    ];
+    renderRail();
+    expect(screen.getByText("+1 more question")).toBeInTheDocument();
+    expect(screen.queryByText(/^Random 1,000/)).toBeNull();
+    expect(screen.getByRole("button", { name: "New question" })).toHaveClass(
+      "MuiButton-outlined",
+    );
+  });
+});
+
 describe("History that can't be read", () => {
   it("offers no retry for a project that is gone", () => {
     history.error = { statusCode: 404, result: "Project not found" };

@@ -41,6 +41,7 @@ import {
   matchesSavedQuestion,
   startAskRun,
   useInstantEvalHistory,
+  useInstantEvalLive,
 } from "../useInstantEval";
 
 const ok = (result) => ({ data: { status: true, result } });
@@ -965,7 +966,13 @@ describe("History", () => {
       pending: 0,
       // When it last moved, for telling a live run that has stopped moving.
       lastActivityAt: "2026-10-15T10:01:00Z",
+      // A random sample says so on its card: "Random 1,000 · just now".
+      isSample: false,
+      population: null,
     });
+    expect(
+      historyRun(run("k3", { is_sample: true, population: 184230 }), {}),
+    ).toMatchObject({ isSample: true, population: 184230 });
     // An evaluator that is gone still reads from what the run counted.
     expect(
       historyRun(
@@ -1092,6 +1099,56 @@ describe("History", () => {
     await vi.waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.error).toBe(notFound);
     expect(toasts).not.toHaveBeenCalled();
+  });
+});
+
+describe("the questions answered live", () => {
+  it("reads the project's live tasks as cards, with their answers", async () => {
+    http.get.mockResolvedValue(
+      ok({
+        runs: [
+          {
+            task_id: "live-1",
+            status: "running",
+            run_type: "continuous",
+            unit: "traces",
+            created_at: "2026-12-01T17:14:00Z",
+            config_ids: ["c1"],
+            questions: ["Handed over when asked?"],
+            counts: { c1: { Yes: 181, No: 131 } },
+            answered: 312,
+          },
+        ],
+        has_more: false,
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => useInstantEvalLive("p1", {}, { enabled: true }),
+      { wrapper: wrapperFor(client) },
+    );
+    await vi.waitFor(() => expect(result.current.runs).toHaveLength(1));
+    expect(http.get).toHaveBeenCalledWith(
+      "/runs",
+      expect.objectContaining({
+        params: { project_id: "p1", live: true, page_size: 20 },
+      }),
+    );
+    expect(result.current.runs[0]).toMatchObject({
+      taskId: "live-1",
+      answered: 312,
+      counts: { c1: { Yes: 181, No: 131 } },
+    });
+  });
+
+  it("reads nothing while it is off", () => {
+    const client = new QueryClient();
+    renderHook(() => useInstantEvalLive("p1", {}, { enabled: false }), {
+      wrapper: wrapperFor(client),
+    });
+    expect(http.get).not.toHaveBeenCalled();
   });
 });
 

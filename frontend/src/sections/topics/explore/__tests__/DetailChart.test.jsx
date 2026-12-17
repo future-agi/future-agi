@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -84,6 +84,46 @@ describe("DetailChart", () => {
     expect(screen.getByText("100%")).toBeInTheDocument();
     expect(screen.queryByText("0%")).toBeNull();
     expect(container.querySelector("svg path").getAttribute("d")).toMatch(/C/);
+  });
+
+  it("reads a day's change against the day before at the cursor", () => {
+    draw();
+    const slider = screen.getByRole("slider");
+    // The last day: 61%, as the day before.
+    expect(slider.getAttribute("aria-valuetext")).toMatch(
+      / · 61% resolved · ±0 pts vs the day before$/,
+    );
+    // Back to the first day of the fall: 30 points down.
+    for (let i = 0; i < 6; i += 1)
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider.getAttribute("aria-valuetext")).toMatch(
+      / · 61% resolved · −30 pts vs the day before$/,
+    );
+    // The first day has no day before.
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider.getAttribute("aria-valuetext")).not.toMatch(/day before/);
+  });
+
+  it("shows the day at the crosshair in a card beside it, keeping the header", () => {
+    draw({ period });
+    const slider = screen.getByRole("slider");
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
+    fireEvent.focus(slider);
+    for (let i = 0; i < 6; i += 1)
+      fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    const tip = screen.getByTestId("detail-chart-tip");
+    // Dec 7, the first day of the fall: its rate, its change and its volume.
+    expect(tip).toHaveTextContent("Dec 7");
+    expect(within(tip).getByText("Resolved")).toBeInTheDocument();
+    expect(within(tip).getByText("61%")).toBeInTheDocument();
+    expect(within(tip).getByText("−30 pts vs the day before")).toBeTruthy();
+    expect(within(tip).getByText("900")).toBeInTheDocument();
+    // The header keeps the period's figures while a day is read.
+    expect(screen.getByTestId("detail-chart-period")).toHaveTextContent(
+      "92% → 61%",
+    );
+    fireEvent.blur(slider);
+    expect(screen.queryByTestId("detail-chart-tip")).toBeNull();
   });
 
   it("reads as before without the live options", () => {

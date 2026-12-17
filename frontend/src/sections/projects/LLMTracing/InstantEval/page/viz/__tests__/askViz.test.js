@@ -318,6 +318,29 @@ describe("findPatterns", () => {
     focus: { configId: RESOLVED, answer: null },
   });
 
+  it("counts the groups too small to tell once each, by the names people use", () => {
+    const named = new Set([
+      "day",
+      "weekday",
+      "weekpart",
+      "tod",
+      "model",
+      "turns",
+      "error",
+      "question",
+    ]);
+    expect(Array.isArray(result.chance)).toBe(true);
+    result.chance.forEach((group) => {
+      expect(named.has(group.dimension)).toBe(true);
+      expect(group.n).toBeGreaterThan(0);
+    });
+    const places = result.chance.map((group) => group.where);
+    expect(new Set(places).size).toBe(places.length);
+    // None of them is a callout already shown.
+    const shown = new Set(result.patterns.map((p) => p.key));
+    expect(result.chance.some((group) => shown.has(group.key))).toBe(false);
+  });
+
   it("finds the outage afternoon among the strongest, with its counts", () => {
     expect(result.answer).toBe("No");
     const first = result.patterns.find((p) => p.dimension === "window");
@@ -383,6 +406,66 @@ describe("findPatterns", () => {
     // Groups too small to ever stand out are not counted against the rest.
     expect(same.counted).toBeGreaterThan(0);
     expect(same.counted).toBeLessThan(same.tested);
+  });
+
+  it("names a topic or an attribute that leans to an answer, and filters by it", () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const no = run.records.filter(
+      (record) => answerState(record, RESOLVED).answer === "No",
+    ).length;
+    expect(no).toBeGreaterThan(40);
+    const entry = (key, label, k, extra = {}) => ({
+      key,
+      label,
+      n: 24,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: k, Yes: 24 - k } },
+      ...extra,
+    });
+    const withTopics = {
+      ...summary,
+      groups: {
+        ...summary.groups,
+        topic: [entry("topic-1", "Refund status", 23)],
+        attr: [
+          entry("channel|voice", "voice", 22, {
+            attr: "channel",
+            attr_label: "Channel",
+            value: "voice",
+          }),
+        ],
+      },
+    };
+    const found = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+    });
+    // Observe (no `topics`) leaves them out.
+    const observe = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+    });
+    expect(
+      [...observe.patterns, ...observe.more].some((p) =>
+        ["topic", "attr"].includes(p.dimension),
+      ),
+    ).toBe(false);
+    const all = [...found.patterns, ...found.more];
+    const topic = all.find((p) => p.dimension === "topic");
+    expect(topic.where).toBe("where topic is Refund status");
+    expect(topic.filter).toEqual({ group: "topic:topic-1" });
+    expect(topic.text).toMatch(/^“No” where topic is Refund status: 23 of 24/);
+    const attr = all.find((p) => p.dimension === "attr");
+    expect(attr.where).toBe("where channel is voice");
+    expect(attr.filter).toEqual({ group: "attr:channel|voice" });
   });
 
   it("finds the customer who never gets an answer", () => {

@@ -17,6 +17,7 @@ import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
 import { useCitedImage, useRunUnit } from "./insightsApi";
+import { citationOf, moreFromCategory } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -75,6 +76,8 @@ function Label({ children }) {
 }
 
 Label.propTypes = { children: PropTypes.node };
+
+const MONO = "ui-monospace, SFMono-Regular, monospace";
 
 // "Customer:" / "Assistant:" at the start of a line, optionally after a
 // "[Turn 2]" marker: the marker is quiet, the speaker semibold.
@@ -386,12 +389,24 @@ export default function ExamplePanel({ open, unitId, onClose }) {
     inHub && unit !== "traces" && isExcerpt(content, data?.metrics?.turns);
   // Quotes are marked in the content where they are found and listed when
   // not; an image (v2 media evidence) is always shown on its own.
-  const quotes = evidence.filter((item) => item?.quote);
+  const ownQuotes = evidence.filter((item) => item?.quote);
+  // In the hub, a unit that kept no evidence of its own shows the quote the
+  // report cited it for, marked in its content where it is found.
+  const quotes =
+    inHub && !ownQuotes.length && preview?.quote
+      ? [{ quote: preview.quote }]
+      : ownQuotes;
   const images = evidence.filter(
     (item) => item?.kind === "media" && item.media,
   );
   const loose = content ? unplacedEvidence(content, quotes) : quotes;
   const metrics = metricParts(data?.metrics, unit);
+  // In the hub, as the design shows a cited example: its number, its ID,
+  // why the report picked it and more from its category.
+  const cited = inHub ? citationOf(report.refIndex, unitId) : null;
+  const categoryIds = [data?.category_id, data?.sub_category_id];
+  const more = inHub ? moreFromCategory(report, unitId, categoryIds) : [];
+  const unitTitle = noun.charAt(0).toUpperCase() + noun.slice(1);
 
   return (
     <Drawer
@@ -421,7 +436,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
             fontWeight="fontWeightMedium"
             sx={{ flex: 1 }}
           >
-            Example {noun}
+            {cited ? `Example #${cited}` : `Example ${noun}`}
           </Typography>
           <IconButton aria-label="Close example" onClick={onClose} size="small">
             <Iconify icon="solar:close-linear" width={18} />
@@ -503,10 +518,32 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 )}
               </Box>
 
+              {inHub && data.unit_id && (
+                <Box>
+                  <Label>{`${unitTitle} ID`}</Label>
+                  <Typography
+                    variant="s1"
+                    component="p"
+                    sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+                  >
+                    {data.unit_id}
+                  </Typography>
+                </Box>
+              )}
+
               {data.summary && (
                 <Typography variant="body2" sx={{ typography: "s1_2" }}>
                   {data.summary}
                 </Typography>
+              )}
+
+              {inHub && preview?.reason && (
+                <Box>
+                  <Label>Why it was picked</Label>
+                  <Typography variant="body2" sx={{ typography: "s1_2" }}>
+                    {preview.reason}
+                  </Typography>
+                </Box>
               )}
 
               {data.lens_answer && data.lens_answer !== data.summary && (
@@ -628,6 +665,55 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                   </Typography>
                 </Box>
               ) : null}
+
+              {more.length > 0 && (
+                <Box component="section" aria-label="More from this category">
+                  <Label>More from this category</Label>
+                  <Stack spacing={0.25}>
+                    {more.map((other) => (
+                      <ButtonBase
+                        key={other.unitId}
+                        onClick={() => report.openExample(other.unitId)}
+                        sx={{
+                          justifyContent: "flex-start",
+                          alignItems: "baseline",
+                          gap: 1,
+                          py: 0.75,
+                          px: 0.5,
+                          borderRadius: "4px",
+                          textAlign: "left",
+                          "&:hover": { bgcolor: "action.hover" },
+                          "&.Mui-focusVisible": {
+                            outline: "2px solid",
+                            outlineColor: "border.focus",
+                          },
+                        }}
+                      >
+                        <Typography
+                          variant="s3"
+                          component="span"
+                          sx={{
+                            flexShrink: 0,
+                            minWidth: 24,
+                            fontWeight: 600,
+                            color: "text.secondary",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
+                          #{other.n}
+                        </Typography>
+                        <Typography
+                          variant="s1"
+                          component="span"
+                          sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+                        >
+                          {other.title}
+                        </Typography>
+                      </ButtonBase>
+                    ))}
+                  </Stack>
+                </Box>
+              )}
             </Stack>
           )}
         </Box>

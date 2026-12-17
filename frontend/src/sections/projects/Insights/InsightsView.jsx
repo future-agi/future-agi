@@ -31,6 +31,7 @@ import NewReport from "./NewReport";
 import ReportPage from "./ReportPage";
 import ReportRail from "./ReportRail";
 import RerunDialog from "./RerunDialog";
+import { seedBanner } from "./reportSeedBanner";
 
 // The Insights tab: reports on the left, the open one on the right. The URL is
 // the source of truth:
@@ -39,7 +40,16 @@ import RerunDialog from "./RerunDialog";
 //   ?report=<id>[&run=<id>]      a report, its latest run or the given one
 //     [&category=<id>]           the category explorer instead of the report
 //     [&example=<unit id>]       the example panel open over either
+//   ?state=empty                 in the hub: no reports yet (a preview)
 const LENS_PARAM = "lens";
+const PREVIEW_PARAM = "state";
+// The rail's list in the empty preview: no reports, nothing loading.
+const NO_REPORTS = Object.freeze({
+  data: [],
+  isLoading: false,
+  isError: false,
+  refetch: () => {},
+});
 const REPORT_PARAM = "report";
 const RUN_PARAM = "run";
 const CATEGORY_PARAM = "category";
@@ -48,16 +58,6 @@ const OBSERVE_TAB_PARAM = "tab";
 const RAIL_KEY = "insights-rail-collapsed";
 // Below this width the rail and the report's table don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
-
-// The way back a hand-off carries (`{label, href, from}`, as a topic's
-// hand-offs build it), when it says where it came from and leads to a page
-// of this app.
-const handoffBack = (seed) => {
-  const back = seed?.back;
-  const href = typeof back?.href === "string" ? back.href : "";
-  const inApp = href.startsWith("/") && !href.startsWith("//");
-  return back?.from && inApp ? back : null;
-};
 
 // The saved choice, or null when the viewer hasn't made one.
 const readRailCollapsed = (key) => {
@@ -82,7 +82,10 @@ export default function InsightsView() {
   const categoryId = searchParams.get(CATEGORY_PARAM);
   const exampleId = searchParams.get(EXAMPLE_PARAM);
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
-  const configs = useInsightsConfigs(observeId);
+  // In the hub, ?state=empty previews a project with no reports yet.
+  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
+  const fetchedConfigs = useInsightsConfigs(observeId);
+  const configs = previewEmpty ? NO_REPORTS : fetchedConfigs;
   const [rerunConfig, setRerunConfig] = useState(null);
   // Read on the first render, so a wide screen never flashes a closed rail.
   const railFits = useMediaQuery(
@@ -188,27 +191,30 @@ export default function InsightsView() {
       </Box>
     );
   } else if (isNew) {
-    // Where a hand-off in the hub came from, with its way back.
-    const cameFrom = inHub ? handoffBack(seed) : null;
+    // Where a hand-off in the hub came from, with its way back. It is the
+    // one banner: New report then leaves out its own source line.
+    const cameFrom = inHub ? seedBanner(seed, observeId) : null;
     content = (
       <Box sx={{ px: 3, pt: 2.5 }}>
         {cameFrom && (
           <Alert
             severity="info"
-            icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+            icon={<Iconify icon="solar:link-linear" width={16} />}
             action={
-              <Button
-                size="small"
-                color="inherit"
-                component={RouterLink}
-                to={cameFrom.href}
-              >
-                {cameFrom.label || "Back"}
-              </Button>
+              cameFrom.href ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  component={RouterLink}
+                  to={cameFrom.href}
+                >
+                  {cameFrom.label}
+                </Button>
+              ) : undefined
             }
             sx={{ mb: 2 }}
           >
-            {cameFrom.from}
+            {cameFrom.text}
           </Alert>
         )}
         {seedKey && !seed && (
@@ -221,6 +227,7 @@ export default function InsightsView() {
           key={seedKey || lens || "new"}
           projectId={observeId}
           seed={seed}
+          sourceShown={Boolean(cameFrom)}
           initialLens={lens}
           configs={configs.data}
           onCancel={() => go(reportId ? { [REPORT_PARAM]: reportId } : {})}

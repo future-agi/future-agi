@@ -141,4 +141,21 @@ describe("A topic row's ⋯ menu", () => {
       }),
     );
   });
+
+  // As the design's row menu: a new report on the topic's sessions.
+  it("explains a live topic in Reports", () => {
+    const onReport = vi.fn();
+    openMenu({ live: true, onReport, unitsWord: "calls" });
+    const item = screen.getByRole("menuitem", { name: /Explain in Reports/ });
+    expect(item).toHaveTextContent("New report on these calls");
+    fireEvent.click(item);
+    expect(onReport).toHaveBeenCalledWith(topic);
+  });
+
+  it("offers no Explain in Reports without a way to start one", () => {
+    openMenu({ live: true });
+    expect(
+      screen.queryByRole("menuitem", { name: /Explain in Reports/ }),
+    ).toBeNull();
+  });
 });
