@@ -1085,6 +1085,8 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "DashboardFilterValueOptionApiValue",
       "TraceSessionTableRowApiFirstMessage",
       "TraceSessionTableRowApiLastMessage",
+      "TraceListTableRowApiInput",
+      "TraceListTableRowApiOutput",
       "SpanListColumnConfigApiSettings",
       "SpanListColumnConfigApiChoicesMap",
       "SpanListColumnConfigApiAnnotators",
@@ -1158,10 +1160,8 @@ export type ${jsonAlias} = JsonValueApi;`,
 
     for (const rowType of [
       "TracePrototypeListResultApiTableItem",
-      "TraceObserveListResultApiTableItem",
       "SpanPrototypeListResultApiTableItem",
       "SpanObserveListResultApiTableItem",
-      "TraceVoiceCallListResponseApiResultsItem",
       "TraceVoiceCallDetailResultApiTranscriptItem",
       "TraceVoiceCallDetailResultApiMessagesItem",
       "TraceVoiceCallDetailResultApiObservationSpanItem",
@@ -1712,6 +1712,81 @@ export type ${jsonAlias} = JsonValueApi;`,
       "[key: string]: unknown;",
       "[key: string]: JsonValueApi | undefined;",
       "TraceSessionTableRowApi dynamic JSON values",
+    );
+
+    for (const [field, valueType] of [
+      ["trace_id", "string"],
+      ["project_id", "string"],
+      ["trace_name", "string"],
+      ["start_time", "string"],
+      ["created_at", "string"],
+      ["latency", "number"],
+      ["status", "string"],
+      ["node_type", "string"],
+      ["model", "string"],
+      ["provider", "string"],
+      ["user_id", "string"],
+      ["cost", "number"],
+      ["total_tokens", "number"],
+      ["prompt_tokens", "number"],
+      ["completion_tokens", "number"],
+      ["input", "TraceListTableRowApiInput"],
+      ["output", "TraceListTableRowApiOutput"],
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface TraceListTableRowApi {",
+        `${field}?: ${valueType};`,
+        `${field}?: ${valueType} | null;`,
+        `TraceListTableRowApi.${field} nullable`,
+      );
+    }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TraceListTableRowApi {",
+      "tags?: string[];",
+      "tags?: (string | null)[] | null;",
+      "TraceListTableRowApi.tags nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TraceListTableRowApi {",
+      "[key: string]: unknown;",
+      "[key: string]: JsonValueApi | undefined;",
+      "TraceListTableRowApi dynamic JSON values",
+    );
+
+    for (const [field, valueType] of [
+      ["id", "string"],
+      ["trace_id", "string"],
+      ["project_id", "string"],
+      ["call_id", "string"],
+      ["phone_number", "string"],
+      ["customer_name", "string"],
+      ["status", "string"],
+      ["call_type", "string"],
+      ["ended_reason", "string"],
+      ["call_summary", "string"],
+      ["started_at", "string"],
+      ["created_at", "string"],
+      ["ended_at", "string"],
+      ["duration_seconds", "number"],
+      ["cost_cents", "number"],
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface TraceVoiceCallRowApi {",
+        `  ${field}?: ${valueType};`,
+        `  ${field}?: ${valueType} | null;`,
+        `TraceVoiceCallRowApi.${field} nullable`,
+      );
+    }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TraceVoiceCallRowApi {",
+      "[key: string]: unknown;",
+      "[key: string]: JsonValueApi | undefined;",
+      "TraceVoiceCallRowApi dynamic JSON values",
     );
 
     // A key that never expires syncs to the gateway with expires_at: null.

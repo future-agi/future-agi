@@ -162955,10 +162955,32 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
     }),
     table: zod
       .array(
-        zod.record(
-          zod.string(),
-          jsonValueSchema.describe("Any valid JSON value."),
-        ),
+        zod
+          .object({
+            trace_id: zod.string().optional(),
+            project_id: zod.string().optional(),
+            trace_name: zod.string().optional(),
+            start_time: zod.string().optional(),
+            created_at: zod.string().optional(),
+            latency: zod.number().optional(),
+            status: zod.string().optional(),
+            node_type: zod.string().optional(),
+            model: zod.string().optional(),
+            provider: zod.string().optional(),
+            user_id: zod.string().optional(),
+            cost: zod.number().optional(),
+            total_tokens: zod.number().optional(),
+            prompt_tokens: zod.number().optional(),
+            completion_tokens: zod.number().optional(),
+            tags: zod.array(zod.string()).optional(),
+            input: jsonValueSchema.optional().describe("Any valid JSON value."),
+            output: jsonValueSchema
+              .optional()
+              .describe("Any valid JSON value."),
+          })
+          .describe(
+            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
+          ),
       )
       .describe(
         "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
@@ -163174,7 +163196,23 @@ export const TracerTraceListVoiceCallsResponse = zod.object({
   next: zod.number().min(1).nullable(),
   previous: zod.number().min(1).nullable(),
   results: zod.array(
-    zod.record(zod.string(), jsonValueSchema.describe("Any valid JSON value.")),
+    zod.object({
+      id: zod.string().optional(),
+      trace_id: zod.string().optional(),
+      project_id: zod.string().optional(),
+      call_id: zod.string().optional(),
+      phone_number: zod.string().optional(),
+      customer_name: zod.string().optional(),
+      status: zod.string().optional(),
+      call_type: zod.string().optional(),
+      ended_reason: zod.string().optional(),
+      call_summary: zod.string().optional(),
+      started_at: zod.string().optional(),
+      created_at: zod.string().optional(),
+      ended_at: zod.string().optional(),
+      duration_seconds: zod.number().optional(),
+      cost_cents: zod.number().optional(),
+    }),
   ),
   config: zod.array(
     zod.object({
