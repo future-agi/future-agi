@@ -452,6 +452,19 @@ import type {
   CustomMetricTestResponseApi,
   CustomPaymentCheckoutRequestApi,
   CustomerInvoicesResponseApi,
+  DagCreateRequestApi,
+  DagCreateResponseApi,
+  DagDetailResponseApi,
+  DagErrorResponseApi,
+  DagExecuteRequestApi,
+  DagExecuteResponseApi,
+  DagInputsRequestApi,
+  DagInputsResponseApi,
+  DagPathsResponseApi,
+  DagRunRequestApi,
+  DagRunResponseApi,
+  DagUpdateRequestApi,
+  DagUpdateResponseApi,
   DashboardApi,
   DashboardCreateUpdateApi,
   DashboardDetailApi,
@@ -1034,6 +1047,9 @@ import type {
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
+  JuryDefinitionApi,
+  JuryDefinitionResponseApi,
+  JuryReportResponseApi,
   KillApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
@@ -1182,6 +1198,9 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  ModelHubEvalTemplatesCompositeJuryListParams,
+  ModelHubEvalTemplatesDagPathsListParams,
   ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
   ModelHubExperimentDetailList200,
@@ -43677,6 +43696,79 @@ export const modelHubEvalTemplatesCreateCompositeCreate = async (
   );
 };
 
+export type modelHubEvalTemplatesCreateDagCreateResponse200 = {
+  data: DagCreateResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponseSuccess =
+  modelHubEvalTemplatesCreateDagCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCreateDagCreateResponseError = (
+  | modelHubEvalTemplatesCreateDagCreateResponse400
+  | modelHubEvalTemplatesCreateDagCreateResponse403
+  | modelHubEvalTemplatesCreateDagCreateResponse404
+  | modelHubEvalTemplatesCreateDagCreateResponse409
+  | modelHubEvalTemplatesCreateDagCreateResponse500
+  | modelHubEvalTemplatesCreateDagCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCreateDagCreateResponse =
+  | modelHubEvalTemplatesCreateDagCreateResponseSuccess
+  | modelHubEvalTemplatesCreateDagCreateResponseError;
+
+export const getModelHubEvalTemplatesCreateDagCreateUrl = () => {
+  return `/model-hub/eval-templates/create-dag/`;
+};
+
+export const modelHubEvalTemplatesCreateDagCreate = async (
+  dagCreateRequestApi: DagCreateRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCreateDagCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesCreateDagCreateResponse>(
+    getModelHubEvalTemplatesCreateDagCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dagCreateRequestApi),
+    },
+  );
+};
+
 export type modelHubEvalTemplatesCreateV2CreateResponse200 = {
   data: EvalTemplateCreateResponseApi;
   status: 200;
@@ -43751,6 +43843,155 @@ export const modelHubEvalTemplatesCreateV2Create = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(evalTemplateCreateV2RequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse200 = {
+  data: DagExecuteResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponseSuccess =
+  modelHubEvalTemplatesDagExecuteAdhocCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponseError = (
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponse400
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponse403
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponse404
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponse409
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponse500
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagExecuteAdhocCreateResponse =
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponseSuccess
+  | modelHubEvalTemplatesDagExecuteAdhocCreateResponseError;
+
+export const getModelHubEvalTemplatesDagExecuteAdhocCreateUrl = () => {
+  return `/model-hub/eval-templates/dag/execute-adhoc/`;
+};
+
+/**
+ * Test a definition on one row; nothing is stored.
+ */
+export const modelHubEvalTemplatesDagExecuteAdhocCreate = async (
+  dagExecuteRequestApi: DagExecuteRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagExecuteAdhocCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagExecuteAdhocCreateResponse>(
+    getModelHubEvalTemplatesDagExecuteAdhocCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dagExecuteRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse200 = {
+  data: DagInputsResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponseSuccess =
+  modelHubEvalTemplatesDagInputsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagInputsCreateResponseError = (
+  | modelHubEvalTemplatesDagInputsCreateResponse400
+  | modelHubEvalTemplatesDagInputsCreateResponse403
+  | modelHubEvalTemplatesDagInputsCreateResponse404
+  | modelHubEvalTemplatesDagInputsCreateResponse409
+  | modelHubEvalTemplatesDagInputsCreateResponse500
+  | modelHubEvalTemplatesDagInputsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagInputsCreateResponse =
+  | modelHubEvalTemplatesDagInputsCreateResponseSuccess
+  | modelHubEvalTemplatesDagInputsCreateResponseError;
+
+export const getModelHubEvalTemplatesDagInputsCreateUrl = () => {
+  return `/model-hub/eval-templates/dag/inputs/`;
+};
+
+export const modelHubEvalTemplatesDagInputsCreate = async (
+  dagInputsRequestApi: DagInputsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagInputsCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagInputsCreateResponse>(
+    getModelHubEvalTemplatesDagInputsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dagInputsRequestApi),
     },
   );
 };
@@ -44152,6 +44393,584 @@ export const modelHubEvalTemplatesCompositeExecuteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(compositeEvalExecuteRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse200 = {
+  data: JuryReportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryListResponse400
+  | modelHubEvalTemplatesCompositeJuryListResponse403
+  | modelHubEvalTemplatesCompositeJuryListResponse404
+  | modelHubEvalTemplatesCompositeJuryListResponse409
+  | modelHubEvalTemplatesCompositeJuryListResponse500
+  | modelHubEvalTemplatesCompositeJuryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse =
+  | modelHubEvalTemplatesCompositeJuryListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryListResponse>(
+    getModelHubEvalTemplatesCompositeJuryListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/config/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigListResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdate = async (
+  templateId: string,
+  juryDefinitionApi: JuryDefinitionApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(juryDefinitionApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagListResponse200 = {
+  data: DagDetailResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagListResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagListResponseSuccess =
+  modelHubEvalTemplatesDagListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagListResponseError = (
+  | modelHubEvalTemplatesDagListResponse400
+  | modelHubEvalTemplatesDagListResponse403
+  | modelHubEvalTemplatesDagListResponse404
+  | modelHubEvalTemplatesDagListResponse409
+  | modelHubEvalTemplatesDagListResponse500
+  | modelHubEvalTemplatesDagListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagListResponse =
+  | modelHubEvalTemplatesDagListResponseSuccess
+  | modelHubEvalTemplatesDagListResponseError;
+
+export const getModelHubEvalTemplatesDagListUrl = (templateId: string) => {
+  return `/model-hub/eval-templates/${templateId}/dag/`;
+};
+
+export const modelHubEvalTemplatesDagList = async (
+  templateId: string,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagListResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagListResponse>(
+    getModelHubEvalTemplatesDagListUrl(templateId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse200 = {
+  data: DagUpdateResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponseSuccess =
+  modelHubEvalTemplatesDagPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagPartialUpdateResponseError = (
+  | modelHubEvalTemplatesDagPartialUpdateResponse400
+  | modelHubEvalTemplatesDagPartialUpdateResponse403
+  | modelHubEvalTemplatesDagPartialUpdateResponse404
+  | modelHubEvalTemplatesDagPartialUpdateResponse409
+  | modelHubEvalTemplatesDagPartialUpdateResponse500
+  | modelHubEvalTemplatesDagPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagPartialUpdateResponse =
+  | modelHubEvalTemplatesDagPartialUpdateResponseSuccess
+  | modelHubEvalTemplatesDagPartialUpdateResponseError;
+
+export const getModelHubEvalTemplatesDagPartialUpdateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/dag/`;
+};
+
+export const modelHubEvalTemplatesDagPartialUpdate = async (
+  templateId: string,
+  dagUpdateRequestApi: DagUpdateRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagPartialUpdateResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagPartialUpdateResponse>(
+    getModelHubEvalTemplatesDagPartialUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dagUpdateRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse200 = {
+  data: DagPathsResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponseSuccess =
+  modelHubEvalTemplatesDagPathsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagPathsListResponseError = (
+  | modelHubEvalTemplatesDagPathsListResponse400
+  | modelHubEvalTemplatesDagPathsListResponse403
+  | modelHubEvalTemplatesDagPathsListResponse404
+  | modelHubEvalTemplatesDagPathsListResponse409
+  | modelHubEvalTemplatesDagPathsListResponse500
+  | modelHubEvalTemplatesDagPathsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagPathsListResponse =
+  | modelHubEvalTemplatesDagPathsListResponseSuccess
+  | modelHubEvalTemplatesDagPathsListResponseError;
+
+export const getModelHubEvalTemplatesDagPathsListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesDagPathsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/dag/paths/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/dag/paths/`;
+};
+
+/**
+ * The paths one stored run took; reads stored results only.
+ */
+export const modelHubEvalTemplatesDagPathsList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesDagPathsListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagPathsListResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagPathsListResponse>(
+    getModelHubEvalTemplatesDagPathsListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse200 = {
+  data: DagRunResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse400 = {
+  data: DagErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponseSuccess =
+  modelHubEvalTemplatesDagRunsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesDagRunsCreateResponseError = (
+  | modelHubEvalTemplatesDagRunsCreateResponse400
+  | modelHubEvalTemplatesDagRunsCreateResponse403
+  | modelHubEvalTemplatesDagRunsCreateResponse404
+  | modelHubEvalTemplatesDagRunsCreateResponse409
+  | modelHubEvalTemplatesDagRunsCreateResponse500
+  | modelHubEvalTemplatesDagRunsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesDagRunsCreateResponse =
+  | modelHubEvalTemplatesDagRunsCreateResponseSuccess
+  | modelHubEvalTemplatesDagRunsCreateResponseError;
+
+export const getModelHubEvalTemplatesDagRunsCreateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/dag/runs/`;
+};
+
+/**
+ * Run the saved tree on a dataset's first rows and store every path.
+ */
+export const modelHubEvalTemplatesDagRunsCreate = async (
+  templateId: string,
+  dagRunRequestApi: DagRunRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesDagRunsCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesDagRunsCreateResponse>(
+    getModelHubEvalTemplatesDagRunsCreateUrl(templateId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dagRunRequestApi),
     },
   );
 };

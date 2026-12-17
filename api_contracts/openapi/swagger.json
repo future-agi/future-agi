@@ -36046,6 +36046,72 @@
             },
             "parameters": []
         },
+        "/model-hub/eval-templates/create-dag/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_create-dag_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/eval-templates/create-v2/": {
             "post": {
                 "operationId": "model-hub_eval-templates_create-v2_create",
@@ -36072,6 +36138,138 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/dag/execute-adhoc/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_execute-adhoc_create",
+                "description": "Test a definition on one row; nothing is stored.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagExecuteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagExecuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/eval-templates/dag/inputs/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_inputs_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagInputsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagInputsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
                         }
                     },
                     "403": {
@@ -36400,6 +36598,492 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/composite/jury/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_composite_jury_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryReportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/composite/jury/config/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_composite_jury_config_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 36,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinitionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "model-hub_eval-templates_composite_jury_config_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinition"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinitionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_dag_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "model-hub_eval-templates_dag_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagUpdateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/paths/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_dag_paths_list",
+                "description": "The paths one stored run took; reads stored results only.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagPathsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/dag/runs/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_dag_runs_create",
+                "description": "Run the saved tree on a dataset's first rows and store every path.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DagRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagRunResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DagErrorResponse"
                         }
                     },
                     "403": {
@@ -176690,6 +177374,139 @@
                 }
             }
         },
+        "DagCreateRequest": {
+            "required": [
+                "name",
+                "dag"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "score",
+                        "pass_fail"
+                    ]
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255
+                }
+            }
+        },
+        "DagCreated": {
+            "required": [
+                "id",
+                "name",
+                "eval_type",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_type": {
+                    "title": "Eval type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagCreateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagCreated"
+                }
+            }
+        },
+        "DagErrorResponse": {
+            "required": [
+                "errors"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "EvalTemplateCreateV2Request": {
             "type": "object",
             "properties": {
@@ -176897,6 +177714,190 @@
                 }
             }
         },
+        "DagExecuteRequest": {
+            "required": [
+                "dag",
+                "output"
+            ],
+            "type": "object",
+            "properties": {
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string",
+                    "maxLength": 20000
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                },
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 20000
+                    }
+                }
+            }
+        },
+        "DagExecution": {
+            "required": [
+                "value",
+                "passed",
+                "score",
+                "skipped",
+                "reason",
+                "path",
+                "path_key",
+                "path_label",
+                "leaf",
+                "judge_calls",
+                "judge_cost_usd",
+                "latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "object"
+                },
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path_label": {
+                    "title": "Path label",
+                    "type": "string"
+                },
+                "leaf": {
+                    "title": "Leaf",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "judge_calls": {
+                    "title": "Judge calls",
+                    "type": "integer"
+                },
+                "judge_cost_usd": {
+                    "title": "Judge cost usd",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer"
+                }
+            }
+        },
+        "DagExecuteResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagExecution"
+                }
+            }
+        },
+        "DagInputsRequest": {
+            "required": [
+                "dag"
+            ],
+            "type": "object",
+            "properties": {
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                }
+            }
+        },
+        "DagInputs": {
+            "required": [
+                "required_keys"
+            ],
+            "type": "object",
+            "properties": {
+                "required_keys": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DagInputsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagInputs"
+                }
+            }
+        },
         "EvalTemplateListChartsRequest": {
             "required": [
                 "template_ids"
@@ -177031,7 +178032,8 @@
                         "enum": [
                             "llm",
                             "code",
-                            "agent"
+                            "agent",
+                            "dag"
                         ]
                     }
                 },
@@ -177042,7 +178044,8 @@
                         "enum": [
                             "llm",
                             "code",
-                            "agent"
+                            "agent",
+                            "dag"
                         ]
                     }
                 },
@@ -177554,6 +178557,874 @@
                     "title": "Row context",
                     "type": "object",
                     "x-nullable": true
+                }
+            }
+        },
+        "JuryReportRun": {
+            "required": [
+                "run_id",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "JuryReportSeat": {
+            "required": [
+                "id",
+                "kind",
+                "weight",
+                "child_name",
+                "score",
+                "passed",
+                "threshold",
+                "status",
+                "reason",
+                "error",
+                "steps"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "eval",
+                        "check"
+                    ]
+                },
+                "child_id": {
+                    "title": "Child id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tool"
+                    ]
+                },
+                "reduce": {
+                    "title": "Reduce",
+                    "type": "string",
+                    "enum": [
+                        "all_pass",
+                        "mean",
+                        "min"
+                    ]
+                },
+                "check_key": {
+                    "title": "Check key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "weight": {
+                    "title": "Weight",
+                    "type": "number"
+                },
+                "child_name": {
+                    "title": "Child name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "threshold": {
+                    "title": "Threshold",
+                    "type": "number"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CompositeChildResult"
+                    }
+                }
+            }
+        },
+        "JuryDatasetRow": {
+            "required": [
+                "row_id",
+                "row_number",
+                "evaluation_id",
+                "seats",
+                "complete",
+                "disagreement",
+                "aggregate_score"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_number": {
+                    "title": "Row number",
+                    "type": "integer"
+                },
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportSeat"
+                    }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "type": "boolean"
+                },
+                "disagreement": {
+                    "title": "Disagreement",
+                    "type": "boolean"
+                },
+                "aggregate_score": {
+                    "title": "Aggregate score",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "JurySeatSummary": {
+            "required": [
+                "id",
+                "name",
+                "judge_model",
+                "n",
+                "pass_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "JuryPair": {
+            "required": [
+                "a",
+                "b",
+                "n",
+                "agreement",
+                "ci",
+                "kappa",
+                "low_sample"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "title": "A",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "b": {
+                    "title": "B",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "agreement": {
+                    "title": "Agreement",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "kappa": {
+                    "title": "Kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "low_sample": {
+                    "title": "Low sample",
+                    "type": "boolean"
+                }
+            }
+        },
+        "JuryReport": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportRun"
+                    }
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportSeat"
+                    }
+                },
+                "aggregate_score": {
+                    "title": "Aggregate score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "aggregate_pass": {
+                    "title": "Aggregate pass",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "disagreement": {
+                    "title": "Disagreement",
+                    "type": "boolean"
+                },
+                "complete": {
+                    "title": "Complete",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "dataset"
+                    ]
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryDatasetRow"
+                    }
+                },
+                "children": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JurySeatSummary"
+                    }
+                },
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryPair"
+                    }
+                },
+                "split_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            }
+        },
+        "JuryReportResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/JuryReport"
+                }
+            }
+        },
+        "JurySeat": {
+            "required": [
+                "id",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "eval",
+                        "check"
+                    ]
+                },
+                "child_id": {
+                    "title": "Child id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tool"
+                    ]
+                },
+                "reduce": {
+                    "title": "Reduce",
+                    "type": "string",
+                    "enum": [
+                        "all_pass",
+                        "mean",
+                        "min"
+                    ]
+                },
+                "check_key": {
+                    "title": "Check key",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_.-]{1,128}$",
+                    "minLength": 1
+                },
+                "weight": {
+                    "title": "Weight",
+                    "type": "number",
+                    "default": 1.0,
+                    "maximum": 10,
+                    "minimum": 0.001
+                }
+            }
+        },
+        "JuryDefinition": {
+            "required": [
+                "seats"
+            ],
+            "type": "object",
+            "properties": {
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JurySeat"
+                    }
+                }
+            }
+        },
+        "JuryDefinitionResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/JuryDefinition"
+                }
+            }
+        },
+        "DagDetail": {
+            "required": [
+                "id",
+                "name",
+                "description",
+                "output_type",
+                "pass_threshold",
+                "dag",
+                "mapping",
+                "instructions",
+                "model",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagDetail"
+                }
+            }
+        },
+        "DagUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 1000
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "score",
+                        "pass_fail"
+                    ]
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dag": {
+                    "title": "Dag",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                }
+            }
+        },
+        "DagUpdated": {
+            "required": [
+                "version",
+                "instructions"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagUpdateResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagUpdated"
+                }
+            }
+        },
+        "DagPathRun": {
+            "required": [
+                "run_id",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DagPathGroup": {
+            "required": [
+                "path_key",
+                "label",
+                "rows",
+                "n",
+                "share",
+                "mean"
+            ],
+            "type": "object",
+            "properties": {
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "mean": {
+                    "title": "Mean",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DagPaths": {
+            "required": [
+                "template_id",
+                "name",
+                "runs",
+                "experiment_id",
+                "run_id",
+                "run_label",
+                "dataset_id",
+                "n",
+                "paths"
+            ],
+            "type": "object",
+            "properties": {
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagPathRun"
+                    }
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagPathGroup"
+                    }
+                }
+            }
+        },
+        "DagPathsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagPaths"
+                }
+            }
+        },
+        "DagRunRequest": {
+            "required": [
+                "dataset_id",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                }
+            }
+        },
+        "DagRunRow": {
+            "required": [
+                "row_id",
+                "value",
+                "passed",
+                "skipped",
+                "path_key",
+                "path_label"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "path_key": {
+                    "title": "Path key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path_label": {
+                    "title": "Path label",
+                    "type": "string"
+                }
+            }
+        },
+        "DagRun": {
+            "required": [
+                "run_id",
+                "run_label",
+                "n",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DagRunRow"
+                    }
+                }
+            }
+        },
+        "DagRunResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DagRun"
                 }
             }
         },

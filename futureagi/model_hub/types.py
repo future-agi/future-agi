@@ -64,7 +64,7 @@ class EvalListItem(BaseModel):
     name: str
     display_name: str | None = None
     template_type: Literal["single", "composite"]
-    eval_type: Literal["llm", "code", "agent"]
+    eval_type: Literal["llm", "code", "agent", "dag"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]
     owner: Literal["system", "user"]
     created_by_name: str
@@ -172,7 +172,7 @@ class EvalDetailResponse(BaseModel):
     name: str
     description: str | None = None
     template_type: Literal["single", "composite"] = "single"
-    eval_type: Literal["llm", "code", "agent"] = "llm"
+    eval_type: Literal["llm", "code", "agent", "dag"] = "llm"
     instructions: str | None = None
     model: str | None = None
     output_type: Literal["pass_fail", "percentage", "deterministic"] = "percentage"

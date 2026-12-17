@@ -19885,6 +19885,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/create-dag/": {
+      post: {
+        operationId: "model-hub_eval-templates_create-dag_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagCreateResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/create-v2/": {
       post: {
         operationId: "model-hub_eval-templates_create-v2_create",
@@ -19900,6 +19934,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/dag/execute-adhoc/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_execute-adhoc_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagExecuteRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagExecuteResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/dag/inputs/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_inputs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagInputsRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagInputsResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
           },
           403: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -20066,6 +20168,264 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/composite/jury/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryReportResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/composite/jury/config/": {
+      get: {
+        operationId: "model-hub_eval-templates_composite_jury_config_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 36,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "model-hub_eval-templates_composite_jury_config_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/JuryDefinitionResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/": {
+      get: {
+        operationId: "model-hub_eval-templates_dag_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_eval-templates_dag_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagUpdateResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/paths/": {
+      get: {
+        operationId: "model-hub_eval-templates_dag_paths_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DagPathsResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/dag/runs/": {
+      post: {
+        operationId: "model-hub_eval-templates_dag_runs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DagRunRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DagRunResponse",
+          },
+          400: {
+            $ref: "#/definitions/DagErrorResponse",
           },
           403: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -91705,6 +92065,277 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DagCreateRequest: {
+      required: ["name", "dag"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["score", "pass_fail"],
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+        },
+      },
+    },
+    DagCreateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagCreated",
+        },
+      },
+    },
+    DagDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagDetail",
+        },
+      },
+    },
+    DagErrorResponse: {
+      required: ["errors"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          minLength: 1,
+        },
+        errors: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagExecuteRequest: {
+      required: ["dag", "output"],
+      type: "object",
+      properties: {
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+          maxLength: 20000,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+        values: {
+          title: "Values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 20000,
+          },
+        },
+      },
+    },
+    DagExecuteResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagExecution",
+        },
+      },
+    },
+    DagInputsRequest: {
+      required: ["dag"],
+      type: "object",
+      properties: {
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+      },
+    },
+    DagInputsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagInputs",
+        },
+      },
+    },
+    DagPathsResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagPaths",
+        },
+      },
+    },
+    DagRunRequest: {
+      required: ["dataset_id", "mapping"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+          maximum: 20,
+          minimum: 1,
+        },
+      },
+    },
+    DagRunResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagRun",
+        },
+      },
+    },
+    DagUpdateRequest: {
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          enum: ["score", "pass_fail"],
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
+        },
+      },
+    },
+    DagUpdateResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DagUpdated",
+        },
+      },
+    },
     Dashboard: {
       required: ["name"],
       type: "object",
@@ -113989,6 +114620,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/JudgeAgreementResult",
+        },
+      },
+    },
+    JuryDefinition: {
+      required: ["seats"],
+      type: "object",
+      properties: {
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeat",
+          },
+        },
+      },
+    },
+    JuryDefinitionResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryDefinition",
+        },
+      },
+    },
+    JuryReportResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/JuryReport",
         },
       },
     },
@@ -153264,6 +153925,295 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DagCreated: {
+      required: ["id", "name", "eval_type", "version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        eval_type: {
+          title: "Eval type",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagDetail: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "output_type",
+        "pass_threshold",
+        "dag",
+        "mapping",
+        "instructions",
+        "model",
+        "version",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        dag: {
+          title: "Dag",
+          type: "object",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          "x-nullable": true,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagExecution: {
+      required: [
+        "value",
+        "passed",
+        "score",
+        "skipped",
+        "reason",
+        "path",
+        "path_key",
+        "path_label",
+        "leaf",
+        "judge_calls",
+        "judge_cost_usd",
+        "latency_ms",
+      ],
+      type: "object",
+      properties: {
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        skipped: {
+          title: "Skipped",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "object",
+        },
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        path_label: {
+          title: "Path label",
+          type: "string",
+        },
+        leaf: {
+          title: "Leaf",
+          type: "object",
+          "x-nullable": true,
+        },
+        judge_calls: {
+          title: "Judge calls",
+          type: "integer",
+        },
+        judge_cost_usd: {
+          title: "Judge cost usd",
+          type: "number",
+          "x-nullable": true,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+        },
+      },
+    },
+    DagInputs: {
+      required: ["required_keys"],
+      type: "object",
+      properties: {
+        required_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    DagPaths: {
+      required: [
+        "template_id",
+        "name",
+        "runs",
+        "experiment_id",
+        "run_id",
+        "run_label",
+        "dataset_id",
+        "n",
+        "paths",
+      ],
+      type: "object",
+      properties: {
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagPathRun",
+          },
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagPathGroup",
+          },
+        },
+      },
+    },
+    DagRun: {
+      required: ["run_id", "run_label", "n", "rows"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DagRunRow",
+          },
+        },
+      },
+    },
+    DagUpdated: {
+      required: ["version", "instructions"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        instructions: {
+          title: "Instructions",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     User: {
       required: ["email", "name"],
       type: "object",
@@ -156714,14 +157664,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "dag"],
           },
         },
         eval_type_not: {
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "dag"],
           },
         },
         output_type: {
@@ -173225,6 +174175,154 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         slices: {
           $ref: "#/definitions/JudgeAgreementSlices",
+        },
+      },
+    },
+    JurySeat: {
+      required: ["id", "kind"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_-]{1,64}$",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          pattern: "^[a-zA-Z0-9_.-]{1,128}$",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+          default: 1,
+          maximum: 10,
+          minimum: 0.001,
+        },
+      },
+    },
+    JuryReport: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportRun",
+          },
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+        aggregate_pass: {
+          title: "Aggregate pass",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["dataset"],
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        experiment_id: {
+          title: "Experiment id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryDatasetRow",
+          },
+        },
+        children: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JurySeatSummary",
+          },
+        },
+        pairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryPair",
+          },
+        },
+        split_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
         },
       },
     },
@@ -201645,6 +202743,103 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DagPathGroup: {
+      required: ["path_key", "label", "rows", "n", "share", "mean"],
+      type: "object",
+      properties: {
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        n: {
+          title: "N",
+          type: "integer",
+          minimum: 0,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        mean: {
+          title: "Mean",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    DagPathRun: {
+      required: ["run_id", "run_label"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    DagRunRow: {
+      required: [
+        "row_id",
+        "value",
+        "passed",
+        "skipped",
+        "path_key",
+        "path_label",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        value: {
+          title: "Value",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        skipped: {
+          title: "Skipped",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        path_key: {
+          title: "Path key",
+          type: "string",
+          minLength: 1,
+        },
+        path_label: {
+          title: "Path label",
+          type: "string",
+        },
+      },
+    },
     Organization: {
       required: ["name"],
       type: "object",
@@ -212597,6 +213792,242 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/JudgeAgreementSlice",
           },
+        },
+      },
+    },
+    JuryDatasetRow: {
+      required: [
+        "row_id",
+        "row_number",
+        "evaluation_id",
+        "seats",
+        "complete",
+        "disagreement",
+        "aggregate_score",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+        },
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        seats: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/JuryReportSeat",
+          },
+        },
+        complete: {
+          title: "Complete",
+          type: "boolean",
+        },
+        disagreement: {
+          title: "Disagreement",
+          type: "boolean",
+        },
+        aggregate_score: {
+          title: "Aggregate score",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    JuryPair: {
+      required: ["a", "b", "n", "agreement", "ci", "kappa", "low_sample"],
+      type: "object",
+      properties: {
+        a: {
+          title: "A",
+          type: "string",
+          minLength: 1,
+        },
+        b: {
+          title: "B",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        agreement: {
+          title: "Agreement",
+          type: "number",
+          "x-nullable": true,
+        },
+        ci: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        kappa: {
+          title: "Kappa",
+          type: "number",
+          "x-nullable": true,
+        },
+        low_sample: {
+          title: "Low sample",
+          type: "boolean",
+        },
+      },
+    },
+    JuryReportRun: {
+      required: ["run_id", "run_label"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    JuryReportSeat: {
+      required: [
+        "id",
+        "kind",
+        "weight",
+        "child_name",
+        "score",
+        "passed",
+        "threshold",
+        "status",
+        "reason",
+        "error",
+        "steps",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["eval", "check"],
+        },
+        child_id: {
+          title: "Child id",
+          type: "string",
+          format: "uuid",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+        },
+        level: {
+          title: "Level",
+          type: "string",
+          enum: ["row", "step"],
+        },
+        step_kind: {
+          title: "Step kind",
+          type: "string",
+          enum: ["llm", "tool"],
+        },
+        reduce: {
+          title: "Reduce",
+          type: "string",
+          enum: ["all_pass", "mean", "min"],
+        },
+        check_key: {
+          title: "Check key",
+          type: "string",
+          minLength: 1,
+        },
+        weight: {
+          title: "Weight",
+          type: "number",
+        },
+        child_name: {
+          title: "Child name",
+          type: "string",
+          minLength: 1,
+        },
+        score: {
+          title: "Score",
+          type: "number",
+          "x-nullable": true,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        threshold: {
+          title: "Threshold",
+          type: "number",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          "x-nullable": true,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CompositeChildResult",
+          },
+        },
+      },
+    },
+    JurySeatSummary: {
+      required: ["id", "name", "judge_model", "n", "pass_rate"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        judge_model: {
+          title: "Judge model",
+          type: "string",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },
