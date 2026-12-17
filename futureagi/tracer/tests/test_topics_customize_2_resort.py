@@ -331,6 +331,112 @@ def test_a_topic_with_no_comparable_seed_keeps_sorting(
     assert named.sort_progress["finished_at"] is None
 
 
+def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
+    observe_project, world, monkeypatch
+):
+    """A lens whose topics have no centroids (sorted before centroids were
+    kept): a split moves the source's sessions into its parts, leaves every
+    other topic's sessions where they are and never marks those topics
+    sorting, then hides the source once both parts finish."""
+    from tracer.services.topics import add_preview
+
+    monkeypatch.setattr(
+        add_preview,
+        "lens_sample",
+        lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
+    )
+    orders = topic(observe_project, "Orders")
+    source = topic(observe_project, "Refunds", sort_progress=SORTING)
+    late = topic(
+        observe_project,
+        "Late",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r1"]}},
+        sort_progress=SORTING,
+    )
+    lost = topic(
+        observe_project,
+        "Lost",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r2"]}},
+        sort_progress=SORTING,
+    )
+    source.origin_ref = {"split_into": [str(late.id), str(lost.id)]}
+    source.save(update_fields=["origin_ref"])
+    world.fact("o1", X, topic_id=orders.id)
+    world.fact("o2", X, topic_id=orders.id)
+    world.fact("r1", Y, topic_id=source.id)
+    world.fact("r2", Z, topic_id=source.id)
+    world.fact("r3", X, topic_id=source.id)
+
+    result = run(observe_project, [late.id, lost.id, source.id])
+
+    assert result == {"moved": 3}
+    assert world.current["o1"]["topic_id"] == str(orders.id)
+    assert world.current["o2"]["topic_id"] == str(orders.id)
+    assert world.current["r1"]["topic_id"] == str(late.id)
+    assert world.current["r2"]["topic_id"] == str(lost.id)
+    # Near no part: Other, never a topic it does not belong to.
+    assert world.current["r3"]["topic_id"] is None
+    orders.refresh_from_db()
+    assert orders.sort_progress == {}
+    for part in (late, lost):
+        part.refresh_from_db()
+        assert part.sort_progress["finished_at"]
+        assert part.status == TopicStatus.ACTIVE
+    source.refresh_from_db()
+    assert source.status == TopicStatus.HIDDEN
+    assert source.sort_progress["finished_at"]
+
+
+def test_a_source_stays_while_a_part_still_sorts(observe_project, world, monkeypatch):
+    from tracer.services.topics import add_preview
+
+    monkeypatch.setattr(
+        add_preview,
+        "lens_sample",
+        lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
+    )
+    source = topic(observe_project, "Refunds", sort_progress=SORTING)
+    # A part nothing can seed yet keeps sorting, so the source stays.
+    words = topic(observe_project, "Only words", sort_progress=SORTING)
+    source.origin_ref = {"split_into": [str(words.id)]}
+    source.save(update_fields=["origin_ref"])
+    world.fact("r1", Y, topic_id=source.id)
+
+    run(observe_project, [words.id, source.id])
+
+    source.refresh_from_db()
+    assert source.status == TopicStatus.ACTIVE
+    assert source.sort_progress["finished_at"] is None
+
+
+def test_a_failed_pass_leaves_no_topic_sorting(observe_project, world, monkeypatch):
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, X)
+    price = topic(
+        observe_project,
+        "Price match",
+        origin_ref={"seed": {"unit_ids": ["u3"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("u3", Y)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(store, "assignments", broken)
+
+    with pytest.raises(RuntimeError):
+        run(observe_project, [price.id])
+
+    price.refresh_from_db()
+    assert price.sort_progress["error"] == "failed"
+    assert price.sort_progress["finished_at"]
+
+
 def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatch):
     passes = []
     monkeypatch.setattr(resort, "_ee_modules", lambda: (None, None))

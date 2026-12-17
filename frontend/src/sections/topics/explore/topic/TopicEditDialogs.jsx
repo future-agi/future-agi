@@ -371,7 +371,7 @@ export function SplitDialog({
           ))}
           <Typography variant="s1" color="text.secondary">
             {fits
-              ? `${parts.length} new topics. They sort the last 30 days, and “${topic.name}” is hidden.`
+              ? `${parts.length} new topics. They sort the last 30 days; “${topic.name}” stays until they finish.`
               : `Pick ${MIN_PARTS} to ${MAX_PARTS} sub-topics.`}
           </Typography>
         </Stack>

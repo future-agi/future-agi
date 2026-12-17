@@ -281,9 +281,11 @@ def test_add_takes_up_to_three_examples(auth_client, observe_project):
 
 
 # ─── Split ───────────────────────────────────────────────────────────────────
-def test_split_hides_the_source_and_makes_its_parts(
+def test_split_keeps_the_source_sorting_and_makes_its_parts(
     auth_client, observe_project, resorts
 ):
+    """The source stays on the list, sorting, until its parts finish (the
+    re-sort hides it then): the design keeps it while the new topics sort."""
     source = topic(observe_project, "Refunds")
     child = topic(observe_project, "Late refunds", parent=source)
 
@@ -303,7 +305,9 @@ def test_split_hides_the_source_and_makes_its_parts(
     assert result["resort"] == "queued"
     late, refund_status = (Topic.objects.get(id=i) for i in result["topic_ids"])
     source.refresh_from_db()
-    assert source.status == TopicStatus.HIDDEN
+    assert source.status == TopicStatus.ACTIVE
+    assert source.sort_progress["started_at"]
+    assert source.sort_progress["finished_at"] is None
     assert source.origin_ref["split_into"] == result["topic_ids"]
     for part in (late, refund_status):
         assert part.status == TopicStatus.CANDIDATE

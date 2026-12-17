@@ -16,7 +16,14 @@ picked up by another pass:
    way the lens's sessions were.
 3. The last 30 days of the lens's sessions are assigned to their nearest
    centroid again, 500 at a time. A person's own placements are never
-   replaced. Each sorting topic's progress counts up as it goes.
+   replaced. A session in a kept topic that has no centroid stays there
+   unless a topic being sorted claims it, so a lens sorted before centroids
+   were kept never loses its sessions. Each sorting topic's progress counts
+   up as it goes; a topic nobody asked to sort is only marked sorting when
+   it can be seeded, and a pass that fails marks its topics finished with an
+   error rather than leaving them sorting.
+4. A topic split into others stays on the list, sorting, until every part
+   has finished; then it is hidden.
 
 Nothing here calls a model, so there is no model gate; Topics' licence and
 switch are checked again first.
@@ -396,21 +403,6 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
     ]
     pending_ids = {str(topic.id) for topic in pending}
 
-    total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
-    started = now.isoformat()
-    for topic in pending:
-        if _sorting(topic):
-            progress = {**topic.sort_progress, "done": 0, "total": total}
-        else:
-            progress = {
-                "done": 0,
-                "total": total,
-                "started_at": started,
-                "finished_at": None,
-            }
-        progress.pop("error", None)
-        _set_progress(topic, progress)
-
     # The centroid set: every kept topic's own (its newest when the active
     # set lacks it, which also restores a topic after an undo), then seeds
     # for the topics still waiting for one.
@@ -432,9 +424,88 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
     # A seed of another model never reaches here; one of another size can't
     # be compared either: the topic waits for a later re-sort.
     unseeded = {key for key in pending_ids if key not in vectors}
-    for topic in pending:
+
+    # The topics that show as sorting: the ones the change asked for, those
+    # already sorting, and one that had no centroid and now has a seed. A
+    # topic nobody asked to sort that nothing could seed is left as it was,
+    # never marked sorting (it would read "Sorting" for good).
+    tracked = [
+        topic
+        for topic in pending
+        if str(topic.id) in requested
+        or _sorting(topic)
+        or str(topic.id) not in unseeded
+    ]
+    total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
+    started = now.isoformat()
+    for topic in tracked:
+        if _sorting(topic):
+            progress = {**topic.sort_progress, "done": 0, "total": total}
+        else:
+            progress = {
+                "done": 0,
+                "total": total,
+                "started_at": started,
+                "finished_at": None,
+            }
+        progress.pop("error", None)
         if str(topic.id) in unseeded:
-            _set_progress(topic, {**topic.sort_progress, "error": "no_seed"})
+            progress["error"] = "no_seed"
+        _set_progress(topic, progress)
+    sorting = [topic for topic in tracked if str(topic.id) not in unseeded]
+    try:
+        return _assign_pass(
+            store,
+            assign,
+            embed,
+            project,
+            config,
+            lens,
+            topics,
+            vectors,
+            sorting,
+            version,
+            window,
+            model,
+            total,
+            now,
+        )
+    except Exception:
+        # A pass that fails after marking its topics sorting must not leave
+        # them sorting for good: they read as finished with an error, and a
+        # retry or a later change sorts them again.
+        failed = _now().isoformat()
+        for topic in sorting:
+            _set_progress(
+                topic,
+                {**topic.sort_progress, "error": "failed", "finished_at": failed},
+            )
+        raise
+
+
+def _assign_pass(
+    store,
+    assign,
+    embed,
+    project,
+    config,
+    lens,
+    topics,
+    vectors,
+    sorting,
+    version,
+    window,
+    model,
+    total,
+    now,
+):
+    """Writes the centroids and assigns the window's units to them; returns
+    how many units moved to another topic. A unit in a kept topic with no
+    centroid to compare stays there unless a topic being sorted claims it,
+    so a lens whose topics have no centroids never loses its sessions."""
+    from tracer.models.topics import Topic, TopicCentroid
+
+    unit = getattr(config, "unit", None) or "sessions"
 
     # Write the centroids under the current version; drop excluded ones.
     excluded = [str(topic.id) for topic in topics if _excluded(topic)]
@@ -466,23 +537,38 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
     thresholds = getattr(embed, "ASSIGN_MIN_SIM", None) or {}
     sim = float(thresholds.get(model, thresholds.get("*", DEFAULT_MIN_SIM)))
     facts = _lens_facts(store, project, unit, lens, model, window) if rows else []
+    # Kept topics with no centroid here: their units can't be compared with
+    # them, so only a topic being sorted may take them.
+    blind = {
+        str(topic.id)
+        for topic in topics
+        if not _excluded(topic) and str(topic.id) not in vectors
+    }
+    sorting_ids = {str(topic.id) for topic in sorting}
+    claim_rows = [row for row in rows if str(row.topic_id) in sorting_ids]
     moved = 0
     members: Counter = Counter()
     done = 0
-    sorting = [topic for topic in pending if str(topic.id) not in unseeded]
     for start in range(0, len(facts), BATCH):
         batch = facts[start : start + BATCH]
         matrix = np.asarray([_fact_vector(fact, lens) for fact in batch], dtype=float)
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
         nearest = assign.nearest(matrix, rows, sim)
+        claims = (
+            assign.nearest(matrix, claim_rows, sim)
+            if blind and claim_rows
+            else [(None, None)] * len(batch)
+        )
         existing = {
             str(row.unit_id): row
             for row in store.assignments(
                 project, lens, unit_ids={str(fact.unit_id) for fact in batch}
             )
         }
-        for fact, (topic_id, distance) in zip(batch, nearest, strict=True):
+        for fact, (topic_id, distance), (claim, claimed_at) in zip(
+            batch, nearest, claims, strict=True
+        ):
             topic_id = str(topic_id) if topic_id else None
             current = existing.get(str(fact.unit_id))
             held = getattr(current, "topic_id", None)
@@ -491,6 +577,12 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
             if getattr(current, "assigned_by", "") == "human":
                 members[held] += 1
                 continue
+            if held in blind:
+                topic_id, distance = (
+                    (str(claim), claimed_at)
+                    if claim
+                    else (held, getattr(current, "distance", None))
+                )
             members[topic_id] += 1
             unchanged = current is not None and held == topic_id
             written = getattr(current, "taxonomy_version", 0) or 0
@@ -533,10 +625,31 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
             Topic.no_workspace_objects.filter(id=topic.id, status="candidate").update(
                 status="active"
             )
+    _finish_splits(topics, finished)
     if not getattr(config, "embed_model", None):
         config.embed_model = model
         type(config).no_workspace_objects.filter(id=config.id).update(embed_model=model)
     return moved
+
+
+def _finish_splits(topics, finished: str) -> None:
+    """A split topic stays on the list, sorting, until every part it was split
+    into has finished sorting; then it is hidden. Its sessions already went
+    to the parts."""
+    from tracer.models.topics import Topic
+
+    by_id = {str(topic.id): topic for topic in topics}
+    for topic in topics:
+        parts = _ref(topic).get("split_into") or []
+        if not parts or not _sorting(topic):
+            continue
+        found = [by_id.get(str(part)) for part in parts]
+        if any(part is None or _sorting(part) for part in found):
+            continue
+        _set_progress(topic, {**topic.sort_progress, "finished_at": finished})
+        if topic.status in OPEN_STATUSES:
+            topic.status = "hidden"
+            Topic.no_workspace_objects.filter(id=topic.id).update(status="hidden")
 
 
 def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> dict:

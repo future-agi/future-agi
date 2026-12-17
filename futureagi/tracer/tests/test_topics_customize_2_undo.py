@@ -171,8 +171,38 @@ def test_undoing_an_add_removes_the_topic_and_sorts_again(
     assert resorts.calls[-1]["topic_ids"] == [made_id]
 
 
+def _placed(project, topic_row, count, prefix):
+    """``count`` sessions sorted into ``topic_row`` (want)."""
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+
+    facts = TopicSessionFact.no_workspace_objects.bulk_create(
+        [
+            TopicSessionFact(project=project, unit="sessions", unit_id=f"{prefix}{i}")
+            for i in range(count)
+        ]
+    )
+    TopicAssignment.no_workspace_objects.bulk_create(
+        [
+            TopicAssignment(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=topic_row,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+            for fact in facts
+        ]
+    )
+
+
 def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, resorts):
+    from tracer.models.topics import TopicAssignment
+
     source = topic(observe_project, "Refunds")
+    other = topic(observe_project, "Orders")
     change = done(
         auth_client,
         observe_project,
@@ -180,17 +210,30 @@ def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, re
         topic_ids=ids(source),
         parts=[{"name": "Late"}, {"name": "Lost"}],
     )
+    late, lost = (Topic.objects.get(id=i) for i in change["topic_ids"])
+    # What the split's re-sort did: the source's sessions went to its parts.
+    _placed(observe_project, late, 3, "late-")
+    _placed(observe_project, lost, 2, "lost-")
+    _placed(observe_project, other, 4, "order-")
 
     body = undone(auth_client, observe_project, change)
 
     source.refresh_from_db()
     assert source.status == TopicStatus.ACTIVE
     assert "split_into" not in source.origin_ref
+    assert source.sort_progress["finished_at"]
     for part in Topic.objects.filter(id__in=change["topic_ids"]):
         assert part.status == TopicStatus.HIDDEN
         assert part.origin_ref["removed"] is True
+    # The parts' sessions are back in the source at once; nothing else moved.
+    held = TopicAssignment.no_workspace_objects.filter(project=observe_project)
+    assert held.filter(topic=source).count() == 5
+    assert held.filter(topic=other).count() == 4
+    assert not held.filter(topic_id__in=change["topic_ids"]).exists()
+    # The re-sort drops the parts' centroids; the source is not sorted again,
+    # so it never reads as sorting with no seed to sort by.
     assert body["resort"] == "queued"
-    assert str(source.id) in resorts.calls[-1]["topic_ids"]
+    assert set(resorts.calls[-1]["topic_ids"]) == set(change["topic_ids"])
 
 
 def test_undoing_a_move_puts_the_session_back_by_hand(
