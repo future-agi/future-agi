@@ -9,6 +9,7 @@ import Collapse from "@mui/material/Collapse";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { useAuthContext } from "src/auth/hooks";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
 
 const ConnectorSettingsPage = lazy(
@@ -138,8 +139,17 @@ function LegacyFalconConnectorsBridgeContent() {
 
 export default function LegacyFalconConnectorsBridge() {
   const auth = useAuthContext();
+  const canManage = canManageLegacyConnectors(auth);
+  const {
+    allowed: falconAllowed,
+    isLoading: falconLoading,
+    isError: falconError,
+  } = useFeatureAllowed(CAPABILITY.FALCON_AI, { enabled: canManage });
 
-  if (!canManageLegacyConnectors(auth)) {
+  const falconConnectorsAvailable =
+    falconAllowed && !falconLoading && !falconError;
+
+  if (!canManage || !falconConnectorsAvailable) {
     return null;
   }
 

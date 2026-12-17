@@ -5,14 +5,23 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, Navigate, useLocation } from "react-router-dom";
 
-const { mockGet, mockUseAuthContext } = vi.hoisted(() => ({
+const { mockGet, mockUseAuthContext, mockUseFeatureAllowed } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockUseAuthContext: vi.fn(),
+  mockUseFeatureAllowed: vi.fn(),
 }));
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: mockUseAuthContext,
 }));
+
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFeatureAllowed: mockUseFeatureAllowed,
+  };
+});
 
 vi.mock("src/utils/axios", () => ({
   default: {
@@ -45,7 +54,11 @@ vi.mock("src/sections/settings/falcon-ai-connectors/ConnectorSettingsPage", () =
   ),
 }));
 
+import { CAPABILITY } from "src/hooks/useCapabilities";
 import GatewayIntegrations from "src/pages/dashboard/gateway/GatewayIntegrations";
+import RoleProtection from "src/routes/components/role-protection";
+import { paths } from "src/routes/paths";
+
 const LEGACY_CONNECTOR_ALLOWED_ROLES = [
   "Owner",
   "Admin",
@@ -53,8 +66,6 @@ const LEGACY_CONNECTOR_ALLOWED_ROLES = [
   "workspace_admin",
   "workspace_member",
 ];
-import RoleProtection from "src/routes/components/role-protection";
-import { paths } from "src/routes/paths";
 
 function LegacyRedirect() {
   const { search, hash, state } = useLocation();
@@ -136,9 +147,15 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
   beforeEach(() => {
     mockGet.mockReset();
     mockUseAuthContext.mockReset();
+    mockUseFeatureAllowed.mockReset();
     mockUseAuthContext.mockReturnValue({
       user: { organization_role: "Admin" },
       role: "workspace_admin",
+    });
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: true,
+      isLoading: false,
+      isError: false,
     });
   });
 
@@ -263,5 +280,131 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
       screen.queryByTestId("legacy-falcon-connectors-bridge"),
     ).not.toBeInTheDocument();
     expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it("renders null and makes zero fetchConnectors calls for an unlicensed Owner without falcon_ai capability", async () => {
+    mockUseAuthContext.mockReturnValue({
+      user: { organization_role: "Owner" },
+      role: undefined,
+    });
+    mockUseFeatureAllowed.mockReturnValue({
+      allowed: false,
+      isLoading: false,
+      isError: false,
+    });
+    mockLegacyConnectorsPresent();
+
+    renderWithRouter("/dashboard/gateway/connectors");
+
+    expect(
+      await screen.findByTestId("gateway-integrations-section"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("legacy-falcon-connectors-bridge"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("legacy-connector-settings-page"),
+    ).not.toBeInTheDocument();
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockUseFeatureAllowed).toHaveBeenCalledWith(CAPABILITY.FALCON_AI, {
+      enabled: true,
+    });
+  });
+
+  it("renders null and makes zero fetchConnectors calls while falcon_ai capability is loading", async () => {
+    mockUseAuthContext.mockReturnValue({
+      user: { organization_role: "Owner" },
+      role: undefined,
+    });
+    mockLegacyConnectorsPresent();
+
+    for (const allowed of [false, true]) {
+      mockGet.mockClear();
+      mockUseFeatureAllowed.mockReturnValue({
+        allowed,
+        isLoading: true,
+        isError: false,
+      });
+
+      const { unmount } = renderWithRouter("/dashboard/gateway/connectors");
+
+      expect(
+        await screen.findByTestId("gateway-integrations-section"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("legacy-falcon-connectors-bridge"),
+      ).not.toBeInTheDocument();
+      expect(mockGet).not.toHaveBeenCalled();
+
+      unmount();
+    }
+  });
+
+  it("renders null and makes zero fetchConnectors calls when falcon_ai capability check errors", async () => {
+    mockUseAuthContext.mockReturnValue({
+      user: { organization_role: "Owner" },
+      role: undefined,
+    });
+    mockLegacyConnectorsPresent();
+
+    for (const allowed of [false, true]) {
+      mockGet.mockClear();
+      mockUseFeatureAllowed.mockReturnValue({
+        allowed,
+        isLoading: false,
+        isError: true,
+      });
+
+      const { unmount } = renderWithRouter("/dashboard/gateway/connectors");
+
+      expect(
+        await screen.findByTestId("gateway-integrations-section"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("legacy-falcon-connectors-bridge"),
+      ).not.toBeInTheDocument();
+      expect(mockGet).not.toHaveBeenCalled();
+
+      unmount();
+    }
+  });
+
+  it("renders and expands the legacy bridge for all authorized roles when falcon_ai is licensed", async () => {
+    const authorizedAuthStates = [
+      { user: { organization_role: "Owner" }, role: undefined },
+      { user: { organization_role: "Admin" }, role: undefined },
+      { user: { organization_role: "Member" }, role: undefined },
+      { user: { organization_role: "Viewer" }, role: "workspace_admin" },
+      { user: { organization_role: "Viewer" }, role: "workspace_member" },
+    ];
+
+    for (const authState of authorizedAuthStates) {
+      mockGet.mockClear();
+      mockUseAuthContext.mockReturnValue(authState);
+      mockUseFeatureAllowed.mockReturnValue({
+        allowed: true,
+        isLoading: false,
+        isError: false,
+      });
+      mockLegacyConnectorsPresent();
+
+      const { unmount } = renderWithRouter("/dashboard/gateway/connectors");
+
+      expect(
+        await screen.findByTestId("gateway-integrations-section"),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByTestId("legacy-falcon-connectors-bridge"),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: /Manage legacy connectors/i }),
+      );
+      expect(
+        await screen.findByTestId("legacy-connector-settings-page"),
+      ).toBeInTheDocument();
+
+      unmount();
+    }
   });
 });
