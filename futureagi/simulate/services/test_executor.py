@@ -1048,6 +1048,9 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
+                from simulate.services.credit_cap_migration import (
+                    RUN_BUDGET_UNIT_USD,
+                )
                 from simulate.services.harness_usage import (
                     NATIVE_RUN_BUDGET_KEY,
                     is_cloud_billing_active,
@@ -1075,6 +1078,7 @@ class TestExecutor:
                     exec_meta[NATIVE_RUN_BUDGET_KEY] = {
                         "max_credits": max_credits,
                         "eval_cost_usd": "0.0000",
+                        "unit": RUN_BUDGET_UNIT_USD,
                     }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
