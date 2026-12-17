@@ -13,6 +13,7 @@ recording retention policies with:
 from __future__ import annotations
 
 import inspect
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -1461,6 +1462,64 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))
     return int(effective) if effective is not None else None
+
+
+def resolve_entitlement_retention_days(
+    org_id: str,
+    data_type: str,
+    *,
+    override_rows: Sequence[tuple[str, int | None]] | None = None,
+) -> int | None:
+    """Return the one ``PlanEntitlement``-backed retention window for an org.
+
+    Precedence: active billing contract, then the newest explicit per-org
+    override (``-1`` means no cap), then the ``grandfathered`` row only when it
+    is longer than the plan's included days. ``None`` means the entitlements
+    impose no window, so the plan default and saved policies apply.
+
+    ``override_rows`` carries the org's ``(plan, value_int)`` rows for the
+    stream, newest first; when omitted they are read from the database.
+    """
+    canonical = normalize_retention_data_type(data_type)
+    if canonical is None:
+        return None
+    stream = _ENTITLEMENT_RETENTION_STREAM.get(canonical)
+    if stream is None:
+        return None
+    contract_days = _resolve_active_contract_retention_days(org_id, canonical)
+    if contract_days is not None:
+        return contract_days
+    if override_rows is None:
+        from ee.usage.models.usage import PlanEntitlement
+
+        override_rows = list(
+            PlanEntitlement.objects.filter(
+                organization_id=org_id,
+                feature=f"retention_{stream}_days",
+                deleted=False,
+            )
+            .order_by("-created_at")
+            .values_list("plan", "value_int")
+        )
+    from ee.usage.services.entitlements import GRANDFATHERED_PLAN
+
+    explicit_days = next(
+        (
+            value
+            for plan, value in override_rows
+            if plan != GRANDFATHERED_PLAN and value is not None
+        ),
+        None,
+    )
+    if explicit_days is not None:
+        return explicit_days if explicit_days > 0 else None
+    if not any(plan == GRANDFATHERED_PLAN for plan, _ in override_rows):
+        return None
+    plan_cfg = _resolve_plan_config_for_org_id(org_id)
+    if plan_cfg is None:
+        return None
+    included_days = _resolve_stream_included_days(org_id, canonical, plan_cfg)
+    return included_days if included_days > plan_cfg.included_days else None
 
 
 # ==============================================================================

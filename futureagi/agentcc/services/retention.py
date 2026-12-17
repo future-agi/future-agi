@@ -110,19 +110,12 @@ def _entitlement_gateway_log_days(org_id: str) -> int | None:
     except (ValueError, TypeError):
         return None
     try:
-        from ee.usage.models.usage import PlanEntitlement
+        from ee.usage.services.retention_policy import (
+            resolve_entitlement_retention_days,
+        )
     except ImportError:
         return None
-    val = (
-        PlanEntitlement.objects.filter(
-            organization_id=org_id,
-            feature="retention_gateway_logs_days",
-            deleted=False,
-        )
-        .values_list("value_int", flat=True)
-        .first()
-    )
-    return _positive_int(val)
+    return _positive_int(resolve_entitlement_retention_days(org_id, "gateway_logs"))
 
 
 _UNSET_ENTITLEMENT = object()

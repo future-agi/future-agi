@@ -461,3 +461,134 @@ def test_cloud_enforcement_available_reflects_actual_worker_not_hardcoded_true()
         )
         assert summary_on["enforcement_available"] is True
         assert preview_on["enforcement_available"] is True
+
+
+def _grandfathered_row(org: Organization, feature: str, days: int) -> None:
+    PlanEntitlement.objects.create(
+        organization=org,
+        plan="grandfathered",
+        feature=feature,
+        value_int=days,
+    )
+
+
+def _business_plan():
+    return patch.object(
+        rp,
+        "resolve_org_plan_config",
+        return_value=rp.PLAN_RETENTION_CONFIGS["business"],
+    )
+
+
+def _purge_eval_and_gateway_logs(
+    org: Organization, ws: Workspace, *, now: datetime, age_days: int
+) -> tuple[bool, bool]:
+    """Run both purges and report whether the aged eval row and request log survived."""
+    eval_row = _make_eval_row(org, ws, created_at=now - timedelta(days=age_days))
+    log = AgentccRequestLog.objects.create(
+        organization=org,
+        request_id=f"req-aged-{uuid.uuid4().hex[:8]}",
+        provider="openai",
+        model="gpt-4o",
+        status_code=200,
+    )
+    AgentccRequestLog.objects.filter(pk=log.pk).update(
+        created_at=now - timedelta(days=age_days)
+    )
+    with _business_plan():
+        dre.purge_expired_eval_results(now=now)
+        gw_retention.purge_expired_request_logs(now=now)
+    eval_row.refresh_from_db()
+    return eval_row.deleted is False, AgentccRequestLog.objects.filter(
+        pk=log.pk
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_grandfathered_row_shorter_than_included_days_does_not_cap_upgraded_org():
+    """A 30-day grandfathered row on a Business org (90 included days) is a floor,
+    not a cap: a saved 180-day window keeps 60-day-old eval results and request logs."""
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("gf-short")
+    _grandfathered_row(org, "retention_eval_results_days", 30)
+    _grandfathered_row(org, "retention_gateway_logs_days", 30)
+    OrganizationRetentionPolicy.objects.create(
+        organization=org,
+        data_type=RetentionDataTypeChoices.EVAL_RESULTS,
+        retention_days=180,
+    )
+
+    eval_kept, log_kept = _purge_eval_and_gateway_logs(org, ws, now=now, age_days=60)
+
+    assert eval_kept is True
+    assert log_kept is True
+    with _business_plan():
+        assert dre.plan_entitlement_retention_days_by_org("eval_results") == {}
+        assert dre.plan_entitlement_retention_days_by_org("gateway_logs") == {}
+
+
+@pytest.mark.django_db
+def test_explicit_unlimited_override_beats_grandfathered_row_for_both_streams():
+    """An explicit ``-1`` override means no cap even when a 30-day grandfathered
+    row exists for the same org."""
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("explicit-unlimited")
+    for feature in ("retention_eval_results_days", "retention_gateway_logs_days"):
+        _grandfathered_row(org, feature, 30)
+        PlanEntitlement.objects.create(
+            organization=org,
+            plan=PlanChoices.ENTERPRISE,
+            feature=feature,
+            value_int=-1,
+        )
+
+    eval_kept, log_kept = _purge_eval_and_gateway_logs(org, ws, now=now, age_days=60)
+
+    assert eval_kept is True
+    assert log_kept is True
+    assert dre.plan_entitlement_retention_days_by_org("gateway_logs") == {}
+
+
+@pytest.mark.django_db
+def test_explicit_longer_override_beats_grandfathered_row_for_both_streams():
+    """An explicit 180-day override wins over a 30-day grandfathered row: 60-day-old
+    data is kept and the window reported for the org is 180 days."""
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("explicit-180")
+    for feature in ("retention_eval_results_days", "retention_gateway_logs_days"):
+        _grandfathered_row(org, feature, 30)
+        PlanEntitlement.objects.create(
+            organization=org,
+            plan=PlanChoices.ENTERPRISE,
+            feature=feature,
+            value_int=180,
+        )
+
+    eval_kept, log_kept = _purge_eval_and_gateway_logs(org, ws, now=now, age_days=60)
+
+    assert eval_kept is True
+    assert log_kept is True
+    assert dre.plan_entitlement_retention_days_by_org("eval_results") == {
+        str(org.id): 180
+    }
+    assert gw_retention.resolve_org_gateway_log_retention_days(str(org.id)) == 180
+
+
+@pytest.mark.django_db
+def test_grandfathered_row_longer_than_included_days_is_the_window():
+    """A grandfathered 365-day row on a Business org (90 included days) is the
+    window: 200-day-old data is kept, 400-day-old data is purged."""
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("gf-long")
+    _grandfathered_row(org, "retention_eval_results_days", 365)
+
+    with _business_plan():
+        assert dre.plan_entitlement_retention_days_by_org("eval_results") == {
+            str(org.id): 365
+        }
+
+    kept, _ = _purge_eval_and_gateway_logs(org, ws, now=now, age_days=200)
+    purged, _ = _purge_eval_and_gateway_logs(org, ws, now=now, age_days=400)
+
+    assert kept is True
+    assert purged is False

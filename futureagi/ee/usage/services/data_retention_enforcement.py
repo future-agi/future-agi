@@ -25,6 +25,7 @@ from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services.retention_policy import (
     RecordingStorageDeleteError,
     get_effective_retention_days,
+    resolve_entitlement_retention_days,
     scrub_expired_recording_urls,
 )
 
@@ -75,22 +76,31 @@ _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
 
 
 def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
-    """Return ``{org_id: days}`` for orgs with a positive Cloud ``PlanEntitlement`` retention override."""
+    """Return ``{org_id: days}`` for orgs whose Cloud ``PlanEntitlement`` rows set a retention window.
+
+    One authoritative window per org via ``resolve_entitlement_retention_days``.
+    """
     feature_key = _RETENTION_ENTITLEMENT_FEATURES.get(data_type)
     if not feature_key:
         return {}
-    rows = PlanEntitlement.objects.filter(
-        feature=feature_key,
-        organization_id__isnull=False,
-        deleted=False,
-    ).only("organization_id", "value_int")
+    rows_by_org: dict[str, list[tuple[str, int | None]]] = {}
+    for raw_org_id, plan, value_int in (
+        PlanEntitlement.objects.filter(
+            feature=feature_key,
+            organization_id__isnull=False,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .values_list("organization_id", "plan", "value_int")
+    ):
+        rows_by_org.setdefault(str(raw_org_id), []).append((plan, value_int))
     windows: dict[str, int] = {}
-    for row in rows:
-        days = _positive_int(getattr(row, "value_int", None))
+    for org_id, org_rows in rows_by_org.items():
+        days = resolve_entitlement_retention_days(
+            org_id, data_type, override_rows=org_rows
+        )
         if days is not None:
-            org_id = str(row.organization_id)
-            prev = windows.get(org_id)
-            windows[org_id] = days if prev is None else min(prev, days)
+            windows[org_id] = days
     return windows
 
 
