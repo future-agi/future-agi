@@ -26,6 +26,7 @@ export default function WidgetCanvas({
   traceId,
   projectId,
   savedViewId,
+  onSaveView,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
@@ -141,6 +142,7 @@ export default function WidgetCanvas({
               widget={widget}
               traceData={traceData}
               onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
+              onSaveView={!savedViewId ? onSaveView : undefined}
             />
           </Box>
         );
@@ -161,4 +163,5 @@ WidgetCanvas.propTypes = {
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   savedViewId: PropTypes.string,
+  onSaveView: PropTypes.func,
 };

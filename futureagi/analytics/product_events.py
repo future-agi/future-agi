@@ -263,11 +263,11 @@ class ProductEventTracker:
         except Exception:  # noqa: BLE001 - best-effort analytics never raises
             logger.exception("product_analytics_event_person_write_failed")
 
-    def track_event(self, event_name, properties=None):
+    def track_event(self, event_name, properties=None, raise_on_error=False):
         """Send one product event with exactly the given properties, filling
         in the organization and user profiles as Mixpanel did."""
         if not self._is_enabled():
-            return
+            return False
         try:
             properties = properties or {}
             if "org_id" in properties and "org_name" in properties:
@@ -283,8 +283,12 @@ class ProductEventTracker:
                 groups=_organization_group(properties),
                 timestamp=_event_timestamp(properties),
             )
+            return True
         except Exception:  # noqa: BLE001 - best-effort analytics never raises
             logger.exception("product_analytics_track_event_failed")
+            if raise_on_error:
+                raise
+            return False
 
 
 product_event_tracker = ProductEventTracker()

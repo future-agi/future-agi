@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-compute-engine"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Compute Engine"
 description: "Create and operate Google Compute Engine VMs, persistent disks, instance groups, and VPC firewalls."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cloud.google.com/compute/docs/reference/rest/v1"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/compute/docs/reference/rest/v1"

@@ -18,6 +18,57 @@ import { TEMPLATE_CANT_RUN, templateReason } from "./offerCopy";
 
 const TTL_PRESETS = [300, 900, 1800, 3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600];
 const SIZE_ORDER = ["small", "medium", "large", "xl"];
+const METADATA_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+function hasControlChar(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+const METADATA_MAX_KEYS = 16;
+const METADATA_VALUE_MAX_BYTES = 512;
+
+export function parseMetadataInput(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) return { metadata: {}, error: null };
+  const entries = trimmed
+    .split(/[,\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const metadata = {};
+  for (const entry of entries) {
+    const eq = entry.indexOf("=");
+    if (eq <= 0) {
+      return { metadata: null, error: "Use key=value pairs, e.g. env=staging, team=evals" };
+    }
+    const key = entry.slice(0, eq).trim();
+    const value = entry.slice(eq + 1).trim();
+    if (!METADATA_KEY.test(key)) {
+      return {
+        metadata: null,
+        error: "Label keys must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit",
+      };
+    }
+    if (Object.hasOwn(metadata, key)) {
+      return { metadata: null, error: `Duplicate label key "${key}"` };
+    }
+    if (
+      hasControlChar(value) ||
+      new TextEncoder().encode(value).length > METADATA_VALUE_MAX_BYTES
+    ) {
+      return {
+        metadata: null,
+        error: `Label "${key}" must be at most ${METADATA_VALUE_MAX_BYTES} UTF-8 bytes`,
+      };
+    }
+    metadata[key] = value;
+  }
+  if (Object.keys(metadata).length > METADATA_MAX_KEYS) {
+    return { metadata: null, error: `At most ${METADATA_MAX_KEYS} labels are allowed` };
+  }
+  return { metadata, error: null };
+}
 
 export const CUSTOM_SIZE = "custom";
 
@@ -36,6 +87,17 @@ export function ttlOptions(caps) {
 
 export function canUseNetwork(caps) {
   return caps.networkModes.includes("full");
+}
+
+/** Whether the server reports support for create-time sandbox metadata/labels. */
+export function canUseMetadata(caps) {
+  if (!caps || typeof caps !== "object") return false;
+  return Boolean(
+    caps.features?.metadata === true ||
+      caps.metadata === true ||
+      caps.metadata?.supported === true ||
+      caps.supportsMetadata === true,
+  );
 }
 
 /** True when EE offers named sizes (any of them may be unavailable). */
@@ -154,6 +216,7 @@ export function initialForm(caps, selectedImage = null) {
   const limits = limitsOf(caps, size);
   const base = {
     name: "",
+    metadataText: "",
     source: catalog ? "catalog" : "image",
     template: catalog ? caps.defaultTemplate : "",
     image: catalog ? extras[0] || "" : caps.defaultImage,
@@ -321,6 +384,10 @@ export function validateForm(form, caps) {
   if (name && new TextEncoder().encode(name).length > 120) {
     errors.name = "At most 120 UTF-8 bytes";
   }
+  if (canUseMetadata(caps) && form.metadataText && form.metadataText.trim()) {
+    const parsed = parseMetadataInput(form.metadataText);
+    if (parsed.error) errors.metadataText = parsed.error;
+  }
   if (form.source === "catalog") {
     const template = findTemplate(caps, form.template);
     if (!template) errors.template = "Choose a template";
@@ -361,8 +428,13 @@ export function validateForm(form, caps) {
 }
 
 /** The POST /workspace/sandboxes body. Only fields the API accepts. */
-export function buildCreatePayload(form) {
+export function buildCreatePayload(form, caps = undefined) {
   const name = form.name.trim();
+  const metadataAllowed = caps === undefined ? true : canUseMetadata(caps);
+  const parsedMetadata =
+    metadataAllowed && form.metadataText
+      ? parseMetadataInput(form.metadataText).metadata
+      : null;
   const source =
     form.source === "catalog"
       ? { template: form.template }
@@ -381,6 +453,9 @@ export function buildCreatePayload(form) {
       : { size: form.size };
   return {
     ...(name ? { name } : {}),
+    ...(parsedMetadata && Object.keys(parsedMetadata).length > 0
+      ? { metadata: parsedMetadata }
+      : {}),
     ...source,
     ...shape,
     network: form.network,

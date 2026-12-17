@@ -54,6 +54,8 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=backend
+      - CODE_EXECUTOR_EGRESS_PORTS=${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      - CODE_EXECUTOR_INTERNAL_CIDRS=${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - ID_TOKEN_SECRET=${ID_TOKEN_SECRET:-}
       - FI_REQUIRE_ID_TOKEN_SECRET=${FI_REQUIRE_ID_TOKEN_SECRET:-false}
@@ -168,8 +170,17 @@ services:
     extra_hosts:
       - "host.docker.internal:127.0.0.1"
       - "gateway.docker.internal:127.0.0.1"
-    # Privileged needed for nsjail namespace creation
-    privileged: true
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-../deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     restart: unless-stopped
     deploy:
       resources:
@@ -498,7 +509,7 @@ services:
       start_period: 30s
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: temporal-admin-tools
     environment:
       - TEMPORAL_CLI_ADDRESS=temporal:7233
@@ -869,7 +880,7 @@ services:
       - peerdb-flow-api
 
   peerdb-temporal-init:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: peerdb-temporal-init
     restart: "no"
     depends_on:

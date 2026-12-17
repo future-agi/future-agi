@@ -12,16 +12,31 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/bundle"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/emit"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/liveness"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/overlay"
 )
 
 // Paths under the catalog directory.
 const (
-	distDir    = "dist"
-	bundlePath = "dist/catalog.json"
-	emitDir    = "dist/emit"
+	distDir       = "dist"
+	bundlePath    = "dist/catalog.json"
+	bundleGzPath  = "dist/catalog.json.gz"
+	emitDir       = "dist/emit"
+	deadHostsFile = "dead-hosts.json"
 )
+
+// activeBundlePath returns dist/catalog.json.gz when the repository ships the
+// compressed bundle without an uncompressed dist/catalog.json beside it.
+func activeBundlePath(fsys fs.FS) string {
+	if _, err := fs.Stat(fsys, bundlePath); err == nil {
+		return bundlePath
+	}
+	if _, err := fs.Stat(fsys, bundleGzPath); err == nil {
+		return bundleGzPath
+	}
+	return bundlePath
+}
 
 // djangoReadme is the hand-written file beside the Django copy.
 const djangoReadme = "README.md"
@@ -31,11 +46,37 @@ const djangoReadme = "README.md"
 // serverJSONLeftOut are what oss-registry.json and server-json leave out, for
 // build's report.
 type outputs struct {
-	bundle     *bundle.Bundle
-	files      map[string][]byte
-	ossLeftOut []emit.OSSLeftOut
+	bundle       *bundle.Bundle
+	bundleKey    string
+	files        map[string][]byte
+	ossLeftOut   []emit.OSSLeftOut
+	pruneSummary liveness.PruneSummary
 	// serverJSONLeftOut is what emit/server-json leaves out.
 	serverJSONLeftOut []emit.ServerJSONLeftOut
+}
+
+func loadDeadHosts(fsys fs.FS, flagValue string) (*liveness.DeadHostsFile, error) {
+	if flagValue == "" {
+		return nil, nil
+	}
+	var data []byte
+	var err error
+	if flagValue == "auto" {
+		data, err = fs.ReadFile(fsys, deadHostsFile)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+	} else {
+		data, err = os.ReadFile(flagValue)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read dead-hosts %s: %w", flagValue, err)
+	}
+	df, err := liveness.ParseDeadHostsFile(data)
+	if err != nil {
+		return nil, fmt.Errorf("dead-hosts %s: %w", flagValue, err)
+	}
+	return df, nil
 }
 
 // sources loads the catalog's records and runs every check a record must
@@ -95,13 +136,14 @@ func noOverlay(fsys fs.FS, where string) error {
 // published bundle, and its records as a catalog; both nil when there is
 // none.
 func lastBundle(fsys fs.FS) (*bundle.Bundle, *manifest.Catalog, error) {
-	prev, err := bundle.ReadFile(fsys, bundlePath)
+	bp := activeBundlePath(fsys)
+	prev, err := bundle.ReadFile(fsys, bp)
 	if err != nil || prev == nil {
 		return nil, nil, err
 	}
 	cat, err := prev.Catalog()
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s, the last published bundle, is not valid: %w", bundlePath, err)
+		return nil, nil, fmt.Errorf("%s, the last published bundle, is not valid: %w", bp, err)
 	}
 	return prev, cat, nil
 }
@@ -110,16 +152,22 @@ func lastBundle(fsys fs.FS) (*bundle.Bundle, *manifest.Catalog, error) {
 // version and source commit when its records are unchanged; otherwise it
 // takes the next version for date and the commit commit returns. A changed
 // record must move its version as L1's semver rule requires.
-func generate(fsys fs.FS, allowTest bool, date time.Time, commit func() (string, error)) (*outputs, error) {
+func generate(fsys fs.FS, allowTest bool, deadHosts *liveness.DeadHostsFile, date time.Time, commit func() (string, error)) (*outputs, error) {
 	src, err := sourcesAllowing(fsys, allowTest)
 	if err != nil {
 		return nil, err
+	}
+	filtered := src
+	var pruneSummary liveness.PruneSummary
+	if deadHosts != nil {
+		rep := liveness.ReportFromDeadHosts(src, deadHosts, true)
+		filtered, pruneSummary = liveness.FilterReachable(src, rep)
 	}
 	prev, prevCat, err := lastBundle(fsys)
 	if err != nil {
 		return nil, err
 	}
-	b, err := bundle.Build(fsys, src, prev, date, commit)
+	b, err := bundle.Build(fsys, filtered, prev, date, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +180,11 @@ func generate(fsys fs.FS, allowTest bool, date time.Time, commit func() (string,
 		return nil, fmt.Errorf("the bundle holds test-only records (%s): pass --allow-test-apps only to build a staging catalog directory", strings.Join(testOnly, ", "))
 	}
 	if prevCat != nil {
-		if err := bundle.CheckBumps(prevCat, cat); err != nil {
+		prevForBump := prevCat
+		if deadHosts != nil && len(pruneSummary.UpdatedDefaults) > 0 {
+			prevForBump, _ = liveness.FilterReachable(prevCat, liveness.ReportFromDeadHosts(prevCat, deadHosts, true))
+		}
+		if err := bundle.CheckBumps(prevForBump, cat); err != nil {
 			return nil, fmt.Errorf("a record changed since %s without the version bump L1 requires:\n%w", bundlePath, err)
 		}
 	}
@@ -144,13 +196,21 @@ func generate(fsys fs.FS, allowTest bool, date time.Time, commit func() (string,
 	if err != nil {
 		return nil, err
 	}
+	bp := activeBundlePath(fsys)
+	bundleBytes := data
+	if bp == bundleGzPath {
+		bundleBytes, err = bundle.GzipDeterministic(data)
+		if err != nil {
+			return nil, err
+		}
+	}
 	leftOut := emit.OSSLeftOutServers(cat)
 	sjLeftOut := emit.ServerJSONLeftOutServers(cat)
-	files := map[string][]byte{bundlePath: data, distReadmePath: distReadme(b, leftOut, sjLeftOut)}
+	files := map[string][]byte{bp: bundleBytes, distReadmePath: distReadme(b, leftOut, sjLeftOut, pruneSummary)}
 	for p, data := range emitted {
 		files[emitDir+"/"+p] = data
 	}
-	return &outputs{bundle: b, files: files, ossLeftOut: leftOut, serverJSONLeftOut: sjLeftOut}, nil
+	return &outputs{bundle: b, bundleKey: bp, files: files, ossLeftOut: leftOut, pruneSummary: pruneSummary, serverJSONLeftOut: sjLeftOut}, nil
 }
 
 // sourcesOnlyMeta names no real bundle: checkSourcesOnly runs the emitters
@@ -197,14 +257,15 @@ var errStale = errors.New("the records changed since dist/catalog.json was built
 // check regenerates every output and compares it, byte for byte, with what
 // is on disk: dist/** and the Django copy. It needs no clock and no git: a
 // fresh bundle keeps its version and source commit.
-func check(catalogDir, djangoCopy string, allowTest bool) error {
+func check(catalogDir, djangoCopy string, allowTest bool, deadHosts *liveness.DeadHostsFile) error {
 	fsys := os.DirFS(catalogDir)
-	out, err := generate(fsys, allowTest, time.Time{}, func() (string, error) { return "", errStale })
+	out, err := generate(fsys, allowTest, deadHosts, time.Time{}, func() (string, error) { return "", errStale })
 	if errors.Is(err, errStale) {
-		if _, statErr := fs.Stat(fsys, bundlePath); errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("%s is missing: run go run ./cmd/agentcc-catalog build", filepath.Join(catalogDir, bundlePath))
+		bp := activeBundlePath(fsys)
+		if _, statErr := fs.Stat(fsys, bp); errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("%s is missing: run go run ./cmd/agentcc-catalog build", filepath.Join(catalogDir, bp))
 		}
-		return fmt.Errorf("%s is stale: %w", filepath.Join(catalogDir, bundlePath), err)
+		return fmt.Errorf("%s is stale: %w", filepath.Join(catalogDir, bp), err)
 	}
 	if err != nil {
 		return err
@@ -231,7 +292,7 @@ func check(catalogDir, djangoCopy string, allowTest bool) error {
 		}
 	}
 	if djangoCopy != "" {
-		problems = append(problems, checkDjangoCopy(djangoCopy, out.files[bundlePath])...)
+		problems = append(problems, checkDjangoCopy(djangoCopy, out.files[out.bundleKey])...)
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("the generated files are out of date (run: go run ./cmd/agentcc-catalog build):\n  %s", strings.Join(problems, "\n  "))
@@ -296,7 +357,7 @@ func write(catalogDir, djangoCopy string, out *outputs) error {
 		return err
 	}
 	if djangoCopy != "" {
-		return writeFile(djangoCopy, out.files[bundlePath])
+		return writeFile(djangoCopy, out.files[out.bundleKey])
 	}
 	return nil
 }

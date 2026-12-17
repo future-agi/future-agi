@@ -98,8 +98,11 @@ release's version tags by its first update. On a Distributed install that
 includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
 fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
 starting the pinned versions, even after `git pull`: keep upgrading with
-`bin/update`, or set the keys yourself (or empty them to follow `:latest`
-again) before re-running `./bin/install`.
+`bin/update`, or set the keys yourself (or empty them to run the release the
+checked-out compose files pin) before re-running `./bin/install`. bin/update
+refuses to apply a release while another service runs a `latest` or untagged
+image (a compose override, say) unless `FI_ALLOW_FLOATING_IMAGES=1` is set in
+the shell or the env file; a rollback and an automatic update only warn.
 
 ## Update a Standalone or Distributed install
 
@@ -214,6 +217,19 @@ run that was killed (see below) and then stops with exit 0.
 **Rollback does not revert database migrations.** If the previous version
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
+
+**Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
+previous releases compare `secret_key = <plaintext>` in SQL in both Django and
+`fi-collector`. Before running `./bin/update rollback --yes` (or reversing
+`accounts` migration `0044_orgapikey_seal_secret_key`), first stop the new
+release's application, worker and collector writers (for example
+`docker compose stop`) so no new sealed keys or default-phase post-migrate
+`reconcile_oss_upgrade_data` runs reseal rows, then run
+`python manage.py seal_org_api_keys --reverse` while
+`INTEGRATION_ENCRYPTION_KEY` is still present to restore plaintext
+`secret_key` values (and optionally
+`python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042`
+while still on the new image) before rolling back.
 
 ## When something fails
 
