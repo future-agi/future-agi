@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -45,9 +46,15 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
         "key": "sk-agentcc-ephemeral-per-run",
     }
 
-    with patch(
-        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-        return_value=fake_client,
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
     ):
         env = _platform_simulator_material(
             run_id="attempt-abc-123",
@@ -68,9 +75,13 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
     assert create_kwargs["metadata"]["scope"] == "simulate_sandbox"
     assert create_kwargs["metadata"]["run_id"] == "attempt-abc-123"
-    assert create_kwargs["metadata"]["org_id"] == READING_ORG
-    assert create_kwargs["metadata"]["workspace_id"] == "ws-abc-123"
+    assert create_kwargs["metadata"]["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in create_kwargs["metadata"]
+    assert create_kwargs["metadata"]["customer_org_id"] == READING_ORG
+    assert create_kwargs["metadata"]["customer_workspace_id"] == "ws-abc-123"
     assert create_kwargs["metadata"]["user_id"] == "sandbox:attempt-abc-123"
+    assert create_kwargs["metadata"]["auth_platform_speech"] == "true"
+    assert create_kwargs["metadata"]["billing"] == "platform_funded"
     assert create_kwargs["metadata"]["ephemeral"] == "true"
     assert create_kwargs["metadata"]["max_spend_usd"] == "12.50"
     assert create_kwargs["metadata"]["ttl_seconds"] == "1800"
@@ -130,6 +141,7 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
 # Readings and the reviewed writer run beside customer source, so they reach models
 # through the platform's endpoint on a per-run token and never hold a gateway key, not
 # even a per-run one.
+PLATFORM_ORG = "7d1f6c1e-0000-4000-8000-000000000001"
 READING_ORG = "7d1f6c1e-0000-4000-8000-000000000004"
 
 
@@ -428,9 +440,15 @@ def test_default_policy_launches_when_a_control_plane_gateway_keeps_no_key(
         error_code="person_required",
     )
 
-    with patch(
-        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-        return_value=fake_client,
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
     ):
         env = _platform_simulator_material(
             run_id="attempt-control-plane-1",
@@ -659,6 +677,7 @@ def test_extra_metadata_cannot_override_identity_or_reserved_fields(monkeypatch)
                 "workspace_id": "ws-spoofed",
                 "user_id": "user-spoofed",
                 "billing": "platform_funded",
+                "auth_platform_speech": "true",
                 "ephemeral": "false",
                 "rl_session_id": "sess-42",
             },
@@ -671,12 +690,11 @@ def test_extra_metadata_cannot_override_identity_or_reserved_fields(monkeypatch)
     assert metadata["user_id"] == "user-real"
     assert metadata["ephemeral"] == "true"
     assert "billing" not in metadata
+    assert "auth_platform_speech" not in metadata
     assert metadata["rl_session_id"] == "sess-42"
 
 
 def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch):
-    from types import SimpleNamespace
-
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-callers")
@@ -689,7 +707,12 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
         {"id": "key-chat-1", "key": "sk-chat-1"},
     ]
     gateway = object.__new__(HostedHarnessGateway)
-    gateway.client = SimpleNamespace(name="daytona", max_egress_domains=64)
+    gateway.client = SimpleNamespace(
+        name="daytona",
+        max_egress_domains=64,
+        runtime_name="alk-hosted-v1",
+        runtime_digest="sha256:test",
+    )
     base_material = {
         "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
         "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
@@ -715,6 +738,10 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
         patch(
             "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
             return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
         ),
         patch(
             "simulate.services.hosted_harness_gateway._platform_simulator_material",
@@ -745,6 +772,10 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
             return_value=fake_client,
         ),
         patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+        patch(
             "simulate.services.hosted_harness_gateway._platform_simulator_material",
             return_value=dict(base_material),
         ),
@@ -773,15 +804,106 @@ def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch
     assert fake_client.create_key.call_count == 2
     author_meta = fake_client.create_key.call_args_list[0].kwargs["metadata"]
     assert author_meta["run_id"] == "author-job-org-1"
-    assert author_meta["org_id"] == READING_ORG
-    assert author_meta["workspace_id"] == "ws-job-1"
+    assert author_meta["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in author_meta
+    assert author_meta["customer_org_id"] == READING_ORG
+    assert author_meta["customer_workspace_id"] == "ws-job-1"
     assert author_meta["user_id"] == "sandbox:author-job-org-1"
+    assert author_meta["auth_platform_speech"] == "true"
+    assert author_meta["billing"] == "platform_funded"
 
     chat_meta = fake_client.create_key.call_args_list[1].kwargs["metadata"]
     assert chat_meta["run_id"] == "chat-conv-org-1"
-    assert chat_meta["org_id"] == READING_ORG
-    assert chat_meta["workspace_id"] == "ws-chat-1"
+    assert chat_meta["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in chat_meta
+    assert chat_meta["customer_org_id"] == READING_ORG
+    assert chat_meta["customer_workspace_id"] == "ws-chat-1"
     assert chat_meta["user_id"] == "sandbox:chat-conv-org-1"
+    assert chat_meta["auth_platform_speech"] == "true"
+    assert chat_meta["billing"] == "platform_funded"
+
+
+@pytest.mark.django_db
+def test_customer_org_without_vertex_provider_uses_platform_org_or_falls_back(
+    monkeypatch, settings
+):
+    import hashlib
+
+    from accounts.models import Organization
+    from agentcc.models import AgentccAPIKey, AgentccProviderCredential
+
+    platform_organization = Organization.objects.create(name="Platform Sim Org")
+    customer_organization = Organization.objects.create(name="Customer No Vertex Org")
+    assert not AgentccProviderCredential.no_workspace_objects.filter(
+        organization=customer_organization
+    ).exists()
+
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    harness_key = "sk-shared-platform-harness"
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", harness_key)
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-platform")
+    monkeypatch.setenv("SIMULATOR_LLM_MODEL", "vertex_ai/gemini-3.8-flash")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    stored_harness = AgentccAPIKey.no_workspace_objects.create(
+        organization=platform_organization,
+        gateway_key_id="gk-platform-harness-test",
+        name="harness-test",
+        key_hash=hashlib.sha256(harness_key.encode()).hexdigest(),
+    )
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-plat-1", "key": "sk-plat-1"}
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        env = _platform_simulator_material(
+            run_id="job-no-vertex",
+            organization_id=customer_organization.id,
+            workspace_id="ws-customer",
+        )
+
+    assert env["AGENTCC_API_KEY"] == "sk-plat-1"
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == str(platform_organization.id)
+    assert metadata["org_id"] != str(customer_organization.id)
+    assert "workspace_id" not in metadata
+    assert metadata["customer_org_id"] == str(customer_organization.id)
+    assert metadata["customer_workspace_id"] == "ws-customer"
+    assert metadata["auth_platform_speech"] == "true"
+    assert metadata["billing"] == "platform_funded"
+
+    AgentccAPIKey.no_workspace_objects.filter(id=stored_harness.id).update(deleted=True)
+    fake_client.reset_mock()
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        fallback_env = _platform_simulator_material(
+            run_id="job-no-platform-org",
+            organization_id=customer_organization.id,
+        )
+    assert fallback_env["AGENTCC_API_KEY"] == harness_key
+    fake_client.create_key.assert_not_called()
+
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _platform_simulator_material(
+            run_id="job-no-platform-org-strict",
+            organization_id=customer_organization.id,
+        )
+    assert exc_info.value.code == "sandbox_ephemeral_key_org_required"
+    assert exc_info.value.status_code == 503
+    fake_client.create_key.assert_not_called()
 
 
 @pytest.mark.django_db

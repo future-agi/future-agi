@@ -194,9 +194,43 @@ def _forget_key_id_in_memory(run_id: str, key_id: str) -> None:
             del _ACTIVE_KEY_IDS[run_id]
 
 
-def issue_ephemeral_sandbox_key(
+def _acquire_gateway_admin_client(run_id_str: str) -> Any:
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    client = _build_gateway_admin_client()
+    if client is not None:
+        return client
+    if _ephemeral_keys_required():
+        raise HostedHarnessError(
+            "sandbox_ephemeral_key_unavailable",
+            "sandbox runs require per-run ephemeral gateway keys, but gateway admin credentials are not configured",
+            status_code=503,
+        )
+    logger.warning(
+        "sandbox_ephemeral_key_admin_token_missing",
+        run_id=run_id_str,
+    )
+    return None
+
+
+def _resolve_platform_org_id() -> str:
+    from simulate.services.rl_gateway_metering import platform_org
+
+    try:
+        org = platform_org()
+    except Exception as exc:  # noqa: BLE001 - non-DB tests or transient DB lookup failures fall back safely
+        logger.warning(
+            "sandbox_ephemeral_key_platform_org_unavailable",
+            error_type=type(exc).__name__,
+        )
+        return ""
+    return str(getattr(org, "id", "") or "").strip()
+
+
+def _issue_with_client(
     *,
-    run_id: str,
+    client: Any,
+    run_id_str: str,
     models: Sequence[str],
     organization_id: Any,
     workspace_id: Any = None,
@@ -204,39 +238,10 @@ def issue_ephemeral_sandbox_key(
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
     extra_metadata: Mapping[str, str] | None = None,
+    speech_relay: bool = False,
+    platform_funded: bool = False,
 ) -> EphemeralSandboxKey | None:
-    """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
-
-    Every minted key is bound to ``organization_id`` (and ``workspace_id`` when
-    present) so the gateway resolves only that organization's providers. When
-    ``user_id`` is omitted, a non-UUID per-run identifier is stamped to satisfy
-    control-plane key ownership checks without claiming a person UUID identity.
-    The key stops working at ``expires_at``, even if it is never revoked.
-    Returns ``None`` when the key cannot be created and
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
-    caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
-    ``HostedHarnessError`` (503) when that setting is true and the key cannot
-    be created.
-    """
     from simulate.services.hosted_harness import HostedHarnessError
-
-    if not _ephemeral_keys_enabled():
-        return None
-
-    run_id_str = str(run_id)
-    client = _build_gateway_admin_client()
-    if client is None:
-        if _ephemeral_keys_required():
-            raise HostedHarnessError(
-                "sandbox_ephemeral_key_unavailable",
-                "sandbox runs require per-run ephemeral gateway keys, but gateway admin credentials are not configured",
-                status_code=503,
-            )
-        logger.warning(
-            "sandbox_ephemeral_key_admin_token_missing",
-            run_id=run_id_str,
-        )
-        return None
 
     resolved_org_id = str(organization_id or "").strip()
     if not resolved_org_id:
@@ -260,7 +265,12 @@ def issue_ephemeral_sandbox_key(
     spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
 
-    from agentcc.services.key_metadata import reserved_key_metadata_names
+    from agentcc.services.key_metadata import (
+        KEY_BILLING_METADATA,
+        PLATFORM_FUNDED_BILLING,
+        PLATFORM_SPEECH_RELAY,
+        reserved_key_metadata_names,
+    )
 
     metadata: dict[str, str] = {}
     if extra_metadata:
@@ -293,9 +303,13 @@ def issue_ephemeral_sandbox_key(
     )
     if resolved_workspace_id:
         metadata["workspace_id"] = resolved_workspace_id
+    if speech_relay:
+        metadata[PLATFORM_SPEECH_RELAY] = "true"
+    if platform_funded:
+        metadata[KEY_BILLING_METADATA] = PLATFORM_FUNDED_BILLING
     try:
         resp = client.create_key(
-            name=f"sandbox-{str(run_id)[:40]}",
+            name=f"sandbox-{run_id_str[:40]}",
             owner="simulate-sandbox",
             models=scoped_models or None,
             metadata=metadata,
@@ -304,7 +318,7 @@ def issue_ephemeral_sandbox_key(
     except Exception as exc:
         logger.warning(
             "sandbox_ephemeral_key_issue_failed",
-            run_id=str(run_id),
+            run_id=run_id_str,
             error_type=type(exc).__name__,
         )
         if _ephemeral_keys_required():
@@ -321,7 +335,7 @@ def issue_ephemeral_sandbox_key(
     if not key_id or not raw_key:
         logger.warning(
             "sandbox_ephemeral_key_incomplete_response",
-            run_id=str(run_id),
+            run_id=run_id_str,
             has_id=bool(key_id),
             has_key=bool(raw_key),
         )
@@ -334,14 +348,107 @@ def issue_ephemeral_sandbox_key(
             )
         return None
 
-    _remember_key_id(str(run_id), key_id, clamped_ttl)
+    _remember_key_id(run_id_str, key_id, clamped_ttl)
     return EphemeralSandboxKey(
-        run_id=str(run_id),
+        run_id=run_id_str,
         key_id=key_id,
         api_key=raw_key,
         models=tuple(scoped_models),
         expires_at=expires_at,
         max_spend_usd=spend_cap,
+    )
+
+
+def issue_ephemeral_sandbox_key(
+    *,
+    run_id: str,
+    models: Sequence[str],
+    organization_id: Any,
+    workspace_id: Any = None,
+    user_id: Any = None,
+    ttl_seconds: int | None = None,
+    max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
+    speech_relay: bool = False,
+    platform_funded: bool = False,
+) -> EphemeralSandboxKey | None:
+    """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
+
+    Every minted key is bound to ``organization_id`` (and ``workspace_id`` when
+    present) so the gateway resolves only that organization's providers. When
+    ``user_id`` is omitted, a non-UUID per-run identifier is stamped to satisfy
+    control-plane key ownership checks without claiming a person UUID identity.
+    ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
+    reserved keys in ``extra_metadata`` are stripped.
+    Returns ``None`` when the key cannot be created and
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
+    caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
+    ``HostedHarnessError`` (503) when that setting is true and the key cannot
+    be created.
+    """
+    if not _ephemeral_keys_enabled():
+        return None
+
+    run_id_str = str(run_id)
+    client = _acquire_gateway_admin_client(run_id_str)
+    if client is None:
+        return None
+    return _issue_with_client(
+        client=client,
+        run_id_str=run_id_str,
+        models=models,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        ttl_seconds=ttl_seconds,
+        max_spend_usd=max_spend_usd,
+        extra_metadata=extra_metadata,
+        speech_relay=speech_relay,
+        platform_funded=platform_funded,
+    )
+
+
+def issue_platform_sandbox_key(
+    *,
+    run_id: str,
+    models: Sequence[str],
+    customer_organization_id: Any = None,
+    customer_workspace_id: Any = None,
+    ttl_seconds: int | None = None,
+    max_spend_usd: float | None = None,
+) -> EphemeralSandboxKey | None:
+    """Mint a per-run sandbox key owned by the platform's own organization.
+
+    The simulator's model providers live on the platform org, never the customer
+    org. Customer org and workspace ids are kept only as non-identity metadata
+    for attribution; the key carries the platform speech relay marker and
+    ``billing=platform_funded`` so gateway budgets, managed credits, and gateway
+    request billing are not charged.
+    """
+    if not _ephemeral_keys_enabled():
+        return None
+
+    run_id_str = str(run_id)
+    client = _acquire_gateway_admin_client(run_id_str)
+    if client is None:
+        return None
+    attribution: dict[str, str] = {}
+    customer_org = str(customer_organization_id or "").strip()
+    if customer_org:
+        attribution["customer_org_id"] = customer_org
+    customer_workspace = str(customer_workspace_id or "").strip()
+    if customer_workspace:
+        attribution["customer_workspace_id"] = customer_workspace
+    return _issue_with_client(
+        client=client,
+        run_id_str=run_id_str,
+        models=models,
+        organization_id=_resolve_platform_org_id() or None,
+        ttl_seconds=ttl_seconds,
+        max_spend_usd=max_spend_usd,
+        extra_metadata=attribution or None,
+        speech_relay=True,
+        platform_funded=True,
     )
 
 

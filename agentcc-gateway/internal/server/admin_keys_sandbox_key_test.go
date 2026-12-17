@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -107,29 +108,31 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 
 func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 	const (
-		orgA       = "11111111-1111-4111-8111-111111111111"
-		orgB       = "22222222-2222-4222-8222-222222222222"
-		orgC       = "33333333-3333-4333-8333-333333333333"
-		wsA        = "44444444-4444-4444-8444-444444444444"
-		modelA     = "vertex_ai/gemini-3.7-flash"
-		modelB     = "vertex_ai/gemini-3.8-flash"
-		adminToken = "synthetic-admin-fixture"
+		orgA            = "11111111-1111-4111-8111-111111111111"
+		orgB            = "22222222-2222-4222-8222-222222222222"
+		orgC            = "33333333-3333-4333-8333-333333333333"
+		wsA             = "44444444-4444-4444-8444-444444444444"
+		modelA          = "vertex_ai/gemini-3.7-flash"
+		modelB          = "vertex_ai/gemini-3.8-flash"
+		adminToken      = "synthetic-admin-fixture"
+		upstreamBaseURL = "https://example.com"
 	)
 
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer upstream.Close()
-
+	autoDiscoverOff := false
 	cfg := config.DefaultConfig()
 	cfg.Admin.Token = adminToken
 	cfg.Auth.Enabled = true
-	cfg.OrgProviders.AllowPrivateURLs = true
 	cfg.Providers["vertex_ai"] = config.ProviderConfig{
-		BaseURL:   upstream.URL,
+		BaseURL:   upstreamBaseURL,
 		APIKey:    "global-vertex-key",
 		APIFormat: "gemini",
 		Models:    []string{modelA, modelB},
+	}
+	cfg.Providers["deepgram"] = config.ProviderConfig{
+		BaseURL:      upstreamBaseURL,
+		APIKey:       "platform-deepgram-key",
+		APIFormat:    "deepgram",
+		AutoDiscover: &autoDiscoverOff,
 	}
 
 	registry, err := providers.NewRegistry(cfg)
@@ -144,7 +147,7 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 			"vertex_ai": {
 				Enabled:   true,
 				APIKey:    "org-a-vertex-key",
-				BaseURL:   upstream.URL,
+				BaseURL:   upstreamBaseURL,
 				APIFormat: "gemini",
 				Models:    []string{modelA},
 			},
@@ -155,7 +158,7 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 			"vertex_ai": {
 				Enabled:   true,
 				APIKey:    "org-b-vertex-key",
-				BaseURL:   upstream.URL,
+				BaseURL:   upstreamBaseURL,
 				APIFormat: "gemini",
 				Models:    []string{modelA, modelB},
 			},
@@ -168,7 +171,7 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 
-	mintKey := func(orgID, workspaceID, runID string, allowedModels []string) (string, string) {
+	mintKey := func(orgID, runID string, allowedModels []string, extra map[string]string) (string, string) {
 		t.Helper()
 		expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 		expiresAt := expiry.Format(pythonISOFormat)
@@ -180,8 +183,8 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 			"org_id":     orgID,
 			"user_id":    "sandbox:" + runID,
 		}
-		if workspaceID != "" {
-			meta["workspace_id"] = workspaceID
+		for k, v := range extra {
+			meta[k] = v
 		}
 		body, marshalErr := json.Marshal(map[string]any{
 			"name":       "sandbox-" + runID,
@@ -210,15 +213,28 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 		return created.ID, created.Key
 	}
 
-	idA, rawA := mintKey(orgA, wsA, "job-a", []string{modelA, modelB})
-	_, rawC := mintKey(orgC, "", "job-c", []string{modelA})
+	idA, rawA := mintKey(orgA, "job-a", []string{modelA, modelB}, map[string]string{
+		"customer_org_id":       orgC,
+		"customer_workspace_id": wsA,
+		"auth_platform_speech":  "true",
+		"billing":               models.BillingPlatformFunded,
+	})
+	_, rawC := mintKey(orgC, "job-c", []string{modelA}, nil)
 
 	storedA := ks.Get(idA)
 	if storedA == nil || storedA.Source != "ephemeral" {
-		t.Fatalf("expected ephemeral stored key for org A, got %+v", storedA)
+		t.Fatalf("expected ephemeral stored key for platform org A, got %+v", storedA)
 	}
-	if storedA.Metadata["workspace_id"] != wsA {
-		t.Fatalf("workspace_id = %q, want %q", storedA.Metadata["workspace_id"], wsA)
+	if storedA.Metadata["customer_org_id"] != orgC || storedA.Metadata["customer_workspace_id"] != wsA {
+		t.Fatalf("customer attribution = (%q, %q), want (%q, %q)",
+			storedA.Metadata["customer_org_id"], storedA.Metadata["customer_workspace_id"], orgC, wsA)
+	}
+	if storedA.Metadata["workspace_id"] != "" {
+		t.Fatalf("workspace_id = %q, want empty on platform-org key", storedA.Metadata["workspace_id"])
+	}
+	if storedA.Metadata["auth_platform_speech"] != "true" || storedA.Metadata["billing"] != models.BillingPlatformFunded {
+		t.Fatalf("platform markers = speech:%q billing:%q, want true/%s",
+			storedA.Metadata["auth_platform_speech"], storedA.Metadata["billing"], models.BillingPlatformFunded)
 	}
 	if id := ks.Identity(storedA); id.OrgID != orgA || id.UserID != "" {
 		t.Fatalf("identity = %+v, want OrgID=%s and empty non-person UserID", id, orgA)
@@ -274,13 +290,38 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 		})
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+modelA+`","messages":[{"role":"user","content":"hi"}]}`))
-	req.Header.Set("Authorization", "Bearer "+rawA)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Org-Id", orgB)
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || errorCode(t, w) != middleware.CodeOrgMismatch {
-		t.Fatalf("cross-org X-Org-Id status = %d %s, want 403 %s", w.Code, w.Body.String(), middleware.CodeOrgMismatch)
+	speechRC := models.AcquireRequestContext()
+	defer speechRC.Release()
+	speechRC.Metadata["authorization"] = "Bearer " + rawA
+	if res := authplugin.New(ks, true).ProcessRequest(context.Background(), speechRC); res.Error != nil {
+		t.Fatalf("auth plugin rejected platform sandbox key: %v", res.Error)
+	}
+	if speechRC.Metadata[models.MetadataKeyBilling] != models.BillingPlatformFunded || !platformSpeechKey(speechRC) {
+		t.Fatalf("auth metadata billing=%q speech=%q, want %s/true",
+			speechRC.Metadata[models.MetadataKeyBilling], speechRC.Metadata[platformSpeechMetadata], models.BillingPlatformFunded)
+	}
+	if speechRC.Metadata["key_customer_org_id"] != orgC || speechRC.Metadata["key_workspace_id"] != "" {
+		t.Fatalf("auth attribution customer_org=%q workspace=%q, want %q/empty",
+			speechRC.Metadata["key_customer_org_id"], speechRC.Metadata["key_workspace_id"], orgC)
+	}
+	resolvedOrgID, resolvedOrgCfg := srv.handlers.resolveOrgConfig(speechRC)
+	_, speechProviderID, isOrgSpeech, speechErr := srv.handlers.resolveSpeechRelayProvider(
+		context.Background(), speechRC, resolvedOrgID, resolvedOrgCfg, "deepgram",
+	)
+	if speechErr != nil || speechProviderID != "deepgram" || isOrgSpeech {
+		t.Fatalf("speech relay = (%q, isOrg=%v, err=%v), want (deepgram, false, nil)",
+			speechProviderID, isOrgSpeech, speechErr)
+	}
+
+	for _, targetOrg := range []string{orgB, orgC} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+modelA+`","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+rawA)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Org-Id", targetOrg)
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || errorCode(t, w) != middleware.CodeOrgMismatch {
+			t.Fatalf("cross-org X-Org-Id=%s status = %d %s, want 403 %s", targetOrg, w.Code, w.Body.String(), middleware.CodeOrgMismatch)
+		}
 	}
 }

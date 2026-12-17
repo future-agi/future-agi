@@ -11,7 +11,11 @@ from django.db import DataError, connection, models, transaction
 from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
-from agentcc.services.key_metadata import RL_SESSION_METERING_PURPOSE
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+    RL_SESSION_METERING_PURPOSE,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -766,6 +770,17 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
     )
 
 
+_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
+
+
+def _is_platform_funded_entry(entry: Any) -> bool:
+    """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
+    metadata = entry.get("metadata") if isinstance(entry, dict) else None
+    if not isinstance(metadata, dict):
+        return False
+    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
+
+
 def emit_gateway_log_bytes(
     *, org_id: str, stored_bytes: int, storage_mode: str, rows: int
 ) -> Any:
@@ -878,13 +893,13 @@ def _ingest_org_logs(org, logs):
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
-    # An RL session's metering key is the platform's own simulator traffic,
-    # charged on the episode (OME-2660): never a gateway request or stored-log row it bills itself.
+    # RL metering keys and gateway-stamped platform-funded keys are platform traffic,
+    # never billed as gateway requests or stored log bytes.
     metering_keys = _rl_metering_key_ids(o.api_key_id for o in objects)
     billed_pairs = [
         (o, e)
         for o, e in zip(objects, entries, strict=True)
-        if o.api_key_id not in metering_keys
+        if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
     billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
@@ -939,7 +954,10 @@ def _ingest_unstored_logs(org, logs):
     )
     metering_keys = _rl_metering_key_ids(_entry_key_id(e) or "" for e in entries)
     billed_entries = [
-        e for e in entries if (_entry_key_id(e) or "") not in metering_keys
+        e
+        for e in entries
+        if (_entry_key_id(e) or "") not in metering_keys
+        and not _is_platform_funded_entry(e)
     ]
     _meter_requests(
         org,

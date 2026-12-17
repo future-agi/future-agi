@@ -2046,7 +2046,7 @@ def _mint_ephemeral_sandbox_key(
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     fallback_models = [
         one.strip()
@@ -2062,11 +2062,11 @@ def _mint_ephemeral_sandbox_key(
         *fallback_models,
         *extra_models,
     ]
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
-        organization_id=organization_id,
-        workspace_id=workspace_id,
+        customer_organization_id=organization_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
     )
     if ephemeral is None:
@@ -2154,7 +2154,7 @@ def _platform_simulator_material(
     ).strip()
     if run_id:
         from simulate.services.sandbox_ephemeral_key import (
-            issue_ephemeral_sandbox_key,
+            issue_platform_sandbox_key,
         )
 
         fallback_models = [
@@ -2164,7 +2164,7 @@ def _platform_simulator_material(
             )
             if one.strip()
         ]
-        ephemeral = issue_ephemeral_sandbox_key(
+        ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
             models=[
                 model,
@@ -2173,8 +2173,8 @@ def _platform_simulator_material(
                 *fallback_models,
                 *extra_models,
             ],
-            organization_id=organization_id,
-            workspace_id=workspace_id,
+            customer_organization_id=organization_id,
+            customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
         )
         if ephemeral is not None:

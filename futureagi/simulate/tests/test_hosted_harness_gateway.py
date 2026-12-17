@@ -16066,6 +16066,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
 
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.models import SandboxSlot
     from simulate.services import sandbox_admission
     from simulate.services.hosted_harness import AlreadyLaunched, LaunchStopped
@@ -16076,6 +16077,9 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
         _ACTIVE_KEY_IDS,
         issue_ephemeral_sandbox_key,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-gateway")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
@@ -16441,14 +16445,21 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
     monkeypatch.setattr(f"{_GATEWAY}.release_slot", lambda *_a, **_kw: 1)
     monkeypatch.setattr(f"{_GATEWAY}.set_provider_cooldown", lambda *_a, **_kw: None)
 
+    platform_org_id = uuid.uuid4()
     admin = _FakeEphemeralGatewayAdminClient()
     _ACTIVE_KEY_IDS.clear()
     cache.clear()
 
     try:
-        with patch(
-            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-            return_value=admin,
+        with (
+            patch(
+                "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+                return_value=admin,
+            ),
+            patch(
+                "simulate.services.rl_gateway_metering.platform_org",
+                return_value=SimpleNamespace(id=platform_org_id),
+            ),
         ):
             job = _unbound_job()
             conversation = SimpleNamespace(id=uuid.uuid4(), job_id=job.id)
@@ -16490,9 +16501,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
-            assert admin.created_calls[0]["metadata"]["org_id"] == str(
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
                 job.organization_id
             )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
 
             # 3. Non-capacity error during client.create -> error propagated, key revoked.
@@ -16512,9 +16527,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
-            assert admin.created_calls[0]["metadata"]["org_id"] == str(
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
                 job.organization_id
             )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
     finally:
         _ACTIVE_KEY_IDS.clear()
@@ -16527,11 +16546,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
 ):
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.services import sandbox_admission
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
         _remember_key_id,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
@@ -16634,7 +16657,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
         assert client.deleted_refs == ["sbx-stale-1"]
         assert admin.minted_ids == ["ek-1"]
         assert admin.revoked_ids == ["key-stale-1"]
-        assert admin.created_calls[0]["metadata"]["org_id"] == str(organization.id)
+        assert admin.created_calls[0]["metadata"]["org_id"] == str(
+            platform_organization.id
+        )
+        assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+            organization.id
+        )
+        assert "workspace_id" not in admin.created_calls[0]["metadata"]
+        assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+        assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
         uploaded_env = json.loads(fresh_sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
         assert uploaded_env["AGENTCC_API_KEY"] == "sk-ek-1"
         assert uploaded_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ek-1"
