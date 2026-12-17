@@ -119,7 +119,7 @@ def write_config_version_with(
         updater(config)
         config_push.validate_org_config(config)
         if active is not None:
-            AgentccOrgConfig.objects.filter(pk=active.pk).update(is_active=False)
+            org_config_versions(org).filter(is_active=True).update(is_active=False)
         config.save()
 
     warnings: list[ConfigWarning] = []

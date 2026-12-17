@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from accounts.models import Organization, User
+from accounts.models import Organization, User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccMCPToolRevision, AgentccOrgConfig
 from agentcc.services import mcp_revisions
@@ -19,6 +19,7 @@ from agentcc.views.mcp_revisions import (
     MCPRevisionRejectView,
 )
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import workspace_context
 
 pytestmark = pytest.mark.django_db
 
@@ -265,19 +266,19 @@ def test_views_enforce_tenancy_membership_admin_and_query_validation():
 
     # Outsider cannot read org_a revisions
     outsider_req = factory.get("/agentcc/mcp/revisions/")
-    setattr(outsider_req, "organization", org_a)
+    outsider_req.organization = org_a
     force_authenticate(outsider_req, user=admin_b)
     assert MCPRevisionListView.as_view()(outsider_req).status_code == 403
 
     # Missing org fails closed with 400
     no_org_req = factory.get("/agentcc/mcp/revisions/")
-    setattr(no_org_req, "organization", None)
+    no_org_req.organization = None
     force_authenticate(no_org_req, user=admin_a)
     assert MCPRevisionListView.as_view()(no_org_req).status_code == 400
 
     # Org A sees only Org A rows, never Org B rows
     list_req = factory.get("/agentcc/mcp/revisions/?status=pending")
-    setattr(list_req, "organization", org_a)
+    list_req.organization = org_a
     force_authenticate(list_req, user=admin_a)
     with patch.object(
         gateway_revisions,
@@ -295,7 +296,7 @@ def test_views_enforce_tenancy_membership_admin_and_query_validation():
     member_post = factory.post(
         f"/agentcc/mcp/revisions/{row_a.pk}/approve/", {}, format="json"
     )
-    setattr(member_post, "organization", org_a)
+    member_post.organization = org_a
     force_authenticate(member_post, user=member_a)
     assert (
         MCPRevisionApproveView.as_view()(member_post, revision_id=row_a.pk).status_code
@@ -306,7 +307,7 @@ def test_views_enforce_tenancy_membership_admin_and_query_validation():
     cross_req = factory.post(
         f"/agentcc/mcp/revisions/{row_b.pk}/reject/", {}, format="json"
     )
-    setattr(cross_req, "organization", org_a)
+    cross_req.organization = org_a
     force_authenticate(cross_req, user=admin_a)
     assert (
         MCPRevisionRejectView.as_view()(cross_req, revision_id=row_b.pk).status_code
@@ -319,7 +320,7 @@ def test_views_enforce_tenancy_membership_admin_and_query_validation():
         {"server_id": "srv-1"},
         format="json",
     )
-    setattr(base_req, "organization", org_a)
+    base_req.organization = org_a
     force_authenticate(base_req, user=admin_a)
     with (
         patch("agentcc.services.config_push.validate_org_config"),
@@ -328,3 +329,39 @@ def test_views_enforce_tenancy_membership_admin_and_query_validation():
         base_resp = MCPRevisionApproveBaselineView.as_view()(base_req)
     assert base_resp.status_code == 200
     assert [r["id"] for r in base_resp.data["result"]["approved"]] == [row_a.pk]
+
+
+def test_approve_in_non_default_workspace_deactivates_org_config():
+    org, admin = _make_org_and_user("rev-ws", level=Level.ADMIN)
+    initial = _seed_mcp_config(org, mode="quarantine", auto_baseline=False)
+    assert initial.workspace_id is None
+    non_default_ws = Workspace.objects.create(
+        name="Non-Default Rev WS",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=admin,
+    )
+    row = AgentccMCPToolRevision.objects.create(
+        organization=org,
+        server_id="srv-1",
+        tool="ws_tool",
+        revision="9" * 64,
+        status=AgentccMCPToolRevision.Status.PENDING,
+    )
+
+    with (
+        workspace_context(non_default_ws, organization=org, user=admin),
+        patch("agentcc.services.config_push.validate_org_config"),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        result = mcp_revisions.approve(org, row.pk, admin)
+
+    assert result["status"] == AgentccMCPToolRevision.Status.APPROVED
+    assert result["version"] == 2
+    assert result["gateway_synced"] is True
+    initial.refresh_from_db()
+    assert initial.is_active is False
+    active = AgentccOrgConfig.no_workspace_objects.get(organization=org, is_active=True)
+    assert active.version == 2
+    assert active.mcp["pinning"]["pins"]["srv-1/ws_tool"] == "9" * 64
