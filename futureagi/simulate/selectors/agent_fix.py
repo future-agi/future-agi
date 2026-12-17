@@ -2507,9 +2507,7 @@ def is_continuable(fix_run: AgentFixRun) -> bool:
             if own_spent is not None
             else Decimal(fix_run.spent_usd or 0)
         )
-        if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
-            BUDGET_CREDITS_MAX
-        ):
+        if max(lineage_budget_usd(fix_run), spent_floor) >= Decimal(BUDGET_CREDITS_MAX):
             return False
     taken = getattr(fix_run, "continuation_taken", None)
     if taken is None:
@@ -2768,7 +2766,7 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
     steps = 1 if baseline is not None else 2
     per_exec = effective_usd_per_execution(fix_run)
-    estimated_credits = round(float(len(keys) * steps * per_exec) * 100, 2)
+    estimated_credits = round(float(len(keys) * steps * per_exec), 2)
     return {
         "reuses_baseline": baseline is not None,
         "baseline_run_id": baseline.test_execution_id if baseline is not None else None,
@@ -3747,21 +3745,21 @@ def org_epoch_admission_blocker(
                 )
         else:
             requested_dec = Decimal(str(requested_budget_usd))
-            projected_credits = math.ceil(
-                (resolved_usage.monthly_spend_usd + requested_dec) * Decimal(100)
+            projected_credits = credits_decimal(
+                resolved_usage.monthly_spend_usd + requested_dec
             )
-            if projected_credits > limit_credits:
-                requested_credits = math.ceil(requested_dec * Decimal(100))
+            if projected_credits > Decimal(limit_credits):
+                requested_credits = credits_decimal(requested_dec)
                 return HostedHarnessError(
                     "fix_org_spend_cap_exceeded",
-                    f"This epoch ({requested_credits:,} credits) exceeds your"
+                    f"This epoch ({_format_credits(requested_credits)} credits) exceeds your"
                     f" organization's {limit_credits:,}-credit monthly epoch limit"
                     f" ({_format_credits(remaining_dec)} credits left). Lower the"
                     " budget or raise your limit.",
                     status_code=402,
                     details={
                         "used_credits": float(used_credits_dec),
-                        "requested_credits": requested_credits,
+                        "requested_credits": float(requested_credits),
                         "limit_credits": limit_credits,
                         "remaining_credits": float(remaining_dec),
                     },

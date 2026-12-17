@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
 from functools import wraps
 from types import SimpleNamespace
-from typing import Any, Union
+from typing import Any
 
 import anthropic
 import boto3
@@ -21,7 +21,6 @@ from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
 from google import genai
 from google.genai.types import HttpOptions
-from litellm import completion
 from openai import (
     APIConnectionError,
     APIStatusError,
@@ -113,7 +112,7 @@ DEFAULT_MAX_TOKENS = 8100
 DEFAULT_TEMPERATURE = 0.7
 
 # Type aliases
-AudioInput = Union[str, bytes]
+AudioInput = str | bytes
 LogData = dict[str, Any]
 Message = dict[str, Any]
 Messages = list[Message]

@@ -774,7 +774,8 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(eval_cost, model=model)
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -783,7 +784,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = ""
+            _pricing_source = eval_cost.get("pricing_source", "")
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -796,9 +797,12 @@ def run_eval_func(
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _pricing_source = _fallback.get("pricing_source", "")
+                if not _pricing_source:
+                    _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -847,6 +851,17 @@ def run_eval_func(
                 )
                 if billed is None:
                     billed = credits
+                    event_props = {
+                        "source": source,
+                        "source_id": str(template.id),
+                        **cost_properties,
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if cost_unknown:
+                        event_props.setdefault("pricing_source", "unknown")
                     emit(
                         UsageEvent(
                             org_id=str(org.id),
@@ -854,13 +869,7 @@ def run_eval_func(
                                 api_call_type, model, evaluator=eval_instance
                             ),
                             amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
             if on_billed is not None:
