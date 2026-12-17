@@ -452,6 +452,24 @@ def _bounded_session_list_postgres_reads(deadline):
         yield
 
 
+def _serve_session_rows_without_attachments(response) -> None:
+    """A session list page, and the export built from it, with no attachment
+    reference in any column of any row (``without_attachment_attributes``).
+    Changes the page's rows in place."""
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    table = result.get("table") if isinstance(result, dict) else None
+    if not isinstance(table, list):
+        return
+    for row in table:
+        if isinstance(row, dict):
+            served = without_attachment_attributes(row)
+            row.clear()
+            row.update(served)
+
+
 def _bounded_session_list_request(view_method):
     """Own one wall across session scope, overlay, ClickHouse, and formatting."""
 
@@ -467,6 +485,7 @@ def _bounded_session_list_request(view_method):
                     _session_list_read_deadline=deadline,
                     **kwargs,
                 )
+                _serve_session_rows_without_attachments(response)
                 return response
         except (ReadDeadlineExceeded, DatabaseError) as exc:
             session_logger.warning(
@@ -1053,6 +1072,11 @@ def _soft_delete_trace_session_tree(trace_sessions):
     from django.db.models import Q
 
     from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.attachments.retention import (
+        run_deletion_hook,
+        tombstone_deleted_traces,
+    )
+    from tracer.services.attachments.session_deletion import sweep_deleted_sessions
 
     # Keep the request's project mapping before reading fresh database rows.
     authorized = {session.pk: session.project_id for session in trace_sessions}
@@ -1124,7 +1148,13 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     trace_session__isnull=True,
                 ).order_by("pk")
             )
+            # Materialize before the soft-delete manager hides the updated rows.
+            deleted_traces = list(
+                traces.filter(pk__in=trace_ids).only("id", "project_id")
+            )
             traces.filter(pk__in=trace_ids).update(deleted=True, deleted_at=now)
+            # Only the locked, same-project parents may tombstone attachment media.
+            tombstone_deleted_traces(deleted_traces)
             soft_delete_eval_results(
                 EvalLogger.no_workspace_objects.filter(
                     config_scope,
@@ -1146,6 +1176,9 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 trace_ids=project_trace_ids,
                 session_ids=session_ids,
             )
+
+            # The durable PG session marker denies grants even if CH cleanup fails.
+            run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
 
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
@@ -1511,6 +1544,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 trace_session_id=str(canonical_session_id),
                 error=str(e)[:200],
             )
+        from tracer.services.attachments.retention import run_deletion_hook
+        from tracer.services.attachments.session_deletion import sweep_deleted_sessions
+
+        # The committed PG marker denies existing grants, regardless of CH availability.
+        # Queue bounded erasure now; the lifecycle sweep retries outages and the tail.
+        run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
+
         return Response(status=drf_status.HTTP_204_NO_CONTENT)
 
     def perform_destroy(self, instance):
@@ -1802,6 +1842,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     if marker is not None:
                         eval_map[key] = {"type": "status", **marker}
 
+        # The session's traces are served as a list is: with no attachment
+        # reference in their content.
+        from simulate.utils.recording_visibility import without_attachment_references
         from tracer.services.clickhouse.v2.trajectory_hydration import (
             CONTENT_UNAVAILABLE_KEY,
             content_unavailable_sides,
@@ -1812,8 +1855,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             trace_id_str = trace_row["trace_id"]
             result = {
                 "trace_id": trace_id_str,
-                "input": trace_row.get("input"),
-                "output": trace_row.get("output"),
+                "input": without_attachment_references(trace_row.get("input")),
+                "output": without_attachment_references(trace_row.get("output")),
                 **(
                     {CONTENT_UNAVAILABLE_KEY: unavailable}
                     if (unavailable := content_unavailable_sides(trace_row))
