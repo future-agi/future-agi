@@ -92,6 +92,7 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
         id="sess-1",
         state=rl_sessions.RlSession.State.STARTING,
         organization_id="org-1",
+        organization=SimpleNamespace(id="org-1"),
         workspace_id="ws-1",
         provider_ref="",
         bearer=lambda: "tok",
