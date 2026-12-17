@@ -429,7 +429,10 @@ def _csat_test_execution() -> SimpleNamespace:
     )
 
 
-def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() -> None:
+@pytest.mark.parametrize("publish_fails", [False, True])
+def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript(
+    publish_fails: bool,
+) -> None:
     call_id = str(uuid.uuid4())
     call = SimpleNamespace(
         id=call_id,
@@ -472,7 +475,10 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() ->
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
-        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
+        patch(
+            "simulate.utils.websocket_notifications.schedule_environment_update",
+            side_effect=RuntimeError("offline") if publish_fails else None,
+        ) as publish,
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=None),
@@ -485,6 +491,7 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() ->
     ):
         alk_sim.calculate_alk_voice_csat_score._original_func(call_id)
 
+    publish.assert_called_once()
     mock_eval_cls.assert_called_once()
     assert (
         mock_eval_cls.call_args.kwargs["rule_prompt"] == alk_sim._CUA_CSAT_RULE_PROMPT

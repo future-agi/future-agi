@@ -873,7 +873,8 @@ def test_run_add_stamps_every_call_it_queues(
 
 
 def _batch_dispatch_callback(callbacks):
-    # Touching the environment also schedules a socket update.
+    # The job save signal publishes independently of batch dispatch.
+    assert len(callbacks) == 2
     batch = [
         callback
         for callback in callbacks
