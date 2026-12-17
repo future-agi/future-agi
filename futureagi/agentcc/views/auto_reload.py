@@ -96,7 +96,7 @@ class ManagedCreditAutoReloadTriggerView(wallet._ManagedCreditsView):
     @wallet._dependency_errors
     def post(self, request):
         """Queue one server-derived reload event; Owner or Admin, POST only."""
-        if not wallet.AUTO_RELOAD_AVAILABLE:
+        if not wallet.is_auto_reload_available():
             raise wallet.AutoReloadUnavailable()
         org = wallet._request_org(request)
         if transaction.get_connection().in_atomic_block:

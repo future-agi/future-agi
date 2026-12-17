@@ -731,7 +731,7 @@ def save_settings(
     write: no account, setting or receipt changes.
     """
     auto = data["auto_reload"]
-    if auto["enabled"] and not AUTO_RELOAD_AVAILABLE:
+    if auto["enabled"] and not is_auto_reload_available():
         raise AutoReloadUnavailable()
     if auto["enabled"]:
         try:
@@ -762,8 +762,11 @@ def save_settings(
         account = accounts.select_for_update().get(organization=org)
         if auto["enabled"]:
             accepted_at = timezone.now()
+            account.autoreload_enabled = True
             account.autoreload_threshold_micros = fields["autoreload_threshold_micros"]
             account.autoreload_amount_micros = fields["autoreload_amount_micros"]
+            account.autoreload_consent_version = auto["consent_version"]
+            account.autoreload_consent_at = accepted_at
             try:
                 record_auto_reload_consent(
                     account,

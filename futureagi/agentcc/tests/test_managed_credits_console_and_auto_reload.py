@@ -13,11 +13,13 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
 from agentcc.models import (
     AgentccAutoReloadArming,
     AgentccAutoReloadCreditEvent,
     AgentccAutoReloadIntent,
 )
+from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
 from agentcc.services import auto_reload_events, checkout_verification
 from agentcc.views import managed_credits
 from conftest import WorkspaceAwareAPIClient
@@ -207,3 +209,40 @@ def test_auto_reload_availability_override_and_console_routes():
     assert anon.post(
         "/agentcc/managed-credits/auto-reload/trigger/", {}, format="json"
     ).status_code in (401, 403)
+
+
+@pytest.mark.django_db
+@override_settings(AUTO_RELOAD_AVAILABLE=True)
+def test_enabled_settings_save_stores_account_and_consent_receipt():
+    org, _, owner = _make_org_user("save-a", Level.OWNER)
+    ManagedCreditAccount.objects.create(
+        organization=org, autoreload_payment_method_id="pm_test_save_a"
+    )
+    data = {
+        "low_balance_threshold_usd": Decimal("5.00"),
+        "auto_reload": {
+            "enabled": True,
+            "threshold_usd": Decimal("10.00"),
+            "amount_usd": Decimal("25.00"),
+            "consent_version": AUTO_RELOAD_CONSENT_VERSION,
+        },
+    }
+
+    account = managed_credits.save_settings(
+        managed_credits._ledger(),
+        org,
+        data,
+        Decimal("10.00"),
+        False,
+        actor=owner,
+    )
+
+    stored = ManagedCreditAccount.objects.get(organization=org)
+    assert stored.autoreload_enabled is True
+    assert stored.autoreload_consent_version == AUTO_RELOAD_CONSENT_VERSION
+    receipt = AgentccAutoReloadConsent.objects.get(organization=org)
+    assert receipt.accepted_at == stored.autoreload_consent_at
+    assert receipt.actor_id == owner.pk
+    assert receipt.amount_micros == 25_000_000
+    assert receipt.payment_method_id == "pm_test_save_a"
+    assert account.autoreload_enabled is True
