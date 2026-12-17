@@ -8,7 +8,7 @@ from django.db import close_old_connections
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.serializers.user import UserSignupSerializer
 from accounts.services.sos_service import start_sos_session
@@ -99,7 +99,12 @@ def test_two_ordinary_issuers_leave_one_refresh(user):
     assert rows.filter(auth_type=AuthTokenType.REFRESH).count() == 1
     assert rows.filter(auth_type=AuthTokenType.ACCESS).count() == 2
     start_sos_session(user, source="test")
-    assert rows.filter(auth_type=AuthTokenType.REFRESH).count() == 2
+    # A support session adds one access row and no refresh row, and leaves the
+    # user's own refresh row alone.
+    assert rows.filter(auth_type=AuthTokenType.REFRESH).count() == 1
+    assert (
+        rows.filter(auth_type=AuthTokenType.ACCESS, auth_origin=SOS_ORIGIN).count() == 1
+    )
 
 
 def _session(user):

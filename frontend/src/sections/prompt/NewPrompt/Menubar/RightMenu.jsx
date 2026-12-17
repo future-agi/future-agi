@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   FormControl,
   IconButton,
   MenuItem,
@@ -26,7 +25,7 @@ import { trackEvent, Events } from "src/utils/Mixpanel";
 import Versions from "../TopMenuOptions/Versions";
 import Variables from "../TopMenuOptions/Variables";
 import ModelSettings from "../TopMenuOptions/ModelSettings";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const RightMenu = ({
   handleLabelsAdd,
@@ -208,7 +207,6 @@ const RightMenu = ({
     currentTitle,
   ]);
 
-  const covered = useDrawerCovered(open);
   return (
     <Box sx={{ display: "flex", alignItems: "center" }}>
       <Box sx={{ display: "flex", alignItems: "center" }}>
@@ -285,10 +283,9 @@ const RightMenu = ({
         </LoadingButton>
       </Box>
 
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setOpen(false)}
         PaperProps={{
           sx: {
@@ -296,8 +293,6 @@ const RightMenu = ({
             width: drawerWidth,
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -308,7 +303,7 @@ const RightMenu = ({
       >
         {memoisedDrawerComponent}
         {/* {selectedLabel} */}
-      </Drawer>
+      </SideDrawer>
 
       <RunEvaluation
         open={openEvals}

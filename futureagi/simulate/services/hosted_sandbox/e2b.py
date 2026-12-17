@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,6 +33,7 @@ from .base import (
     SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
+    SandboxSnapshotInfo,
 )
 from .command_env import hosted_command_env
 from .guest_files import capped_file_head
@@ -55,6 +57,8 @@ _DEFAULT_PLATFORM_CONCURRENCY_CAP = 80
 _PENDING_SLOT_MIN_LEASE_SECONDS = 180
 _SLOT_TTL_BUFFER_SECONDS = 60
 _MIN_SLOT_LEASE_SECONDS = 120
+_MIN_PAUSED_RETENTION_SECONDS = 3600
+_MAX_PAUSED_RETENTION_SECONDS = 3_153_600_000
 
 # The key holds every live lease, so its expiry must outlive the longest one.
 # Scripts only ever raise the key TTL (PTTL is -1 right after ZADD creates the
@@ -78,17 +82,17 @@ local slot_id = ARGV[4]
 local key_ttl_ms = tonumber(ARGV[5])
 redis.call("ZREMRANGEBYSCORE", key, "-inf", now)
 if redis.call("ZSCORE", key, slot_id) then
-    redis.call("ZADD", key, expires_at, slot_id)
+    redis.call("ZADD", key, "GT", expires_at, slot_id)
     grow_key_ttl(key, key_ttl_ms)
-    return {1, redis.call("ZCARD", key)}
+    return {1, redis.call("ZCARD", key), 0}
 end
 local active = redis.call("ZCARD", key)
 if active >= cap then
-    return {0, active}
+    return {0, active, 0}
 end
 redis.call("ZADD", key, expires_at, slot_id)
 grow_key_ttl(key, key_ttl_ms)
-return {1, active + 1}
+return {1, active + 1, 1}
 """
 )
 
@@ -196,11 +200,12 @@ class _PlatformSandboxSlotStore:
         for sid in expired:
             self._local_slots.pop(sid, None)
 
-    def acquire(
+    def acquire_slot(
         self, slot_id: str, *, cap: int, lease_ttl_seconds: int | float
-    ) -> bool:
+    ) -> tuple[bool, bool]:
+        """Acquire or refresh ``slot_id``, returning ``(reserved, newly_acquired)``."""
         if cap <= 0:
-            return False
+            return False, False
         now = self._now()
         ttl_s = self._normalize_ttl(lease_ttl_seconds)
         expires_at = now + ttl_s
@@ -225,21 +230,25 @@ class _PlatformSandboxSlotStore:
                                 f"E2B platform concurrency cap reached ({cap})",
                                 status_code=429,
                             )
-                        return True
+                        newly_acquired = bool(int(raw[2])) if len(raw) > 2 else True
+                        return True, newly_acquired
                     except NotImplementedError:
                         pass
                 with self._local_lock:
                     client.zremrangebyscore(self._key, "-inf", now)
-                    if client.zscore(self._key, slot_id) is None:
+                    existing_score = client.zscore(self._key, slot_id)
+                    already_held = existing_score is not None
+                    if not already_held:
                         active = int(client.zcard(self._key))
                         if active >= cap:
                             raise SandboxCapacityError(
                                 f"E2B platform concurrency cap reached ({cap})",
                                 status_code=429,
                             )
-                    client.zadd(self._key, {slot_id: expires_at})
+                    if existing_score is None or float(existing_score) < expires_at:
+                        client.zadd(self._key, {slot_id: expires_at})
                     self._grow_key_ttl(client, key_ttl_ms)
-                    return True
+                    return True, not already_held
             except SandboxProviderRetryableError:
                 raise
             except Exception as exc:  # noqa: BLE001 - degrade gracefully if Redis fails
@@ -250,13 +259,27 @@ class _PlatformSandboxSlotStore:
 
         with self._local_lock:
             self._prune_local_locked(now)
-            if slot_id not in self._local_slots and len(self._local_slots) >= cap:
+            existing_expiry = self._local_slots.get(slot_id)
+            already_held = existing_expiry is not None
+            if not already_held and len(self._local_slots) >= cap:
                 raise SandboxCapacityError(
                     f"E2B platform concurrency cap reached ({cap})",
                     status_code=429,
                 )
-            self._local_slots[slot_id] = expires_at
-        return True
+            self._local_slots[slot_id] = (
+                max(existing_expiry, expires_at)
+                if existing_expiry is not None
+                else expires_at
+            )
+        return True, not already_held
+
+    def acquire(
+        self, slot_id: str, *, cap: int, lease_ttl_seconds: int | float
+    ) -> bool:
+        reserved, _ = self.acquire_slot(
+            slot_id, cap=cap, lease_ttl_seconds=lease_ttl_seconds
+        )
+        return reserved
 
     def rekey(
         self,
@@ -413,15 +436,24 @@ def _platform_concurrency_cap() -> int:
         return _DEFAULT_PLATFORM_CONCURRENCY_CAP
 
 
+def _reserve_platform_slot_with_status(
+    slot_id: str, *, lease_ttl_seconds: int | float = _PENDING_SLOT_MIN_LEASE_SECONDS
+) -> tuple[bool, bool]:
+    cap = _platform_concurrency_cap()
+    if cap <= 0:
+        return False, False
+    return _PLATFORM_SLOT_STORE.acquire_slot(
+        slot_id, cap=cap, lease_ttl_seconds=lease_ttl_seconds
+    )
+
+
 def _reserve_platform_slot(
     slot_id: str, *, lease_ttl_seconds: int | float = _PENDING_SLOT_MIN_LEASE_SECONDS
 ) -> bool:
-    cap = _platform_concurrency_cap()
-    if cap <= 0:
-        return False
-    return _PLATFORM_SLOT_STORE.acquire(
-        slot_id, cap=cap, lease_ttl_seconds=lease_ttl_seconds
+    reserved, _ = _reserve_platform_slot_with_status(
+        slot_id, lease_ttl_seconds=lease_ttl_seconds
     )
+    return reserved
 
 
 def _rekey_platform_slot(
@@ -453,15 +485,26 @@ def _sandbox_id_of(sandbox: Any) -> str:
     return str(getattr(sandbox, "sandbox_id", None) or getattr(sandbox, "id", "") or "")
 
 
-def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
+def _has_explicit_param(fn: Callable[..., Any], name: str) -> bool:
+    """Return True only when ``fn`` names ``name`` as a parameter (not via ``**kwargs``)."""
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):
         return False
-    for param in sig.parameters.values():
-        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == name:
-            return True
-    return False
+    param = sig.parameters.get(name)
+    return param is not None and param.kind != inspect.Parameter.VAR_KEYWORD
+
+
+def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    if _has_explicit_param(fn, name):
+        return True
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+    )
 
 
 def _extract_retry_after(exc: Exception) -> float | None:
@@ -1054,6 +1097,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
     max_egress_domains = None
     supports_adjustments = True
     supports_public_ingress = True
+    supports_memory_pause = True
 
     def renew_ttl(self, sandbox: E2BSandbox, ttl_seconds: int) -> None:
         self.validate_requested_resources(*self.configured_resources(), ttl_seconds)
@@ -1092,6 +1136,12 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         self.desktop_template_reference = (
             str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or "")
             or self.template_reference
+        )
+        self._configured_coding_agent_template_reference = str(
+            getattr(settings, "ALK_E2B_CODING_AGENT_TEMPLATE_REFERENCE", "") or ""
+        )
+        self.coding_agent_template_reference = (
+            self._configured_coding_agent_template_reference or self.template_reference
         )
         (
             self.template_cpu_units,
@@ -1140,10 +1190,14 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 f"runtime, but the job requires a {ttl_seconds}-second sandbox lifetime"
             )
 
+    @property
+    def supports_coding_agent_template(self) -> bool:
+        return bool(self._configured_coding_agent_template_reference)
+
     def template_reference_for_needs(
         self, environment_needs: list[str] | tuple[str, ...] | set[str] | str | None
     ) -> str:
-        """Select the E2B desktop template when ``desktop`` is requested (P1-7)."""
+        """Select specialized E2B desktop or coding-agent templates when requested."""
         if isinstance(environment_needs, str):
             needs = {
                 part.strip().lower()
@@ -1154,6 +1208,8 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             needs = {str(n).strip().lower() for n in (environment_needs or ())}
         if "desktop" in needs:
             return self.desktop_template_reference
+        if "coding_agent" in needs or "coding-agent" in needs:
+            return self.coding_agent_template_reference
         return self.template_reference
 
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> E2BSandbox:
@@ -1263,6 +1319,100 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         return E2BSandbox(sandbox, spec.os_user)
 
+    def _is_sandbox_running(
+        self,
+        sandbox_id: str,
+        *,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+    ) -> bool:
+        from e2b import Sandbox
+
+        get_info_fn = getattr(Sandbox, "get_info", None)
+        if not callable(get_info_fn):
+            return False
+        info_kwargs: dict[str, Any] = {}
+        if _supports_kwarg(get_info_fn, "api_key"):
+            info_kwargs["api_key"] = self.api_key
+        if request_timeout is not None and _supports_kwarg(
+            get_info_fn, "request_timeout"
+        ):
+            info_kwargs["request_timeout"] = request_timeout
+        info = _call_sandbox(
+            sandbox_id,
+            get_info_fn,
+            sandbox_id,
+            retry_capacity=not fail_fast_429,
+            **info_kwargs,
+        )
+        state = getattr(info, "state", None)
+        state_value = str(getattr(state, "value", state) or "").strip().lower()
+        return state_value == "running"
+
+    def _connect_with_slot(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int | None = None,
+        on_resume: str | None = None,
+        request_timeout: int | None = None,
+        fail_fast_429: bool = False,
+        validate_resources: bool = False,
+        allow_unslotted_running: bool = False,
+    ) -> E2BSandbox:
+        from e2b import Sandbox
+
+        if validate_resources and timeout is not None:
+            self.validate_requested_resources(*self.configured_resources(), timeout)
+        lease_ttl = max(
+            int(timeout or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            _MIN_SLOT_LEASE_SECONDS,
+        )
+        # Sandbox.connect auto-resumes paused sandboxes, so both get() and
+        # resume() must hold a slot before resuming a paused sandbox. Running
+        # sandboxes already own their longer lease (preserved via GT/max), and
+        # unslotted running sandboxes may still be polled/deleted at cap.
+        try:
+            reserved, newly_acquired = _reserve_platform_slot_with_status(
+                sandbox_id, lease_ttl_seconds=lease_ttl
+            )
+        except SandboxCapacityError:
+            if not allow_unslotted_running or not self._is_sandbox_running(
+                sandbox_id,
+                request_timeout=request_timeout,
+                fail_fast_429=fail_fast_429,
+            ):
+                raise
+            reserved, newly_acquired = False, False
+        connect_kwargs: dict[str, Any] = {
+            "api_key": self.api_key,
+            "request_timeout": request_timeout,
+        }
+        if timeout is not None and _has_explicit_param(Sandbox.connect, "timeout"):
+            connect_kwargs["timeout"] = timeout
+        if on_resume is not None and _has_explicit_param(Sandbox.connect, "on_resume"):
+            connect_kwargs["on_resume"] = on_resume
+        try:
+            raw = _call_sandbox(
+                sandbox_id,
+                Sandbox.connect,
+                sandbox_id,
+                retry_capacity=not fail_fast_429,
+                **connect_kwargs,
+            )
+        except SandboxNotFoundError:
+            if reserved:
+                _release_platform_slot(sandbox_id)
+            raise
+        except Exception:
+            if reserved and newly_acquired:
+                _release_platform_slot(sandbox_id)
+            raise
+        return E2BSandbox(
+            raw,
+            str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
+        )
+
     def get(
         self,
         sandbox_id: str,
@@ -1270,19 +1420,11 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         request_timeout: int | None = None,
         fail_fast_429: bool = False,
     ) -> E2BSandbox:
-        from e2b import Sandbox
-
-        sandbox = _call_sandbox(
+        return self._connect_with_slot(
             sandbox_id,
-            Sandbox.connect,
-            sandbox_id,
-            retry_capacity=not fail_fast_429,
-            api_key=self.api_key,
             request_timeout=request_timeout,
-        )
-        return E2BSandbox(
-            sandbox,
-            str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
+            fail_fast_429=fail_fast_429,
+            allow_unslotted_running=True,
         )
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
@@ -1313,6 +1455,208 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             url=f"https://{host}",
             headers={"E2B-Traffic-Access-Token": sandbox.traffic_access_token},
         )
+
+    @staticmethod
+    def _validate_retention_seconds(retention_seconds: Any) -> int:
+        if (
+            isinstance(retention_seconds, bool)
+            or not isinstance(retention_seconds, int)
+            or not (
+                _MIN_PAUSED_RETENTION_SECONDS
+                <= retention_seconds
+                <= _MAX_PAUSED_RETENTION_SECONDS
+            )
+        ):
+            raise SandboxProviderConfigurationError(
+                "retention_seconds must be an integer between "
+                f"{_MIN_PAUSED_RETENTION_SECONDS} and {_MAX_PAUSED_RETENTION_SECONDS}"
+            )
+        return int(retention_seconds)
+
+    @staticmethod
+    def _snapshot_to_info(raw: Any, *, mode: str | None = None) -> SandboxSnapshotInfo:
+        snapshot_id = str(getattr(raw, "snapshot_id", None) or getattr(raw, "id", ""))
+        raw_names = getattr(raw, "names", None)
+        names = tuple(str(item) for item in raw_names if item) if raw_names else ()
+        raw_name = getattr(raw, "name", None)
+        name = str(raw_name) if raw_name is not None else (names[0] if names else None)
+        created_raw = getattr(raw, "created_at", None)
+        created_at = (
+            created_raw.isoformat()
+            if isinstance(created_raw, datetime)
+            else str(created_raw)
+            if created_raw
+            else None
+        )
+        raw_mode = getattr(raw, "mode", None)
+        resolved_mode = str(raw_mode) if raw_mode is not None else mode
+        return SandboxSnapshotInfo(
+            id=snapshot_id,
+            name=name,
+            names=names,
+            mode=resolved_mode,
+            created_at=created_at,
+        )
+
+    def set_paused_retention(self, sandbox: E2BSandbox, retention_seconds: int) -> None:
+        validated = self._validate_retention_seconds(retention_seconds)
+        setter = getattr(sandbox._sandbox, "set_paused_retention", None)
+        if not callable(setter):
+            raise SandboxProviderConfigurationError(
+                "Installed E2B sandbox object does not expose set_paused_retention"
+            )
+        _call_sandbox(sandbox.id, setter, validated)
+
+    def pause(
+        self,
+        sandbox: E2BSandbox,
+        *,
+        keep_memory: bool = False,
+        retention_seconds: int | None = None,
+    ) -> bool:
+        validated_retention = (
+            self._validate_retention_seconds(retention_seconds)
+            if retention_seconds is not None
+            else None
+        )
+        pause_fn = getattr(sandbox._sandbox, "pause", None)
+        if not callable(pause_fn):
+            pause_fn = getattr(sandbox._sandbox, "beta_pause", None)
+        if not callable(pause_fn):
+            raise SandboxProviderConfigurationError(
+                "Installed E2B sandbox object does not support pause"
+            )
+        # e2b >=2.67 refuses passing both deprecated keep_memory and mode;
+        # inspect explicit parameters rather than **opts so older SDKs still
+        # receive keep_memory cleanly and newer SDKs receive only mode.
+        kwargs: dict[str, Any] = {}
+        if _has_explicit_param(pause_fn, "mode"):
+            kwargs["mode"] = "full" if keep_memory else "filesystem"
+        elif _has_explicit_param(pause_fn, "keep_memory"):
+            kwargs["keep_memory"] = keep_memory
+        result = _call_sandbox(sandbox.id, pause_fn, **kwargs)
+        paused = True if result is None else bool(result)
+        if paused:
+            _release_platform_slot(sandbox.id)
+            if validated_retention is not None:
+                self.set_paused_retention(sandbox, validated_retention)
+        return paused
+
+    def resume(
+        self,
+        sandbox_id: str,
+        *,
+        timeout: int = 60,
+        request_timeout: int | None = None,
+    ) -> E2BSandbox:
+        return self._connect_with_slot(
+            sandbox_id,
+            timeout=timeout,
+            on_resume="restore",
+            request_timeout=request_timeout,
+            validate_resources=True,
+        )
+
+    def create_snapshot(
+        self,
+        sandbox: E2BSandbox,
+        *,
+        name: str | None = None,
+        mode: str = "filesystem",
+    ) -> SandboxSnapshotInfo:
+        if mode not in {"full", "filesystem"}:
+            raise SandboxProviderConfigurationError(
+                f"invalid E2B snapshot mode {mode!r}; expected 'full' or 'filesystem'"
+            )
+        create_fn = getattr(sandbox._sandbox, "create_snapshot", None)
+        if not callable(create_fn):
+            raise SandboxProviderConfigurationError(
+                "Installed E2B sandbox object does not expose create_snapshot"
+            )
+        kwargs: dict[str, Any] = {}
+        if name is not None and _has_explicit_param(create_fn, "name"):
+            kwargs["name"] = name
+        if _has_explicit_param(create_fn, "mode"):
+            kwargs["mode"] = mode
+        raw = _call_sandbox(sandbox.id, create_fn, **kwargs)
+        return self._snapshot_to_info(raw, mode=mode)
+
+    def list_snapshots(
+        self,
+        *,
+        sandbox: E2BSandbox | None = None,
+        sandbox_id: str | None = None,
+        name: str | None = None,
+        limit: int | None = None,
+    ) -> list[SandboxSnapshotInfo]:
+        from e2b import Sandbox
+
+        target_sandbox_id = str(
+            (sandbox.id if sandbox is not None else None) or sandbox_id or ""
+        ).strip()
+        if not target_sandbox_id:
+            raise SandboxProviderConfigurationError(
+                "sandbox or sandbox_id is required to scope snapshot listing"
+            )
+        kwargs: dict[str, Any] = {}
+        # e2b.Sandbox.list_snapshots uses @class_method_variant("_cls_list_snapshots"),
+        # so inspect.signature(Sandbox.list_snapshots) reports the instance signature
+        # without sandbox_id even though Sandbox.list_snapshots(sandbox_id=...) supports it.
+        list_fn = getattr(Sandbox, "list_snapshots", None)
+        if callable(list_fn):
+            call_fn = list_fn
+            kwargs["sandbox_id"] = target_sandbox_id
+        elif sandbox is not None and callable(
+            getattr(sandbox._sandbox, "list_snapshots", None)
+        ):
+            call_fn = sandbox._sandbox.list_snapshots
+        else:
+            raise SandboxProviderConfigurationError(
+                "Installed E2B SDK does not support sandbox-scoped list_snapshots"
+            )
+        if _supports_kwarg(call_fn, "api_key"):
+            kwargs["api_key"] = self.api_key
+        if name is not None and _has_explicit_param(call_fn, "name"):
+            kwargs["name"] = name
+        if limit is not None and _has_explicit_param(call_fn, "limit"):
+            kwargs["limit"] = limit
+
+        paginator = _call(call_fn, **kwargs)
+        items: list[Any] = []
+        if hasattr(paginator, "next_items") and callable(paginator.next_items):
+            while True:
+                batch = list(paginator.next_items() or [])
+                if not batch:
+                    break
+                items.extend(batch)
+                if (limit is not None and len(items) >= limit) or not getattr(
+                    paginator, "has_next", False
+                ):
+                    break
+        elif paginator is not None:
+            items = list(paginator)
+        if limit is not None:
+            items = items[:limit]
+        return [self._snapshot_to_info(item) for item in items]
+
+    def delete_snapshot(
+        self, snapshot_id: str, *, sandbox_id: str | None = None
+    ) -> bool:
+        from e2b import Sandbox
+
+        if sandbox_id is not None:
+            owned = self.list_snapshots(sandbox_id=sandbox_id)
+            if not any(item.id == snapshot_id for item in owned):
+                return False
+        delete_fn = getattr(Sandbox, "delete_snapshot", None)
+        if not callable(delete_fn):
+            raise SandboxProviderConfigurationError(
+                "Installed E2B SDK does not expose Sandbox.delete_snapshot"
+            )
+        kwargs: dict[str, Any] = {}
+        if _supports_kwarg(delete_fn, "api_key"):
+            kwargs["api_key"] = self.api_key
+        return bool(_call(delete_fn, snapshot_id, **kwargs))
 
 
 def _is_file_not_found(exc: Exception) -> bool:

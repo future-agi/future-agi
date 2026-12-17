@@ -37,7 +37,7 @@ from .plan import BLOCKED, build_plan, cd_prefix, command_prefix, install_comman
 from .readiness import NotReady
 from .receipt import JOURNAL, STATE_DIR, StateDir, StateError, secret_values
 from .settings import SettingsError, load_settings
-from .trust import Verifier, VerificationError, fetch_manifest, remove_workdir
+from .trust import Verifier, VerificationError, fetch_manifest, remove_workdir, signed_updates_unavailable
 
 from .contracts import ReasonCode, VerificationSnapshot
 from .discovery import DiscoveredRelease, DiscoveryResult
@@ -843,11 +843,52 @@ def _enroll(store, context, settings, *, status_overlay=False):
     _retry_busy(lambda: store.register(registration))
 
 
-def _setup(args, store):
+def setup_refusal_lines(reason, not_covered=()):
+    """What setup prints when it refuses: fixed text, never exception text, paths or env values.
+
+    not_covered holds service names from the fixed layout file only."""
+    lines = ['Setup incomplete: ' + reason + '. Unattended work was not activated by this action.']
+    if not_covered:
+        lines.append('Automatic updates are not available for this install in this release: it runs '
+                     + ', '.join(not_covered)
+                     + ', which automatic updates do not cover. '
+                     'Update it by hand instead: ./bin/update (check, then apply) for a signed release, or git pull '
+                     'and ./bin/install (add --from-source if you built from source). The install and its .env were '
+                     'not changed.')
+        return lines
+    lines.append('Check host Python 3.9+, Compose v2, host cosign v3+, signed current image/digest, fixed state probes, '
+                 'local Docker storage and private backup destination. Extra mounts/status overlays, source builds '
+                 'and unsupported profiles require manual updates. Keep all private evidence; retry the same setup '
+                 'after resolving the prerequisite. No packages or host permissions were changed.')
+    return lines
+
+
+def _signed_updates_warning(args, root):
+    """Warn when no release has a signed update manifest for the scheduler to find.
+
+    Printed before the summary, so before the consent question of an interactive setup.
+    """
+    if (getattr(args, 'deactivate', False) or getattr(args, 'mode', None) in (None, 'manual')
+            or getattr(args, 'release_source', None)):
+        return
+    try:
+        # The source setup registers (enrollment.configuration reads it the same way).
+        source = load_settings(root, environ={}, verify=False).get("FUTURE_AGI_UPDATE_MANIFEST_URL")
+    except (SettingsError, OSError, ValueError):
+        return
+    reason = signed_updates_unavailable(source)
+    if reason:
+        print('Warning: ' + reason + '. Setup can still be completed, but until a release has a signed update manifest '
+              'scheduled runs report it and update nothing.')
+
+
+def _setup(args, store, root=None):
     from .enrollment import setup_automation, setup_summary
     from .standalone_backup import BackupError
     from .envcommit import CommitError
     from .httpcache import DiscoveryError
+    if root is not None:
+        _signed_updates_warning(args, root)
     print('Disable automation and remove only its owned scheduler; preserve private evidence.'
           if getattr(args, 'deactivate', False) else setup_summary(store, args))
     if not args.yes:
@@ -869,11 +910,8 @@ def _setup(args, store):
             VerificationError, DiscoveryError, BackupError, CommitError, OSError, ValueError) as exc:
         reason = getattr(exc, 'reason_code', 'setup_prerequisite_unavailable')
         reason = reason.value if isinstance(reason, ReasonCode) else str(reason)
-        print('Setup incomplete: ' + reason + '. Unattended work was not activated by this action.')
-        print('Check host Python 3.9+, Compose v2, host cosign v3+, signed current image/digest, fixed state probes, '
-              'local Docker storage and private backup destination. Extra mounts/status overlays, source builds '
-              'and unsupported profiles require manual updates. Keep all private evidence; retry the same setup '
-              'after resolving the prerequisite. No packages or host permissions were changed.')
+        for line in setup_refusal_lines(reason, getattr(exc, 'not_covered', ())):
+            print(line)
         return 3
     print('Setup ' + result.state + '; scheduler=' + result.scheduler + '; policy=' + result.policy_state + '.')
     if result.reason:
@@ -900,7 +938,7 @@ def _automation(args, root, env_file):
             if hasattr(args, name):
                 path = Path(getattr(args, name)).expanduser()
                 setattr(args, name, str(path if path.is_absolute() else Path(getattr(args, 'cwd', os.getcwd())) / path))
-        return _setup(args, store)
+        return _setup(args, store, root)
     if args.command == 'run':
         status_overlay = registered_status_overlay(store)
         reporting_failed = False
