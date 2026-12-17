@@ -17,8 +17,9 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import OutcomeBar from "../OutcomeBars";
-import TopicRowMenu from "../TopicRowMenu";
+import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
 import { Delta, TopicChip } from "../TopicAttention";
 import { deltaText, metric } from "../exploreModel";
@@ -69,6 +70,8 @@ function sortRows(topics, key, direction) {
 }
 
 const right = { textAlign: "right", whiteSpace: "nowrap" };
+// The row's ⋯ shows on its hover or keyboard focus.
+const SHOW_MENU = `&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`;
 
 export default function LiveTopicTable({
   model,
@@ -99,6 +102,17 @@ export default function LiveTopicTable({
     { key: "cost", label: "Avg cost", align: "right" },
     { key: null, label: "Trend", align: "right" },
   ];
+  // A change chip opens its explanation, as on the bars, where one is saved
+  // or a change fits by timing.
+  const whyOf = (topic) =>
+    handoffs.whyOn && refOpens(topic.why)
+      ? {
+          onWhy: () => handoffs.explain(topic),
+          whyTip: handoffs.filtered
+            ? `Explain this change for the filtered ${units}`
+            : seeWhyTip(topic.why),
+        }
+      : {};
   const choose = (key) =>
     setSort((before) =>
       before.key === key
@@ -147,10 +161,17 @@ export default function LiveTopicTable({
                 key={topic.id}
                 hover
                 onClick={(event) => {
-                  if (event.target.closest?.("a,button,[role='menu']")) return;
+                  // Links, buttons and the ⋯ menu (in its own layer) keep
+                  // their own clicks.
+                  const inside = event.currentTarget.contains(event.target);
+                  if (!inside || event.target.closest?.("a,button")) return;
                   open();
                 }}
-                sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+                sx={{
+                  height: ROW_HEIGHT.default,
+                  cursor: "pointer",
+                  [SHOW_MENU]: { opacity: 1 },
+                }}
               >
                 <TableCell sx={{ maxWidth: 320 }}>
                   <Stack direction="row" alignItems="center" gap={0.75}>
@@ -204,6 +225,7 @@ export default function LiveTopicTable({
                       measure={measure}
                       comparison={topic.comparison}
                       compact
+                      {...whyOf(topic)}
                     />
                   ) : Number.isFinite(delta) && Math.abs(delta) > 1e-8 ? (
                     <Typography

@@ -134,11 +134,14 @@ function BarRow({ label, value, max, text, tip, worse, muted, onOpen }) {
     px: 0.5,
     borderRadius: "4px",
   };
+  // How the bar reads: worse (red), muted (Other, Not set) or plain.
+  const look = worse ? "worse" : muted ? "muted" : "plain";
   return (
     <Tooltip title={tip} arrow describeChild placement="top-start">
       {onOpen ? (
         <ButtonBase
           onClick={onOpen}
+          data-bar={look}
           sx={{
             ...layout,
             "&:hover,&.Mui-focusVisible": { bgcolor: "action.hover" },
@@ -147,7 +150,7 @@ function BarRow({ label, value, max, text, tip, worse, muted, onOpen }) {
           {body}
         </ButtonBase>
       ) : (
-        <Box sx={layout}>{body}</Box>
+        <Box sx={layout} data-bar={look}>{body}</Box>
       )}
     </Tooltip>
   );

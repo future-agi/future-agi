@@ -67,6 +67,7 @@ import {
   mapGroupings,
   opensSavedWhy,
   topicsApiCall,
+  crossesLenses,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
@@ -790,6 +791,13 @@ function ReadyDashboard({
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
+  const crossScope = {
+    project_id: projectId,
+    start: scope.start,
+    end: scope.end,
+    filters: scope.filters,
+  };
+  const crossable = crossesLenses(lenses, scope);
   // A topic's page, or one of its conversations on it.
   const topicPath = (topic, example) =>
     liveTopicPath({ ...scope, basic, cohort }, topic, undefined, example);
@@ -1035,12 +1043,7 @@ function ReadyDashboard({
           handoffs={handoffs}
           releases={releases}
           noProblem={!query && lensId === "short" ? source?.no_problem : null}
-          crossScope={{
-            project_id: projectId,
-            start: scope.start,
-            end: scope.end,
-            filters: scope.filters,
-          }}
+          crossScope={crossable ? crossScope : null}
         />
         {view === "bars" && explore}
       </>

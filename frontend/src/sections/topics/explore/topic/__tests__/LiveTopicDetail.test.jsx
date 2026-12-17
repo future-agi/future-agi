@@ -50,6 +50,7 @@ const h = vi.hoisted(() => ({
   undo: vi.fn(),
   live: vi.fn(),
   alerts: vi.fn(),
+  fold: vi.fn(),
   filterMounts: 0,
 }));
 vi.mock("../../api/configApi", () => ({
@@ -114,6 +115,13 @@ vi.mock("../TopicFixPlan", () => ({
   },
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
+// The Explore fold has its own tests; here, only what the page asks of it.
+vi.mock("../TopicExploreFold", () => ({
+  default: (props) => {
+    h.fold(props);
+    return <section aria-label="Explore this topic" />;
+  },
+}));
 vi.mock("../../../why/TopicWhyButton", () => ({
   default: (props) => {
     h.why(props);
@@ -2209,5 +2217,83 @@ describe("live topic scope controls", () => {
       "t1",
       expect.not.objectContaining({ cohort: expect.anything() }),
     );
+  });
+});
+
+describe("live topic why it happens", () => {
+  const CAUSE = {
+    text: "The agent says a refund is done before the tool confirms it.",
+    evidence: [
+      { quote: "It is done.", unit_id: "u1" },
+      { quote: "Your refund was issued.", unit_id: "u2" },
+      { quote: "A third quote is left out.", unit_id: "u3" },
+    ],
+    fix: "Wait for the refund tool before saying it is done.",
+  };
+
+  it("leads with the saved explanation, then two quotes and the fix", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4 changed the refund reply",
+          },
+          root_cause: CAUSE,
+        },
+      }),
+    });
+    mount();
+    const why = screen.getByRole("region", { name: "Why it happens" });
+    expect(within(why).getByTestId("why-lead")).toHaveTextContent(
+      "Prompt v2.4 changed the refund reply",
+    );
+    expect(within(why).getByRole("link", { name: "See why" })).toBeVisible();
+    expect(within(why).getAllByTestId("why-quote")).toHaveLength(2);
+    expect(within(why).getByText(/Wait for the refund tool/)).toBeVisible();
+    fireEvent.click(
+      within(why).getByRole("button", {
+        name: "Open the conversation quoted as #2",
+      }),
+    );
+    expect(search().get("example")).toBe("u2");
+  });
+
+  it("states the reported cause when no explanation is saved", () => {
+    h.whyOn = false;
+    h.detail.mockReturnValue({
+      data: detail({ topic: { root_cause: CAUSE } }),
+    });
+    mount();
+    const why = screen.getByRole("region", { name: "Why it happens" });
+    expect(within(why).getByTestId("why-lead")).toHaveTextContent(CAUSE.text);
+    expect(within(why).queryByRole("link", { name: "See why" })).toBeNull();
+  });
+});
+
+describe("live topic hand-offs from the Topics tab", () => {
+  it("opens the Explore fold at the evals view from ?action=evals", () => {
+    mount({ action: "evals" });
+    expect(h.fold).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focus: "evals" }),
+    );
+    // Kept once, then taken off the address.
+    expect(search().has("action")).toBe(false);
+  });
+
+  it("keeps the Explore fold shut on a plain visit", () => {
+    mount();
+    expect(h.fold).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focus: null }),
+    );
+  });
+
+  it("opens the ⋯ menu on its changes from ?action=edit", async () => {
+    mount({ action: "edit" });
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename" }),
+    ).toBeVisible();
+    expect(search().has("action")).toBe(false);
   });
 });

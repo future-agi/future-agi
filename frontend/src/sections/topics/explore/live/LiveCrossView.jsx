@@ -398,25 +398,38 @@ export default function LiveCrossView({
                       ? alpha(theme.palette.error.main, 0.12 + 0.6 * level)
                       : theme.palette.action.hover;
                   return (
-                    <Tooltip key={col.topic_id} title={tip} arrow describeChild>
-                      <Box
-                        component="td"
-                        data-shown={shown ? "true" : undefined}
-                        onClick={shown ? () => open(cell) : undefined}
-                        sx={{
-                          height: 32,
-                          minWidth: 44,
-                          textAlign: "center",
-                          typography: "s3",
-                          borderRadius: "4px",
-                          cursor: shown ? "pointer" : "default",
-                          fontWeight: level > 0.5 ? 600 : 400,
-                          bgcolor: tint,
-                        }}
-                      >
-                        {shown ? formatCount(cell.sessions) : ""}
-                      </Box>
-                    </Tooltip>
+                    <Box
+                      component="td"
+                      key={col.topic_id}
+                      data-shown={shown ? "true" : undefined}
+                      sx={{
+                        p: 0,
+                        height: 32,
+                        minWidth: 44,
+                        borderRadius: "4px",
+                        bgcolor: tint,
+                      }}
+                    >
+                      <Tooltip title={tip} arrow describeChild>
+                        {shown ? (
+                          <ButtonBase
+                            aria-label={tip}
+                            onClick={() => open(cell)}
+                            sx={{
+                              width: "100%",
+                              height: 32,
+                              borderRadius: "4px",
+                              typography: "s3",
+                              fontWeight: level > 0.5 ? 600 : 400,
+                            }}
+                          >
+                            {formatCount(cell.sessions)}
+                          </ButtonBase>
+                        ) : (
+                          <Box sx={{ height: 32 }} />
+                        )}
+                      </Tooltip>
+                    </Box>
                   );
                 })}
               </tr>

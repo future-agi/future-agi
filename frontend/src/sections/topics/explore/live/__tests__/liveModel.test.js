@@ -4,6 +4,7 @@ import {
   CHIP_LABELS,
   CHIP_TIPS,
   compactCount,
+  crossesLenses,
   featureRequest,
   liveCsv,
   liveLenses,
@@ -350,6 +351,24 @@ describe("live Topics", () => {
     expect(curl).not.toContain("filters=");
     expect(curl).toContain('-H "X-Api-Key: $FI_API_KEY"');
     expect(curl).toContain('-H "X-Secret-Key: $FI_SECRET_KEY"');
+  });
+
+  it("crosses requests with failures only with both groupings on, up to 93 days", () => {
+    const both = [{ id: "want" }, { id: "short" }, { id: "feel" }];
+    const week = {
+      start: "2026-11-25T00:00:00Z",
+      end: "2026-12-02T00:00:00Z",
+    };
+    expect(crossesLenses(both, week)).toBe(true);
+    expect(crossesLenses([{ id: "want" }], week)).toBe(false);
+    expect(
+      crossesLenses(both, {
+        start: "2026-01-01T00:00:00Z",
+        end: "2026-12-02T00:00:00Z",
+      }),
+    ).toBe(false);
+    // A window it cannot read keeps the older heatmap.
+    expect(crossesLenses(both, {})).toBe(false);
   });
 
   it("adds the four outcome counts, in the project's words, to the CSV", () => {

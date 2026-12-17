@@ -459,6 +459,18 @@ export function topicsApiCall(scope) {
   return requestSnippets(fiGetRequest("/tracer/topics/overview/", params)).curl;
 }
 
+// The Heatmap crosses requests with failures, so it needs both groupings
+// on, over a window the cross read takes (93 days at most). Otherwise the
+// page keeps the older heatmap of topics by day.
+const CROSS_MAX_DAYS = 93;
+export function crossesLenses(lenses, scope) {
+  const both = ["want", "short"].every((id) =>
+    lenses.some((item) => item.id === id),
+  );
+  const span = Date.parse(scope.end) - Date.parse(scope.start);
+  return both && span <= CROSS_MAX_DAYS * 86400000;
+}
+
 const CSV_OUTCOMES = [
   ["resolved", "Resolved"],
   ["partial", "Partly resolved"],

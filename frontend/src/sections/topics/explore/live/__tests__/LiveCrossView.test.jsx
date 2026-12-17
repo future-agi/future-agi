@@ -117,4 +117,23 @@ describe("which requests hit which failures", () => {
     const [, body] = axios.post.mock.calls.at(-1);
     expect(body).toMatchObject({ row_topic_id: W1, col_topic_id: S1 });
   });
+
+  it("makes each shaded cell a button the keyboard reaches", async () => {
+    mount();
+    const view = await screen.findByRole("region", {
+      name: "Which requests hit which failures",
+    });
+    const [shown] = view.querySelectorAll("td[data-shown='true']");
+    const cell = within(shown).getByRole("button", {
+      name: /^Refund status × Said done but tool failed · 230 sessions/,
+    });
+    // Cells too faint to show are not buttons.
+    expect(view.querySelectorAll("td button")).toHaveLength(1);
+    fireEvent.click(cell);
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Refund status × Said done but tool failed",
+      }),
+    ).toBeVisible();
+  });
 });
