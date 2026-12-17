@@ -31,7 +31,12 @@ def encode_events(rows, redactor):
             {
                 "time": row.started_at.timestamp(),
                 "sourcetype": "agentcc:tool_call",
-                "event": {**event, "organization_id": str(row.organization_id)},
+                "event": {
+                    **event,
+                    "organization_id": siem_payloads.scalar(
+                        row.organization_id, redactor
+                    ),
+                },
             }
         )
         for row, event in zip(rows, events, strict=True)

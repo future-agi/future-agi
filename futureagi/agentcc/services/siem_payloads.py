@@ -79,7 +79,6 @@ INT_COLUMNS = frozenset(
         "bytes_out",
         "upstream_cost_micros",
         "billed_cost_micros",
-        "markup_micros",
     }
 )
 BOOL_COLUMNS = frozenset({"is_error", "dispatched"})
@@ -116,7 +115,6 @@ COLUMNS = (
     "credential_source",
     "upstream_cost_micros",
     "billed_cost_micros",
-    "markup_micros",
     "dispatched",
     "budget_scope",
     "content_mode",
@@ -241,7 +239,6 @@ def _span_attributes(row, values, redactor):
             ("agentcc.billing_mode", values["billing_mode"]),
             ("mcp.billed_cost_micros", values["billed_cost_micros"]),
             ("mcp.upstream_cost_micros", values["upstream_cost_micros"]),
-            ("mcp.markup_micros", values["markup_micros"]),
             ("agentcc.cost_usd", values["billed_cost_micros"] / 1e6),
             ("mcp.dispatched", values["dispatched"]),
             ("mcp.content_mode", values["content_mode"]),

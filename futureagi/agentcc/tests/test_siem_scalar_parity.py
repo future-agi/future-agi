@@ -12,10 +12,12 @@ corpus, its carriers and a seeded fuzz set; it runs where that dump is given
 
 import json
 import os
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
-from agentcc.services import siem_payloads, siem_redactor, siem_scalar
+from agentcc.services import siem_hec, siem_payloads, siem_redactor, siem_scalar
 from agentcc.tests.siem_privacy_corpus import OPAQUE
 
 CORPUS = os.environ.get("AGENTCC_SIEM_CORPUS", "")
@@ -134,3 +136,81 @@ def test_never_keeps_what_the_gateway_redacts():
             json.dump(summary, fh, indent=2, sort_keys=True)
     assert len(dump["fixtures"]) > 1000
     assert missed == []
+
+
+def _sample_tool_call_row():
+    return SimpleNamespace(
+        event_id="evt-1",
+        tool_call_id="call-1",
+        request_id="req-1",
+        started_at=datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC),
+        organization_id="org-tenant-secret-42",
+        api_key_id="key-1",
+        principal_kind="api_key",
+        virtual_server_id="vs-1",
+        server_id="srv-1",
+        tool="search",
+        upstream_tool="search",
+        tool_revision="rev-1",
+        via="mcp",
+        protocol_version="2025-11-25",
+        session_hash="a" * 64,
+        agent_id="agent-1",
+        agent_run_id="run-1",
+        agent_step="step-1",
+        outcome="success",
+        is_error=False,
+        error_class="",
+        error_origin="",
+        error_code="",
+        approval_id="",
+        latency_ms=45,
+        upstream_latency_ms=30,
+        gateway_overhead_ms=15,
+        bytes_in=128,
+        bytes_out=256,
+        billing_mode="managed",
+        credential_source="platform",
+        upstream_cost_micros=4000,
+        billed_cost_micros=5000,
+        markup_micros=1000,
+        dispatched=True,
+        budget_scope="workspace",
+        content_mode="metadata",
+    )
+
+
+def test_audit_and_otlp_payloads_omit_internal_billing_only_field():
+    row = _sample_tool_call_row()
+    disallowed_field = "markup" + "_micros"
+    disallowed_attr = "mcp." + disallowed_field
+
+    events = siem_payloads.audit_events([row])
+    assert len(events) == 1
+    assert disallowed_field not in events[0]
+    assert events[0]["upstream_cost_micros"] == 4000
+    assert events[0]["billed_cost_micros"] == 5000
+
+    span_payload = siem_payloads.spans([row])
+    spans = span_payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    assert spans
+    for span in spans:
+        attr_keys = {attr["key"] for attr in span["attributes"]}
+        assert disallowed_attr not in attr_keys
+
+    log_payload = siem_payloads.logs([row], row.started_at)
+    records = log_payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+    assert len(records) == 1
+    log_attr_keys = {attr["key"] for attr in records[0]["attributes"]}
+    assert f"agentcc.{disallowed_field}" not in log_attr_keys
+
+
+def test_hec_encode_events_redacts_tenant_identifier_when_privacy_redactor_active():
+    row = _sample_tool_call_row()
+    full = _redactor({"enabled": True, "mode": "full"})
+
+    raw = siem_hec.encode_events([row], full)
+    decoded = json.loads(raw.decode("utf-8"))
+    assert "org-tenant-secret-42" not in raw.decode("utf-8")
+    assert decoded["event"]["organization_id"] == REDACTED
+    assert "markup" + "_micros" not in decoded["event"]
