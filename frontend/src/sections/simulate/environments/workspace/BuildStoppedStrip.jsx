@@ -631,6 +631,8 @@ BuildStoppedStrip.propTypes = {
       code: PropTypes.string,
       cause: PropTypes.string,
       message: PropTypes.string,
+      person_message: PropTypes.string,
+      details: PropTypes.object,
     }),
   }),
   step: PropTypes.shape({

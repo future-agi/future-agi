@@ -26,7 +26,7 @@ REST_RUNTIME_NOT_CONFIGURED_REASON = "rest_runtime_not_configured"
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
 _OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
-_MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
+_MANAGED_AUTH_KINDS = frozenset({"managed", "managed_vendor", "none", "instant"})
 _REST_PROVIDER_KINDS = frozenset({"rest", "rest_mcp", "openapi_rest"})
 _LOCAL_STDIO_PROVIDER_KINDS = frozenset(
     {"vendor_local", "local_stdio", "stdio", "local"}
@@ -286,11 +286,16 @@ def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
     return classify_oauth_readiness(provider) == "ready"
 
 
+MANAGED_VENDOR_UNAVAILABLE_REASON = "managed_vendor_key_not_configured"
+
+
 def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
+    *,
+    managed_ready_fn=None,
 ) -> list[Mapping[str, Any]]:
-    """Order providers ready OAuth first, then managed, own-app OAuth, API key,
-    and unbuilt OAuth last.
+    """Order providers ready OAuth first, then ready managed, own-app OAuth,
+    API key, unbuilt OAuth, and unready managed last.
 
     Within the same auth class, verified/optimized tiers sort ahead of listed.
     """
@@ -305,6 +310,8 @@ def rank_providers_oauth_first(
                 return 2
             return 4  # oauth_not_built sorts behind runnable providers
         if mode == "managed":
+            if managed_ready_fn is not None and not managed_ready_fn(prov):
+                return 5  # unready managed sorts behind runnable fallback providers
             return 1
         return 3  # api_key
 
@@ -322,6 +329,7 @@ def filter_app_providers(
     *,
     extra_unreachable_hosts: frozenset[str] = frozenset(),
     rest_runtime_configured: bool | None = None,
+    managed_ready_fn=None,
 ) -> dict[str, Any]:
     """Return a normalized app record with dead hosts removed and OAuth ranked first."""
     raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
@@ -330,7 +338,7 @@ def filter_app_providers(
         for p in raw_providers
         if not has_unreachable_host(p, extra_unreachable_hosts=extra_unreachable_hosts)
     ]
-    ranked = rank_providers_oauth_first(reachable)
+    ranked = rank_providers_oauth_first(reachable, managed_ready_fn=managed_ready_fn)
     result = dict(app)
     result["providers"] = ranked
     if ranked and all(is_local_stdio_provider(p) for p in ranked):
@@ -341,6 +349,10 @@ def filter_app_providers(
         result["default_provider"] = None
         result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
     elif ranked:
+        all_unready_managed = managed_ready_fn is not None and all(
+            classify_auth_mode(p) == "managed" and not managed_ready_fn(p)
+            for p in ranked
+        )
         if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
             result["status"] = "coming_soon"
             result["default_provider"] = None
@@ -354,6 +366,13 @@ def filter_app_providers(
             result["default_provider"] = None
             result["unavailable_reason"] = REST_RUNTIME_NOT_CONFIGURED_REASON
             result["rest_runtime_required"] = True
+            primary = ranked[0]
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
+        elif all_unready_managed:
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = MANAGED_VENDOR_UNAVAILABLE_REASON
             primary = ranked[0]
             result["auth_mode"] = classify_auth_mode(primary)
             result["oauth_readiness"] = classify_oauth_readiness(primary)

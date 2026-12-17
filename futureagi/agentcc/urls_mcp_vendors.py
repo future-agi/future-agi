@@ -1,4 +1,4 @@
-"""Partner lifecycle routes; every partner route returns 404 while vendors are disabled."""
+"""Internal gateway MCP vendor credential routes and partner lifecycle routes."""
 
 from django.urls import path
 

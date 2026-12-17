@@ -118,6 +118,7 @@ urlpatterns = [
     *mcp_registry_urlpatterns,
     *mcp_vendors_urlpatterns,
     *connector_catalog_urlpatterns,
+    *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
     *router.urls,
 ]

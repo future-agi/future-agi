@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hmac
-import importlib
 import json
 
 from django.http import HttpRequest, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
+from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services import mcp_vendor_credentials as vendor
 from agentcc.services.mcp_vendor_http import VendorUnavailable
 
@@ -29,7 +29,7 @@ def vendor_credential(request: HttpRequest) -> JsonResponse:
     if request.method != "POST":
         return _json({"error": "method_not_allowed"}, status=405)
 
-    secret = vendor.internal_mcp_secret()
+    secret = managed_catalog.internal_mcp_secret()
     sent = request.headers.get("X-Agentcc-MCP-Internal", "")
     if secret is None or not hmac.compare_digest(sent.encode(), secret.encode()):
         return _json({"error": "unauthorized"}, status=401)
@@ -46,14 +46,14 @@ def vendor_credential(request: HttpRequest) -> JsonResponse:
         return _json({"error": "invalid_request"}, status=400)
 
     if body.get("vendor") == "futureagi_managed":
-        try:
-            managed_catalog = importlib.import_module(
-                "agentcc.services.managed_connector_catalog"
-            )
-        except ModuleNotFoundError:
-            return _json({"error": "not_found"}, status=404)
         payload, http_status = managed_catalog.resolve_gateway_managed_credential(body)
         return _json(payload, status=http_status)
+
+    vendor_secret = vendor.internal_mcp_secret()
+    if vendor_secret is None or not hmac.compare_digest(
+        sent.encode(), vendor_secret.encode()
+    ):
+        return _json({"error": "unauthorized"}, status=401)
 
     if not vendor.enabled():
         return _json({"error": "not_found"}, status=404)
