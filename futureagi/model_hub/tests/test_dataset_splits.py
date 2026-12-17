@@ -354,6 +354,7 @@ class TestDatasetSplits:
         own = split(ca, a)
         duplicate = ca.post(path(a), {"name": "train"}, format="json")
         assert duplicate.status_code == 409, duplicate.content
+        assert duplicate.json()["result"] == "A split with that name already exists."
         assert ca.patch(path(a, f"{own['id']}/"), {}, format="json").status_code == 400
         assert assign(ca, a, a["rows"], [own["id"]], [own["id"]]).status_code == 400
         assert assign(ca, a, a["rows"]).status_code == 400

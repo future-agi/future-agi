@@ -35,6 +35,7 @@ from model_hub.services.dataset_splits import (
     update_saved_split_names,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.general_methods import GeneralMethods
 
 
 def success(result):
@@ -42,9 +43,8 @@ def success(result):
 
 
 def duplicate_name():
-    return Response(
-        {"status": False, "message": "A split with that name already exists."},
-        status=409,
+    return GeneralMethods().custom_error_response(
+        409, "A split with that name already exists."
     )
 
 
