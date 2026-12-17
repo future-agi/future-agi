@@ -25,7 +25,9 @@ describe("APIKeyForm", () => {
   it("reveals the masked API key only after the visibility toggle is pressed", () => {
     render(<Harness label="Provider API Key" placeholder="sk-..." />);
     const input = screen.getByPlaceholderText("sk-...");
-    const toggle = screen.getByRole("button", { name: "Show Provider API Key" });
+    const toggle = screen.getByRole("button", {
+      name: "Show Provider API Key",
+    });
 
     expect(input).toHaveAttribute("type", "password");
     fireEvent.click(toggle);

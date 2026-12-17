@@ -25,11 +25,7 @@ const isNotAdmitted = (feature) =>
   feature?.allowed === false && feature.reason_code === "PRODUCT_NOT_ADMITTED";
 
 function hasDeploymentsEngineMissing(queryClient, workspaceId) {
-  if (
-    workspaceId === null ||
-    workspaceId === undefined ||
-    workspaceId === ""
-  ) {
+  if (workspaceId === null || workspaceId === undefined || workspaceId === "") {
     return false;
   }
   const listQuery = queryClient.getQueryCache().find({

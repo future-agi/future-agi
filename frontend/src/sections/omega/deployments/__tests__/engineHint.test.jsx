@@ -229,7 +229,9 @@ describe("Deployments Set up state when no engine is configured", () => {
     renderDeployments(<DeploymentsListPage />, { api });
     const state = await screen.findByTestId("deployment-error-state");
     const frame = screen.getByTestId("omega-tab-deployments");
-    expect(within(frame).getAllByText("Set up").length).toBeGreaterThanOrEqual(2);
+    expect(within(frame).getAllByText("Set up").length).toBeGreaterThanOrEqual(
+      2,
+    );
     const setupCta = within(state).getByTestId("deploy-engine-setup");
     expect(setupCta).toHaveTextContent("Set up");
     expect(setupCta).toHaveAttribute("href", DEPLOY_ENGINE_GUIDE);

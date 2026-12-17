@@ -442,7 +442,7 @@ export function useNavData() {
         hostedWithheld: omegaProducts.hostedWithheld,
         offPath: omegaOffPath,
         needsSetup: omegaProducts.needsSetup,
-      }
+      },
     );
   }, [
     isOwner,

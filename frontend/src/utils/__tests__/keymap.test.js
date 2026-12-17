@@ -467,12 +467,10 @@ describe("the command palette's two keys", () => {
     setUserAgent(UA.firefoxWindows);
     expect(browserKeepsKey("mod+shift+p")).toBe(true);
     expect(keyLabel("palette")).toBe(PALETTE_SHIFT_K_CAP);
-    expect(
-      withKeyHint("Search commands", "palette"),
-    ).toBe(`Search commands (${PALETTE_SHIFT_K_CAP})`);
-    expect(ariaKeyShortcuts("palette")).toBe(
-      "Meta+Shift+K Control+Shift+K",
+    expect(withKeyHint("Search commands", "palette")).toBe(
+      `Search commands (${PALETTE_SHIFT_K_CAP})`,
     );
+    expect(ariaKeyShortcuts("palette")).toBe("Meta+Shift+K Control+Shift+K");
     const rows = shortcutRows("global");
     expect(rows.find((r) => r.action === "palette").caps).toEqual([
       PALETTE_SHIFT_K_CAP,

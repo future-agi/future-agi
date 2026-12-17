@@ -37,7 +37,8 @@ const APIKeyForm = ({
 }) => {
   const theme = useTheme();
   const [shown, setShown] = useState(false);
-  const showToggle = fieldType === "password" && !callerInputProps?.endAdornment;
+  const showToggle =
+    fieldType === "password" && !callerInputProps?.endAdornment;
   const inputType = showToggle && shown ? "text" : fieldType;
   const inputProps = showToggle
     ? {
