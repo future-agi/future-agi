@@ -16,10 +16,10 @@ exp = ExperimentsTable.no_workspace_objects.create(dataset=ds, user_id=args["use
 print(json.dumps({"experimentId": str(exp.id)}))
 `;
 
-test('DATA-E2E-007: experiment schedule CRUD enforces RBAC and workspace tenancy', {
+test('DATA-E2E-010: experiment schedule CRUD enforces RBAC and workspace tenancy', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-007',
+    id: 'DATA-E2E-010',
     area: 'datasets',
     userGoal: 'Manage a dataset experiment schedule in the owner workspace while enforcing admin-only writes and cross-tenant 404 isolation.',
     steps: [

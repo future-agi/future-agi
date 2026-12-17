@@ -39,11 +39,11 @@ interface McpAnalyticsPayload {
 }
 
 test(
-  'GW-E2E-025: gateway MCP tool-call webhook records populate org and per-gateway analytics with p95 and scope isolation',
+  'GW-E2E-030: gateway MCP tool-call webhook records populate org and per-gateway analytics with p95 and scope isolation',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'GW-E2E-025',
+      id: 'GW-E2E-030',
       area: 'gateway',
       userGoal:
         'A platform engineer inspects org-wide and per-gateway MCP analytics after tool calls are ingested from the gateway webhook',
