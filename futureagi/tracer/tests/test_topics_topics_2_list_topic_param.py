@@ -362,6 +362,57 @@ def test_the_session_list_statements_send_a_10k_topic_as_external_data():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("column", ["session_id", "trace_id"])
+def test_the_trace_list_statement_sends_a_10k_topic_as_external_data(column):
+    """The Trace list narrowed to a topic: by session (a sessions project)
+    or by trace (a project read by traces or calls)."""
+    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+    from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+        ObserveTraceListQueryBuilderV2,
+    )
+
+    ids = [str(uuid.uuid4()) for _ in range(observe_filter.MAX_IDS)]
+    end = timezone.now()
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        (end - timedelta(days=7)).isoformat(),
+                        end.isoformat(),
+                    ],
+                },
+            },
+            {
+                "column_id": column,
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": ids,
+                },
+            },
+        ],
+        page_size=25,
+    )
+    sql, params = builder.build()
+    sent, bound, tables = externalize_id_sets(sql, params)
+    assert tables, sql[:400]
+    inlined = [
+        name
+        for name, value in bound.items()
+        if isinstance(value, tuple | list) and len(value) > 100
+    ]
+    assert inlined == [], [
+        sql[max(0, sql.find(f"%({name})s") - 200) :][:400] for name in inlined
+    ]
+    assert ids[0] not in sent and ids[-1] not in sent
+
+
+@pytest.mark.django_db
 def test_with_topics_off_the_session_list_reads_as_before(observe_project):
     from tracer.views.trace_session import TraceSessionView
 
