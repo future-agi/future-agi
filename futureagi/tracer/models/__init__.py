@@ -1,3 +1,4 @@
+from .attachment_storage import AttachmentStorageBinding  # noqa: F401
 from .background_trace_analysis_state import BackgroundTraceAnalysisState  # noqa: F401
 from .bulk_export import BulkExportJob  # noqa: F401
 from .dataset_import import DatasetImportChunkReceipt, DatasetImportReceipt  # noqa: F401
