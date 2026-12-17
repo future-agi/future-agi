@@ -22,13 +22,13 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
 )
 from agentcc.services.gateway_client import get_gateway_client
-
-GATEWAY_UNREACHABLE = "gateway_unreachable"
-GATEWAY_UNREACHABLE_MESSAGE = "The gateway could not be reached for MCP data."
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+GATEWAY_UNREACHABLE = "gateway_unreachable"
+GATEWAY_UNREACHABLE_MESSAGE = "The gateway could not be reached for MCP data."
 
 # Same character sets as ValidAgentID and the gateway stop endpoint.
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9._:@/-]{1,128}")

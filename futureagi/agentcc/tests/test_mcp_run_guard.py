@@ -85,7 +85,7 @@ def test_run_guard_read_stop_resume_and_audit():
     factory = APIRequestFactory()
     with patch("agentcc.views.mcp_run_guard.get_gateway_client", return_value=client):
         get_req = factory.get("/agentcc/mcp/runs/run-1/guard/")
-        setattr(get_req, "organization", org)
+        get_req.organization = org
         force_authenticate(get_req, user=admin)
         get_resp = MCPRunGuardView.as_view()(get_req, run_id="run-1")
         assert get_resp.status_code == 200
@@ -97,7 +97,7 @@ def test_run_guard_read_stop_resume_and_audit():
             {"reason": "operator_halt"},
             format="json",
         )
-        setattr(stop_req, "organization", org)
+        stop_req.organization = org
         force_authenticate(stop_req, user=admin)
         stop_resp = MCPRunStopView.as_view()(stop_req, run_id="run-1")
         assert stop_resp.status_code == 200
@@ -105,7 +105,7 @@ def test_run_guard_read_stop_resume_and_audit():
         assert stop_resp["Cache-Control"] == "no-store"
 
         res_req = factory.post("/agentcc/mcp/runs/run-1/resume/", {}, format="json")
-        setattr(res_req, "organization", org)
+        res_req.organization = org
         force_authenticate(res_req, user=admin)
         res_resp = MCPRunResumeView.as_view()(res_req, run_id="run-1")
         assert res_resp.status_code == 200
@@ -136,13 +136,13 @@ def test_run_guard_enforces_admin_role_and_cross_org_isolation():
 
     # Non-admin member refused 403
     mem_req = factory.get("/agentcc/mcp/runs/run-a/guard/")
-    setattr(mem_req, "organization", org_a)
+    mem_req.organization = org_a
     force_authenticate(mem_req, user=member_a)
     assert MCPRunGuardView.as_view()(mem_req, run_id="run-a").status_code == 403
 
     # Cross-org run returns 404
     cross_req = factory.get("/agentcc/mcp/runs/run-b/guard/")
-    setattr(cross_req, "organization", org_a)
+    cross_req.organization = org_a
     force_authenticate(cross_req, user=admin_a)
     assert MCPRunGuardView.as_view()(cross_req, run_id="run-b").status_code == 404
 
@@ -157,7 +157,7 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
 
     # Ambiguous budget scopes -> 409
     amb_req = factory.get("/agentcc/mcp/runs/run-amb/guard/")
-    setattr(amb_req, "organization", org)
+    amb_req.organization = org
     force_authenticate(amb_req, user=admin)
     assert MCPRunGuardView.as_view()(amb_req, run_id="run-amb").status_code == 409
 
@@ -167,7 +167,7 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
         data='{"reason":"a","reason":"b"}',
         content_type="application/json",
     )
-    setattr(dup_req, "organization", org)
+    dup_req.organization = org
     force_authenticate(dup_req, user=admin)
     assert MCPRunStopView.as_view()(dup_req, run_id="run-one").status_code == 400
 
@@ -178,7 +178,7 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
         "agentcc.views.mcp_run_guard.get_gateway_client", return_value=bad_client
     ):
         err_req = factory.get("/agentcc/mcp/runs/run-one/guard/")
-        setattr(err_req, "organization", org)
+        err_req.organization = org
         force_authenticate(err_req, user=admin)
         assert MCPRunGuardView.as_view()(err_req, run_id="run-one").status_code == 502
 
@@ -192,6 +192,6 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
         ),
     ):
         db_req = factory.post("/agentcc/mcp/runs/run-one/stop/", {}, format="json")
-        setattr(db_req, "organization", org)
+        db_req.organization = org
         force_authenticate(db_req, user=admin)
         assert MCPRunStopView.as_view()(db_req, run_id="run-one").status_code == 503

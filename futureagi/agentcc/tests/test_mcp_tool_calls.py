@@ -93,7 +93,7 @@ def test_list_and_detail_enforce_tenancy_and_bounded_pagination():
 
     # Org A sees only Org A rows, never Org B rows
     req = factory.get("/agentcc/mcp/tool-calls/?limit=999")
-    setattr(req, "organization", org_a)
+    req.organization = org_a
     force_authenticate(req, user=user_a)
     resp = MCPToolCallListView.as_view()(req)
     assert resp.status_code == 200
@@ -103,13 +103,13 @@ def test_list_and_detail_enforce_tenancy_and_bounded_pagination():
 
     # Non-member cannot read org A tool calls
     outsider_req = factory.get("/agentcc/mcp/tool-calls/")
-    setattr(outsider_req, "organization", org_a)
+    outsider_req.organization = org_a
     force_authenticate(outsider_req, user=user_b)
     assert MCPToolCallListView.as_view()(outsider_req).status_code == 403
 
     # Missing org returns empty list (never leaks or queries IS NULL)
     none_req = factory.get("/agentcc/mcp/tool-calls/")
-    setattr(none_req, "organization", None)
+    none_req.organization = None
     force_authenticate(none_req, user=user_a)
     none_resp = MCPToolCallListView.as_view()(none_req)
     assert none_resp.status_code == 200
@@ -117,7 +117,7 @@ def test_list_and_detail_enforce_tenancy_and_bounded_pagination():
 
     # Cross-org detail returns 404
     cross_detail = factory.get(f"/agentcc/mcp/tool-calls/{call_b.pk}/")
-    setattr(cross_detail, "organization", org_a)
+    cross_detail.organization = org_a
     force_authenticate(cross_detail, user=user_a)
     assert (
         MCPToolCallDetailView.as_view()(cross_detail, pk=call_b.pk).status_code == 404
@@ -132,7 +132,7 @@ def test_list_and_detail_enforce_tenancy_and_bounded_pagination():
             started_at=base_time - timedelta(seconds=i + 1),
         )
     capped_req = factory.get("/agentcc/mcp/tool-calls/?limit=500")
-    setattr(capped_req, "organization", org_a)
+    capped_req.organization = org_a
     force_authenticate(capped_req, user=user_a)
     capped_resp = MCPToolCallListView.as_view()(capped_req)
     assert capped_resp.status_code == 200
@@ -172,19 +172,19 @@ def test_list_filters_and_detail_withholds_refused_arguments():
 
     factory = APIRequestFactory()
     bad_req = factory.get("/agentcc/mcp/tool-calls/?billing_mode=invalid")
-    setattr(bad_req, "organization", org)
+    bad_req.organization = org
     force_authenticate(bad_req, user=user)
     assert MCPToolCallListView.as_view()(bad_req).status_code == 400
 
     bad_lat = factory.get("/agentcc/mcp/tool-calls/?min_latency_ms=notanint")
-    setattr(bad_lat, "organization", org)
+    bad_lat.organization = org
     force_authenticate(bad_lat, user=user)
     assert MCPToolCallListView.as_view()(bad_lat).status_code == 400
 
     filt_req = factory.get(
         "/agentcc/mcp/tool-calls/?billing_mode=byok&min_latency_ms=100"
     )
-    setattr(filt_req, "organization", org)
+    filt_req.organization = org
     force_authenticate(filt_req, user=user)
     filt_resp = MCPToolCallListView.as_view()(filt_req)
     assert filt_resp.status_code == 200
@@ -192,7 +192,7 @@ def test_list_filters_and_detail_withholds_refused_arguments():
 
     # Detail on refused call must withhold raw arguments
     det_req = factory.get(f"/agentcc/mcp/tool-calls/{refused.pk}/")
-    setattr(det_req, "organization", org)
+    det_req.organization = org
     force_authenticate(det_req, user=user)
     det_resp = MCPToolCallDetailView.as_view()(det_req, pk=refused.pk)
     assert det_resp.status_code == 200
@@ -200,7 +200,7 @@ def test_list_filters_and_detail_withholds_refused_arguments():
     assert det_resp.data["result"]["outcomes"]["limits"]["stopped_by"] == "budget"
 
     held_req = factory.get(f"/agentcc/mcp/tool-calls/{held.pk}/")
-    setattr(held_req, "organization", org)
+    held_req.organization = org
     force_authenticate(held_req, user=user)
     held_resp = MCPToolCallDetailView.as_view()(held_req, pk=held.pk)
     assert held_resp.status_code == 200
@@ -238,14 +238,14 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
 
     factory = APIRequestFactory()
     csv_req = factory.get("/agentcc/mcp/tool-calls/export/?export_format=csv")
-    setattr(csv_req, "organization", org)
+    csv_req.organization = org
     force_authenticate(csv_req, user=user)
     with patch(
         "agentcc.services.mcp_tool_call_export.audit.log_audit", return_value=object()
     ):
         csv_resp = MCPToolCallExportView.as_view()(csv_req)
     assert csv_resp.status_code == 200
-    body = b"".join(getattr(csv_resp, "streaming_content")).decode("utf-8")
+    body = b"".join(csv_resp.streaming_content).decode("utf-8")
     assert "never-exported" not in body
     assert "other-tool" not in body
     rows = list(csv.DictReader(io.StringIO(body)))
@@ -259,7 +259,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     nd_req = factory.get(
         "/agentcc/mcp/tool-calls/export/?export_format=json&max_rows=2"
     )
-    setattr(nd_req, "organization", org)
+    nd_req.organization = org
     force_authenticate(nd_req, user=user)
     with patch(
         "agentcc.services.mcp_tool_call_export.audit.log_audit", return_value=object()
@@ -268,9 +268,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     assert nd_resp.status_code == 200
     lines = [
         json.loads(line)
-        for line in b"".join(getattr(nd_resp, "streaming_content"))
-        .decode("utf-8")
-        .splitlines()
+        for line in b"".join(nd_resp.streaming_content).decode("utf-8").splitlines()
         if line
     ]
     assert len(lines) == 2
@@ -284,21 +282,21 @@ def test_export_error_boundaries_empty_audit_failure_and_missing_org():
 
     # Empty result -> 400 export_empty
     empty_req = factory.get("/agentcc/mcp/tool-calls/export/")
-    setattr(empty_req, "organization", org)
+    empty_req.organization = org
     force_authenticate(empty_req, user=user)
     empty_resp = MCPToolCallExportView.as_view()(empty_req)
     assert empty_resp.status_code == 400
 
     # Missing org -> 400
     no_org_req = factory.get("/agentcc/mcp/tool-calls/export/")
-    setattr(no_org_req, "organization", None)
+    no_org_req.organization = None
     force_authenticate(no_org_req, user=user)
     assert MCPToolCallExportView.as_view()(no_org_req).status_code == 400
 
     # Audit unavailable -> 503
     _create_call(org, "evt-exp-audit")
     audit_req = factory.get("/agentcc/mcp/tool-calls/export/")
-    setattr(audit_req, "organization", org)
+    audit_req.organization = org
     force_authenticate(audit_req, user=user)
     with patch(
         "agentcc.services.mcp_tool_call_export.audit.log_audit", return_value=None
