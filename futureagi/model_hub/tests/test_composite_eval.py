@@ -855,18 +855,16 @@ class TestCompositeEvalUpdateAPI:
             for child in snapshot["children"]
         } == expected_pins
 
-    @pytest.mark.parametrize("clear_form", ["child-null", "empty-map", "null"])
+    @pytest.mark.parametrize(
+        "clear_value", [None, ""], ids=["child-null", "child-empty"]
+    )
     def test_update_child_list_with_explicit_pins_clears_pins(
-        self, auth_client, user, child_eval_1, child_eval_2, clear_form
+        self, auth_client, user, child_eval_1, child_eval_2, clear_value
     ):
         cid, versions = self._create_pinned_composite(
             auth_client, user, child_eval_1, child_eval_2
         )
-        pins = {
-            "child-null": dict.fromkeys(versions),
-            "empty-map": {},
-            "null": None,
-        }[clear_form]
+        pins = dict.fromkeys(versions, clear_value)
 
         resp = auth_client.patch(
             f"/model-hub/eval-templates/{cid}/composite/",
@@ -882,7 +880,37 @@ class TestCompositeEvalUpdateAPI:
         assert links.count() == len(versions)
         assert all(link.pinned_version_id is None for link in links)
 
-    def test_update_child_list_with_explicit_mapping_replaces_pins(
+    @pytest.mark.parametrize("pins", [{}, None], ids=["empty-map", "null"])
+    def test_update_child_list_with_empty_or_null_pins_preserves_pins(
+        self, auth_client, user, child_eval_1, child_eval_2, pins
+    ):
+        cid, versions = self._create_pinned_composite(
+            auth_client, user, child_eval_1, child_eval_2
+        )
+        expected_pins = {
+            child_id: str(version.id) for child_id, version in versions.items()
+        }
+
+        resp = auth_client.patch(
+            f"/model-hub/eval-templates/{cid}/composite/",
+            {"child_template_ids": list(versions), "child_pinned_versions": pins},
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.data
+        assert {
+            child["child_id"]: child["pinned_version_id"]
+            for child in resp.data["result"]["children"]
+        } == expected_pins
+        links = CompositeEvalChild.objects.filter(parent_id=cid, deleted=False)
+        assert {
+            str(link.child_id): str(link.pinned_version_id)
+            if link.pinned_version_id
+            else None
+            for link in links
+        } == expected_pins
+
+    def test_update_child_list_with_partial_mapping_preserves_unmentioned_pins(
         self, auth_client, user, child_eval_1, child_eval_2
     ):
         cid, versions = self._create_pinned_composite(
@@ -898,7 +926,7 @@ class TestCompositeEvalUpdateAPI:
         )
         expected_pins = {
             str(child_eval_1.id): str(replacement.id),
-            str(child_eval_2.id): None,
+            str(child_eval_2.id): str(versions[str(child_eval_2.id)].id),
         }
 
         resp = auth_client.patch(

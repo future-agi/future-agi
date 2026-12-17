@@ -230,8 +230,10 @@ const CreateEditLabelChild = ({ projectId, onClose, onSuccess, editData }) => {
                 fontSize: "16px",
                 "& .MuiOutlinedInput-root": {
                   backgroundColor: theme.palette.background.neutral,
-                  paddingX: theme.spacing(2),
-                  paddingY: theme.spacing(1.5),
+                  "& textarea": {
+                    paddingX: theme.spacing(2),
+                    paddingY: theme.spacing(1.5),
+                  },
                   "& input": {
                     fontSize: theme.spacing(1.5),
                   },

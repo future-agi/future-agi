@@ -352,6 +352,26 @@ class GatewayClient:
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
 
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
+
     # --- Account Pools (Connected Accounts) ---
 
     def account_pools_request(

@@ -5891,6 +5891,30 @@ def _validate_resolved_egress_domains(
         )
 
 
+def _platform_egress_hosts(hosts: Iterable[str | None]) -> set[str]:
+    """The egress entries of hosts the platform's own configuration names (its gateway).
+
+    A host no allow list can express, such as the single-label service name a Compose
+    stack reaches its gateway at, is left out with a warning rather than failing every
+    launch: the list never opens it, as a refused base URL is never opened. A private or
+    reserved host is kept, so the resolved list still refuses it.
+    """
+    kept: set[str] = set()
+    for host in hosts:
+        if not host:
+            continue
+        try:
+            _validate_egress_host(host)
+        except HostedHarnessError as exc:
+            if exc.code == "egress_domain_invalid":
+                structlog_logger.warning(
+                    "platform_egress_host_not_expressible", host=host
+                )
+                continue
+        kept.add(host)
+    return kept
+
+
 def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     """Return provider hosts implied by credential aliases and provider selectors."""
     aliases = {str(name).upper().removeprefix("SIMULATOR_") for name in secrets_map}
@@ -6079,10 +6103,15 @@ def _resolved_egress_domains(
     values.extend(
         _provider_egress_domains(_provider_egress_inputs(payload, target_secrets))
     )
-    values.extend(_provider_egress_domains(simulator_env))
-    gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
-    if gateway_host:
-        values.append(gateway_host)
+    # The simulator material, its gateway included, is platform configuration.
+    values.extend(
+        _platform_egress_hosts(
+            [
+                *_provider_egress_domains(simulator_env),
+                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+            ]
+        )
+    )
     catalogue = str(simulator_env.get("ALK_BACKGROUND_NOISE_CATALOG") or "").strip()
     if catalogue.startswith("["):
         try:
@@ -6159,7 +6188,14 @@ def _authoring_egress_domains(
         "pypi.org",
         "files.pythonhosted.org",
     ]
-    gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
+    gateway_host = next(
+        iter(
+            _platform_egress_hosts(
+                [_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))]
+            )
+        ),
+        None,
+    )
     if gateway_host and gateway_host not in default_authoring_egress:
         default_authoring_egress.insert(0, gateway_host)
     allowed_domains = list(
