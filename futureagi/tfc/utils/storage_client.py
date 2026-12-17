@@ -27,6 +27,7 @@ import urllib3
 from minio import Minio
 from minio.error import S3Error
 
+from tfc.utils.ssrf_guard import run_before_deadline
 from tfc.utils.storage_config import (
     _parse_endpoint as _parse_endpoint,
 )
@@ -40,8 +41,6 @@ from tfc.utils.storage_config import (
 from tfc.utils.storage_config import (
     storage_http_client as _storage_http_client,
 )
-
-from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
