@@ -2,7 +2,7 @@ import json
 import re
 from http import HTTPStatus
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests as http_requests
 import structlog
@@ -92,6 +92,7 @@ _DEEPGRAM_API_FORMAT = "deepgram"
 _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
 _OPENROUTER_HOST = "openrouter.ai"
 _OPENROUTER_BASE_URL = "https://openrouter.ai/api"
+_OPENROUTER_KEY_PATH = "/api/v1/key"
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -331,19 +332,15 @@ def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
     return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
 
 
-def _openrouter_key_url(base_url: str, api_path_prefix: str | None) -> str:
-    """Build OpenRouter's authenticated /api/v1/key probe URL."""
+def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:
+    """Build OpenRouter's fixed authenticated /api/v1/key probe URL."""
+    _ = api_path_prefix
     if not base_url:
-        effective_base = _OPENROUTER_BASE_URL
-    else:
-        parsed = urlsplit(base_url)
-        host = (parsed.hostname or "").lower()
-        if host == _OPENROUTER_HOST and not parsed.path.rstrip("/"):
-            effective_base = f"{base_url.rstrip('/')}/api"
-        else:
-            effective_base = base_url
-    prefix = api_path_prefix if api_path_prefix else _DEFAULT_API_PATH_PREFIX
-    return str(_join_api_endpoint(effective_base, prefix, "/key"))
+        return f"{_OPENROUTER_BASE_URL}/v1/key"
+    parsed = urlsplit(base_url)
+    if parsed.scheme and parsed.netloc:
+        return urlunsplit((parsed.scheme, parsed.netloc, _OPENROUTER_KEY_PATH, "", ""))
+    return f"{_OPENROUTER_BASE_URL}/v1/key"
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
