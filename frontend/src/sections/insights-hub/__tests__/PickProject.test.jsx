@@ -169,9 +169,10 @@ describe("PickProject", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Alpha", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Alpha. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   it("shows a card per project with its 30-day count and last activity", () => {

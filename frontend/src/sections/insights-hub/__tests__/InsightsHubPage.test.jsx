@@ -519,9 +519,10 @@ describe("InsightsHubPage", () => {
     pickProject("Beta");
     expect(location()).toBe("/dashboard/insights/p2/ask");
     expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Beta. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   it("shows the open project in the picker and does nothing when it is picked again", () => {
@@ -559,9 +560,10 @@ describe("InsightsHubPage", () => {
     // The first match is highlighted, so Enter picks it.
     await user.keyboard("{Enter}");
     expect(location()).toBe("/dashboard/insights/p2/reports");
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
-      variant: "info",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Switched to Beta. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
   });
 
   describe("a tab that fails to render", () => {

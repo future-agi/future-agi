@@ -26,7 +26,9 @@ import {
   hubTabsFor,
   projectKindLabel,
 } from "./insightsHubLinks";
-import { useOrgHeadlines } from "./orgHeadlines";
+import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
+import OrgOverview from "./OrgOverview";
+import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
 import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
@@ -356,16 +358,27 @@ function PickFrame({ tab, topics }) {
   const { state, projects } = usePickState();
   // Each card's headline measure is Topics', so it needs Topics on.
   const headlines = useOrgHeadlines(topics && state === "pick");
+  // Topics on All projects is the cross-project overview once any project
+  // has Topics on; until then (or while it loads) the pick cards show.
+  const org = useOrgOverview(
+    headlineWindow(),
+    topics && tab === HUB_TABS.TOPICS,
+  );
+  const overview = org.data?.projects?.some((p) => p.topics_live);
   // No first-visit strip here: with no project its links could open
   // nothing. It waits for the first project screen, where they work.
   return (
     <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
-      <Content
-        state={state}
-        projects={projects}
-        tab={tab}
-        headlines={headlines.data}
-      />
+      {overview ? (
+        <OrgOverview data={org.data} />
+      ) : (
+        <Content
+          state={state}
+          projects={projects}
+          tab={tab}
+          headlines={headlines.data}
+        />
+      )}
     </HubFrame>
   );
 }

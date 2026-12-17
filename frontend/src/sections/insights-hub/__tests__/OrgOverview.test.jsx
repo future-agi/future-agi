@@ -1,0 +1,233 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({ snack: vi.fn() }));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({ enqueueSnackbar: (...a) => h.snack(...a) }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: "ws-1" }),
+}));
+
+import OrgOverview from "../OrgOverview";
+import {
+  changeText,
+  measureText,
+  outcomeTopic,
+  pointsText,
+} from "../orgOverviewModel";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const UNITS = { one: "session", many: "sessions" };
+const mix = (resolved, unresolved) => ({
+  resolved,
+  partial: 0,
+  escalated: 0,
+  unresolved,
+  unclear: 0,
+});
+const DATA = {
+  total: { sessions: 1500, matched_sessions: 1500 },
+  projects: [
+    {
+      project_id: "p1",
+      name: "support-agent",
+      source: "",
+      unit_label: UNITS,
+      status: "live",
+      topics_live: true,
+      paused: false,
+      matched: true,
+      sessions: 1200,
+      previous_sessions: 1000,
+      daily: [100, 150, 200, 180, 170, 200, 200],
+      outcomes: mix(900, 300),
+      measure: {
+        id: "resolution_rate",
+        label: "Resolution rate",
+        value: 0.75,
+        previous: 0.72,
+        delta: 0.03,
+        significant: true,
+      },
+      worth_a_look: {
+        text: "Refund status got worse",
+        topic_id: "t1",
+        lens: "want",
+        kind: "regression",
+        tooltip: "",
+      },
+      new_topics: 2,
+      suggested: 1,
+      sorting_pct: null,
+    },
+    {
+      project_id: "p2",
+      name: "voice-clinic",
+      source: "",
+      unit_label: { one: "call", many: "calls" },
+      status: "live",
+      topics_live: true,
+      paused: false,
+      matched: true,
+      sessions: 300,
+      previous_sessions: 300,
+      daily: [40, 40, 40, 40, 40, 50, 50],
+      outcomes: mix(200, 100),
+      measure: null,
+      worth_a_look: null,
+      new_topics: 0,
+      suggested: 0,
+      sorting_pct: null,
+    },
+  ],
+  shared_topics: [
+    {
+      name: "Talk to a human",
+      description: "People asking for a person",
+      per_project: [
+        {
+          project_id: "p1",
+          project_name: "support-agent",
+          topic_id: "t9",
+          lens: "want",
+          name: "Talk to a human",
+          sessions: 120,
+          outcomes: mix(48, 72),
+          resolved_rate: 0.4,
+          unit_label: UNITS,
+        },
+        {
+          project_id: "p2",
+          project_name: "voice-clinic",
+          topic_id: "t8",
+          lens: "want",
+          name: "Speak to a nurse",
+          sessions: 60,
+          outcomes: mix(30, 30),
+          resolved_rate: 0.5,
+          unit_label: UNITS,
+        },
+      ],
+    },
+  ],
+  movers: [
+    {
+      project_id: "p1",
+      project_name: "support-agent",
+      topic_id: "t1",
+      lens: "want",
+      lens_name: "What users want",
+      name: "Refund status",
+      sessions: 400,
+      unit_label: UNITS,
+      measure_label: "Resolution rate",
+      from: 0.71,
+      to: 0.64,
+      delta: -0.07,
+      improved: false,
+      sparkline: [0.7, 0.71, 0.69, 0.66, 0.64],
+    },
+  ],
+};
+
+function Where() {
+  const { pathname } = useLocation();
+  return <output data-testid="where">{pathname}</output>;
+}
+function setup() {
+  render(
+    <MemoryRouter initialEntries={["/dashboard/insights/topics"]}>
+      <ThemeProvider theme={theme}>
+        <OrgOverview data={DATA} />
+        <Where />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+}
+const where = () => screen.getByTestId("where").textContent;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
+});
+
+describe("All projects", () => {
+  it("lists every project with its week, how it ended, success and what to look at", () => {
+    setup();
+    expect(screen.getByTestId("org-total")).toHaveTextContent("1,500 this week");
+    const row = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(row).toHaveTextContent("1,200");
+    expect(row).toHaveTextContent("+20% vs last week");
+    expect(row).toHaveTextContent("75%");
+    expect(row).toHaveTextContent("▲ 3 pts");
+    expect(row).toHaveTextContent("Refund status got worse");
+    expect(row).toHaveTextContent("2");
+    const quiet = screen.getByRole("row", {
+      name: "Open Topics for voice-clinic",
+    });
+    expect(quiet).toHaveTextContent("Same as last week");
+    expect(quiet).toHaveTextContent("Nothing new");
+  });
+
+  it("opens a project's Topics from its row, and says it switched", () => {
+    setup();
+    fireEvent.click(
+      screen.getByRole("row", { name: "Open Topics for voice-clinic" }),
+    );
+    expect(where()).toBe("/dashboard/insights/p2/topics");
+    expect(h.snack).toHaveBeenCalledWith(
+      "Switched to voice-clinic. Everything on this page now uses its data.",
+      { variant: "info" },
+    );
+  });
+
+  it("shows topics shared across agents, each opening in its own project", () => {
+    setup();
+    expect(screen.getByText("Shared across agents")).toBeVisible();
+    expect(screen.getByText("120 · 40%")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open “Speak to a nurse” in voice-clinic",
+      }),
+    );
+    expect(where()).toBe("/dashboard/insights/p2/topics/want/t8");
+  });
+
+  it("ranks the biggest movers with where they went", () => {
+    setup();
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    expect(mover).toHaveTextContent("1");
+    expect(mover).toHaveTextContent("71% → 64%");
+    expect(mover).toHaveTextContent("▼ 7 pts");
+    fireEvent.click(mover);
+    expect(where()).toBe("/dashboard/insights/p1/topics/want/t1");
+  });
+});
+
+describe("orgOverviewModel", () => {
+  it("words a week's change, a rate and a change in points", () => {
+    expect(changeText(120, 100)).toBe("+20% vs last week");
+    expect(changeText(80, 100)).toBe("-20% vs last week");
+    expect(changeText(5, 0)).toBe("New this week");
+    expect(changeText(null, 3)).toBe("");
+    expect(measureText(0.712)).toBe("71%");
+    expect(measureText(null)).toBe("–");
+    expect(pointsText(0.01)).toBe("▲ 1 pt");
+    expect(pointsText(-0.12)).toBe("▼ 12 pts");
+  });
+  it("draws an outcome mix as one bar's topic", () => {
+    expect(outcomeTopic("A", mix(3, 1))).toMatchObject({ sessions: 4 });
+    expect(outcomeTopic("A", null)).toBeNull();
+    expect(outcomeTopic("A", mix(0, 0))).toBeNull();
+  });
+});

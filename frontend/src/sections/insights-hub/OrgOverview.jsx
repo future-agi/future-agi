@@ -1,0 +1,448 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
+import {
+  Box,
+  ButtonBase,
+  Chip,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Tooltip,
+  Typography,
+  useTheme,
+} from "@mui/material";
+import { enqueueSnackbar } from "notistack";
+import { ROW_HEIGHT } from "src/theme/sizes";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
+import OutcomeBar, {
+  OutcomeLegend,
+} from "src/sections/topics/explore/OutcomeBars";
+import { compactCount } from "src/sections/topics/explore/live/liveModel";
+import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { paths } from "src/routes/paths";
+import { rememberProject } from "./hubContext";
+import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
+import {
+  changeText,
+  measureText,
+  outcomeTopic,
+  pointsText,
+} from "./orgOverviewModel";
+
+// Insights › Topics with the project picker on "All projects": every
+// project with what Topics found in it this week, the topics several
+// agents share, and the biggest movers across them. Clicking a project
+// opens its Topics; clicking a topic opens it in its project.
+
+const title = { typography: "m3", fontWeight: 600 };
+
+function DeltaChip({ delta, good, label }) {
+  if (!Number.isFinite(delta) || Math.round(delta * 100) === 0) return null;
+  return (
+    <Chip
+      size="small"
+      label={label ?? pointsText(delta)}
+      sx={{
+        height: 20,
+        color: good ? "status.success.solid" : "status.danger.solid",
+        bgcolor: "action.hover",
+      }}
+    />
+  );
+}
+DeltaChip.propTypes = {
+  delta: PropTypes.number,
+  good: PropTypes.bool,
+  label: PropTypes.string,
+};
+
+// The measure a day, as a line in the colour of the change.
+function Spark({ values, tone }) {
+  const theme = useTheme();
+  const points = values.filter((v) => Number.isFinite(v));
+  if (points.length < 2) return <Box sx={{ width: 120 }} />;
+  const low = Math.min(...points);
+  const high = Math.max(...points);
+  const span = high - low || 1;
+  const step = 120 / (values.length - 1);
+  const coords = [];
+  values.forEach((v, i) => {
+    if (!Number.isFinite(v)) return;
+    coords.push(`${i * step},${28 - ((v - low) / span) * 24}`);
+  });
+  const path = coords.join(" ");
+  const color =
+    tone === "good"
+      ? theme.palette.status.success.solid
+      : theme.palette.status.danger.solid;
+  return (
+    <Box component="svg" width={120} height={30} aria-hidden="true">
+      <polyline points={path} fill="none" stroke={color} strokeWidth={1.5} />
+    </Box>
+  );
+}
+Spark.propTypes = {
+  values: PropTypes.arrayOf(PropTypes.number).isRequired,
+  tone: PropTypes.string,
+};
+
+export default function OrgOverview({ data }) {
+  const navigate = useNavigate();
+  const { currentWorkspaceId } = useWorkspace() ?? {};
+  const projects = data?.projects ?? [];
+  const total = data?.total?.sessions ?? 0;
+  const open = (projectId, name, to) => {
+    rememberProject(currentWorkspaceId, projectId);
+    navigate(to ?? hubPath(projectId, HUB_TABS.TOPICS));
+    enqueueSnackbar(
+      `Switched to ${name}. Everything on this page now uses its data.`,
+      { variant: "info" },
+    );
+  };
+  // A topic opens in its own project.
+  const openTopic = (part) => {
+    const { project_id: id, lens, topic_id: topicId } = part;
+    const to = paths.dashboard.insightsHub.topic(id, lens, topicId);
+    open(id, part.project_name, to);
+  };
+  return (
+    <Stack gap={4} sx={{ px: { xs: 1.5, sm: 3 }, py: 2.5 }}>
+      <Box component="section" aria-labelledby="org-projects">
+        <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1.5 }}>
+          <Typography id="org-projects" component="h2" sx={title}>
+            Projects
+          </Typography>
+          <Box sx={{ flex: 1 }} />
+          <Tooltip
+            arrow
+            title={`Every agent in one view. Topics runs on its own in each project. ${formatCount(total)} sessions, runs and calls this week across ${projects.length} projects.`}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={0.75}
+              data-testid="org-total"
+            >
+              <Box
+                aria-hidden="true"
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  bgcolor: "status.success.solid",
+                }}
+              />
+              <Typography variant="s1" color="text.secondary">
+                {`${compactCount(total)} this week`}
+              </Typography>
+            </Stack>
+          </Tooltip>
+        </Stack>
+        <Box sx={{ overflowX: "auto" }}>
+          <Table size="small" sx={{ minWidth: 900 }}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Project</TableCell>
+                <TableCell>This week</TableCell>
+                <TableCell>How it ended</TableCell>
+                <TableCell>Success</TableCell>
+                <TableCell>Worth a look</TableCell>
+                <TableCell align="right">New topics</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {projects.map((row) => {
+                const ended = outcomeTopic(row.name, row.outcomes);
+                return (
+                  <TableRow
+                    key={row.project_id}
+                    hover
+                    tabIndex={0}
+                    aria-label={`Open Topics for ${row.name}`}
+                    onClick={() => open(row.project_id, row.name)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") open(row.project_id, row.name);
+                    }}
+                    sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+                  >
+                    <TableCell>
+                      <Typography variant="s1" sx={{ fontWeight: 600 }}>
+                        {row.name}
+                      </Typography>
+                      <Typography variant="s3" color="text.tertiary">
+                        {projectKindLabel(null, row.source) ||
+                          row.unit_label?.many}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Stack direction="row" alignItems="center" gap={1.25}>
+                        <Box>
+                          <Typography variant="m3" sx={{ fontWeight: 600 }}>
+                            {row.sessions == null
+                              ? "–"
+                              : compactCount(row.sessions)}
+                          </Typography>
+                          <Typography variant="s3" color="text.tertiary">
+                            {changeText(row.sessions, row.previous_sessions)}
+                          </Typography>
+                        </Box>
+                        {(row.daily ?? []).length > 0 && (
+                          <Box sx={{ width: 70 }}>
+                            <DailyBars
+                              values={row.daily}
+                              height={26}
+                              highlightFrom={row.daily.length - 1}
+                              label={`${row.unit_label?.many ?? "sessions"} a day this week`}
+                            />
+                          </Box>
+                        )}
+                      </Stack>
+                    </TableCell>
+                    <TableCell sx={{ minWidth: 180 }}>
+                      {ended ? (
+                        <OutcomeBar
+                          topic={ended}
+                          max={ended.sessions}
+                          soft
+                          units={row.unit_label}
+                        />
+                      ) : (
+                        "–"
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Stack direction="row" alignItems="center" gap={0.75}>
+                        <Tooltip arrow title={row.measure?.label ?? ""}>
+                          <Typography variant="m3" sx={{ fontWeight: 600 }}>
+                            {measureText(row.measure?.value)}
+                          </Typography>
+                        </Tooltip>
+                        {row.measure?.significant && (
+                          <DeltaChip
+                            delta={row.measure.delta}
+                            good={row.measure.delta > 0}
+                          />
+                        )}
+                      </Stack>
+                    </TableCell>
+                    <TableCell sx={{ maxWidth: 280 }}>
+                      {row.worth_a_look ? (
+                        <Tooltip arrow title={row.worth_a_look.tooltip || ""}>
+                          <Typography variant="s1" noWrap>
+                            {row.worth_a_look.text}
+                          </Typography>
+                        </Tooltip>
+                      ) : (
+                        <Typography variant="s1" color="text.tertiary">
+                          {row.matched === false ? "No match" : "Nothing new"}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell align="right">
+                      {row.new_topics ? (
+                        <Tooltip
+                          arrow
+                          title={`${formatCount(row.new_topics)} new this week, ${formatCount(row.suggested ?? 0)} suggested and waiting in Review new topics`}
+                        >
+                          <Chip size="small" label={row.new_topics} />
+                        </Tooltip>
+                      ) : (
+                        "–"
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Box>
+      </Box>
+
+      {(data?.shared_topics ?? []).length > 0 && (
+        <Box component="section" aria-labelledby="org-shared">
+          <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
+            <Typography id="org-shared" component="h2" sx={title}>
+              Shared across agents
+            </Typography>
+            <Box sx={{ flex: 1 }} />
+            <OutcomeLegend topics={[]} soft live />
+          </Stack>
+          <Typography variant="s1" color="text.secondary" sx={{ mb: 1.5 }}>
+            Topics that show up in more than one agent
+          </Typography>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: {
+                xs: "1fr",
+                md: "repeat(2,minmax(0,1fr))",
+              },
+              columnGap: 4,
+            }}
+          >
+            {data.shared_topics.map((shared) => (
+              <Box
+                key={shared.name}
+                sx={{ py: 1.5, borderTop: 1, borderColor: "divider" }}
+              >
+                <Tooltip arrow title={shared.description || ""}>
+                  <Typography variant="s1" sx={{ fontWeight: 600, mb: 1 }}>
+                    {shared.name}
+                  </Typography>
+                </Tooltip>
+                <Stack gap={0.75}>
+                  {shared.per_project.map((part) => {
+                    const topic = outcomeTopic(part.name, part.outcomes);
+                    return (
+                      <ButtonBase
+                        key={`${part.project_id}-${part.topic_id}`}
+                        aria-label={`Open “${part.name}” in ${part.project_name}`}
+                        onClick={() => openTopic(part)}
+                        sx={{
+                          display: "grid",
+                          gridTemplateColumns: "150px minmax(0,1fr) 90px",
+                          alignItems: "center",
+                          gap: 1.5,
+                          textAlign: "left",
+                          borderRadius: "4px",
+                          "&:hover": { bgcolor: "action.hover" },
+                        }}
+                      >
+                        <Typography variant="s1" noWrap title={part.name}>
+                          {part.project_name}
+                        </Typography>
+                        {topic ? (
+                          <OutcomeBar
+                            topic={topic}
+                            max={topic.sessions}
+                            soft
+                            units={part.unit_label}
+                          />
+                        ) : (
+                          <span />
+                        )}
+                        <Typography
+                          variant="s1"
+                          color="text.secondary"
+                          sx={{ textAlign: "right" }}
+                        >
+                          {`${compactCount(part.sessions)} · ${formatPercent(part.resolved_rate)}`}
+                        </Typography>
+                      </ButtonBase>
+                    );
+                  })}
+                </Stack>
+              </Box>
+            ))}
+          </Box>
+        </Box>
+      )}
+
+      {(data?.movers ?? []).length > 0 && (
+        <Box component="section" aria-labelledby="org-movers">
+          <Tooltip
+            arrow
+            placement="top-start"
+            title="Across all agents, ranked by how much each topic moved, giving more weight to big topics. Hand-offs to a person are expected, so they are not ranked."
+          >
+            <Typography
+              id="org-movers"
+              component="h2"
+              sx={{ ...title, mb: 1.5, alignSelf: "flex-start" }}
+            >
+              Biggest movers
+            </Typography>
+          </Tooltip>
+          <Stack
+            sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
+          >
+            {data.movers.map((mover, i) => (
+              <ButtonBase
+                key={`${mover.project_id}-${mover.topic_id}`}
+                aria-label={`Open “${mover.name}” in ${mover.project_name}`}
+                onClick={() => openTopic(mover)}
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns:
+                    "28px minmax(160px,1.4fr) 130px 130px 120px 90px",
+                  alignItems: "center",
+                  gap: 2,
+                  px: 2,
+                  py: 1.25,
+                  textAlign: "left",
+                  borderTop: i ? 1 : 0,
+                  borderColor: "divider",
+                  "&:hover": { bgcolor: "action.hover" },
+                }}
+              >
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: "50%",
+                    bgcolor: "action.selected",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    typography: "s1",
+                    fontWeight: 600,
+                  }}
+                >
+                  {i + 1}
+                </Box>
+                <Tooltip
+                  arrow
+                  title={`${mover.lens_name} · ${formatCount(mover.sessions)} ${mover.unit_label?.many ?? "sessions"}`}
+                >
+                  <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
+                    {mover.name}
+                  </Typography>
+                </Tooltip>
+                <Box>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={mover.project_name}
+                  />
+                </Box>
+                <Typography
+                  variant="s1"
+                  color="text.secondary"
+                  sx={{ textAlign: "right" }}
+                  title={mover.measure_label}
+                >
+                  {`${measureText(mover.from)} → ${measureText(mover.to)}`}
+                </Typography>
+                <Spark
+                  values={mover.sparkline ?? []}
+                  tone={mover.improved ? "good" : "bad"}
+                />
+                <Box sx={{ textAlign: "right" }}>
+                  <DeltaChip
+                    delta={mover.delta}
+                    good={mover.improved}
+                    label={pointsText(mover.delta)}
+                  />
+                </Box>
+              </ButtonBase>
+            ))}
+          </Stack>
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+OrgOverview.propTypes = {
+  // The All projects read (E21): projects, total, shared_topics, movers.
+  data: PropTypes.object,
+};
