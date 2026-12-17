@@ -2529,9 +2529,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`80`; Helm: `8080` when native HTTPS is enabled"
+    default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
+    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2541,7 +2541,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 
