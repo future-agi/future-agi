@@ -273,7 +273,11 @@ const CustomRowOverlay = ({
   const resolvedError =
     syntheticGenerationError || getResultSyntheticError(result);
   const getStatus = () => {
-    if (failedToGenerateData || getResultSyntheticStatus(result) === "failed") {
+    if (
+      failedToGenerateData ||
+      getResultSyntheticStatus(result) === "failed" ||
+      Boolean(resolvedError)
+    ) {
       return "failed-to-generate-synthetic";
     }
     if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
@@ -439,12 +443,10 @@ export const getDataSource = (
               .setSyntheticGenerationError(syntheticError);
             updateProcessingSyntheticData(false);
           } else {
-            if (syntheticPercentage === 100) {
-              setFailedToGenerateData(false);
-              useEditSyntheticDataStore
-                .getState()
-                .setSyntheticGenerationError(null);
-            }
+            setFailedToGenerateData(false);
+            useEditSyntheticDataStore
+              .getState()
+              .setSyntheticGenerationError(null);
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }

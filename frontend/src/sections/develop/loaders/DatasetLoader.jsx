@@ -129,6 +129,7 @@ export default function DatasetLoader({
             sx={{
               maxWidth: "432px",
               textAlign: "center",
+              overflowWrap: "anywhere",
             }}
           >
             {shownDescription}

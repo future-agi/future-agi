@@ -200,3 +200,72 @@ def test_resolve_default_sda_model_config_provider_fallback(monkeypatch):
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "my-project")
     assert _resolve_default_sda_model_config() == DEFAULT_SDA_MODEL_CONFIG
+
+
+def test_regenerate_clears_stale_synthetic_generation_error_and_prevents_old_run_clobber(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    """Regenerating a failed synthetic dataset clears stale failure state and
+    prevents a superseded run from overwriting the new run's dataset_config."""
+    from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
+    dataset, _ = _seed_running_synthetic_dataset(organization, workspace, user)
+    dataset.dataset_config = {
+        "synthetic_generation_status": "failed",
+        "synthetic_generation_error": "Previous run failed",
+    }
+    dataset.save(update_fields=["dataset_config"])
+
+    old_request_uuid = SyntheticTaskManager().start_task(str(dataset.id))
+    payload = {
+        "dataset": {
+            "name": dataset.name,
+            "description": "Retry synthetic dataset",
+            "objective": "Verify stale error is cleared",
+            "patterns": "general",
+        },
+        "columns": [
+            {
+                "name": "prompt",
+                "data_type": "text",
+                "description": "User prompt",
+                "property": "general",
+            }
+        ],
+        "num_rows": 10,
+        "regenerate": True,
+    }
+
+    with patch(
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay"
+    ) as delay_mock:
+        resp = auth_client.put(
+            f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+            payload,
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.content
+    assert delay_mock.call_count == 1
+    dataset.refresh_from_db()
+    assert "synthetic_generation_error" not in (dataset.dataset_config or {})
+    assert "synthetic_generation_status" not in (dataset.dataset_config or {})
+
+    # A superseded run failing late must not overwrite the newer run's clean state.
+    with patch(
+        "model_hub.tasks.develop_dataset.SyntheticDataAgent",
+        side_effect=ValueError("Late failure from replaced run"),
+    ):
+        with pytest.raises(ValueError, match="Late failure from replaced run"):
+            create_synthetic_dataset._original_func(
+                validated_data=payload,
+                dataset_id=dataset.id,
+                organization_id=organization.id,
+                creating_synthetic_dataset=True,
+                request_uuid=old_request_uuid,
+            )
+
+    dataset.refresh_from_db()
+    assert "synthetic_generation_error" not in (dataset.dataset_config or {})
+    assert "synthetic_generation_status" not in (dataset.dataset_config or {})
