@@ -257,6 +257,9 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
     providers = GatewayProviderStatusSerializer(many=True)
+    gateway_models = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class GatewayProvidersResponseSerializer(serializers.Serializer):

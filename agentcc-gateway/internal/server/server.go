@@ -953,6 +953,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/stop", "run_id", runGuards.handle(runGuardStop))
 		adminRouter.handleEscapedParam("POST", "/-/orgs/{org_id}/runs/{run_id}/resume", "run_id", runGuards.handle(runGuardResume))
 		adminRouter.Handle("GET", "/-/orgs/{org_id}/decisions/models", s.adminDecisionModels)
+		adminRouter.Handle("GET", "/-/orgs/{org_id}/models", s.orgModelsHandler)
 		adminRouter.Handle("DELETE", "/-/orgs/{org_id}/config", orgHandlers.DeleteOrgConfig)
 		adminRouter.Handle("GET", "/-/orgs/configs", orgHandlers.ListOrgConfigs)
 		adminRouter.Handle("POST", "/-/orgs/configs/bulk", orgHandlers.BulkLoadOrgConfigs)
@@ -2246,6 +2247,20 @@ func liveSaturation() []admission.EntryState {
 		}
 	}
 	return out
+}
+
+func (s *Server) orgModelsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	orgID := r.URL.Query().Get("org_id")
+	if orgID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "org_id is required"})
+		return
+	}
+	writeModelList(w, s.handlers.OrgModelObjectsForOrg(r, orgID))
 }
 
 func (s *Server) orgProviderHealthHandler(w http.ResponseWriter, r *http.Request) {

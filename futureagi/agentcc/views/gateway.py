@@ -2653,14 +2653,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
             org = getattr(request, "organization", None)
             db_credentials = {}
+            org_credential_providers: set[str] = set()
             if org:
+                org_creds_qs = AgentccProviderCredential.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                org_credential_providers = {
+                    name.strip().lower()
+                    for name in org_creds_qs.values_list("provider_name", flat=True)
+                    if isinstance(name, str) and name.strip()
+                }
                 # The providers the request may see, as health_check lists them.
-                for cred in _providers_in_scope(
-                    request,
-                    AgentccProviderCredential.no_workspace_objects.filter(
-                        organization=org, is_active=True, deleted=False
-                    ),
-                ):
+                for cred in _providers_in_scope(request, org_creds_qs):
                     db_credentials[cred.provider_name] = {
                         "id": str(cred.id),
                         "display_name": cred.display_name,
@@ -2671,8 +2675,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
 
             gateway_health = {}
+            gw_health_ok = False
             try:
                 provider_health = client.provider_health()
+                gw_health_ok = True
                 gw_providers = provider_health.get("providers", [])
                 if isinstance(gw_providers, list):
                     for p in gw_providers:
@@ -2741,7 +2747,41 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
                 )
 
-            return self._gm.success_response({"providers": merged})
+            payload = {"providers": merged}
+            if gw_health_ok and org is not None:
+                in_scope_providers = {
+                    pid.strip().lower()
+                    for pid in db_credentials
+                    if isinstance(pid, str) and pid.strip()
+                }
+                try:
+                    models_resp = client.get_org_models(str(org.id))
+                    if isinstance(models_resp, dict) and isinstance(
+                        models_resp.get("data"), list
+                    ):
+                        filtered_models = []
+                        for model in models_resp["data"]:
+                            if not isinstance(model, dict):
+                                continue
+                            owner = model.get("owned_by")
+                            owner_key = (
+                                owner.strip().lower() if isinstance(owner, str) else ""
+                            )
+                            if (
+                                owner_key
+                                and owner_key in org_credential_providers
+                                and owner_key not in in_scope_providers
+                            ):
+                                continue
+                            filtered_models.append(model)
+                        payload["gateway_models"] = filtered_models
+                except Exception as e:  # noqa: BLE001 - optional pricing metadata
+                    logger.warning(
+                        "providers_org_models_fetch_failed",
+                        org_id=str(org.id),
+                        **error_log_fields(e),
+                    )
+            return self._gm.success_response(payload)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("providers_error", e, READ_FAILED)
 

@@ -54,6 +54,7 @@ admin GET /-/orgs/{org_id}/catalog/access
 admin GET /-/orgs/{org_id}/config
 admin GET /-/orgs/{org_id}/credits
 admin GET /-/orgs/{org_id}/decisions/models
+admin GET /-/orgs/{org_id}/models
 admin GET /-/orgs/{org_id}/runs/{run_id}/guard
 admin GET /-/shadow/stats
 admin GET /-/telemetry-drops
