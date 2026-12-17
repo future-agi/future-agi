@@ -26,6 +26,7 @@ import {
   hubTabsFor,
   projectKindLabel,
 } from "./insightsHubLinks";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useOrgHeadlines } from "./orgHeadlines";
 import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
@@ -354,8 +355,13 @@ Content.propTypes = {
 
 function PickFrame({ tab, topics }) {
   const { state, projects } = usePickState();
-  // Each card's headline measure is Topics', so it needs Topics on.
-  const headlines = useOrgHeadlines(topics && state === "pick");
+  // Each card's headline measure is Topics', so it needs Topics on, and it is
+  // Insights data: read it only once the organization is known to have
+  // Insights, never before that check (nor without the licence).
+  const insights = useFeatureAllowed(CAPABILITY.INSIGHTS);
+  const headlines = useOrgHeadlines(
+    topics && state === "pick" && insights.allowed && !insights.isLoading,
+  );
   // No first-visit strip here: with no project its links could open
   // nothing. It waits for the first project screen, where they work.
   return (

@@ -93,7 +93,8 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
 
   await test.step('Inspect Map without inferring points from the aggregate totals', async () => {
     await page.getByRole('button', { name: 'View: Outcome bars', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Map', exact: true }).click();
+    // exploreModel.js VIEWS: the Map entry reads "Map", then its one-line detail.
+    await page.getByRole('menuitem', { name: /^Map Every session as a dot/ }).click();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId) && url.searchParams.get('view') === 'map');
     await ui(hubTab(page, 'Topics')).toHaveAttribute('aria-pressed', 'true');
     await ui(page.getByText('No sessions to map', { exact: true })).toBeVisible();

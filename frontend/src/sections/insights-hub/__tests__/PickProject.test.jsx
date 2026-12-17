@@ -45,9 +45,9 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,
   useFeatureAllowed: () => ({
-    allowed: true,
+    allowed: state.insightsAllowed !== false,
     reasonCode: null,
-    isLoading: false,
+    isLoading: Boolean(state.capabilitiesLoading),
     isError: false,
   }),
 }));
@@ -151,6 +151,8 @@ beforeEach(() => {
   state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
   state.headlines = undefined;
   state.headlinesAsked = [];
+  state.insightsAllowed = true;
+  state.capabilitiesLoading = false;
   refetch.mockClear();
   vi.mocked(trackEvent).mockClear();
   vi.mocked(enqueueSnackbar).mockClear();
@@ -534,6 +536,23 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     ).toBeInTheDocument();
     // A project Topics measured nothing for keeps its count alone.
     expect(within(card("Beta")).queryByText(/Resolution rate/)).toBeNull();
+  });
+
+  // The headline is Insights data: it is never read before the licence
+  // check, nor for an organization without Insights.
+  it.each([
+    ["without the Insights licence", { insightsAllowed: false }],
+    ["while the licence check loads", { capabilitiesLoading: true }],
+  ])("reads no measure %s", (_label, caps) => {
+    setTopicsTabOverride(true);
+    Object.assign(state, caps);
+    state.headlines = new Map([
+      ["p1", { label: "Resolution rate · 7 days", text: "71%" }],
+    ]);
+    renderAt("/dashboard/insights/reports");
+    expect(state.headlinesAsked.length).toBeGreaterThan(0);
+    expect(state.headlinesAsked.every((asked) => !asked)).toBe(true);
+    expect(screen.queryByText("71%")).toBeNull();
   });
 
   it("reads no measure while the flag is off", () => {
