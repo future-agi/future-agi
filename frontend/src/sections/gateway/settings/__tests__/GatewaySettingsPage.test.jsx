@@ -245,7 +245,8 @@ describe("Gateway settings page", () => {
       const value = screen.getByText("Org sections enforced").nextElementSibling
         .textContent;
       expect(value).toContain("guardrails");
-      expect(value).not.toContain("cache");
+      // The gateway's own list decides; the org's cache.enabled does not.
+      expect(value.includes("cache")).toBe(sections.includes("cache"));
     },
   );
 

@@ -31,6 +31,9 @@ from tracer.services.clickhouse.skill_replay_errors import (
     SKILL_REPLAY_OVERFLOW_MESSAGE,
     SkillReplayBudgetExceeded,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import (
+    saved_tags_enabled as _saved_tags_enabled,
+)
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -3266,6 +3269,17 @@ class ClickHouseFilterBuilder:
                 operation="contains",
                 index=0,
             )
+            string_param = "latest_filter_json_0_string"
+            if string_param in values_params and _saved_tags_enabled():
+                # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
+                # ``{"name", "color"}`` object: a string value also matches an
+                # object item by its name, never by its colour.
+                predicate = (
+                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                    "toString(JSONType(latest_json_item_0)) = 'Object' "
+                    "AND JSONExtractString(latest_json_item_0, 'name') "
+                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
+                )
             for name, value in values_params.items():
                 # Share the builder's counter, avoiding collisions with both
                 # other tag leaves and graph structured-attribute parameters.
@@ -3298,17 +3312,25 @@ class ClickHouseFilterBuilder:
             {outer_identity} {membership_op} (
                 SELECT {inner_identity}
                 FROM (
-                    SELECT project_id, id,
-                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
-                               {self._TRACE_TAGS_VERSION}) AS latest_native_trace_tags
-                    FROM {self._TRACE_TAGS_TABLE}
-                    WHERE {self._project_scope_predicate()}
-                      {self._candidate_trace_filter("id")}
-                    GROUP BY project_id, id
+                    {self._native_trace_tags_latest_sql()}
                 )
                 WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
             )
         """
+
+    def _native_trace_tags_latest_sql(
+        self, tags_alias: str = "latest_native_trace_tags"
+    ) -> str:
+        """Rows of ``project_id, id, <tags_alias>`` where the last column is
+        the ``(tags, is_deleted)`` tuple the filter matches on."""
+
+        return f"""SELECT project_id, id,
+                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
+                               {self._TRACE_TAGS_VERSION}) AS {tags_alias}
+                    FROM {self._TRACE_TAGS_TABLE}
+                    WHERE {self._project_scope_predicate()}
+                      {self._candidate_trace_filter("id")}
+                    GROUP BY project_id, id"""
 
     def _enduser_dimension_id_subquery(self, inner: str) -> str:
         """Return physical end-user IDs matching one dimension predicate.
@@ -3499,6 +3521,9 @@ class ClickHouseFilterBuilder:
                 case_insensitive=True,
             )
         elif col_id in ("input", "output"):
+            # Trajectory store: this compiler has no logical rewrite for the
+            # stored columns, so it refuses as for a column filter.
+            self._refuse_preview_content_filter(col_id, filter_op)
             # Trace/span input and output columns may store either a plain
             # string (lighthouse-birch) or a JSON-encoded string
             # ("lighthouse-birch"). Normalize JSON string scalars to match
@@ -4142,6 +4167,55 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         return f"end_user_id IN ({', '.join(placeholders)})"
 
+    # Trajectory store: on a compacted side the spans ``input``/``output``
+    # columns (and the lengths materialized from them) hold a preview, not
+    # the content. This compiler has no logical rewrite for them
+    # (``ClickHouseFilterBuilderV2`` has, and sets the flag), so in a scope
+    # that can hold compacted rows a comparison over them refuses rather than
+    # match the preview. Emptiness predicates stay exact: a compacted side
+    # keeps a non-empty preview exactly when its content is non-empty.
+    # NOT_READY reads no state and emits exactly the dev SQL.
+    _TRAJECTORY_LOGICAL_CONTENT = False
+    _TRAJECTORY_PREVIEW_COLUMNS = frozenset(
+        {"input", "output", "input_length", "output_length"}
+    )
+    # On a compacted (items_v1) row ``attributes_extra`` (``span_attributes_raw``
+    # before the v2 column rewrite) no longer holds the promoted content keys:
+    # the collector moves their values into the side's items and writes
+    # sentinel keys in their place. Neither compiler rebuilds that JSON text,
+    # so in a scope that can hold compacted rows a comparison over it refuses
+    # under either compiler rather than match the sentinels. Emptiness
+    # predicates stay exact: such a row keeps its sentinel keys, so it is
+    # non-empty exactly when the inline row would have been.
+    _TRAJECTORY_RAW_ATTRIBUTE_COLUMNS = frozenset(
+        {"attributes_extra", "span_attributes_raw"}
+    )
+
+    def _refuse_preview_content_filter(
+        self, column: str, filter_op: str | None
+    ) -> None:
+        if filter_op in ("is_null", "is_not_null"):
+            return
+        if column.rsplit(".", 1)[-1] in self._TRAJECTORY_RAW_ATTRIBUTE_COLUMNS:
+            code = "logical_attribute_unsupported:raw_attributes_filter"
+        elif (
+            self._TRAJECTORY_LOGICAL_CONTENT
+            or column not in self._TRAJECTORY_PREVIEW_COLUMNS
+        ):
+            return
+        else:
+            code = "logical_v1_content_filter_unsupported"
+        from tracer.services.clickhouse.v2 import trajectory_sql
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        state = trajectory_sql.trajectory_read_state()
+        if state is trajectory_sql.TrajectoryReadState.NOT_READY:
+            return
+        if trajectory_sql.require_logical_reads_for(self.project_ids, state):
+            raise TrajectoryHydrationUnavailable(code)
+
     def _build_column_condition(
         self,
         column: str,
@@ -4150,6 +4224,7 @@ class ClickHouseFilterBuilder:
         filter_value: Any,
     ) -> str | None:
         """Build a condition for a direct column reference."""
+        self._refuse_preview_content_filter(column, filter_op)
         param = self._next_param("col")
         case_insensitive = column in self._CASE_INSENSITIVE_COLUMNS
         if column == "end_user_id" and filter_op in ("equals", "in"):

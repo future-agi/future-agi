@@ -46,14 +46,14 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "1000:1000",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "10001:10001",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # :latest for a build from the newest release's tag; a release
@@ -67,7 +67,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "101:101",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
@@ -1842,8 +1842,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1878,6 +1880,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (
@@ -2285,7 +2305,7 @@ class FrontendEntrypoint(unittest.TestCase):
     def test_default_listener_is_http_only(self):
         result, listen = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+        self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2399,7 +2419,7 @@ class FrontendEntrypoint(unittest.TestCase):
                 FRONTEND_TLS_RELOAD_INTERVAL="1",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
+            self.assertNotIn("listen 8080;", listen)
             self.assertIn("listen 8443 ssl;", listen)
             self.assertIn("listen [::]:8443 ssl;", listen)
             self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)

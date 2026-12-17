@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlparse
 from uuid import UUID
 
 import litellm
+import openai
 import structlog
 
 from tfc.ee_stub import _ee_stub
@@ -70,6 +71,7 @@ from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
+    MissingProviderKeyError,
     UnavailableModelError,
     unavailable_model_message,
 )
@@ -105,7 +107,7 @@ from model_hub.models.develop_dataset import (
     KnowledgeBaseFile,
     Row,
 )
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.models.prompt_folders import PromptFolder
@@ -969,6 +971,24 @@ def _clear_binding_results(binding: PromptEvalConfig) -> None:
             PromptVersion.no_workspace_objects.filter(pk=version.pk).update(
                 evaluation_results=keep
             )
+
+
+def _is_expected_row_failure(exc):
+    """Whether a failed prompt row is an expected user/provider failure.
+
+    RunPrompt re-raises provider errors as a plain ``Exception`` carrying a
+    concise message, so the original error is looked up on the cause/context
+    chain. Expected failures are a missing provider key and any provider API
+    error (litellm's errors all derive from ``openai.APIError``: auth, rate
+    limit, bad request, timeout, ...). Anything else is a bug.
+    """
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (MissingProviderKeyError, openai.APIError)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -2592,7 +2612,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
                 except Exception as e:
-                    logger.exception(f"Error for index {i}: {e}")
+                    if _is_expected_row_failure(e):
+                        # Handled: stored as the row's output and sent to the UI.
+                        logger.warning("Error for index", index=i, error=str(e))
+                    else:
+                        logger.exception("Error for index", index=i)
                     from model_hub.utils.run_prompt_errors import (
                         safe_prompt_run_error,
                     )
@@ -2753,6 +2777,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "eval_group": (
                             config.eval_group.name if config.eval_group else None
                         ),
+                        "pinned_version_id": (
+                            str(config.pinned_version_id)
+                            if config.pinned_version_id
+                            else None
+                        ),
                     }
                 )
 
@@ -2843,6 +2872,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     ),
                 },
             )
+            pinned_version_id = new_config.get("pinned_version_id")
+            if pinned_version_id:
+                # The pin must be a live version of the eval template being
+                # bound here; never accept a version id from another template
+                # (or another organization's template).
+                if not EvalTemplateVersion.objects.filter(
+                    id=pinned_version_id,
+                    eval_template_id=eval_template.id,
+                    deleted=False,
+                ).exists():
+                    return self._gm.bad_request(
+                        "Pinned version does not belong to this evaluation template."
+                    )
             if user_eval_id:
                 try:
                     with transaction.atomic():
@@ -2861,6 +2903,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         prompt_eval.error_localizer = new_config.get(
                             "error_localizer", False
                         )
+                        prompt_eval.pinned_version_id = pinned_version_id
                         prompt_eval.save(
                             update_fields=[
                                 "name",
@@ -2869,6 +2912,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 "config",
                                 "kb",
                                 "error_localizer",
+                                "pinned_version",
                                 "updated_at",
                             ]
                         )
@@ -2886,6 +2930,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     user=request.user,
                     kb=kb,
                     error_localizer=new_config.get("error_localizer", False),
+                    pinned_version_id=pinned_version_id,
                 )
 
             # If is_run is true, run evaluations on specified versions
@@ -2993,6 +3038,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {
                     "message": "Evaluation configuration updated successfully",
                     "prompt_eval_config_id": str(prompt_eval.id),
+                    "pinned_version_id": (
+                        str(prompt_eval.pinned_version_id)
+                        if prompt_eval.pinned_version_id
+                        else None
+                    ),
                 }
             )
 

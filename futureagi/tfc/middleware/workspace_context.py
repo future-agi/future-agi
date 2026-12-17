@@ -3,6 +3,7 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from weakref import ref
 
 from django.utils.deprecation import MiddlewareMixin
 
@@ -22,6 +23,23 @@ _current_user: ContextVar = ContextVar("current_user", default=None)
 # managers then answer no workspace-owned rows. Tasks, jobs and management
 # commands never set it.
 _no_workspace_access: ContextVar = ContextVar("no_workspace_access", default=False)
+
+
+_membership_request: ContextVar = ContextVar("membership_request", default=None)
+
+
+def bind_membership_memo(request, user):
+    request._membership_user = user
+    request._organization_memberships = {}
+    _membership_request.set(ref(request))
+
+
+def membership_memo(user):
+    reference = _membership_request.get()
+    request = reference() if reference is not None else None
+    if request is not None and request._membership_user is user:
+        return request._organization_memberships
+    return None
 
 
 def get_current_workspace():
@@ -89,6 +107,7 @@ def set_workspace_context(
 
 def clear_workspace_context():
     """Remove all per-request context."""
+    _membership_request.set(None)
     _current_workspace.set(None)
     _current_organization.set(None)
     _current_user.set(None)
