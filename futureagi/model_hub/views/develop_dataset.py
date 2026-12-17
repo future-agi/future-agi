@@ -13891,7 +13891,10 @@ class SingleRowEvaluationView(APIView):
                     return self._gm.not_found("Row not found")
 
             # Prepare data for batch processing
-            evaluation_data = {"metric_ids": user_eval_metric_ids, "row_ids": row_ids}
+            evaluation_data: dict[str, Any] = {
+                "metric_ids": user_eval_metric_ids,
+                "row_ids": row_ids,
+            }
             actor_id = getattr(request.user, "id", None)
             if actor_id is not None:
                 evaluation_data["actor_user_id"] = str(actor_id)
