@@ -470,6 +470,49 @@ describe("The Checked strip", () => {
 });
 
 describe("The verdict", () => {
+  it("leads a run that found no cause with its verdict, not a rollout share", () => {
+    const base = explanation().result;
+    state.query = loaded(
+      explanation({
+        result: {
+          verdict: { kind: "timing", headline: "Not sure yet" },
+          cause_event_id: null,
+          comparisons: {},
+          waterfall: [],
+          // The change history saw the prompt version take most sessions.
+          change_journey: {
+            transitions: [
+              {
+                at: "2026-11-24T22:00:00+00:00",
+                kind: "regression",
+                changes: [
+                  {
+                    key: "prompt_version",
+                    before: { label: "v2.3", n: 9, total: 10 },
+                    after: { label: "v2.4", n: 8, total: 10 },
+                    from_share: 0,
+                    to_share: 0.848,
+                  },
+                ],
+                stable: [],
+              },
+            ],
+          },
+          events: base.events,
+        },
+      }),
+    );
+    renderPage();
+    const headline = screen.getByTestId("why-headline");
+    expect(headline).toHaveTextContent(/^Not sure yet · \d changes? fits? by/);
+    expect(headline).not.toHaveTextContent("of known values");
+    // The strip is at rest under the headline, not behind a toggle.
+    expect(strip()).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Attribution checks" }),
+    ).toBeNull();
+  });
+
   it("puts how sure only in the headline's ⓘ, not next to the headline", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
