@@ -31,6 +31,10 @@ export default function LiveBoundary({ projectId, children }) {
   // Settings' "+ Add grouping" opens the New grouping drawer on the page.
   const [adding, setAdding] = useState(false);
   const project = useOutletContext()?.project;
+  const addGrouping = () => {
+    setSettings(false);
+    setAdding(true);
+  };
   const [params, setParams] = useSearchParams();
   const canWrite = useCanStartRuns();
   // ?settings=1 (the hub's "Open Settings") opens the settings once for
@@ -143,10 +147,7 @@ export default function LiveBoundary({ projectId, children }) {
           projectId={projectId}
           projectName={project?.name}
           config={item}
-          onAddGrouping={() => {
-            setSettings(false);
-            setAdding(true);
-          }}
+          onAddGrouping={item.status === "live" ? addGrouping : undefined}
           onClose={() => setSettings(false)}
         />
       )}

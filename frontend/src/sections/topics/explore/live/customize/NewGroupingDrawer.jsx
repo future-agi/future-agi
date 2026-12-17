@@ -234,7 +234,8 @@ export default function NewGroupingDrawer({
   };
   const found = previewGroups(preview.data);
   const running =
-    groups.isPending || (previewId && preview.data?.status === "running");
+    groups.isPending ||
+    (Boolean(previewId) && (preview.data?.status ?? "running") === "running");
   const billed = Boolean(pricing.data?.billed);
   const startCredits = preview.data?.estimate?.credits_30_days;
   const per1k = pricing.data?.per_1k?.topics?.fast;

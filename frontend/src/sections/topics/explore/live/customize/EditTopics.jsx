@@ -217,6 +217,8 @@ export default function EditTopics({
   if (start.current === null && Number.isFinite(history.data?.version))
     start.current = history.data.version;
   const [changes, setChanges] = useState(0);
+  // Whether a new order was saved, so the list stays in it after Done.
+  const ordered = useRef(false);
   const [selected, setSelected] = useState([]);
   const [renaming, setRenaming] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -299,7 +301,12 @@ export default function EditTopics({
     const result = await edit(
       { op: "reorder", order: next.slice(0, MAX_ORDER), topic_ids: [id] },
       movedText(topic?.name ?? "", next.indexOf(id) + 1),
-      { onDone: () => onOrder?.() },
+      {
+        onDone: () => {
+          ordered.current = true;
+          onOrder?.();
+        },
+      },
     );
     if (!result) setOrder(editable.map((t) => t.id));
   };
@@ -313,12 +320,22 @@ export default function EditTopics({
     setFocusId(id);
     commitOrder(id, next);
   };
+  // The drag follows the pointer on the whole page, so a row moving under
+  // it (which can drop pointer capture) never ends the drag early.
   const dragStart = (id) => (event) => {
     if (event.button !== 0 || !canReorder) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
     drag.current = { id, start: order };
     setDragging(id);
+    const stop = () => {
+      document.removeEventListener("pointermove", dragMove);
+      document.removeEventListener("pointerup", stop);
+      document.removeEventListener("pointercancel", stop);
+      dragEnd();
+    };
+    document.addEventListener("pointermove", dragMove);
+    document.addEventListener("pointerup", stop);
+    document.addEventListener("pointercancel", stop);
   };
   const dragMove = (event) => {
     const current = drag.current;
@@ -354,7 +371,11 @@ export default function EditTopics({
     }
     setFinishing(false);
     const moved = Number.isFinite(start.current) && version !== start.current;
-    onDone({ changed: changes > 0 || moved, version });
+    onDone({
+      changed: changes > 0 || moved,
+      version,
+      ordered: ordered.current,
+    });
   };
   const menuTopic = menu ? byId.get(menu.id) : null;
   const closeMenu = () => setMenu(null);
@@ -521,9 +542,6 @@ export default function EditTopics({
                         aria-disabled={!canReorder}
                         onKeyDown={moveKey(topic.id)}
                         onPointerDown={dragStart(topic.id)}
-                        onPointerMove={dragMove}
-                        onPointerUp={dragEnd}
-                        onPointerCancel={dragEnd}
                         sx={{
                           display: "inline-flex",
                           color: "text.tertiary",

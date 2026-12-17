@@ -585,6 +585,8 @@ function ReadyDashboard({
   // Edit topics (the list in edit mode) and the topic list's history.
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
+  // The sort chosen before Edit topics, which reads the list in your order.
+  const sortBefore = useRef(null);
   // The New grouping drawer.
   const [adding, setAdding] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -848,6 +850,7 @@ function ReadyDashboard({
   // sessions first until someone sets one), so moving a topic never
   // re-reads the list under another sort.
   const startEditing = () => {
+    sortBefore.current = params.get("sort");
     change({ view: null, sort: POSITION_SORT.id });
     setSplit(null);
     setEditing(true);
@@ -888,6 +891,8 @@ function ReadyDashboard({
   // Done: whether the list changed and its version, with its history.
   const finishEditing = (summary) => {
     setEditing(false);
+    // The sort before editing comes back, unless a new order was saved.
+    if (!summary.ordered) change({ sort: sortBefore.current });
     enqueueSnackbar(doneText(summary), {
       variant: summary.changed ? "success" : "info",
       action: (key) => (

@@ -225,7 +225,11 @@ describe("Edit topics", () => {
     await waitFor(() => expect(h.run).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() =>
-      expect(onDone).toHaveBeenCalledWith({ changed: true, version: 4 }),
+      expect(onDone).toHaveBeenCalledWith({
+        changed: true,
+        version: 4,
+        ordered: false,
+      }),
     );
   });
 
@@ -233,7 +237,11 @@ describe("Edit topics", () => {
     const { onDone } = setup();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() =>
-      expect(onDone).toHaveBeenCalledWith({ changed: false, version: 3 }),
+      expect(onDone).toHaveBeenCalledWith({
+        changed: false,
+        version: 3,
+        ordered: false,
+      }),
     );
   });
 

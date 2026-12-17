@@ -117,8 +117,12 @@ describe("Setting Topics up", () => {
     expect(screen.getByText("3 topics · 500 sessions")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
     expect(screen.getByText("Found 3 topics in a sample of 500")).toBeVisible();
+    // Basic costs no credits; AI-assisted shows what it costs.
+    expect(screen.queryByText("credits to sort the last 30 days")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
     expect(screen.getByText("credits to sort the last 30 days")).toBeVisible();
     expect(screen.getByText("50")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Basic" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(h.enable).toHaveBeenCalled());
     expect(h.save).toHaveBeenCalledWith({

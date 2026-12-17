@@ -165,7 +165,16 @@ export default function TopicsSettingsDrawer({
   const perWeek = weekUnits(pricing.data, savedRate);
   const credits = (id) =>
     weekCredits({ units: perWeek, rate, per1k: prices[id], basic: false });
-  const week = basic ? 0 : credits(model);
+  // At the saved settings the server's own estimate leads; a change is
+  // priced from what the model read last week.
+  const atSaved =
+    rate === savedRate &&
+    model === (config.reading_model || "fast") &&
+    mode === (config.reading_mode ?? "basic");
+  const serverWeek = pricing.data?.week_estimate?.credits;
+  let week = basic ? 0 : credits(model);
+  if (!basic && atSaved && Number.isFinite(serverWeek))
+    week = Math.round(serverWeek);
   const onCount = Object.values(enabled).filter(Boolean).length;
   const needsConsent = !basic && config.reading_mode !== "model";
   const valid =
@@ -224,7 +233,14 @@ export default function TopicsSettingsDrawer({
       });
       if (result?.reading_mode && result.reading_mode !== mode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
-      await syncAlerts();
+      try {
+        await syncAlerts();
+      } catch (err) {
+        setError(
+          `Settings saved. ${errorMessage(err, "The alerts could not be saved.")}`,
+        );
+        return;
+      }
       if (paused)
         await enable.mutateAsync({ project_id: projectId, confirm: true });
       enqueueSnackbar(

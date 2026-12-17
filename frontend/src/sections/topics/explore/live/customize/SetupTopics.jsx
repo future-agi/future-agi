@@ -260,6 +260,9 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const perWeek = data?.estimate?.credits_per_week;
   const month = data?.estimate?.credits_30_days;
   const busy = save.isPending || enable.isPending;
+  // Basic reads with local embeddings: only AI-assisted costs credits.
+  const showCredits =
+    mode === "model" && Number.isFinite(month) && Number.isFinite(perWeek);
   const unitWord = capitalised(unit);
   const unitChoices =
     config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
@@ -533,7 +536,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       </Step>
       <Step n={3} title="Turn on" state={step === 3 ? "open" : "later"}>
         <Stack gap={1.5}>
-          {Number.isFinite(month) && Number.isFinite(perWeek) && (
+          {showCredits && (
             <Stack direction="row" gap={3} alignItems="flex-end">
               <Box>
                 <Typography variant="m1" component="p">
