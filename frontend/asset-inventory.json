@@ -324,7 +324,6 @@
     "material-symbols:notes",
     "material-symbols:play-arrow-rounded",
     "material-symbols:schedule",
-    "material-symbols:science-outline",
     "material-symbols:stop-rounded",
     "material-symbols:tag",
     "material-symbols:toggle-on-outline",
@@ -481,6 +480,7 @@
     "solar:book-2-linear",
     "solar:book-bookmark-linear",
     "solar:book-linear",
+    "solar:bookmark-bold",
     "solar:bot-bold",
     "solar:bot-linear",
     "solar:box-linear",
@@ -1975,6 +1975,11 @@
       "line": 230
     },
     {
+      "icon": "solar:settings-minimalistic-linear",
+      "file": "src/components/VoiceDetailDrawerV2/ActivityRow.jsx",
+      "line": 85
+    },
+    {
       "icon": "solar:magnifier-linear",
       "file": "src/components/VoiceDetailDrawerV2/AttributesTable.jsx",
       "line": 100
@@ -2177,47 +2182,47 @@
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 366
+      "line": 367
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 391
+      "line": 392
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 403
+      "line": 404
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 457
+      "line": 458
     },
     {
       "icon": "solar:hourglass-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 518
+      "line": 519
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 862
+      "line": 905
     },
     {
       "icon": "solar:close-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 886
+      "line": 929
     },
     {
       "icon": "solar:keyboard-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 937
+      "line": 980
     },
     {
       "icon": "solar:target-linear",
       "file": "src/components/VoiceDetailDrawerV2/TranscriptView.jsx",
-      "line": 1089
+      "line": 1163
     },
     {
       "icon": "solar:chat-round-line-linear",
@@ -2347,17 +2352,17 @@
     {
       "icon": "solar:document-text-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceLeftPanel.jsx",
-      "line": 87
+      "line": 92
     },
     {
       "icon": "solar:list-check-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceLeftPanel.jsx",
-      "line": 94
+      "line": 99
     },
     {
       "icon": "solar:graph-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceLeftPanel.jsx",
-      "line": 99
+      "line": 104
     },
     {
       "icon": "solar:magnifier-linear",
@@ -2392,47 +2397,47 @@
     {
       "icon": "solar:graph-up-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 141
+      "line": 155
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 146
+      "line": 160
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 151
+      "line": 165
     },
     {
       "icon": "solar:list-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 158
+      "line": 172
     },
     {
       "icon": "solar:code-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 164
+      "line": 178
     },
     {
       "icon": "solar:pen-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 170
+      "line": 184
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 178
+      "line": 192
     },
     {
       "icon": "solar:transfer-horizontal-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 411
+      "line": 431
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/VoiceDetailDrawerV2/VoiceRightPanel.jsx",
-      "line": 527
+      "line": 547
     },
     {
       "icon": "solar:alt-arrow-up-linear",
@@ -2453,6 +2458,56 @@
       "icon": "solar:close-linear",
       "file": "src/components/agent-definitions/DeleteAgentDefinitionDialog.jsx",
       "line": 103
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/components/attachments/AttachmentMedia.jsx",
+      "line": 108
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/components/attachments/AttachmentMedia.jsx",
+      "line": 242
+    },
+    {
+      "icon": "solar:file-text-linear",
+      "file": "src/components/attachments/AttachmentMedia.jsx",
+      "line": 242
+    },
+    {
+      "icon": "solar:download-minimalistic-linear",
+      "file": "src/components/attachments/AttachmentMedia.jsx",
+      "line": 265
+    },
+    {
+      "icon": "solar:pause-linear",
+      "file": "src/components/attachments/InlineClipPlayer.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/components/attachments/InlineClipPlayer.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:pause-linear",
+      "file": "src/components/attachments/RecordingAttachmentPlayer.jsx",
+      "line": 291
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/components/attachments/RecordingAttachmentPlayer.jsx",
+      "line": 291
+    },
+    {
+      "icon": "solar:alt-arrow-left-linear",
+      "file": "src/components/attachments/ScreenshotFilmstrip.jsx",
+      "line": 238
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/components/attachments/ScreenshotFilmstrip.jsx",
+      "line": 283
     },
     {
       "icon": "solar:cloud-cross-linear",
@@ -2512,22 +2567,22 @@
     {
       "icon": "solar:pause-linear",
       "file": "src/components/custom-audio/CustomAudioPlayer.jsx",
-      "line": 393
+      "line": 394
     },
     {
       "icon": "solar:play-linear",
       "file": "src/components/custom-audio/CustomAudioPlayer.jsx",
-      "line": 393
+      "line": 394
     },
     {
       "icon": "solar:volume-cross-linear",
       "file": "src/components/custom-audio/CustomAudioPlayer.jsx",
-      "line": 468
+      "line": 469
     },
     {
       "icon": "solar:volume-loud-linear",
       "file": "src/components/custom-audio/CustomAudioPlayer.jsx",
-      "line": 469
+      "line": 470
     },
     {
       "icon": "solar:danger-circle-linear",
@@ -3032,7 +3087,7 @@
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/components/imagine/ImagineChatPanel.jsx",
-      "line": 365
+      "line": 367
     },
     {
       "icon": "solar:stars-minimalistic-linear",
@@ -3082,7 +3137,7 @@
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/components/imagine/WidgetCanvas.jsx",
-      "line": 84
+      "line": 85
     },
     {
       "icon": "solar:danger-circle-linear",
@@ -3157,37 +3212,37 @@
     {
       "icon": "solar:info-circle-linear",
       "file": "src/components/nav-section/horizontal/nav-item.jsx",
-      "line": 79
+      "line": 97
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/nav-section/horizontal/nav-item.jsx",
-      "line": 97
+      "line": 115
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/nav-section/horizontal/nav-item.jsx",
-      "line": 98
+      "line": 116
     },
     {
       "icon": "solar:info-circle-linear",
       "file": "src/components/nav-section/mini/nav-item.jsx",
-      "line": 125
+      "line": 130
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/nav-section/mini/nav-item.jsx",
-      "line": 141
+      "line": 146
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/nav-section/vertical/nav-item.jsx",
-      "line": 174
+      "line": 193
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/nav-section/vertical/nav-item.jsx",
-      "line": 175
+      "line": 194
     },
     {
       "icon": "solar:lock-keyhole-minimalistic-linear",
@@ -3207,37 +3262,42 @@
     {
       "icon": "solar:link-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 51
+      "line": 57
     },
     {
       "icon": "solar:users-group-rounded-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 55
+      "line": 61
     },
     {
       "icon": "solar:user-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 58
+      "line": 64
     },
     {
       "icon": "solar:database-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 59
+      "line": 65
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 65
+      "line": 71
+    },
+    {
+      "icon": "solar:chart-2-linear",
+      "file": "src/components/observe-tabs/ObserveTabBar.jsx",
+      "line": 534
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 479
+      "line": 549
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/observe-tabs/ObserveTabBar.jsx",
-      "line": 575
+      "line": 648
     },
     {
       "icon": "solar:pen-linear",
@@ -3287,7 +3347,7 @@
     {
       "icon": "solar:info-circle-linear",
       "file": "src/components/page-header/PageHeader.jsx",
-      "line": 61
+      "line": 64
     },
     {
       "icon": "solar:trash-bin-trash-bold",
@@ -3677,15 +3737,10 @@
     {
       "icon": "solar:settings-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
-      "line": 15
-    },
-    {
-      "icon": "solar:user-linear",
-      "file": "src/components/traceDetail/ChatMessageView.jsx",
       "line": 16
     },
     {
-      "icon": "solar:bot-linear",
+      "icon": "solar:user-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
       "line": 17
     },
@@ -3695,114 +3750,119 @@
       "line": 18
     },
     {
-      "icon": "solar:toolbox-linear",
+      "icon": "solar:bot-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
       "line": 19
     },
     {
-      "icon": "solar:code-linear",
+      "icon": "solar:toolbox-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
       "line": 20
     },
     {
-      "icon": "solar:programming-linear",
+      "icon": "solar:code-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
       "line": 21
     },
     {
+      "icon": "solar:programming-linear",
+      "file": "src/components/traceDetail/ChatMessageView.jsx",
+      "line": 22
+    },
+    {
       "icon": "solar:brain-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
-      "line": 432
+      "line": 458
     },
     {
       "icon": "solar:arrow-down-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
-      "line": 464
+      "line": 490
     },
     {
       "icon": "solar:arrow-up-linear",
       "file": "src/components/traceDetail/ChatMessageView.jsx",
-      "line": 475
+      "line": 501
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 185
+      "line": 199
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 196
+      "line": 210
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 202
+      "line": 218
     },
     {
       "icon": "solar:quit-full-screen-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 218
+      "line": 234
     },
     {
       "icon": "solar:full-screen-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 219
+      "line": 235
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 227
+      "line": 243
     },
     {
       "icon": "solar:download-minimalistic-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 233
+      "line": 249
     },
     {
       "icon": "solar:share-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 239
+      "line": 255
     },
     {
       "icon": "solar:close-linear",
       "file": "src/components/traceDetail/DrawerHeader.jsx",
-      "line": 259
+      "line": 275
     },
     {
       "icon": "solar:close-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 118
+      "line": 130
     },
     {
       "icon": "solar:link-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 228
+      "line": 240
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 392
+      "line": 416
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 423
+      "line": 447
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 465
+      "line": 489
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 497
+      "line": 521
     },
     {
       "icon": "solar:tuning-2-linear",
       "file": "src/components/traceDetail/DrawerToolbar.jsx",
-      "line": 522
+      "line": 546
     },
     {
       "icon": "solar:target-bold",
@@ -3922,207 +3982,207 @@
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 269
+      "line": 285
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 274
+      "line": 290
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 275
+      "line": 291
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 462
+      "line": 478
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 498
+      "line": 514
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 664
+      "line": 680
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 988
+      "line": 1008
     },
     {
       "icon": "solar:notes-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1055
+      "line": 1075
     },
     {
       "icon": "solar:chevrons-down-up-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1081
+      "line": 1101
     },
     {
       "icon": "solar:chevrons-up-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1082
+      "line": 1102
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1101
+      "line": 1121
     },
     {
       "icon": "solar:tag-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1276
+      "line": 1296
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1328
+      "line": 1348
     },
     {
       "icon": "solar:check-circle-bold",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1397
+      "line": 1417
     },
     {
       "icon": "solar:close-circle-bold",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1397
+      "line": 1417
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1437
+      "line": 1457
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1438
+      "line": 1458
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1494
+      "line": 1514
     },
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1578
+      "line": 1598
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1634
+      "line": 1654
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1635
+      "line": 1655
     },
     {
       "icon": "solar:bell-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1703
+      "line": 1723
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 1871
+      "line": 1891
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2124
+      "line": 2167
     },
     {
       "icon": "solar:list-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2130
+      "line": 2173
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2137
+      "line": 2180
     },
     {
       "icon": "solar:pen-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2142
+      "line": 2185
     },
     {
       "icon": "solar:bell-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2144
+      "line": 2187
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2200
+      "line": 2243
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2232
+      "line": 2275
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2266
+      "line": 2309
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2387
+      "line": 2436
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2440
+      "line": 2489
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2448
+      "line": 2497
     },
     {
       "icon": "solar:bolt-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2584
+      "line": 2658
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2685
+      "line": 2811
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2686
+      "line": 2812
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2931
+      "line": 3063
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2939
+      "line": 3081
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2940
+      "line": 3082
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/components/traceDetail/SpanDetailPane.jsx",
-      "line": 2965
+      "line": 3108
     },
     {
       "icon": "solar:checklist-minimalistic-linear",
@@ -4252,92 +4312,97 @@
     {
       "icon": "solar:database-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 147
+      "line": 156
     },
     {
       "icon": "solar:pen-new-square-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 151
+      "line": 160
     },
     {
       "icon": "solar:gamepad-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 157
+      "line": 166
     },
     {
       "icon": "solar:tag-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 159
+      "line": 168
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 160
+      "line": 169
     },
     {
       "icon": "solar:list-plus-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 164
+      "line": 173
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
+      "line": 183
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 271
+      "line": 290
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 299
+      "line": 318
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 300
+      "line": 319
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 397
+      "line": 416
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 398
+      "line": 417
     },
     {
       "icon": "solar:link-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 665
+      "line": 690
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 676
+      "line": 701
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 688
+      "line": 713
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 1529
+      "line": 1612
     },
     {
       "icon": "solar:close-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 1541
+      "line": 1624
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 1578
+      "line": 1661
     },
     {
       "icon": "solar:cursor-linear",
       "file": "src/components/traceDetail/TraceDetailDrawerV2.jsx",
-      "line": 1900
+      "line": 2014
     },
     {
       "icon": "solar:printer-linear",
@@ -4735,6 +4800,11 @@
       "line": 29
     },
     {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/components/traceDetailDrawer/ContentUnavailableChip.jsx",
+      "line": 33
+    },
+    {
       "icon": "solar:like-linear",
       "file": "src/components/traceDetailDrawer/CustomRenderer/AnnotationValues.jsx",
       "line": 53
@@ -4922,22 +4992,22 @@
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/components/traceDetailDrawer/drawer-right.jsx",
-      "line": 429
+      "line": 439
     },
     {
       "icon": "solar:add-linear",
       "file": "src/components/traceDetailDrawer/drawer-right.jsx",
-      "line": 457
+      "line": 467
     },
     {
       "icon": "solar:pen-linear",
       "file": "src/components/traceDetailDrawer/drawer-right.jsx",
-      "line": 471
+      "line": 481
     },
     {
       "icon": "solar:pen-new-square-linear",
       "file": "src/components/traceDetailDrawer/drawer-right.jsx",
-      "line": 482
+      "line": 492
     },
     {
       "icon": "solar:copy-linear",
@@ -5187,202 +5257,217 @@
     {
       "icon": "solar:chart-square-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 56
-    },
-    {
-      "icon": "solar:database-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 57
-    },
-    {
-      "icon": "solar:key-minimalistic-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 58
-    },
-    {
-      "icon": "solar:checklist-minimalistic-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 59
-    },
-    {
-      "icon": "solar:users-group-rounded-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 60
-    },
-    {
-      "icon": "solar:database-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 61
-    },
-    {
-      "icon": "solar:document-text-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 62
-    },
-    {
-      "icon": "solar:map-arrow-right-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 63
-    },
-    {
-      "icon": "solar:chat-round-line-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 64
-    },
-    {
-      "icon": "solar:routing-2-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 65
-    },
-    {
-      "icon": "solar:notes-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 66
-    },
-    {
-      "icon": "solar:user-plus-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 67
-    },
-    {
-      "icon": "solar:question-circle-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 68
     },
     {
-      "icon": "solar:checklist-linear",
+      "icon": "solar:database-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 69
     },
     {
-      "icon": "solar:box-linear",
+      "icon": "solar:key-minimalistic-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 70
     },
     {
-      "icon": "solar:pen-2-linear",
+      "icon": "solar:checklist-minimalistic-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 71
     },
     {
-      "icon": "solar:book-2-linear",
+      "icon": "solar:users-group-rounded-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 72
     },
     {
-      "icon": "solar:bell-linear",
+      "icon": "solar:database-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 73
     },
     {
-      "icon": "solar:test-tube-linear",
+      "icon": "solar:document-text-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 74
     },
     {
-      "icon": "solar:folder-linear",
+      "icon": "solar:map-arrow-right-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 75
     },
     {
-      "icon": "solar:layers-minimalistic-linear",
+      "icon": "solar:chat-round-line-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 76
     },
     {
-      "icon": "solar:tuning-2-linear",
+      "icon": "solar:routing-2-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 77
     },
     {
-      "icon": "solar:clipboard-check-linear",
+      "icon": "solar:notes-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 78
     },
     {
-      "icon": "solar:bug-linear",
+      "icon": "solar:user-plus-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 79
     },
     {
-      "icon": "solar:user-id-linear",
+      "icon": "solar:question-circle-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 80
     },
     {
-      "icon": "solar:cpu-bolt-linear",
+      "icon": "solar:checklist-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 81
     },
     {
-      "icon": "solar:graph-up-linear",
+      "icon": "solar:box-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 82
     },
     {
-      "icon": "solar:server-square-linear",
+      "icon": "solar:pen-2-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 83
     },
     {
-      "icon": "solar:globus-linear",
+      "icon": "solar:book-2-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 84
     },
     {
-      "icon": "solar:chat-round-line-linear",
+      "icon": "solar:bell-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
       "line": 85
     },
     {
-      "icon": "solar:bug-linear",
+      "icon": "solar:test-tube-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 275
+      "line": 86
     },
     {
-      "icon": "solar:chart-2-linear",
+      "icon": "solar:folder-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 283
+      "line": 87
     },
     {
-      "icon": "mdi:chart-line",
+      "icon": "solar:layers-minimalistic-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 318
-    },
-    {
-      "icon": "solar:server-square-cloud-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 335
-    },
-    {
-      "icon": "solar:magic-stick-3-linear",
-      "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 347
+      "line": 88
     },
     {
       "icon": "solar:tuning-2-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 355
+      "line": 89
+    },
+    {
+      "icon": "solar:clipboard-check-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 90
+    },
+    {
+      "icon": "solar:bug-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 91
+    },
+    {
+      "icon": "solar:user-id-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 92
+    },
+    {
+      "icon": "solar:cpu-bolt-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 93
+    },
+    {
+      "icon": "solar:graph-up-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 94
+    },
+    {
+      "icon": "solar:server-square-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 95
+    },
+    {
+      "icon": "solar:globus-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 96
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 97
+    },
+    {
+      "icon": "solar:cup-star-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 194
+    },
+    {
+      "icon": "solar:bug-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 299
+    },
+    {
+      "icon": "solar:chart-2-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 307
+    },
+    {
+      "icon": "mdi:chart-line",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 345
+    },
+    {
+      "icon": "solar:server-square-cloud-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 362
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 374
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 382
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 489
+      "line": 517
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 523
+      "line": 551
     },
     {
       "icon": "solar:code-linear",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 637
+      "line": 665
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 752
     },
     {
       "icon": "mdi:update",
       "file": "src/layouts/dashboard/config-navigation.jsx",
-      "line": 733
+      "line": 766
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/layouts/dashboard/config-navigation.jsx",
+      "line": 868
     },
     {
       "icon": "flagpack:gb-nir",
@@ -6252,77 +6337,77 @@
     {
       "icon": "solar:flag-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 195
+      "line": 196
     },
     {
       "icon": "solar:target-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 196
+      "line": 197
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 197
+      "line": 198
     },
     {
       "icon": "solar:brain-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 198
+      "line": 199
     },
     {
       "icon": "solar:graph-up-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 220
+      "line": 221
     },
     {
       "icon": "solar:graph-up-linear",
-      "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 233
-    },
-    {
-      "icon": "solar:graph-down-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
       "line": 234
     },
     {
+      "icon": "solar:graph-down-linear",
+      "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
+      "line": 235
+    },
+    {
       "icon": "solar:graph-up-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 490
+      "line": 491
     },
     {
       "icon": "solar:graph-down-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 490
+      "line": 491
     },
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 525
+      "line": 526
     },
     {
       "icon": "solar:speedometer-middle-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 527
+      "line": 528
     },
     {
       "icon": "solar:users-group-rounded-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 528
+      "line": 529
     },
     {
       "icon": "solar:chart-2-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 629
+      "line": 643
     },
     {
       "icon": "solar:graph-up-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 635
+      "line": 649
     },
     {
       "icon": "solar:widget-4-linear",
       "file": "src/pages/dashboard/error-feed/components/TrendsTab.jsx",
-      "line": 643
+      "line": 657
     },
     {
       "icon": "solar:pause-linear",
@@ -6473,6 +6558,11 @@
       "icon": "solar:danger-triangle-linear",
       "file": "src/pages/dashboard/error-feed/epoch/issueEpochView.js",
       "line": 385
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/pages/dashboard/gateway/GatewayKeys.jsx",
+      "line": 42
     },
     {
       "icon": "solar:check-circle-bold",
@@ -6923,6 +7013,16 @@
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/pages/dashboard/settings/UsersCustomModel.jsx",
       "line": 255
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog.jsx",
+      "line": 99
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog.jsx",
+      "line": 100
     },
     {
       "icon": "solar:copy-linear",
@@ -9072,7 +9172,7 @@
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/agents/CallLogs/CallLogsCellRenderer.jsx",
-      "line": 62
+      "line": 81
     },
     {
       "icon": "solar:check-circle-linear",
@@ -9457,57 +9557,57 @@
     {
       "icon": "solar:link-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 214
+      "line": 216
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 225
+      "line": 227
     },
     {
       "icon": "solar:link-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 226
+      "line": 228
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 237
+      "line": 239
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 393
+      "line": 395
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 442
+      "line": 444
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 935
+      "line": 937
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 1013
+      "line": 1015
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 1136
+      "line": 1138
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 1136
+      "line": 1138
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/annotations/queues/annotate/content-panel.jsx",
-      "line": 1536
+      "line": 1549
     },
     {
       "icon": "solar:chat-round-dots-bold",
@@ -9842,22 +9942,22 @@
     {
       "icon": "solar:lock-linear",
       "file": "src/sections/annotations/queues/items/queue-items-table.jsx",
-      "line": 138
+      "line": 160
     },
     {
       "icon": "solar:chat-round-dots-bold",
       "file": "src/sections/annotations/queues/items/queue-items-table.jsx",
-      "line": 449
+      "line": 471
     },
     {
       "icon": "solar:flag-bold",
       "file": "src/sections/annotations/queues/items/queue-items-table.jsx",
-      "line": 458
+      "line": 480
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/annotations/queues/items/queue-items-table.jsx",
-      "line": 510
+      "line": 532
     },
     {
       "icon": "solar:add-linear",
@@ -10012,27 +10112,27 @@
     {
       "icon": "solar:add-linear",
       "file": "src/sections/common/AddData/AddDataSheet.jsx",
-      "line": 990
+      "line": 1054
     },
     {
       "icon": "solar:upload-linear",
       "file": "src/sections/common/AddData/AddDataSheet.jsx",
-      "line": 1120
+      "line": 1184
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/common/AddData/AddDataSheet.jsx",
-      "line": 1288
+      "line": 1352
     },
     {
       "icon": "solar:eye-closed-linear",
       "file": "src/sections/common/AddData/AddDataSheet.jsx",
-      "line": 1377
+      "line": 1441
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/common/AddData/AddDataSheet.jsx",
-      "line": 1412
+      "line": 1476
     },
     {
       "icon": "solar:danger-triangle-linear",
@@ -10042,7 +10142,7 @@
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/common/AddData/GenerateRowsDialog.jsx",
-      "line": 489
+      "line": 493
     },
     {
       "icon": "solar:book-2-linear",
@@ -10112,22 +10212,22 @@
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/common/AddData/PreviewPane.jsx",
-      "line": 215
+      "line": 237
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/common/AddData/PreviewPane.jsx",
-      "line": 250
+      "line": 272
     },
     {
       "icon": "solar:pen-2-linear",
       "file": "src/sections/common/AddData/PreviewPane.jsx",
-      "line": 250
+      "line": 272
     },
     {
       "icon": "solar:inbox-linear",
       "file": "src/sections/common/AddData/PreviewPane.jsx",
-      "line": 567
+      "line": 589
     },
     {
       "icon": "solar:close-linear",
@@ -11292,42 +11392,42 @@
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2400
+      "line": 2410
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2429
+      "line": 2439
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2524
+      "line": 2534
     },
     {
       "icon": "solar:diskette-bold",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2580
+      "line": 2590
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2676
+      "line": 2686
     },
     {
       "icon": "solar:info-circle-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 2952
+      "line": 2957
     },
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 3621
+      "line": 3631
     },
     {
       "icon": "solar:play-circle-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerConfigFull.jsx",
-      "line": 3768
+      "line": 3778
     },
     {
       "icon": "solar:arrow-left-linear",
@@ -11357,12 +11457,12 @@
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/common/EvalPicker/EvalPickerCreateNew.jsx",
-      "line": 1658
+      "line": 1660
     },
     {
       "icon": "solar:play-circle-linear",
       "file": "src/sections/common/EvalPicker/EvalPickerCreateNew.jsx",
-      "line": 1710
+      "line": 1712
     },
     {
       "icon": "solar:add-linear",
@@ -12482,22 +12582,22 @@
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/common/Media/AudioCellPlayer.jsx",
-      "line": 119
+      "line": 284
     },
     {
       "icon": "solar:pause-linear",
       "file": "src/sections/common/Media/AudioCellPlayer.jsx",
-      "line": 121
+      "line": 286
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/common/Media/AudioCellPlayer.jsx",
-      "line": 122
+      "line": 287
     },
     {
       "icon": "solar:soundwave-linear",
       "file": "src/sections/common/Media/AudioCellPlayer.jsx",
-      "line": 130
+      "line": 295
     },
     {
       "icon": "solar:download-minimalistic-linear",
@@ -15387,27 +15487,27 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop/AddRowDrawer/CreateSyntheticData.jsx",
-      "line": 333
+      "line": 323
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/develop/AddRowDrawer/CreateSyntheticData.jsx",
-      "line": 436
+      "line": 426
     },
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/develop/AddRowDrawer/CreateSyntheticDataView.jsx",
-      "line": 415
+      "line": 422
     },
     {
       "icon": "solar:question-circle-linear",
       "file": "src/sections/develop/AddRowDrawer/CreateSyntheticDataView.jsx",
-      "line": 448
+      "line": 455
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop/AddRowDrawer/ExistingDatasetModal.jsx",
-      "line": 597
+      "line": 600
     },
     {
       "icon": "solar:close-linear",
@@ -15842,17 +15942,17 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/AddColumn/ConditionalNode/ConditionalNode.jsx",
-      "line": 658
+      "line": 651
     },
     {
       "icon": "solar:pen-bold",
       "file": "src/sections/develop-detail/AddColumn/ConditionalNode/ConditionalNode.jsx",
-      "line": 728
+      "line": 721
     },
     {
       "icon": "solar:trash-bin-trash-bold",
       "file": "src/sections/develop-detail/AddColumn/ConditionalNode/ConditionalNode.jsx",
-      "line": 735
+      "line": 728
     },
     {
       "icon": "solar:pen-bold",
@@ -15872,7 +15972,7 @@
     {
       "icon": "solar:close-circle-linear",
       "file": "src/sections/develop-detail/AddColumn/ConditionalNode/ConditionalNodeV2.jsx",
-      "line": 258
+      "line": 250
     },
     {
       "icon": "solar:close-linear",
@@ -15905,7 +16005,7 @@
       "line": 10
     },
     {
-      "icon": "material-symbols:toggle-on-outline",
+      "icon": "solar:settings-minimalistic-linear",
       "file": "src/sections/develop-detail/AddColumn/common.js",
       "line": 16
     },
@@ -15915,7 +16015,7 @@
       "line": 22
     },
     {
-      "icon": "tabler:decimal",
+      "icon": "solar:hashtag-linear",
       "file": "src/sections/develop-detail/AddColumn/common.js",
       "line": 28
     },
@@ -16062,7 +16162,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/Annotations/ConfigureAnnotations.jsx",
-      "line": 460
+      "line": 454
     },
     {
       "icon": "solar:code-linear",
@@ -16182,7 +16282,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/BaseColumnsDrawer.jsx",
-      "line": 136
+      "line": 170
     },
     {
       "icon": "solar:trash-bin-trash-bold",
@@ -16262,7 +16362,7 @@
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/develop-detail/Common/EvaluationConfigure/EvaluationConfigureForm.jsx",
-      "line": 1066
+      "line": 1097
     },
     {
       "icon": "solar:add-linear",
@@ -16317,7 +16417,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/CompareDatasetDrawer.jsx",
-      "line": 181
+      "line": 188
     },
     {
       "icon": "solar:close-linear",
@@ -16342,7 +16442,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DataTab/AddEvaluationFeeback/AddEvaluationFeeback.jsx",
-      "line": 324
+      "line": 318
     },
     {
       "icon": "solar:copy-linear",
@@ -16377,7 +16477,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DataTab/ChooseWinnerInCompareData.jsx",
-      "line": 90
+      "line": 88
     },
     {
       "icon": "solar:info-circle-linear",
@@ -16425,12 +16525,12 @@
       "line": 75
     },
     {
-      "icon": "tabler:decimal",
+      "icon": "solar:hashtag-linear",
       "file": "src/sections/develop-detail/DataTab/CustomCompareColumnHeader.jsx",
       "line": 77
     },
     {
-      "icon": "material-symbols:toggle-on-outline",
+      "icon": "solar:settings-minimalistic-linear",
       "file": "src/sections/develop-detail/DataTab/CustomCompareColumnHeader.jsx",
       "line": 80
     },
@@ -16697,7 +16797,7 @@
     {
       "icon": "solar:target-bold",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/ErrorLocalizationSection.jsx",
-      "line": 304
+      "line": 308
     },
     {
       "icon": "solar:danger-circle-linear",
@@ -16750,7 +16850,7 @@
       "line": 172
     },
     {
-      "icon": "material-symbols:data-object",
+      "icon": "solar:code-linear",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/MetadataSection.jsx",
       "line": 178
     },
@@ -16850,7 +16950,7 @@
       "line": 512
     },
     {
-      "icon": "tabler:copy",
+      "icon": "solar:copy-linear",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/RowHeaderPills.jsx",
       "line": 122
     },
@@ -16860,7 +16960,7 @@
       "line": 141
     },
     {
-      "icon": "material-symbols:science-outline",
+      "icon": "solar:test-tube-linear",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/RowHeaderPills.jsx",
       "line": 158
     },
@@ -16905,7 +17005,7 @@
       "line": 95
     },
     {
-      "icon": "material-symbols:science-outline",
+      "icon": "solar:test-tube-linear",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/RowMoreMenu.jsx",
       "line": 103
     },
@@ -16955,7 +17055,7 @@
       "line": 207
     },
     {
-      "icon": "tabler:copy",
+      "icon": "solar:copy-linear",
       "file": "src/sections/develop-detail/DataTab/DatapointDrawerV2/RowRawTab.jsx",
       "line": 207
     },
@@ -17327,12 +17427,12 @@
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/develop-detail/DataTab/DevelopDataV2.jsx",
-      "line": 821
+      "line": 848
     },
     {
       "icon": "solar:dollar-minimalistic-linear",
       "file": "src/sections/develop-detail/DataTab/DevelopDataV2.jsx",
-      "line": 844
+      "line": 871
     },
     {
       "icon": "solar:close-linear",
@@ -17422,7 +17522,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DataTab/DoubleClickEditCell/EditPersona.jsx",
-      "line": 169
+      "line": 161
     },
     {
       "icon": "solar:danger-triangle-linear",
@@ -17452,32 +17552,32 @@
     {
       "icon": "solar:pen-linear",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 536
+      "line": 533
     },
     {
       "icon": "codex:loader",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 616
+      "line": 613
     },
     {
       "icon": "ci:arrow-undo-down-left",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 715
+      "line": 712
     },
     {
       "icon": "ci:arrow-undo-up-right",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 720
+      "line": 717
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 729
+      "line": 726
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DataTab/ImprovePrompt/ImprovePrompt.jsx",
-      "line": 744
+      "line": 741
     },
     {
       "icon": "solar:magnifer-linear",
@@ -17782,17 +17882,17 @@
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/DatasetSummaryTab.jsx",
-      "line": 229
+      "line": 231
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/DatasetSummaryTab.jsx",
-      "line": 273
+      "line": 275
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/DatasetVerdictCard.jsx",
-      "line": 220
+      "line": 223
     },
     {
       "icon": "solar:add-linear",
@@ -17812,17 +17912,17 @@
     {
       "icon": "solar:add-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/EvalsCard/ExperimentEvalsCard.jsx",
-      "line": 113
+      "line": 118
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/EvalsCard/ExperimentEvalsCard.jsx",
-      "line": 144
+      "line": 149
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/EvalsCard/ExperimentEvalsCard.jsx",
-      "line": 144
+      "line": 149
     },
     {
       "icon": "solar:check-circle-linear",
@@ -17850,12 +17950,12 @@
       "line": 125
     },
     {
-      "icon": "tabler:decimal",
+      "icon": "solar:hashtag-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/FilterItems.jsx",
       "line": 127
     },
     {
-      "icon": "material-symbols:toggle-on-outline",
+      "icon": "solar:settings-minimalistic-linear",
       "file": "src/sections/develop-detail/DatasetSummaryTab/FilterItems.jsx",
       "line": 130
     },
@@ -17900,6 +18000,106 @@
       "line": 40
     },
     {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 261
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 277
+    },
+    {
+      "icon": "solar:settings-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 290
+    },
+    {
+      "icon": "solar:share-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 305
+    },
+    {
+      "icon": "solar:test-tube-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 328
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 342
+    },
+    {
+      "icon": "solar:documents-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 348
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 355
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 366
+    },
+    {
+      "icon": "solar:database-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 421
+    },
+    {
+      "icon": "solar:documents-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 434
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 446
+    },
+    {
+      "icon": "solar:lock-keyhole-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 459
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 480
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 489
+    },
+    {
+      "icon": "solar:menu-dots-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 552
+    },
+    {
+      "icon": "solar:arrow-left-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 622
+    },
+    {
+      "icon": "solar:check-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 671
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBar/DatasetHeaderBar.jsx",
+      "line": 683
+    },
+    {
+      "icon": "solar:phone-calling-linear",
+      "file": "src/sections/develop-detail/DevelopBar/ScenariosLine.jsx",
+      "line": 41
+    },
+    {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/ColumnMenu.jsx",
       "line": 263
@@ -17912,17 +18112,17 @@
     {
       "icon": "solar:info-circle-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/CompareDataRightSection.jsx",
-      "line": 219
+      "line": 229
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/CompareDataRightSection.jsx",
-      "line": 234
+      "line": 240
     },
     {
       "icon": "solar:download-minimalistic-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/CompareDataRightSection.jsx",
-      "line": 259
+      "line": 262
     },
     {
       "icon": "solar:crown-linear",
@@ -17935,34 +18135,214 @@
       "line": 33
     },
     {
+      "icon": "solar:close-circle-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
+      "line": 194
+    },
+    {
+      "icon": "solar:round-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
+      "line": 202
+    },
+    {
+      "icon": "solar:link-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
+      "line": 209
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
+      "line": 217
+    },
+    {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
-      "line": 258
+      "line": 279
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopBarLeftSection.jsx",
+      "line": 343
+    },
+    {
+      "icon": "solar:folder-tree-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 176
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 312
+    },
+    {
+      "icon": "solar:database-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 319
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 351
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 352
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 408
+    },
+    {
+      "icon": "solar:columns-3-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 409
+    },
+    {
+      "icon": "solar:folder-tree-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 410
     },
     {
       "icon": "solar:play-linear",
-      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
-      "line": 287
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 411
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 412
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 425
+    },
+    {
+      "icon": "solar:menu-dots-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 473
+    },
+    {
+      "icon": "solar:book-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 492
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 517
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataRightSection.jsx",
+      "line": 569
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
-      "line": 296
+      "line": 642
     },
     {
       "icon": "solar:test-tube-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
-      "line": 322
+      "line": 677
     },
     {
-      "icon": "solar:trash-bin-trash-linear",
+      "icon": "solar:tag-linear",
       "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
-      "line": 328
+      "line": 719
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 723
+    },
+    {
+      "icon": "solar:list-plus-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 747
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 795
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 821
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 842
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 843
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 862
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 876
+    },
+    {
+      "icon": "solar:archive-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 891
+    },
+    {
+      "icon": "solar:tag-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 904
+    },
+    {
+      "icon": "solar:archive-up-bold",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 916
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 965
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 1000
+    },
+    {
+      "icon": "solar:test-tube-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 1012
     },
     {
       "icon": "solar:trash-bin-trash-bold",
       "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
-      "line": 387
+      "line": 1112
+    },
+    {
+      "icon": "solar:restart-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 1238
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 1259
+    },
+    {
+      "icon": "solar:restart-linear",
+      "file": "src/sections/develop-detail/DevelopBarRightSection/DevelopDataSelectionActive.jsx",
+      "line": 1274
     },
     {
       "icon": "solar:close-linear",
@@ -17980,24 +18360,179 @@
       "line": 370
     },
     {
+      "icon": "solar:user-id-linear",
+      "file": "src/sections/develop-detail/Experiment/A2aRunForm.jsx",
+      "line": 245
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/CostEstimateLine.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:dollar-linear",
+      "file": "src/sections/develop-detail/Experiment/CostEstimateLine.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:question-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/DraftCostLine.jsx",
+      "line": 74
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/EstimateDetails.jsx",
+      "line": 44
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/develop-detail/Experiment/EstimateDetails.jsx",
+      "line": 44
+    },
+    {
+      "icon": "solar:code-linear",
+      "file": "src/sections/develop-detail/Experiment/ExternalRunCard.jsx",
+      "line": 97
+    },
+    {
+      "icon": "solar:code-linear",
+      "file": "src/sections/develop-detail/Experiment/ExternalRunCard.jsx",
+      "line": 167
+    },
+    {
+      "icon": "solar:upload-linear",
+      "file": "src/sections/develop-detail/Experiment/ExternalRunCard.jsx",
+      "line": 279
+    },
+    {
+      "icon": "solar:upload-linear",
+      "file": "src/sections/develop-detail/Experiment/ExternalRunCard.jsx",
+      "line": 312
+    },
+    {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/develop-detail/Experiment/ExternalRunWaitingBanner.jsx",
-      "line": 141
+      "line": 148
     },
     {
       "icon": "solar:close-circle-linear",
       "file": "src/sections/develop-detail/Experiment/ExternalRunWaitingBanner.jsx",
-      "line": 175
+      "line": 182
     },
     {
       "icon": "solar:programming-linear",
       "file": "src/sections/develop-detail/Experiment/ExternalRunWaitingBanner.jsx",
-      "line": 285
+      "line": 296
+    },
+    {
+      "icon": "solar:programming-linear",
+      "file": "src/sections/develop-detail/Experiment/HarnessRunCard.jsx",
+      "line": 241
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/develop-detail/Experiment/HarnessRunCard.jsx",
+      "line": 354
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/HarnessRunCard.jsx",
+      "line": 354
+    },
+    {
+      "icon": "solar:lock-linear",
+      "file": "src/sections/develop-detail/Experiment/HarnessRunCard.jsx",
+      "line": 517
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/HarnessRunCard.jsx",
+      "line": 549
+    },
+    {
+      "icon": "solar:plug-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/HttpRunForm.jsx",
+      "line": 162
+    },
+    {
+      "icon": "solar:plug-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/LinkedTracesCard.jsx",
+      "line": 193
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/LinkedTracesCard.jsx",
+      "line": 228
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/LinkedTracesCard.jsx",
+      "line": 337
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/LinkedTracesCard.jsx",
+      "line": 338
+    },
+    {
+      "icon": "solar:toolbox-linear",
+      "file": "src/sections/develop-detail/Experiment/McpToolRunForm.jsx",
+      "line": 240
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/develop-detail/Experiment/McpToolRunForm.jsx",
+      "line": 474
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/NewExperimentButton.jsx",
+      "line": 229
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/NewExperimentButton.jsx",
+      "line": 318
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 1755
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 1784
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 1827
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 1922
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 1973
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 2006
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
+      "line": 2623
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/Experiment/RunExperiment.jsx",
-      "line": 367
+      "line": 2630
     },
     {
       "icon": "basil:copy-outline",
@@ -18010,39 +18545,114 @@
       "line": 170
     },
     {
+      "icon": "solar:alt-arrow-left-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 233
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 249
+    },
+    {
+      "icon": "solar:magnifer-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 266
+    },
+    {
+      "icon": "solar:pen-new-square-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 297
+    },
+    {
+      "icon": "solar:pen-new-square-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 362
+    },
+    {
+      "icon": "solar:arrow-right-up-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 385
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/Experiment/RunTargetPicker.jsx",
+      "line": 395
+    },
+    {
       "icon": "solar:hourglass-line-linear",
       "file": "src/sections/develop-detail/Experiment/RunTray.jsx",
-      "line": 126
+      "line": 128
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/develop-detail/Experiment/RunTray.jsx",
-      "line": 126
+      "line": 129
     },
     {
       "icon": "solar:hourglass-line-linear",
       "file": "src/sections/develop-detail/Experiment/RunTray.jsx",
-      "line": 276
+      "line": 282
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/develop-detail/Experiment/RunTray.jsx",
-      "line": 276
+      "line": 283
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/Experiment/RunTray.jsx",
-      "line": 371
+      "line": 379
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/StartFromExperiment.jsx",
+      "line": 454
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/Experiment/StartItBlock.jsx",
+      "line": 511
+    },
+    {
+      "icon": "solar:arrow-right-up-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/AgentPromptRenderer.jsx",
+      "line": 440
+    },
+    {
+      "icon": "solar:arrow-right-up-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/AgentPromptRenderer.jsx",
+      "line": 564
+    },
+    {
+      "icon": "solar:code-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/AgentPromptRenderer.jsx",
+      "line": 598
+    },
+    {
+      "icon": "solar:code-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/AgentPromptRenderer.jsx",
+      "line": 630
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ConfigureStepExperimentCreation.jsx",
+      "line": 331
     },
     {
       "icon": "solar:check-circle-bold",
-      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/BasicStepExperimentCreation.jsx",
-      "line": 148
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ConfigureStepExperimentCreation.jsx",
+      "line": 517
     },
     {
-      "icon": "solar:alt-arrow-right-linear",
+      "icon": "solar:add-linear",
       "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ConfigureStepLLM.jsx",
-      "line": 260
+      "line": 434
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ConfigureStepLLM.jsx",
+      "line": 595
     },
     {
       "icon": "solar:alt-arrow-up-linear",
@@ -18055,14 +18665,229 @@
       "line": 142
     },
     {
+      "icon": "solar:plug-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/DataStep.jsx",
+      "line": 153
+    },
+    {
+      "icon": "solar:code-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/DataStep.jsx",
+      "line": 156
+    },
+    {
+      "icon": "solar:lock-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/DataStep.jsx",
+      "line": 378
+    },
+    {
+      "icon": "solar:lock-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 477
+    },
+    {
+      "icon": "solar:play-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 529
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 585
+    },
+    {
+      "icon": "solar:flag-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 1240
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 1327
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 1353
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/EvaluationStepExperimentCreation.jsx",
+      "line": 1386
+    },
+    {
       "icon": "solar:graph-linear",
       "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/NewModelRenderWithParamsTool.jsx",
-      "line": 161
+      "line": 368
+    },
+    {
+      "icon": "solar:transfer-horizontal-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ReviewStep.jsx",
+      "line": 393
+    },
+    {
+      "icon": "solar:bolt-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ReviewStep.jsx",
+      "line": 426
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ReviewStep.jsx",
+      "line": 822
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/ReviewStep.jsx",
+      "line": 854
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/develop-detail/Experiment/StepperComponentExperiment/VersionMenuSelect.jsx",
       "line": 60
+    },
+    {
+      "icon": "solar:danger-triangle-bold",
+      "file": "src/sections/develop-detail/Experiment/StepperForExperiment.jsx",
+      "line": 58
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 169
+    },
+    {
+      "icon": "solar:toolbox-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 297
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 306
+    },
+    {
+      "icon": "solar:toolbox-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 330
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 337
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 432
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 453
+    },
+    {
+      "icon": "solar:settings-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 461
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 499
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 510
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/ToolModesBlock.jsx",
+      "line": 652
+    },
+    {
+      "icon": "solar:magnifer-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 133
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 499
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 506
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 589
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 637
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 682
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 721
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 721
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 804
+    },
+    {
+      "icon": "solar:transfer-vertical-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 888
+    },
+    {
+      "icon": "solar:arrow-right-up-linear",
+      "file": "src/sections/develop-detail/Experiment/TryOnOneRow.jsx",
+      "line": 898
+    },
+    {
+      "icon": "solar:check-circle-bold",
+      "file": "src/sections/develop-detail/Experiment/VariableMappingTable.jsx",
+      "line": 523
+    },
+    {
+      "icon": "solar:danger-triangle-bold",
+      "file": "src/sections/develop-detail/Experiment/VariableMappingTable.jsx",
+      "line": 523
+    },
+    {
+      "icon": "solar:danger-triangle-bold",
+      "file": "src/sections/develop-detail/Experiment/VariableMappingTable.jsx",
+      "line": 536
+    },
+    {
+      "icon": "solar:danger-triangle-bold",
+      "file": "src/sections/develop-detail/Experiment/VariableMappingTable.jsx",
+      "line": 578
+    },
+    {
+      "icon": "solar:phone-calling-linear",
+      "file": "src/sections/develop-detail/Experiment/VoiceRunForm.jsx",
+      "line": 129
+    },
+    {
+      "icon": "solar:hourglass-linear",
+      "file": "src/sections/develop-detail/Experiment/WaitingForResultsPanel.jsx",
+      "line": 579
     },
     {
       "icon": "solar:add-linear",
@@ -18090,24 +18915,459 @@
       "line": 33
     },
     {
-      "icon": "solar:trash-bin-trash-bold",
-      "file": "src/sections/develop-detail/ExperimentTab/ConfirmDeleteDatasets.jsx",
-      "line": 40
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ComparePairPicker.jsx",
+      "line": 73
     },
     {
-      "icon": "solar:trash-bin-trash-bold",
-      "file": "src/sections/develop-detail/ExperimentTab/CustomStatusBar.jsx",
-      "line": 78
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/CompareWithPicker.jsx",
+      "line": 98
+    },
+    {
+      "icon": "solar:key-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/CompareWithPicker.jsx",
+      "line": 178
+    },
+    {
+      "icon": "solar:arrow-up-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/EvalHeader.jsx",
+      "line": 10
+    },
+    {
+      "icon": "solar:arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/EvalHeader.jsx",
+      "line": 10
+    },
+    {
+      "icon": "solar:graph-up-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/EvalHeader.jsx",
+      "line": 27
+    },
+    {
+      "icon": "solar:graph-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/EvalHeader.jsx",
+      "line": 27
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentMetricStrip.jsx",
+      "line": 208
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
-      "line": 171
+      "line": 352
     },
     {
-      "icon": "solar:clock-circle-linear",
-      "file": "src/sections/develop-detail/ExperimentTab/customColHeaderRenderer.jsx",
-      "line": 25
+      "icon": "solar:documents-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 361
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 372
+    },
+    {
+      "icon": "solar:flag-bold",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 381
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 392
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 412
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 420
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 558
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 588
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/ExperimentTabHeader.jsx",
+      "line": 632
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardAnswer.jsx",
+      "line": 210
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardAnswer.jsx",
+      "line": 851
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardAnswer.jsx",
+      "line": 1247
+    },
+    {
+      "icon": "solar:question-circle-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardCells.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:bot-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardCells.jsx",
+      "line": 586
+    },
+    {
+      "icon": "solar:map-arrow-right-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardCells.jsx",
+      "line": 720
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardCells.jsx",
+      "line": 759
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 433
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 446
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 461
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 475
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 501
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 509
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 530
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 543
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 554
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardGrid.jsx",
+      "line": 1359
+    },
+    {
+      "icon": "solar:test-tube-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardStates.jsx",
+      "line": 257
+    },
+    {
+      "icon": "solar:add-circle-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardStates.jsx",
+      "line": 483
+    },
+    {
+      "icon": "solar:filter-outline",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardStates.jsx",
+      "line": 507
+    },
+    {
+      "icon": "solar:hourglass-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardSummaryCells.jsx",
+      "line": 317
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 36
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 122
+    },
+    {
+      "icon": "solar:check-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 145
+    },
+    {
+      "icon": "solar:chevrons-up-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 202
+    },
+    {
+      "icon": "solar:chevrons-down-up-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 218
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/LeaderboardToolbarMenus.jsx",
+      "line": 432
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RowHoverActions.jsx",
+      "line": 130
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 186
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 205
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 212
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 224
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 244
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 246
+    },
+    {
+      "icon": "solar:flag-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 253
+    },
+    {
+      "icon": "solar:flag-bold",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 253
+    },
+    {
+      "icon": "solar:git-branch-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 267
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 291
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 293
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 307
+    },
+    {
+      "icon": "solar:stop-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 326
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 336
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 352
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 362
+    },
+    {
+      "icon": "solar:cloud-upload-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 374
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 385
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 391
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 399
+    },
+    {
+      "icon": "solar:documents-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 424
+    },
+    {
+      "icon": "solar:documents-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 451
+    },
+    {
+      "icon": "solar:pen-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 459
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 469
+    },
+    {
+      "icon": "solar:square-top-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 499
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 513
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 528
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 546
+    },
+    {
+      "icon": "solar:menu-dots-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 687
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 746
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 753
+    },
+    {
+      "icon": "solar:scale-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunRowMenu.jsx",
+      "line": 770
+    },
+    {
+      "icon": "solar:stop-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunStatusCell.jsx",
+      "line": 50
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/RunStatusCell.jsx",
+      "line": 58
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 412
+    },
+    {
+      "icon": "solar:columns-2-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 433
+    },
+    {
+      "icon": "solar:users-group-rounded-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 449
+    },
+    {
+      "icon": "solar:flag-bold",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 467
+    },
+    {
+      "icon": "solar:git-branch-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 475
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 493
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 494
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SelectionBar.jsx",
+      "line": 547
+    },
+    {
+      "icon": "solar:arrow-up-bold",
+      "file": "src/sections/develop-detail/ExperimentTab/SummaryHeader.jsx",
+      "line": 9
+    },
+    {
+      "icon": "solar:arrow-down-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/SummaryHeader.jsx",
+      "line": 9
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/UploadResultsPopover.jsx",
+      "line": 42
     },
     {
       "icon": "solar:chat-square-code-linear",
@@ -18143,6 +19403,11 @@
       "icon": "solar:share-circle-linear",
       "file": "src/sections/develop-detail/ExperimentTab/leaderboardModel.js",
       "line": 99
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/develop-detail/ExperimentTab/numbersLoading.jsx",
+      "line": 123
     },
     {
       "icon": "solar:add-linear",
@@ -18247,12 +19512,12 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/Review/StartReviewDialog.jsx",
-      "line": 573
+      "line": 577
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/develop-detail/Review/useRescoreOnVersion.jsx",
-      "line": 67
+      "line": 70
     },
     {
       "icon": "solar:minus-linear",
@@ -18277,12 +19542,12 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/RunPrompt/RunPrompt.jsx",
-      "line": 1858
+      "line": 1857
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/develop-detail/RunPrompt/RunPrompt.jsx",
-      "line": 2199
+      "line": 2198
     },
     {
       "icon": "solar:close-linear",
@@ -18435,7 +19700,7 @@
       "line": 460
     },
     {
-      "icon": "material-symbols:science-outline",
+      "icon": "solar:test-tube-linear",
       "file": "src/sections/develop-detail/TaskSuite/itemModel.js",
       "line": 472
     },
@@ -19122,22 +20387,22 @@
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/evals/components/EvalDetailPage.jsx",
-      "line": 2203
+      "line": 2204
     },
     {
       "icon": "solar:play-circle-linear",
       "file": "src/sections/evals/components/EvalDetailPage.jsx",
-      "line": 2248
+      "line": 2249
     },
     {
       "icon": "solar:diskette-linear",
       "file": "src/sections/evals/components/EvalDetailPage.jsx",
-      "line": 2288
+      "line": 2289
     },
     {
       "icon": "solar:diskette-linear",
       "file": "src/sections/evals/components/EvalDetailPage.jsx",
-      "line": 2324
+      "line": 2325
     },
     {
       "icon": "solar:like-bold",
@@ -19592,207 +20857,207 @@
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 98
+      "line": 99
     },
     {
       "icon": "solar:bot-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 104
+      "line": 105
     },
     {
       "icon": "solar:bolt-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 110
+      "line": 111
     },
     {
       "icon": "solar:code-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 154
+      "line": 155
     },
     {
       "icon": "solar:table-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 161
+      "line": 162
     },
     {
       "icon": "solar:phone-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 167
+      "line": 168
     },
     {
       "icon": "solar:layers-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 173
+      "line": 174
     },
     {
       "icon": "solar:folder-tree-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 179
+      "line": 180
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 185
+      "line": 186
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 294
+      "line": 295
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 450
+      "line": 451
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 460
+      "line": 461
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 475
+      "line": 476
     },
     {
       "icon": "mdi:blank",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 475
+      "line": 476
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 512
+      "line": 513
     },
     {
       "icon": "mdi:blank",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 512
+      "line": 513
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 567
+      "line": 568
     },
     {
       "icon": "mdi:blank",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 567
+      "line": 568
     },
     {
       "icon": "solar:pen-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 600
+      "line": 601
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 613
+      "line": 614
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 632
+      "line": 633
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1097
+      "line": 1104
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1137
+      "line": 1144
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1157
+      "line": 1164
     },
     {
       "icon": "solar:global-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1166
+      "line": 1173
     },
     {
       "icon": "solar:book-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1260
+      "line": 1269
     },
     {
       "icon": "solar:layers-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1302
+      "line": 1311
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1374
+      "line": 1383
     },
     {
       "icon": "solar:magnifer-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1423
+      "line": 1432
     },
     {
       "icon": "solar:box-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1550
+      "line": 1559
     },
     {
       "icon": "solar:global-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1628
+      "line": 1637
     },
     {
       "icon": "solar:widget-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1691
+      "line": 1699
     },
     {
       "icon": "solar:book-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1699
+      "line": 1707
     },
     {
       "icon": "solar:layers-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1705
+      "line": 1713
     },
     {
       "icon": "solar:notes-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1711
+      "line": 1719
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1754
+      "line": 1762
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1785
+      "line": 1793
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1826
+      "line": 1834
     },
     {
       "icon": "solar:settings-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1856
+      "line": 1866
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 1902
+      "line": 1914
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/evals/components/ModelSelector.jsx",
-      "line": 2014
+      "line": 2026
     },
     {
       "icon": "solar:info-circle-bold",
@@ -19907,72 +21172,72 @@
     {
       "icon": "solar:play-linear",
       "file": "src/sections/evals/components/TestPlayground.jsx",
-      "line": 1220
+      "line": 1222
     },
     {
       "icon": "solar:history-linear",
       "file": "src/sections/evals/components/TestPlayground.jsx",
-      "line": 1258
+      "line": 1260
     },
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/evals/components/TestPlayground.jsx",
-      "line": 1882
+      "line": 1886
     },
     {
       "icon": "solar:star-bold",
       "file": "src/sections/evals/components/TestPlayground.jsx",
-      "line": 1917
+      "line": 1921
     },
     {
       "icon": "solar:restart-bold",
       "file": "src/sections/evals/components/TestPlayground.jsx",
-      "line": 1940
+      "line": 1944
     },
     {
       "icon": "solar:layers-outline",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 162
+      "line": 167
     },
     {
       "icon": "solar:flow-outline",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 163
+      "line": 168
     },
     {
       "icon": "solar:chat-line-outline",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 164
+      "line": 169
     },
     {
       "icon": "solar:code-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 461
+      "line": 466
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 474
+      "line": 479
     },
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 2165
+      "line": 2220
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 2180
+      "line": 2235
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 2227
+      "line": 2282
     },
     {
       "icon": "solar:table-linear",
       "file": "src/sections/evals/components/TracingTestMode.jsx",
-      "line": 2517
+      "line": 2572
     },
     {
       "icon": "solar:star-bold",
@@ -20827,7 +22092,7 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/experiment-detail/ExperimentSummary/ChooseWinnerDrawer.jsx",
-      "line": 139
+      "line": 138
     },
     {
       "icon": "solar:notes-linear",
@@ -23227,22 +24492,22 @@
     {
       "icon": "solar:check-linear",
       "file": "src/sections/gateway/GatewayOverviewSection.jsx",
-      "line": 241
+      "line": 253
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/gateway/GatewayOverviewSection.jsx",
-      "line": 241
+      "line": 253
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/gateway/GatewayOverviewSection.jsx",
-      "line": 338
+      "line": 350
     },
     {
       "icon": "solar:heart-pulse-linear",
       "file": "src/sections/gateway/GatewayOverviewSection.jsx",
-      "line": 339
+      "line": 351
     },
     {
       "icon": "solar:menu-dots-bold",
@@ -23297,7 +24562,7 @@
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/gateway/connectors/IntegrationsSection.jsx",
-      "line": 1907
+      "line": 1911
     },
     {
       "icon": "solar:chart-2-linear",
@@ -23317,22 +24582,22 @@
     {
       "icon": "solar:lock-keyhole-bold",
       "file": "src/sections/gateway/connectors/components/ConnectionScopePicker.jsx",
-      "line": 51
+      "line": 53
     },
     {
       "icon": "solar:users-group-rounded-bold",
       "file": "src/sections/gateway/connectors/components/ConnectionScopePicker.jsx",
-      "line": 51
+      "line": 53
     },
     {
       "icon": "solar:lock-keyhole-bold",
       "file": "src/sections/gateway/connectors/components/ConnectionScopePicker.jsx",
-      "line": 192
+      "line": 175
     },
     {
       "icon": "solar:users-group-rounded-bold",
       "file": "src/sections/gateway/connectors/components/ConnectionScopePicker.jsx",
-      "line": 193
+      "line": 176
     },
     {
       "icon": "solar:check-read-linear",
@@ -23352,32 +24617,32 @@
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 422
+      "line": 396
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 423
+      "line": 397
     },
     {
       "icon": "solar:shield-keyhole-linear",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 454
+      "line": 563
     },
     {
       "icon": "solar:key-minimalistic-linear",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 462
+      "line": 572
     },
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 673
+      "line": 740
     },
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/gateway/connectors/components/UniversalMcpModal.jsx",
-      "line": 674
+      "line": 741
     },
     {
       "icon": "solar:plug-circle-linear",
@@ -23562,12 +24827,12 @@
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/gateway/logs/SessionExplorer.jsx",
-      "line": 300
+      "line": 310
     },
     {
       "icon": "solar:users-group-rounded-linear",
       "file": "src/sections/gateway/logs/SessionExplorer.jsx",
-      "line": 381
+      "line": 391
     },
     {
       "icon": "solar:close-linear",
@@ -23652,17 +24917,17 @@
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/gateway/providers/AccountPoolsAnalyticsTab.jsx",
-      "line": 548
+      "line": 578
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/gateway/providers/AccountPoolsAnalyticsTab.jsx",
-      "line": 560
+      "line": 590
     },
     {
       "icon": "solar:code-square-linear",
       "file": "src/sections/gateway/providers/AccountPoolsPanel.jsx",
-      "line": 699
+      "line": 707
     },
     {
       "icon": "solar:alt-arrow-up-linear",
@@ -23747,62 +25012,62 @@
     {
       "icon": "solar:bot-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 120
+      "line": 116
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 137
+      "line": 133
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 260
+      "line": 256
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 261
+      "line": 257
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 376
+      "line": 372
     },
     {
       "icon": "solar:wallet-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 564
+      "line": 569
     },
     {
       "icon": "solar:users-group-rounded-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 711
+      "line": 716
     },
     {
       "icon": "solar:user-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 719
+      "line": 724
     },
     {
       "icon": "solar:key-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 727
+      "line": 732
     },
     {
       "icon": "solar:tag-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 736
+      "line": 741
     },
     {
       "icon": "solar:banknote-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 749
+      "line": 754
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/gateway/settings/BudgetsConfigTab.jsx",
-      "line": 825
+      "line": 830
     },
     {
       "icon": "solar:pen-linear",
@@ -24107,27 +25372,32 @@
     {
       "icon": "solar:shield-keyhole-linear",
       "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
-      "line": 141
+      "line": 199
     },
     {
       "icon": "solar:global-linear",
       "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
-      "line": 163
+      "line": 221
+    },
+    {
+      "icon": "solar:database-linear",
+      "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
+      "line": 342
     },
     {
       "icon": "solar:eye-closed-linear",
       "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
-      "line": 280
+      "line": 374
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
-      "line": 409
+      "line": 503
     },
     {
       "icon": "solar:toolbox-linear",
       "file": "src/sections/gateway/settings/SecurityConfigTab.jsx",
-      "line": 481
+      "line": 575
     },
     {
       "icon": "solar:add-circle-linear",
@@ -24290,24 +25560,94 @@
       "line": 1141
     },
     {
-      "icon": "solar:chat-round-line-linear",
-      "file": "src/sections/insights-hub/HubFrame.jsx",
-      "line": 22
+      "icon": "solar:graph-up-linear",
+      "file": "src/sections/insights-hub/ChangeTemplate.jsx",
+      "line": 57
     },
     {
-      "icon": "solar:document-text-linear",
+      "icon": "solar:close-linear",
+      "file": "src/sections/insights-hub/HubFirstVisitStrip.jsx",
+      "line": 141
+    },
+    {
+      "icon": "solar:widget-4-linear",
       "file": "src/sections/insights-hub/HubFrame.jsx",
-      "line": 27
+      "line": 59
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 64
+    },
+    {
+      "icon": "solar:stars-minimalistic-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 69
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 323
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 375
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 435
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 481
+    },
+    {
+      "icon": "solar:calendar-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 674
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/insights-hub/HubFrame.jsx",
+      "line": 677
+    },
+    {
+      "icon": "solar:chat-line-linear",
+      "file": "src/sections/insights-hub/HubTopicsHow.jsx",
+      "line": 67
+    },
+    {
+      "icon": "solar:notes-linear",
+      "file": "src/sections/insights-hub/HubTopicsHow.jsx",
+      "line": 72
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/insights-hub/HubTopicsHow.jsx",
+      "line": 77
+    },
+    {
+      "icon": "solar:clock-circle-linear",
+      "file": "src/sections/insights-hub/HubTopicsHow.jsx",
+      "line": 82
+    },
+    {
+      "icon": "solar:moon-linear",
+      "file": "src/sections/insights-hub/HubTopicsHow.jsx",
+      "line": 211
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/insights-hub/PickProject.jsx",
+      "line": 220
     },
     {
       "icon": "solar:widget-linear",
       "file": "src/sections/insights-hub/PickProject.jsx",
-      "line": 45
-    },
-    {
-      "icon": "solar:widget-linear",
-      "file": "src/sections/insights-hub/PickProject.jsx",
-      "line": 62
+      "line": 296
     },
     {
       "icon": "solar:magnifier-linear",
@@ -25317,17 +26657,17 @@
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/project/ProjectWrapperView.jsx",
-      "line": 277
+      "line": 323
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/project/ProjectWrapperView.jsx",
-      "line": 280
+      "line": 326
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/project/ProjectWrapperView.jsx",
-      "line": 300
+      "line": 346
     },
     {
       "icon": "solar:add-linear",
@@ -25547,127 +26887,132 @@
     {
       "icon": "solar:user-circle-linear",
       "file": "src/sections/projects/Insights/AskPanel.jsx",
-      "line": 157
+      "line": 160
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/Insights/AskPanel.jsx",
-      "line": 485
+      "line": 488
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/projects/Insights/AskPanel.jsx",
-      "line": 554
+      "line": 557
     },
     {
       "icon": "solar:round-arrow-up-bold",
       "file": "src/sections/projects/Insights/AskPanel.jsx",
-      "line": 602
+      "line": 605
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 134
+      "line": 141
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 135
+      "line": 142
     },
     {
       "icon": "solar:arrow-up-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 481
+      "line": 488
     },
     {
       "icon": "solar:arrow-down-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 481
+      "line": 488
     },
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 611
+      "line": 618
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 619
+      "line": 626
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 856
+      "line": 863
     },
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 891
+      "line": 906
     },
     {
       "icon": "solar:structure-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 908
+      "line": 923
     },
     {
       "icon": "solar:list-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 924
+      "line": 939
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 987
+      "line": 1025
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 1074
+      "line": 1120
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/projects/Insights/CategoryExplorer.jsx",
-      "line": 1264
+      "line": 1310
     },
     {
       "icon": "solar:arrow-up-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 165
+      "line": 173
     },
     {
       "icon": "solar:arrow-down-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 167
+      "line": 175
     },
     {
       "icon": "solar:minus-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 168
+      "line": 176
     },
     {
       "icon": "solar:user-block-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 255
+      "line": 263
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/projects/Insights/CategoryTable.jsx",
+      "line": 331
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 380
+      "line": 442
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 381
+      "line": 443
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 443
+      "line": 512
     },
     {
       "icon": "solar:columns-3-linear",
       "file": "src/sections/projects/Insights/CategoryTable.jsx",
-      "line": 483
+      "line": 573
     },
     {
       "icon": "solar:arrow-up-linear",
@@ -25692,47 +27037,77 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/Insights/ExamplePanel.jsx",
-      "line": 397
+      "line": 449
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/ExamplePanel.jsx",
-      "line": 445
+      "line": 513
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/projects/Insights/ExamplePanel.jsx",
-      "line": 634
+      "line": 761
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/projects/Insights/Findings.jsx",
-      "line": 132
+      "line": 153
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/projects/Insights/Findings.jsx",
+      "line": 212
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/projects/Insights/Findings.jsx",
+      "line": 213
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/projects/Insights/Findings.jsx",
+      "line": 355
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/projects/Insights/Findings.jsx",
+      "line": 396
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/projects/Insights/Findings.jsx",
-      "line": 235
+      "line": 464
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/projects/Insights/Findings.jsx",
+      "line": 500
     },
     {
       "icon": "solar:shield-check-linear",
       "file": "src/sections/projects/Insights/Findings.jsx",
-      "line": 237
+      "line": 502
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/projects/Insights/Findings.jsx",
-      "line": 238
+      "line": 503
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/projects/Insights/Highlights.jsx",
+      "line": 261
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/projects/Insights/Highlights.jsx",
-      "line": 127
+      "line": 315
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/Insights/Highlights.jsx",
-      "line": 127
+      "line": 315
     },
     {
       "icon": "solar:chart-square-linear",
@@ -25740,44 +27115,59 @@
       "line": 17
     },
     {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/projects/Insights/InsightsView.jsx",
+      "line": 198
+    },
+    {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/Insights/MethodNote.jsx",
-      "line": 137
+      "line": 143
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/MethodNote.jsx",
-      "line": 138
+      "line": 144
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/projects/Insights/MethodNote.jsx",
+      "line": 222
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/projects/Insights/NewReport.jsx",
+      "line": 331
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 598
+      "line": 743
     },
     {
       "icon": "solar:link-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 607
+      "line": 752
     },
     {
       "icon": "solar:checklist-minimalistic-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 687
+      "line": 832
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 865
+      "line": 1070
     },
     {
       "icon": "solar:eye-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 943
+      "line": 1148
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/projects/Insights/NewReport.jsx",
-      "line": 1087
+      "line": 1292
     },
     {
       "icon": "solar:close-linear",
@@ -25812,77 +27202,82 @@
     {
       "icon": "solar:pen-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 172
+      "line": 184
     },
     {
       "icon": "solar:layers-minimalistic-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 217
+      "line": 242
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 311
+      "line": 336
     },
     {
       "icon": "solar:settings-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 321
+      "line": 346
     },
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 333
+      "line": 358
     },
     {
       "icon": "solar:widget-add-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 351
+      "line": 376
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/projects/Insights/ReportPage.jsx",
-      "line": 367
+      "line": 392
     },
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 216
+      "line": 228
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 234
+      "line": 246
     },
     {
       "icon": "solar:pen-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 246
+      "line": 258
     },
     {
       "icon": "solar:trash-bin-trash-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 258
+      "line": 270
     },
     {
       "icon": "solar:double-alt-arrow-right-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 619
+      "line": 701
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 628
+      "line": 710
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 663
+      "line": 745
     },
     {
       "icon": "solar:double-alt-arrow-left-linear",
       "file": "src/sections/projects/Insights/ReportRail.jsx",
-      "line": 675
+      "line": 757
+    },
+    {
+      "icon": "solar:magnifer-linear",
+      "file": "src/sections/projects/Insights/ReportRail.jsx",
+      "line": 774
     },
     {
       "icon": "solar:check-read-linear",
@@ -25897,12 +27292,12 @@
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/projects/Insights/TrendCard.jsx",
-      "line": 396
+      "line": 397
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/projects/Insights/TrendCard.jsx",
-      "line": 416
+      "line": 417
     },
     {
       "icon": "solar:chat-round-line-linear",
@@ -26002,12 +27397,12 @@
     {
       "icon": "solar:calendar-linear",
       "file": "src/sections/projects/LLMTracing/DateRangePill.jsx",
-      "line": 74
+      "line": 85
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/DateRangePill.jsx",
-      "line": 75
+      "line": 86
     },
     {
       "icon": "solar:alt-arrow-right-linear",
@@ -26202,32 +27597,32 @@
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1213
+      "line": 1254
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1267
+      "line": 1308
     },
     {
       "icon": "solar:calendar-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1396
+      "line": 1437
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1398
+      "line": 1439
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1450
+      "line": 1491
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/projects/LLMTracing/GraphSection/PrimaryGraph.jsx",
-      "line": 1453
+      "line": 1494
     },
     {
       "icon": "solar:alt-arrow-left-linear",
@@ -26357,257 +27752,327 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/QuestionEditor.jsx",
-      "line": 88
+      "line": 104
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/QuestionEditor.jsx",
+      "line": 130
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/QuestionEditor.jsx",
-      "line": 173
+      "line": 229
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
+      "line": 174
+    },
+    {
+      "icon": "solar:widget-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
+      "line": 663
     },
     {
       "icon": "solar:eye-scan-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 441
+      "line": 663
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
+      "line": 1089
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 1258
+      "line": 1774
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
+      "line": 1840
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
+      "line": 1888
     },
     {
       "icon": "solar:history-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 1316
+      "line": 1949
     },
     {
       "icon": "solar:wallet-money-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 1401
+      "line": 2040
     },
     {
       "icon": "solar:wallet-money-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 1435
+      "line": 2074
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskComposer.jsx",
-      "line": 1503
+      "line": 2142
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskPage.jsx",
-      "line": 173
+      "line": 191
     },
     {
       "icon": "solar:double-alt-arrow-right-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 423
+      "line": 443
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 428
+      "line": 448
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 464
+      "line": 487
     },
     {
       "icon": "solar:double-alt-arrow-left-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 476
+      "line": 499
     },
     {
       "icon": "solar:magnifer-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 491
+      "line": 514
     },
     {
       "icon": "solar:magnifer-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 573
+      "line": 602
     },
     {
       "icon": "solar:history-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRail.jsx",
-      "line": 573
+      "line": 602
     },
     {
       "icon": "solar:question-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRowsTable.jsx",
-      "line": 144
+      "line": 150
     },
     {
       "icon": "solar:download-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRowsTable.jsx",
-      "line": 228
+      "line": 271
     },
     {
       "icon": "solar:download-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRowsTable.jsx",
-      "line": 240
+      "line": 283
     },
     {
       "icon": "solar:magnifer-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRowsTable.jsx",
-      "line": 373
+      "line": 428
     },
     {
       "icon": "solar:pause-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 358
+      "line": 553
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 370
+      "line": 565
     },
     {
       "icon": "solar:stop-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 381
+      "line": 576
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 397
+      "line": 592
     },
     {
       "icon": "solar:graph-new-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 458
+      "line": 653
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 506
+      "line": 701
     },
     {
       "icon": "solar:menu-dots-bold",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 591
-    },
-    {
-      "icon": "solar:pen-linear",
-      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 609
-    },
-    {
-      "icon": "solar:link-linear",
-      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 623
+      "line": 819
     },
     {
       "icon": "solar:chart-square-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 693
+      "line": 830
+    },
+    {
+      "icon": "solar:pen-new-square-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 841
+    },
+    {
+      "icon": "solar:pen-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 857
+    },
+    {
+      "icon": "solar:link-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 871
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 879
+    },
+    {
+      "icon": "solar:chart-square-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 969
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 709
+      "line": 985
     },
     {
       "icon": "solar:arrow-left-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 1239
+      "line": 1716
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 1311
+      "line": 1788
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 1812
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
+      "line": 1813
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/AskRunView.jsx",
-      "line": 1506
+      "line": 2039
     },
     {
       "icon": "solar:calendar-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 43
+      "line": 51
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 44
+      "line": 52
     },
     {
       "icon": "solar:calendar-date-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 45
+      "line": 53
     },
     {
       "icon": "solar:calendar-mark-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 46
+      "line": 54
     },
     {
       "icon": "solar:clock-square-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 47
+      "line": 55
     },
     {
       "icon": "solar:user-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 48
+      "line": 56
     },
     {
       "icon": "solar:users-group-rounded-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 49
+      "line": 57
     },
     {
       "icon": "solar:users-group-two-rounded-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 50
+      "line": 58
     },
     {
       "icon": "solar:cpu-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 51
+      "line": 59
     },
     {
       "icon": "solar:cpu-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 52
+      "line": 60
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 53
+      "line": 61
     },
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 54
+      "line": 62
     },
     {
       "icon": "solar:question-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 55
+      "line": 63
     },
     {
       "icon": "solar:widget-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 136
+      "line": 220
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 487
+      "line": 628
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/AskPatterns.jsx",
-      "line": 502
+      "line": 643
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/vizParts.jsx",
+      "line": 204
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/vizParts.jsx",
+      "line": 262
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/projects/LLMTracing/InstantEval/page/viz/vizParts.jsx",
+      "line": 263
     },
     {
       "icon": "solar:refresh-circle-linear",
       "file": "src/sections/projects/LLMTracing/InstantEval/results/KeepAnswering.jsx",
-      "line": 144
+      "line": 297
     },
     {
       "icon": "solar:calendar-linear",
@@ -26892,107 +28357,107 @@
     {
       "icon": "solar:book-bookmark-linear",
       "file": "src/sections/projects/LLMTracing/SpanGrid.jsx",
-      "line": 160
+      "line": 164
     },
     {
       "icon": "solar:widget-4-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 633
+      "line": 635
     },
     {
       "icon": "solar:tuning-2-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 634
+      "line": 636
     },
     {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 635
+      "line": 637
     },
     {
       "icon": "solar:chat-round-line-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 639
+      "line": 641
     },
     {
       "icon": "solar:code-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 641
+      "line": 643
     },
     {
       "icon": "solar:book-bookmark-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 647
+      "line": 649
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 2930
+      "line": 2932
     },
     {
       "icon": "solar:add-circle-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 3269
+      "line": 3271
     },
     {
       "icon": "solar:add-circle-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 3313
+      "line": 3315
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 3932
+      "line": 3934
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 3950
+      "line": 3952
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 3951
+      "line": 3953
     },
     {
       "icon": "solar:magnifier-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 4006
+      "line": 4008
     },
     {
       "icon": "solar:add-circle-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 4231
+      "line": 4233
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 4888
+      "line": 4890
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 4979
+      "line": 4981
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 6121
+      "line": 6123
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 6122
+      "line": 6124
     },
     {
       "icon": "solar:arrow-right-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 6148
+      "line": 6150
     },
     {
       "icon": "solar:add-linear",
       "file": "src/sections/projects/LLMTracing/TraceFilterPanel.jsx",
-      "line": 6302
+      "line": 6304
     },
     {
       "icon": "solar:calendar-linear",
@@ -27042,42 +28507,42 @@
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 440
+      "line": 446
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 459
+      "line": 465
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 600
+      "line": 609
     },
     {
       "icon": "solar:refresh-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 743
+      "line": 752
     },
     {
       "icon": "solar:download-minimalistic-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 772
+      "line": 781
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 795
+      "line": 804
     },
     {
       "icon": "solar:settings-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 808
+      "line": 817
     },
     {
       "icon": "solar:share-linear",
       "file": "src/sections/projects/ObserveHeader.jsx",
-      "line": 818
+      "line": 827
     },
     {
       "icon": "solar:check-circle-bold",
@@ -27242,12 +28707,12 @@
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/projects/ScopeFilterBar.jsx",
-      "line": 116
+      "line": 123
     },
     {
       "icon": "solar:filter-linear",
       "file": "src/sections/projects/ScopeFilterBar.jsx",
-      "line": 119
+      "line": 126
     },
     {
       "icon": "solar:chart-square-linear",
@@ -27282,17 +28747,17 @@
     {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/projects/SessionsView/SessionCellRenderer.jsx",
-      "line": 82
+      "line": 88
     },
     {
       "icon": "solar:close-circle-linear",
       "file": "src/sections/projects/SessionsView/SessionCellRenderer.jsx",
-      "line": 82
+      "line": 88
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/projects/SessionsView/SessionCellRenderer.jsx",
-      "line": 123
+      "line": 129
     },
     {
       "icon": "solar:test-tube-linear",
@@ -27907,22 +29372,22 @@
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/settings/BillingV2/BillingPage.jsx",
-      "line": 318
+      "line": 351
     },
     {
       "icon": "solar:alt-arrow-right-linear",
       "file": "src/sections/settings/BillingV2/BillingPage.jsx",
-      "line": 319
+      "line": 352
     },
     {
       "icon": "solar:download-minimalistic-linear",
       "file": "src/sections/settings/BillingV2/BillingPage.jsx",
-      "line": 365
+      "line": 398
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/sections/settings/BillingV2/BillingPage.jsx",
-      "line": 507
+      "line": 540
     },
     {
       "icon": "solar:bell-linear",
@@ -28037,97 +29502,97 @@
     {
       "icon": "solar:layers-linear",
       "file": "src/sections/settings/PricingV3/AddOnsSection.jsx",
-      "line": 325
+      "line": 329
     },
     {
       "icon": "solar:shield-check-linear",
       "file": "src/sections/settings/PricingV3/AddOnsSection.jsx",
-      "line": 421
+      "line": 430
     },
     {
       "icon": "solar:layers-linear",
       "file": "src/sections/settings/PricingV3/AddOnsSection.jsx",
-      "line": 421
+      "line": 430
     },
     {
       "icon": "solar:star-bold",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 392
+      "line": 403
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 629
+      "line": 640
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 629
+      "line": 640
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 933
+      "line": 945
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 971
+      "line": 983
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 977
+      "line": 989
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 991
+      "line": 1003
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 997
+      "line": 1009
     },
     {
       "icon": "solar:stars-minimalistic-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 1592
+      "line": 1621
     },
     {
       "icon": "solar:check-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 1654
+      "line": 1683
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 1655
+      "line": 1684
     },
     {
       "icon": "solar:check-circle-bold",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 1774
+      "line": 1803
     },
     {
       "icon": "solar:arrow-up-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 2158
+      "line": 2187
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 2312
+      "line": 2341
     },
     {
       "icon": "solar:add-circle-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 2364
+      "line": 2393
     },
     {
       "icon": "solar:danger-circle-linear",
       "file": "src/sections/settings/PricingV3/PricingPage.jsx",
-      "line": 2365
+      "line": 2394
     },
     {
       "icon": "solar:bolt-linear",
@@ -30172,12 +31637,12 @@
     {
       "icon": "solar:play-bold",
       "file": "src/sections/simulate/environments/buildDrawer/starts/ReadyEnvironmentPanel.jsx",
-      "line": 890
+      "line": 898
     },
     {
       "icon": "solar:pen-new-square-linear",
       "file": "src/sections/simulate/environments/buildDrawer/starts/ReadyEnvironmentPanel.jsx",
-      "line": 1036
+      "line": 1044
     },
     {
       "icon": "solar:check-circle-bold",
@@ -30237,7 +31702,7 @@
     {
       "icon": "solar:info-circle-linear",
       "file": "src/sections/simulate/environments/buildDrawer/starts/WorldFitReport.jsx",
-      "line": 574
+      "line": 580
     },
     {
       "icon": "solar:magnifer-linear",
@@ -30672,17 +32137,17 @@
     {
       "icon": "solar:close-linear",
       "file": "src/sections/simulate/environments/catalogue/CatalogueEntryDrawer.jsx",
-      "line": 186
+      "line": 204
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/simulate/environments/catalogue/CatalogueEntryDrawer.jsx",
-      "line": 237
+      "line": 275
     },
     {
       "icon": "solar:arrow-right-up-linear",
       "file": "src/sections/simulate/environments/catalogue/CatalogueEntryDrawer.jsx",
-      "line": 308
+      "line": 347
     },
     {
       "icon": "solar:alt-arrow-left-linear",
@@ -31897,27 +33362,42 @@
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
-      "line": 205
+      "line": 93
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
-      "line": 313
+      "line": 201
+    },
+    {
+      "icon": "solar:close-circle-bold",
+      "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
+      "line": 242
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
+      "line": 243
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
+      "line": 276
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
-      "line": 382
+      "line": 289
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
-      "line": 383
+      "line": 290
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/FixVerdict.jsx",
-      "line": 424
+      "line": 331
     },
     {
       "icon": "solar:play-linear",
@@ -32042,32 +33522,32 @@
     {
       "icon": "solar:check-circle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1177
+      "line": 1192
     },
     {
       "icon": "solar:close-circle-bold",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1178
+      "line": 1193
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1179
+      "line": 1194
     },
     {
       "icon": "solar:minus-circle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1180
+      "line": 1195
     },
     {
       "icon": "solar:question-circle-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1181
+      "line": 1196
     },
     {
       "icon": "solar:eye-closed-linear",
       "file": "src/sections/simulate/environments/workspace/improvements/fixRunView.js",
-      "line": 1187
+      "line": 1202
     },
     {
       "icon": "solar:arrow-right-linear",
@@ -32517,22 +33997,37 @@
     {
       "icon": "solar:play-circle-linear",
       "file": "src/sections/simulate/environments/workspace/runFromCode/RunSimulationMenu.tsx",
-      "line": 59
+      "line": 65
     },
     {
       "icon": "solar:code-linear",
       "file": "src/sections/simulate/environments/workspace/runFromCode/RunSimulationMenu.tsx",
-      "line": 69
+      "line": 75
+    },
+    {
+      "icon": "solar:calendar-linear",
+      "file": "src/sections/simulate/environments/workspace/runFromCode/RunSimulationMenu.tsx",
+      "line": 88
     },
     {
       "icon": "solar:play-bold",
       "file": "src/sections/simulate/environments/workspace/runFromCode/RunSimulationMenu.tsx",
-      "line": 104
+      "line": 123
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/simulate/environments/workspace/runFromCode/RunSimulationMenu.tsx",
-      "line": 105
+      "line": 124
+    },
+    {
+      "icon": "solar:trash-bin-trash-linear",
+      "file": "src/sections/simulate/environments/workspace/runFromCode/SuiteSchedulesDrawer.tsx",
+      "line": 143
+    },
+    {
+      "icon": "solar:add-circle-linear",
+      "file": "src/sections/simulate/environments/workspace/runFromCode/SuiteSchedulesDrawer.tsx",
+      "line": 363
     },
     {
       "icon": "solar:stop-circle-linear",
@@ -32692,37 +34187,37 @@
     {
       "icon": "solar:copy-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 377
+      "line": 379
     },
     {
       "icon": "solar:alt-arrow-up-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 385
+      "line": 387
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 391
+      "line": 393
     },
     {
       "icon": "basil:share-outline",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 411
+      "line": 413
     },
     {
       "icon": "solar:close-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 419
+      "line": 421
     },
     {
       "icon": "solar:close-circle-bold",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 656
+      "line": 658
     },
     {
       "icon": "solar:close-circle-bold",
       "file": "src/sections/simulate/environments/workspace/runs/detail/ChatCallDrawer.jsx",
-      "line": 689
+      "line": 691
     },
     {
       "icon": "solar:alt-arrow-down-linear",
@@ -32807,82 +34302,82 @@
     {
       "icon": "solar:alt-arrow-left-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 551
+      "line": 555
     },
     {
       "icon": "solar:play-circle-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 806
+      "line": 810
     },
     {
       "icon": "solar:add-circle-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 807
+      "line": 811
     },
     {
       "icon": "solar:download-minimalistic-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 828
+      "line": 832
     },
     {
       "icon": "solar:alt-arrow-down-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 830
+      "line": 834
     },
     {
       "icon": "solar:document-text-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 848
+      "line": 852
     },
     {
       "icon": "solar:database-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 862
+      "line": 866
     },
     {
       "icon": "solar:chat-square-code-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 877
+      "line": 881
     },
     {
       "icon": "solar:play-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 899
+      "line": 903
     },
     {
       "icon": "solar:chart-2-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 918
+      "line": 922
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 976
+      "line": 980
     },
     {
       "icon": "solar:magnifer-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 1017
+      "line": 1021
     },
     {
       "icon": "solar:clock-circle-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 1065
+      "line": 1069
     },
     {
       "icon": "solar:danger-triangle-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 1132
+      "line": 1136
     },
     {
       "icon": "solar:stop-circle-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 1133
+      "line": 1137
     },
     {
       "icon": "solar:magic-stick-3-linear",
       "file": "src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx",
-      "line": 1306
+      "line": 1310
     },
     {
       "icon": "solar:arrow-right-up-linear",
@@ -36357,7 +37852,7 @@
     {
       "icon": "svg-spinners:bars-scale",
       "file": "src/sections/test-detail/TestDetailDrawer/AudioPlayerCustom.jsx",
-      "line": 52
+      "line": 75
     },
     {
       "icon": "svg-spinners:bars-scale",
@@ -36413,6 +37908,736 @@
       "icon": "solar:stop-circle-linear",
       "file": "src/sections/test-detail/TestRunDetailHeader.jsx",
       "line": 182
+    },
+    {
+      "icon": "solar:pause-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 93
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 93
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 256
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 855
+    },
+    {
+      "icon": "solar:magnifer-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 967
+    },
+    {
+      "icon": "solar:map-linear",
+      "file": "src/sections/topics/explore/ConversationMap.jsx",
+      "line": 1016
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 709
+    },
+    {
+      "icon": "solar:copy-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 721
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 906
+    },
+    {
+      "icon": "solar:arrow-down-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 946
+    },
+    {
+      "icon": "solar:play-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 1207
+    },
+    {
+      "icon": "solar:graph-down-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 1220
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 1236
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/topics/explore/TopicAttention.jsx",
+      "line": 1255
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/TopicPage.jsx",
+      "line": 174
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/TopicPage.jsx",
+      "line": 322
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/explore/TopicRowMenu.jsx",
+      "line": 89
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/topics/explore/TopicRowMenu.jsx",
+      "line": 100
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/sections/topics/explore/TopicRowMenu.jsx",
+      "line": 107
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/sections/topics/explore/TopicRowMenu.jsx",
+      "line": 116
+    },
+    {
+      "icon": "solar:calendar-linear",
+      "file": "src/sections/topics/explore/TopicsExplore.jsx",
+      "line": 362
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/TopicsOverview.jsx",
+      "line": 212
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/explore/TopicsScope.jsx",
+      "line": 62
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/topics/explore/TopicsScope.jsx",
+      "line": 128
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/TopicsScope.jsx",
+      "line": 137
+    },
+    {
+      "icon": "solar:sort-vertical-linear",
+      "file": "src/sections/topics/explore/TopicsToolbar.jsx",
+      "line": 42
+    },
+    {
+      "icon": "solar:magnifer-linear",
+      "file": "src/sections/topics/explore/TopicsToolbar.jsx",
+      "line": 107
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/TopicsToolbar.jsx",
+      "line": 130
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/topics/explore/TopicsToolbar.jsx",
+      "line": 160
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/explore/TopicsToolbar.jsx",
+      "line": 204
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/live/LiveBoundary.jsx",
+      "line": 42
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/sections/topics/explore/live/LiveBoundary.jsx",
+      "line": 65
+    },
+    {
+      "icon": "solar:danger-circle-linear",
+      "file": "src/sections/topics/explore/live/LiveBoundary.jsx",
+      "line": 70
+    },
+    {
+      "icon": "solar:map-linear",
+      "file": "src/sections/topics/explore/live/LiveBoundary.jsx",
+      "line": 74
+    },
+    {
+      "icon": "solar:stars-minimalistic-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 390
+    },
+    {
+      "icon": "solar:settings-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 398
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 404
+    },
+    {
+      "icon": "solar:download-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 410
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 481
+    },
+    {
+      "icon": "solar:calendar-linear",
+      "file": "src/sections/topics/explore/live/LiveDashboard.jsx",
+      "line": 973
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/explore/live/LiveInsights.jsx",
+      "line": 702
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/topics/explore/live/LiveInsights.jsx",
+      "line": 929
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/explore/live/LiveInsights.jsx",
+      "line": 930
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/topics/explore/live/LiveInsights.jsx",
+      "line": 1600
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/topics/explore/live/LiveInsights.jsx",
+      "line": 1610
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/explore/live/LiveSplit.jsx",
+      "line": 102
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/live/LiveSplit.jsx",
+      "line": 110
+    },
+    {
+      "icon": "solar:sort-vertical-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 15
+    },
+    {
+      "icon": "solar:users-group-rounded-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 16
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 17
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 18
+    },
+    {
+      "icon": "solar:bolt-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 19
+    },
+    {
+      "icon": "solar:graph-up-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 20
+    },
+    {
+      "icon": "solar:dollar-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 21
+    },
+    {
+      "icon": "solar:map-linear",
+      "file": "src/sections/topics/explore/live/LiveTiles.jsx",
+      "line": 22
+    },
+    {
+      "icon": "solar:check-read-linear",
+      "file": "src/sections/topics/explore/topic/CloseLoop.jsx",
+      "line": 108
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/topics/explore/topic/CloseLoop.jsx",
+      "line": 132
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/explore/topic/CloseLoop.jsx",
+      "line": 469
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/explore/topic/CloseLoop.jsx",
+      "line": 552
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/topic/ConfirmStepDrawer.jsx",
+      "line": 74
+    },
+    {
+      "icon": "solar:calendar-linear",
+      "file": "src/sections/topics/explore/topic/LiveTopicDetail.jsx",
+      "line": 819
+    },
+    {
+      "icon": "solar:stars-minimalistic-linear",
+      "file": "src/sections/topics/explore/topic/LiveTopicDetail.jsx",
+      "line": 1359
+    },
+    {
+      "icon": "solar:routing-2-linear",
+      "file": "src/sections/topics/explore/topic/LiveTopicDetail.jsx",
+      "line": 1377
+    },
+    {
+      "icon": "solar:user-linear",
+      "file": "src/sections/topics/explore/topic/TopicConversations.jsx",
+      "line": 98
+    },
+    {
+      "icon": "solar:cpu-bolt-linear",
+      "file": "src/sections/topics/explore/topic/TopicConversations.jsx",
+      "line": 98
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/explore/topic/TopicConversations.jsx",
+      "line": 185
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/explore/topic/TopicConversations.jsx",
+      "line": 255
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/topics/explore/topic/TopicConversations.jsx",
+      "line": 467
+    },
+    {
+      "icon": "solar:bell-linear",
+      "file": "src/sections/topics/explore/topic/TopicFacts.jsx",
+      "line": 73
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:chat-round-line-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 146
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 154
+    },
+    {
+      "icon": "solar:bell-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 154
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 161
+    },
+    {
+      "icon": "solar:pen-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 168
+    },
+    {
+      "icon": "solar:layers-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 173
+    },
+    {
+      "icon": "solar:widget-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 178
+    },
+    {
+      "icon": "solar:eye-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 187
+    },
+    {
+      "icon": "solar:eye-closed-linear",
+      "file": "src/sections/topics/explore/topic/TopicMenu.jsx",
+      "line": 193
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/track/TrackAsTopicMenuItems.jsx",
+      "line": 62
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/topics/explore/track/TrackAsTopicMenuItems.jsx",
+      "line": 63
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/explore/track/TrackAsTopicMenuItems.jsx",
+      "line": 64
+    },
+    {
+      "icon": "solar:widget-4-linear",
+      "file": "src/sections/topics/explore/track/TrackCategoryMenuItem.jsx",
+      "line": 41
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/why/AlertDrawer.jsx",
+      "line": 140
+    },
+    {
+      "icon": "solar:magic-stick-3-linear",
+      "file": "src/sections/topics/why/AskAboutChange.jsx",
+      "line": 80
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/BehaviourSection.jsx",
+      "line": 61
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/CauseRows.jsx",
+      "line": 178
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/CauseRows.jsx",
+      "line": 209
+    },
+    {
+      "icon": "solar:alt-arrow-up-linear",
+      "file": "src/sections/topics/why/ChangeJourney.jsx",
+      "line": 187
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/ChangeJourney.jsx",
+      "line": 188
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/ChangeJourney.jsx",
+      "line": 513
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/why/ChangeMarkers.jsx",
+      "line": 559
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/why/CheckedStrip.jsx",
+      "line": 76
+    },
+    {
+      "icon": "solar:clock-circle-linear",
+      "file": "src/sections/topics/why/CheckedStrip.jsx",
+      "line": 77
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/CheckedStrip.jsx",
+      "line": 226
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/CompareMenu.jsx",
+      "line": 285
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/DoseChart.jsx",
+      "line": 169
+    },
+    {
+      "icon": "solar:notes-linear",
+      "file": "src/sections/topics/why/ExamplePair.jsx",
+      "line": 236
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/FactorBars.jsx",
+      "line": 54
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/FlipBar.jsx",
+      "line": 51
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/Hero.jsx",
+      "line": 161
+    },
+    {
+      "icon": "solar:danger-triangle-linear",
+      "file": "src/sections/topics/why/InteractionGrid.jsx",
+      "line": 76
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/why/MarkExpectedButton.jsx",
+      "line": 40
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/MeasureMenu.jsx",
+      "line": 206
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/NumberTiles.jsx",
+      "line": 25
+    },
+    {
+      "icon": "solar:arrow-right-linear",
+      "file": "src/sections/topics/why/PathDiff.jsx",
+      "line": 111
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/PathDiff.jsx",
+      "line": 185
+    },
+    {
+      "icon": "solar:graph-up-linear",
+      "file": "src/sections/topics/why/ProjectChangesLink.jsx",
+      "line": 42
+    },
+    {
+      "icon": "solar:notes-linear",
+      "file": "src/sections/topics/why/PromptDiff.jsx",
+      "line": 49
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/why/ReleaseMarkerDrawer.jsx",
+      "line": 327
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/why/RestorePromptDrawer.jsx",
+      "line": 147
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/RuledOut.jsx",
+      "line": 77
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/RuledOut.jsx",
+      "line": 108
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/why/SaveExplanationButton.jsx",
+      "line": 101
+    },
+    {
+      "icon": "solar:diskette-linear",
+      "file": "src/sections/topics/why/SaveExplanationButton.jsx",
+      "line": 101
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/topics/why/SplitPicker.jsx",
+      "line": 116
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/SplitPicker.jsx",
+      "line": 199
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/TopicMeasureMenu.jsx",
+      "line": 157
+    },
+    {
+      "icon": "solar:alt-arrow-down-linear",
+      "file": "src/sections/topics/why/TopicScopeMenu.jsx",
+      "line": 135
+    },
+    {
+      "icon": "solar:check-circle-linear",
+      "file": "src/sections/topics/why/VerdictAction.jsx",
+      "line": 77
+    },
+    {
+      "icon": "solar:refresh-linear",
+      "file": "src/sections/topics/why/WhereItDropped.jsx",
+      "line": 290
+    },
+    {
+      "icon": "solar:notes-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 111
+    },
+    {
+      "icon": "solar:bookmark-bold",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 138
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 170
+    },
+    {
+      "icon": "solar:arrow-left-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 226
+    },
+    {
+      "icon": "solar:alt-arrow-right-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 714
+    },
+    {
+      "icon": "solar:close-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 983
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 1048
+    },
+    {
+      "icon": "solar:history-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 1067
+    },
+    {
+      "icon": "solar:add-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 1086
+    },
+    {
+      "icon": "solar:chart-2-linear",
+      "file": "src/sections/topics/why/WhyListPage.jsx",
+      "line": 1119
+    },
+    {
+      "icon": "solar:bell-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 485
+    },
+    {
+      "icon": "solar:menu-dots-bold",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 521
+    },
+    {
+      "icon": "solar:info-circle-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 571
+    },
+    {
+      "icon": "solar:share-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 611
+    },
+    {
+      "icon": "solar:chart-2-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 631
+    },
+    {
+      "icon": "solar:document-text-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 653
+    },
+    {
+      "icon": "solar:filter-linear",
+      "file": "src/sections/topics/why/WhyPage.jsx",
+      "line": 693
+    },
+    {
+      "icon": "solar:notes-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 141
+    },
+    {
+      "icon": "solar:cpu-bolt-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 142
+    },
+    {
+      "icon": "solar:branching-paths-up-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 143
+    },
+    {
+      "icon": "solar:tuning-2-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 144
+    },
+    {
+      "icon": "solar:book-2-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 145
+    },
+    {
+      "icon": "solar:routing-2-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 146
+    },
+    {
+      "icon": "solar:checklist-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 147
+    },
+    {
+      "icon": "solar:users-group-rounded-linear",
+      "file": "src/sections/topics/why/whyApi.js",
+      "line": 148
     },
     {
       "icon": "circle-flags:ad",

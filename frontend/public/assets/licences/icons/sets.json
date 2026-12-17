@@ -619,7 +619,6 @@
       "material-symbols:notes",
       "material-symbols:play-arrow-rounded",
       "material-symbols:schedule",
-      "material-symbols:science-outline",
       "material-symbols:stop-rounded",
       "material-symbols:tag",
       "material-symbols:toggle-on-outline"
@@ -900,6 +899,7 @@
       "solar:book-2-linear",
       "solar:book-bookmark-linear",
       "solar:book-linear",
+      "solar:bookmark-bold",
       "solar:bot-bold",
       "solar:bot-linear",
       "solar:box-linear",

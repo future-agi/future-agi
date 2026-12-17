@@ -59,7 +59,7 @@ def score_remote_run(job_id):
                     retry=True,
                 )
                 verdict = result["verdict"]
-            except Exception:
+            except Exception:  # noqa: BLE001 - external scorer call; the row fails closed with a fixed message
                 # Never persist transport exception text: URLs/credentials may be in it.
                 verdict = {"error": "Remote scorer could not score this row"}
             return {
@@ -87,7 +87,7 @@ def score_remote_run(job_id):
             job.result = persist_child(job, results)
             job.status = "done"
             job.save(update_fields=["result", "status", "updated_at"])
-    except Exception:
+    except Exception:  # noqa: BLE001 - task boundary; the job fails closed, no exception text is stored
         RemoteEvalJob.objects.filter(id=job_id).update(
             status="failed",
             error="Remote scoring failed; completed row results remain available.",

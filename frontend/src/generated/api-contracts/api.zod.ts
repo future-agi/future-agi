@@ -10041,6 +10041,688 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+export const agentccMcpCredentialsListQueryServerIdMax = 64;
+
+export const agentccMcpCredentialsListQueryLimitMax = 200;
+
+export const AgentccMcpCredentialsListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryServerIdMax)
+    .optional(),
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccMcpCredentialsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid(),
+      server_id: zod.string().min(1),
+      scope: zod.string().min(1),
+      kind: zod.string().min(1),
+      header_name: zod.string(),
+      name: zod
+        .string()
+        .describe(
+          "The header, query parameter or URL variable the key goes in.",
+        ),
+      status: zod.string().min(1),
+      version: zod.number(),
+      label: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      last_used_at: zod.iso.datetime({ offset: true }),
+      has_value: zod.boolean(),
+      in: zod
+        .string()
+        .min(1)
+        .describe("Where the key goes: header, query or url_variable."),
+    }),
+  ),
+});
+
+export const agentccMcpCredentialsCreateBodyServerIdMax = 64;
+
+export const agentccMcpCredentialsCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsCreateBodyHeaderNameDefault = ``;
+export const agentccMcpCredentialsCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsCreateBodyLabelDefault = ``;
+export const agentccMcpCredentialsCreateBodyLabelMax = 255;
+
+export const agentccMcpCredentialsCreateBodyScopeDefault = `shared`;
+export const agentccMcpCredentialsCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyServerIdMax),
+  kind: zod.enum(["bearer", "api_key"]),
+  value: zod.string().min(1).max(agentccMcpCredentialsCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyHeaderNameMax)
+    .default(agentccMcpCredentialsCreateBodyHeaderNameDefault),
+  label: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyLabelMax)
+    .default(agentccMcpCredentialsCreateBodyLabelDefault),
+  scope: zod
+    .enum(["shared"])
+    .default(agentccMcpCredentialsCreateBodyScopeDefault),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsDeleteParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+export const AgentccMcpCredentialsRotateCreateParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const agentccMcpCredentialsRotateCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsRotateCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsRotateCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsRotateCreateBody = zod.object({
+  value: zod.string().min(1).max(agentccMcpCredentialsRotateCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyHeaderNameMax)
+    .optional(),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+/**
+ * Move a ``fagi.*`` server to managed billing: the one explicit action
+that removes the record that the org had its own credential (decision 27).
+Written as a config version by the acting admin, and logged.
+ */
+export const AgentccMcpCredentialsUseManagedCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsUseManagedCreateBody = zod.object({});
+
+export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    version: zod.number(),
+    revoked: zod.array(zod.guid()),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const agentccMcpProbeCreateBodyUrlMax = 2048;
+
+export const agentccMcpProbeCreateBodyAuthHeaderMax = 128;
+
+export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
+
+export const AgentccMcpProbeCreateBody = zod.object({
+  url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
+  transport: zod.enum(["http", "sse"]).optional(),
+  credential_id: zod.guid().optional(),
+  auth: zod
+    .object({
+      type: zod.enum(["bearer", "api_key"]),
+      header: zod
+        .string()
+        .min(1)
+        .max(agentccMcpProbeCreateBodyAuthHeaderMax)
+        .optional(),
+      value: zod.string().min(1).max(agentccMcpProbeCreateBodyAuthValueMax),
+    })
+    .optional(),
+});
+
+export const agentccMcpProbeCreateResponseResultToolCountMin = 0;
+
+export const agentccMcpProbeCreateResponseResultLatencyMsMin = 0;
+
+export const AgentccMcpProbeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ok: zod.boolean(),
+    era: zod.string().min(1).optional(),
+    server_info: zod
+      .object({
+        name: zod.string().min(1),
+        title: zod.string().min(1).optional(),
+        version: zod.string().min(1).optional(),
+      })
+      .optional(),
+    tool_count: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultToolCountMin)
+      .optional(),
+    tools_hash: zod.string().min(1).optional(),
+    latency_ms: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultLatencyMsMin),
+    error: zod.string().min(1),
+  }),
+});
+
+/**
+ * The member's own accounts on the org's per-person MCP servers.
+ */
+export const agentccMcpConnectListQueryServerIdMax = 64;
+
+export const AgentccMcpConnectListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectListQueryServerIdMax)
+    .optional()
+    .describe("Only this MCP server's row."),
+});
+
+export const AgentccMcpConnectListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    connections: zod.array(
+      zod.object({
+        server_id: zod.string().min(1),
+        connected: zod
+          .boolean()
+          .describe(
+            "Whether the gateway uses your account on this server for your calls.",
+          ),
+        status: zod
+          .enum(["active", "expired", "needs_reauth", "revoked"])
+          .describe(
+            "Your connection's state; null when you never connected one.",
+          ),
+        cleanup_pending: zod
+          .boolean()
+          .describe(
+            "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
+          ),
+        upstream_revocation: zod
+          .enum([
+            "pending",
+            "confirmed",
+            "unconfirmed",
+            "revocation_not_supported",
+          ])
+          .describe(
+            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+          ),
+        connected_at: zod.iso.datetime({ offset: true }),
+        rotated_at: zod.iso.datetime({ offset: true }),
+        start: zod.object({
+          state: zod
+            .enum(["ready", "needs_admin", "unknown", "unavailable"])
+            .describe(
+              "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
+            ),
+          reason: zod
+            .enum([
+              "org_oauth_app",
+              "platform_oauth_app",
+              "org_oauth_app_required",
+              "oauth_client_unreadable",
+              "client_not_confirmed",
+              "mcp_off",
+              "per_user_channel_off",
+              "server_changed",
+              "sign_in_not_served",
+              "server_disabled",
+              "cleanup_pending",
+              "microsoft_coming_soon",
+            ])
+            .describe(
+              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+            ),
+        }),
+        start_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where the console POSTs to start your sign-in; only when start.state is ready.",
+          ),
+        disconnect_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
+          ),
+      }),
+    ),
+  }),
+});
+
+export const AgentccMcpConnectDeleteParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectDeleteQueryModeDefault = `user`;
+
+export const AgentccMcpConnectDeleteQueryParams = zod.object({
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectDeleteQueryModeDefault)
+    .describe(
+      "user: your own account; shared: the organization's account (Owner/Admin only).",
+    ),
+});
+
+export const AgentccMcpConnectDeleteBody = zod.object({});
+
+export const AgentccMcpConnectDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    disconnected: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    upstream_revocation: zod
+      .enum(["pending", "confirmed", "unconfirmed", "revocation_not_supported"])
+      .describe(
+        "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+      ),
+    cleanup_pending: zod
+      .boolean()
+      .describe(
+        "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
+      ),
+  }),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartListParams = zod.object({
+  server_id: zod.string(),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectStartCreateBodyBindingMax = 4096;
+
+export const agentccMcpConnectStartCreateBodyModeDefault = `user`;
+
+export const AgentccMcpConnectStartCreateBody = zod.object({
+  binding: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectStartCreateBodyBindingMax)
+    .optional()
+    .describe(
+      "The sealed binding of a gateway connect link, when the connect comes from one.",
+    ),
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectStartCreateBodyModeDefault)
+    .describe(
+      "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
+    ),
+});
+
+export const AgentccMcpConnectStartCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    authorize_url: zod
+      .string()
+      .min(1)
+      .describe("Open in this browser to sign in to the server's account."),
+    expires_in: zod
+      .number()
+      .describe("Seconds the sign-in may take before it must start again."),
+  }),
+});
+
+/**
+ * The tools on the member's own account at a per-person MCP server.
+ */
+export const AgentccMcpConnectToolsListParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpConnectToolsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1).describe("The tool's name on the app."),
+        title: zod.string(),
+        description: zod.string(),
+        read_only: zod.boolean(),
+        destructive: zod.boolean(),
+      }),
+    ),
+  }),
+});
+
+export const AgentccMcpKeysPersonalCreateParams = zod.object({
+  key_id: zod.string(),
+});
+
+export const AgentccMcpKeysPersonalCreateBody = zod.object({
+  personal: zod
+    .boolean()
+    .describe(
+      "Whether the key acts as you on MCP servers that connect each member's own account.",
+    ),
+});
+
+export const AgentccMcpKeysPersonalCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    key_id: zod.string().min(1),
+    personal: zod.boolean(),
+  }),
+});
+
+export const agentccMcpRevisionsListQueryStatusDefault = `pending`;
+
+export const AgentccMcpRevisionsListQueryParams = zod.object({
+  status: zod
+    .enum(["pending", "approved", "rejected", "superseded", "all"])
+    .default(agentccMcpRevisionsListQueryStatusDefault)
+    .describe(
+      "Which revisions to list: pending (the default), approved, rejected, superseded or all.",
+    ),
+});
+
+export const AgentccMcpRevisionsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revisions: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    gateway_synced: zod
+      .boolean()
+      .describe(
+        "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
+      ),
+    warnings: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+export const agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax = 64;
+
+export const AgentccMcpRevisionsApproveBaselineCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax),
+});
+
+export const AgentccMcpRevisionsApproveBaselineCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    approved: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpRevisionsApproveCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsApproveCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsApproveCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccMcpRevisionsRejectCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsRejectCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
 export const AgentccMcpRunsGuardListParams = zod.object({
   run_id: zod.string(),
 });
@@ -29495,52 +30177,6 @@ export const ModelHubDatasetsStarDeleteResponse = zod.object({
   }),
 });
 
-export const ModelHubDatasetsTransferCreateParams = zod.object({
-  dataset_id: zod.string(),
-});
-
-export const modelHubDatasetsTransferCreateBodyNewDatasetNameMax = 2000;
-
-export const modelHubDatasetsTransferCreateBodyDryRunDefault = false;
-
-export const ModelHubDatasetsTransferCreateBody = zod.object({
-  to_workspace_id: zod.guid(),
-  mode: zod.enum(["copy", "move"]),
-  new_dataset_name: zod
-    .string()
-    .min(1)
-    .max(modelHubDatasetsTransferCreateBodyNewDatasetNameMax)
-    .optional(),
-  dry_run: zod
-    .boolean()
-    .default(modelHubDatasetsTransferCreateBodyDryRunDefault),
-});
-
-export const ModelHubDatasetsTransferCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    mode: zod.enum(["copy", "move"]),
-    dry_run: zod.boolean(),
-    source_dataset_id: zod.guid(),
-    dataset_id: zod.guid(),
-    dataset_name: zod.string().min(1),
-    from_workspace: zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-    }),
-    to_workspace: zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-    }),
-    plan: zod.object({
-      rows: zod.number(),
-      columns: zod.number(),
-      columns_left_out: zod.number(),
-      leaves_folder: zod.boolean(),
-    }),
-  }),
-});
-
 export const DatasetTaskCompareParams = zod.object({
   dataset_id: zod.string(),
 });
@@ -29658,6 +30294,52 @@ export const DatasetTaskReviewWriteResponse = zod.object({
     notes: zod.array(zod.record(zod.string(), zod.string())),
     progress: zod.record(zod.string(), zod.number()),
     rows: zod.record(zod.string(), zod.record(zod.string(), zod.string())),
+  }),
+});
+
+export const ModelHubDatasetsTransferCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsTransferCreateBodyNewDatasetNameMax = 2000;
+
+export const modelHubDatasetsTransferCreateBodyDryRunDefault = false;
+
+export const ModelHubDatasetsTransferCreateBody = zod.object({
+  to_workspace_id: zod.guid(),
+  mode: zod.enum(["copy", "move"]),
+  new_dataset_name: zod
+    .string()
+    .min(1)
+    .max(modelHubDatasetsTransferCreateBodyNewDatasetNameMax)
+    .optional(),
+  dry_run: zod
+    .boolean()
+    .default(modelHubDatasetsTransferCreateBodyDryRunDefault),
+});
+
+export const ModelHubDatasetsTransferCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    mode: zod.enum(["copy", "move"]),
+    dry_run: zod.boolean(),
+    source_dataset_id: zod.guid(),
+    dataset_id: zod.guid(),
+    dataset_name: zod.string().min(1),
+    from_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    to_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    plan: zod.object({
+      rows: zod.number(),
+      columns: zod.number(),
+      columns_left_out: zod.number(),
+      leaves_folder: zod.boolean(),
+    }),
   }),
 });
 
@@ -33043,6 +33725,54 @@ export const ModelHubEvalTemplatesCreateCompositeCreateResponse = zod.object({
   }),
 });
 
+export const modelHubEvalTemplatesCreateDagCreateBodyNameMax = 255;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax = 1000;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin = 0;
+export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax = 1;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne = 255;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyModelMax = 255;
+
+export const ModelHubEvalTemplatesCreateDagCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubEvalTemplatesCreateDagCreateBodyNameMax),
+  description: zod
+    .string()
+    .max(modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax)
+    .optional(),
+  output_type: zod.enum(["score", "pass_fail"]).optional(),
+  pass_threshold: zod
+    .number()
+    .min(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin)
+    .max(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax)
+    .optional(),
+  dag: zod.looseObject({}),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().max(modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne),
+    )
+    .optional(),
+  model: zod
+    .string()
+    .max(modelHubEvalTemplatesCreateDagCreateBodyModelMax)
+    .optional(),
+});
+
+export const ModelHubEvalTemplatesCreateDagCreateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    eval_type: zod.string().min(1),
+    version: zod.string().min(1),
+  }),
+});
+
 /**
  * Create a remote scorer: an HTTPS service that scores one row. A signed scorer's secret is returned once.
  */
@@ -33245,54 +33975,6 @@ export const EvalTemplateRemoteCreateResponse = zod.object({
       })
       .optional(),
     test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
-  }),
-});
-
-export const modelHubEvalTemplatesCreateDagCreateBodyNameMax = 255;
-
-export const modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax = 1000;
-
-export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin = 0;
-export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax = 1;
-
-export const modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne = 255;
-
-export const modelHubEvalTemplatesCreateDagCreateBodyModelMax = 255;
-
-export const ModelHubEvalTemplatesCreateDagCreateBody = zod.object({
-  name: zod
-    .string()
-    .min(1)
-    .max(modelHubEvalTemplatesCreateDagCreateBodyNameMax),
-  description: zod
-    .string()
-    .max(modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax)
-    .optional(),
-  output_type: zod.enum(["score", "pass_fail"]).optional(),
-  pass_threshold: zod
-    .number()
-    .min(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin)
-    .max(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax)
-    .optional(),
-  dag: zod.looseObject({}),
-  mapping: zod
-    .record(
-      zod.string(),
-      zod.string().max(modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne),
-    )
-    .optional(),
-  model: zod
-    .string()
-    .max(modelHubEvalTemplatesCreateDagCreateBodyModelMax)
-    .optional(),
-});
-
-export const ModelHubEvalTemplatesCreateDagCreateResponse = zod.object({
-  result: zod.object({
-    id: zod.guid(),
-    name: zod.string().min(1),
-    eval_type: zod.string().min(1),
-    version: zod.string().min(1),
   }),
 });
 
@@ -33691,8 +34373,6 @@ export const evalTemplateRemoteTestBodyRotateSecretDefault = false;
 export const evalTemplateRemoteTestBodyInputsDefault = {};
 export const evalTemplateRemoteTestBodyMappingMaxOne = 200;
 
-export const evalTemplateRemoteTestBodyOutputDefault = ``;
-
 export const EvalTemplateRemoteTestBody = zod.object({
   name: zod.string().min(1).max(evalTemplateRemoteTestBodyNameMax).optional(),
   description: zod
@@ -33793,7 +34473,7 @@ export const EvalTemplateRemoteTestBody = zod.object({
       zod.string().min(1).max(evalTemplateRemoteTestBodyMappingMaxOne),
     )
     .optional(),
-  output: zod.looseObject({}).default(evalTemplateRemoteTestBodyOutputDefault),
+  output: zod.looseObject({}).optional(),
 });
 
 export const EvalTemplateRemoteTestResponse = zod.object({
@@ -178649,43 +179329,16 @@ export const TracerTraceGetEvalNamesQueryParams = zod.object({
   project_id: zod.guid(),
   eval_id: zod.guid().optional(),
   name: zod.string().optional(),
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
-  limit: zod
-    .number()
-    .optional()
-    .describe("Number of results to return per page."),
 });
 
-export const tracerTraceGetEvalNamesResponseResultsItemNameMax = 2000;
-
-export const tracerTraceGetEvalNamesResponseResultsItemExternalIdMax = 255;
-
 export const TracerTraceGetEvalNamesResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
-      id: zod.guid().optional(),
-      project: zod.guid(),
-      project_version: zod.guid().optional(),
-      name: zod
-        .string()
-        .max(tracerTraceGetEvalNamesResponseResultsItemNameMax)
-        .optional(),
-      metadata: zod.looseObject({}).optional(),
-      input: zod.looseObject({}).optional(),
-      output: zod.looseObject({}).optional(),
-      error: zod.looseObject({}).optional(),
-      session: zod.guid().optional(),
-      external_id: zod
-        .string()
-        .max(tracerTraceGetEvalNamesResponseResultsItemExternalIdMax)
-        .optional(),
-      tags: zod.looseObject({}).optional(),
+      id: zod.guid(),
+      name: zod.string(),
+      output_type: zod.enum(["Pass/Fail", "score", "choices"]),
+      choices: zod.array(zod.looseObject({}).describe("Any valid JSON value.")),
     }),
   ),
 });
@@ -185354,7 +186007,11 @@ export const TracerWhyBehaviourCreateBody = zod.object({
   metric: zod
     .object({
       type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
-      id: zod.string().min(1).max(tracerWhyBehaviourCreateBodyMetricIdMax),
+      id: zod
+        .string()
+        .min(1)
+        .max(tracerWhyBehaviourCreateBodyMetricIdMax)
+        .optional(),
       task_id: zod.guid().optional(),
       config_id: zod.guid().optional(),
       label: zod
@@ -185647,7 +186304,11 @@ export const TracerWhyCompareCreateBody = zod.object({
   project_id: zod.guid(),
   metric: zod.object({
     type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
-    id: zod.string().min(1).max(tracerWhyCompareCreateBodyMetricIdMax),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhyCompareCreateBodyMetricIdMax)
+      .optional(),
     task_id: zod.guid().optional(),
     config_id: zod.guid().optional(),
     label: zod
@@ -185814,7 +186475,11 @@ export const TracerWhyDecomposeCreateBody = zod.object({
   project_id: zod.guid(),
   metric: zod.object({
     type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
-    id: zod.string().min(1).max(tracerWhyDecomposeCreateBodyMetricIdMax),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhyDecomposeCreateBodyMetricIdMax)
+      .optional(),
     task_id: zod.guid().optional(),
     config_id: zod.guid().optional(),
     label: zod
@@ -186552,7 +187217,11 @@ export const TracerWhySeriesCreateBody = zod.object({
   project_id: zod.guid(),
   metric: zod.object({
     type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
-    id: zod.string().min(1).max(tracerWhySeriesCreateBodyMetricIdMax),
+    id: zod
+      .string()
+      .min(1)
+      .max(tracerWhySeriesCreateBodyMetricIdMax)
+      .optional(),
     task_id: zod.guid().optional(),
     config_id: zod.guid().optional(),
     label: zod
@@ -192059,687 +192728,5 @@ export const WorkspaceConfigStateListResponse = zod.object({
         }),
       )
       .optional(),
-  }),
-});
-
-export const agentccMcpRevisionsListQueryStatusDefault = `pending`;
-
-export const AgentccMcpRevisionsListQueryParams = zod.object({
-  status: zod
-    .enum(["pending", "approved", "rejected", "superseded", "all"])
-    .default(agentccMcpRevisionsListQueryStatusDefault)
-    .describe(
-      "Which revisions to list: pending (the default), approved, rejected, superseded or all.",
-    ),
-});
-
-export const AgentccMcpRevisionsListResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    revisions: zod.array(
-      zod.object({
-        id: zod.number(),
-        server_id: zod.string().min(1),
-        tool: zod.string().min(1),
-        revision: zod
-          .string()
-          .min(1)
-          .describe("The sha256 of the tool's canonical definition."),
-        previous_revision: zod
-          .string()
-          .min(1)
-          .describe("The accepted revision this one would replace."),
-        reason: zod
-          .enum(["changed", "new"])
-          .describe(
-            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
-          ),
-        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
-        definition: zod.record(zod.string(), zod.string()),
-        previous_definition: zod.record(zod.string(), zod.string()),
-        diff: zod.array(
-          zod.object({
-            field: zod.string().min(1),
-            before: zod
-              .looseObject({})
-              .optional()
-              .describe("Any valid JSON value."),
-            after: zod
-              .looseObject({})
-              .optional()
-              .describe("Any valid JSON value."),
-          }),
-        ),
-        first_seen_at: zod.iso.datetime({ offset: true }),
-        decided_by: zod.string().min(1),
-        decided_at: zod.iso.datetime({ offset: true }),
-      }),
-    ),
-    gateway_synced: zod
-      .boolean()
-      .describe(
-        "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
-      ),
-    warnings: zod.array(zod.record(zod.string(), zod.string())).optional(),
-  }),
-});
-
-export const agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax = 64;
-
-export const AgentccMcpRevisionsApproveBaselineCreateBody = zod.object({
-  server_id: zod
-    .string()
-    .min(1)
-    .max(agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax),
-});
-
-export const AgentccMcpRevisionsApproveBaselineCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    server_id: zod.string().min(1),
-    approved: zod.array(
-      zod.object({
-        id: zod.number(),
-        server_id: zod.string().min(1),
-        tool: zod.string().min(1),
-        revision: zod
-          .string()
-          .min(1)
-          .describe("The sha256 of the tool's canonical definition."),
-        previous_revision: zod
-          .string()
-          .min(1)
-          .describe("The accepted revision this one would replace."),
-        reason: zod
-          .enum(["changed", "new"])
-          .describe(
-            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
-          ),
-        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
-        definition: zod.record(zod.string(), zod.string()),
-        previous_definition: zod.record(zod.string(), zod.string()),
-        diff: zod.array(
-          zod.object({
-            field: zod.string().min(1),
-            before: zod
-              .looseObject({})
-              .optional()
-              .describe("Any valid JSON value."),
-            after: zod
-              .looseObject({})
-              .optional()
-              .describe("Any valid JSON value."),
-          }),
-        ),
-        first_seen_at: zod.iso.datetime({ offset: true }),
-        decided_by: zod.string().min(1),
-        decided_at: zod.iso.datetime({ offset: true }),
-      }),
-    ),
-    version: zod.number(),
-    gateway_synced: zod.boolean(),
-  }),
-});
-
-export const AgentccMcpRevisionsApproveCreateParams = zod.object({
-  revision_id: zod.string(),
-});
-
-export const AgentccMcpRevisionsApproveCreateBody = zod.object({});
-
-export const AgentccMcpRevisionsApproveCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    id: zod.number(),
-    server_id: zod.string().min(1),
-    tool: zod.string().min(1),
-    revision: zod
-      .string()
-      .min(1)
-      .describe("The sha256 of the tool's canonical definition."),
-    previous_revision: zod
-      .string()
-      .min(1)
-      .describe("The accepted revision this one would replace."),
-    reason: zod
-      .enum(["changed", "new"])
-      .describe(
-        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
-      ),
-    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
-    definition: zod.record(zod.string(), zod.string()),
-    previous_definition: zod.record(zod.string(), zod.string()),
-    diff: zod.array(
-      zod.object({
-        field: zod.string().min(1),
-        before: zod
-          .looseObject({})
-          .optional()
-          .describe("Any valid JSON value."),
-        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
-      }),
-    ),
-    first_seen_at: zod.iso.datetime({ offset: true }),
-    decided_by: zod.string().min(1),
-    decided_at: zod.iso.datetime({ offset: true }),
-    version: zod.number().optional(),
-    gateway_synced: zod.boolean().optional(),
-  }),
-});
-
-export const AgentccMcpRevisionsRejectCreateParams = zod.object({
-  revision_id: zod.string(),
-});
-
-export const AgentccMcpRevisionsRejectCreateBody = zod.object({});
-
-export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    id: zod.number(),
-    server_id: zod.string().min(1),
-    tool: zod.string().min(1),
-    revision: zod
-      .string()
-      .min(1)
-      .describe("The sha256 of the tool's canonical definition."),
-    previous_revision: zod
-      .string()
-      .min(1)
-      .describe("The accepted revision this one would replace."),
-    reason: zod
-      .enum(["changed", "new"])
-      .describe(
-        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
-      ),
-    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
-    definition: zod.record(zod.string(), zod.string()),
-    previous_definition: zod.record(zod.string(), zod.string()),
-    diff: zod.array(
-      zod.object({
-        field: zod.string().min(1),
-        before: zod
-          .looseObject({})
-          .optional()
-          .describe("Any valid JSON value."),
-        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
-      }),
-    ),
-    first_seen_at: zod.iso.datetime({ offset: true }),
-    decided_by: zod.string().min(1),
-    decided_at: zod.iso.datetime({ offset: true }),
-    version: zod.number().optional(),
-    gateway_synced: zod.boolean().optional(),
-  }),
-});
-
-export const agentccMcpCredentialsListQueryServerIdMax = 64;
-
-export const agentccMcpCredentialsListQueryLimitMax = 200;
-
-export const AgentccMcpCredentialsListQueryParams = zod.object({
-  server_id: zod
-    .string()
-    .min(1)
-    .max(agentccMcpCredentialsListQueryServerIdMax)
-    .optional(),
-  page: zod.number().min(1).optional(),
-  limit: zod
-    .number()
-    .min(1)
-    .max(agentccMcpCredentialsListQueryLimitMax)
-    .optional(),
-});
-
-export const AgentccMcpCredentialsListResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().min(1),
-  previous: zod.string().min(1),
-  total_pages: zod.number(),
-  current_page: zod.number(),
-  results: zod.array(
-    zod.object({
-      id: zod.guid(),
-      server_id: zod.string().min(1),
-      scope: zod.string().min(1),
-      kind: zod.string().min(1),
-      header_name: zod.string(),
-      name: zod
-        .string()
-        .describe(
-          "The header, query parameter or URL variable the key goes in.",
-        ),
-      status: zod.string().min(1),
-      version: zod.number(),
-      label: zod.string(),
-      created_at: zod.iso.datetime({ offset: true }),
-      rotated_at: zod.iso.datetime({ offset: true }),
-      last_used_at: zod.iso.datetime({ offset: true }),
-      has_value: zod.boolean(),
-      in: zod
-        .string()
-        .min(1)
-        .describe("Where the key goes: header, query or url_variable."),
-    }),
-  ),
-});
-
-export const agentccMcpCredentialsCreateBodyServerIdMax = 64;
-
-export const agentccMcpCredentialsCreateBodyValueMax = 8192;
-
-export const agentccMcpCredentialsCreateBodyHeaderNameDefault = ``;
-export const agentccMcpCredentialsCreateBodyHeaderNameMax = 128;
-
-export const agentccMcpCredentialsCreateBodyLabelDefault = ``;
-export const agentccMcpCredentialsCreateBodyLabelMax = 255;
-
-export const agentccMcpCredentialsCreateBodyScopeDefault = `shared`;
-export const agentccMcpCredentialsCreateBodyNameMax = 128;
-
-export const AgentccMcpCredentialsCreateBody = zod.object({
-  server_id: zod
-    .string()
-    .min(1)
-    .max(agentccMcpCredentialsCreateBodyServerIdMax),
-  kind: zod.enum(["bearer", "api_key"]),
-  value: zod.string().min(1).max(agentccMcpCredentialsCreateBodyValueMax),
-  header_name: zod
-    .string()
-    .max(agentccMcpCredentialsCreateBodyHeaderNameMax)
-    .default(agentccMcpCredentialsCreateBodyHeaderNameDefault),
-  label: zod
-    .string()
-    .max(agentccMcpCredentialsCreateBodyLabelMax)
-    .default(agentccMcpCredentialsCreateBodyLabelDefault),
-  scope: zod
-    .enum(["shared"])
-    .default(agentccMcpCredentialsCreateBodyScopeDefault),
-  in: zod
-    .enum(["header", "query", "url_variable"])
-    .optional()
-    .describe(
-      "Where the key goes: header (the default), query or url_variable.",
-    ),
-  name: zod
-    .string()
-    .min(1)
-    .max(agentccMcpCredentialsCreateBodyNameMax)
-    .optional()
-    .describe("The header, query parameter or URL variable the key goes in."),
-});
-
-export const AgentccMcpCredentialsDeleteParams = zod.object({
-  credential_id: zod.string(),
-});
-
-export const AgentccMcpCredentialsDeleteResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    id: zod.guid(),
-    server_id: zod.string().min(1),
-    scope: zod.string().min(1),
-    kind: zod.string().min(1),
-    header_name: zod.string(),
-    name: zod
-      .string()
-      .describe("The header, query parameter or URL variable the key goes in."),
-    status: zod.string().min(1),
-    version: zod.number(),
-    label: zod.string(),
-    created_at: zod.iso.datetime({ offset: true }),
-    rotated_at: zod.iso.datetime({ offset: true }),
-    last_used_at: zod.iso.datetime({ offset: true }),
-    has_value: zod.boolean(),
-    gateway_synced: zod.boolean(),
-    in: zod
-      .string()
-      .min(1)
-      .describe("Where the key goes: header, query or url_variable."),
-  }),
-});
-
-export const AgentccMcpCredentialsRotateCreateParams = zod.object({
-  credential_id: zod.string(),
-});
-
-export const agentccMcpCredentialsRotateCreateBodyValueMax = 8192;
-
-export const agentccMcpCredentialsRotateCreateBodyHeaderNameMax = 128;
-
-export const agentccMcpCredentialsRotateCreateBodyNameMax = 128;
-
-export const AgentccMcpCredentialsRotateCreateBody = zod.object({
-  value: zod.string().min(1).max(agentccMcpCredentialsRotateCreateBodyValueMax),
-  header_name: zod
-    .string()
-    .min(1)
-    .max(agentccMcpCredentialsRotateCreateBodyHeaderNameMax)
-    .optional(),
-  in: zod
-    .enum(["header", "query", "url_variable"])
-    .optional()
-    .describe(
-      "Where the key goes: header (the default), query or url_variable.",
-    ),
-  name: zod
-    .string()
-    .min(1)
-    .max(agentccMcpCredentialsRotateCreateBodyNameMax)
-    .optional()
-    .describe("The header, query parameter or URL variable the key goes in."),
-});
-
-export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    id: zod.guid(),
-    server_id: zod.string().min(1),
-    scope: zod.string().min(1),
-    kind: zod.string().min(1),
-    header_name: zod.string(),
-    name: zod
-      .string()
-      .describe("The header, query parameter or URL variable the key goes in."),
-    status: zod.string().min(1),
-    version: zod.number(),
-    label: zod.string(),
-    created_at: zod.iso.datetime({ offset: true }),
-    rotated_at: zod.iso.datetime({ offset: true }),
-    last_used_at: zod.iso.datetime({ offset: true }),
-    has_value: zod.boolean(),
-    gateway_synced: zod.boolean(),
-    in: zod
-      .string()
-      .min(1)
-      .describe("Where the key goes: header, query or url_variable."),
-  }),
-});
-
-/**
- * Move a ``fagi.*`` server to managed billing: the one explicit action
-that removes the record that the org had its own credential (decision 27).
-Written as a config version by the acting admin, and logged.
- */
-export const AgentccMcpCredentialsUseManagedCreateParams = zod.object({
-  server_id: zod.string(),
-});
-
-export const AgentccMcpCredentialsUseManagedCreateBody = zod.object({});
-
-export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    server_id: zod.string().min(1),
-    version: zod.number(),
-    revoked: zod.array(zod.guid()),
-    gateway_synced: zod.boolean(),
-  }),
-});
-
-export const agentccMcpProbeCreateBodyUrlMax = 2048;
-
-export const agentccMcpProbeCreateBodyAuthHeaderMax = 128;
-
-export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
-
-export const AgentccMcpProbeCreateBody = zod.object({
-  url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
-  transport: zod.enum(["http", "sse"]).optional(),
-  credential_id: zod.guid().optional(),
-  auth: zod
-    .object({
-      type: zod.enum(["bearer", "api_key"]),
-      header: zod
-        .string()
-        .min(1)
-        .max(agentccMcpProbeCreateBodyAuthHeaderMax)
-        .optional(),
-      value: zod.string().min(1).max(agentccMcpProbeCreateBodyAuthValueMax),
-    })
-    .optional(),
-});
-
-export const agentccMcpProbeCreateResponseResultToolCountMin = 0;
-
-export const agentccMcpProbeCreateResponseResultLatencyMsMin = 0;
-
-export const AgentccMcpProbeCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    ok: zod.boolean(),
-    era: zod.string().min(1).optional(),
-    server_info: zod
-      .object({
-        name: zod.string().min(1),
-        title: zod.string().min(1).optional(),
-        version: zod.string().min(1).optional(),
-      })
-      .optional(),
-    tool_count: zod
-      .number()
-      .min(agentccMcpProbeCreateResponseResultToolCountMin)
-      .optional(),
-    tools_hash: zod.string().min(1).optional(),
-    latency_ms: zod
-      .number()
-      .min(agentccMcpProbeCreateResponseResultLatencyMsMin),
-    error: zod.string().min(1),
-  }),
-});
-
-/**
- * The member's own accounts on the org's per-person MCP servers.
- */
-export const agentccMcpConnectListQueryServerIdMax = 64;
-
-export const AgentccMcpConnectListQueryParams = zod.object({
-  server_id: zod
-    .string()
-    .min(1)
-    .max(agentccMcpConnectListQueryServerIdMax)
-    .optional()
-    .describe("Only this MCP server's row."),
-});
-
-export const AgentccMcpConnectListResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    connections: zod.array(
-      zod.object({
-        server_id: zod.string().min(1),
-        connected: zod
-          .boolean()
-          .describe(
-            "Whether the gateway uses your account on this server for your calls.",
-          ),
-        status: zod
-          .enum(["active", "expired", "needs_reauth", "revoked"])
-          .describe(
-            "Your connection's state; null when you never connected one.",
-          ),
-        cleanup_pending: zod
-          .boolean()
-          .describe(
-            "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
-          ),
-        upstream_revocation: zod
-          .enum([
-            "pending",
-            "confirmed",
-            "unconfirmed",
-            "revocation_not_supported",
-          ])
-          .describe(
-            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
-          ),
-        connected_at: zod.iso.datetime({ offset: true }),
-        rotated_at: zod.iso.datetime({ offset: true }),
-        start: zod.object({
-          state: zod
-            .enum(["ready", "needs_admin", "unknown", "unavailable"])
-            .describe(
-              "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
-            ),
-          reason: zod
-            .enum([
-              "org_oauth_app",
-              "platform_oauth_app",
-              "org_oauth_app_required",
-              "oauth_client_unreadable",
-              "client_not_confirmed",
-              "mcp_off",
-              "per_user_channel_off",
-              "server_changed",
-              "sign_in_not_served",
-              "server_disabled",
-              "cleanup_pending",
-              "microsoft_coming_soon",
-            ])
-            .describe(
-              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
-            ),
-        }),
-        start_url: zod
-          .string()
-          .min(1)
-          .describe(
-            "Where the console POSTs to start your sign-in; only when start.state is ready.",
-          ),
-        disconnect_url: zod
-          .string()
-          .min(1)
-          .describe(
-            "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
-          ),
-      }),
-    ),
-  }),
-});
-
-export const AgentccMcpConnectDeleteParams = zod.object({
-  server_id: zod.string(),
-});
-
-export const agentccMcpConnectDeleteQueryModeDefault = `user`;
-
-export const AgentccMcpConnectDeleteQueryParams = zod.object({
-  mode: zod
-    .enum(["user", "shared"])
-    .default(agentccMcpConnectDeleteQueryModeDefault)
-    .describe(
-      "user: your own account; shared: the organization's account (Owner/Admin only).",
-    ),
-});
-
-export const AgentccMcpConnectDeleteBody = zod.object({});
-
-export const AgentccMcpConnectDeleteResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    server_id: zod.string().min(1),
-    disconnected: zod.boolean(),
-    gateway_synced: zod.boolean(),
-    upstream_revocation: zod
-      .enum(["pending", "confirmed", "unconfirmed", "revocation_not_supported"])
-      .describe(
-        "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
-      ),
-    cleanup_pending: zod
-      .boolean()
-      .describe(
-        "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
-      ),
-  }),
-});
-
-/**
- * GET sends a connect link to the console; POST starts the connect.
- */
-export const AgentccMcpConnectStartListParams = zod.object({
-  server_id: zod.string(),
-});
-
-/**
- * GET sends a connect link to the console; POST starts the connect.
- */
-export const AgentccMcpConnectStartCreateParams = zod.object({
-  server_id: zod.string(),
-});
-
-export const agentccMcpConnectStartCreateBodyBindingMax = 4096;
-
-export const agentccMcpConnectStartCreateBodyModeDefault = `user`;
-
-export const AgentccMcpConnectStartCreateBody = zod.object({
-  binding: zod
-    .string()
-    .min(1)
-    .max(agentccMcpConnectStartCreateBodyBindingMax)
-    .optional()
-    .describe(
-      "The sealed binding of a gateway connect link, when the connect comes from one.",
-    ),
-  mode: zod
-    .enum(["user", "shared"])
-    .default(agentccMcpConnectStartCreateBodyModeDefault)
-    .describe(
-      "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
-    ),
-});
-
-export const AgentccMcpConnectStartCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    authorize_url: zod
-      .string()
-      .min(1)
-      .describe("Open in this browser to sign in to the server's account."),
-    expires_in: zod
-      .number()
-      .describe("Seconds the sign-in may take before it must start again."),
-  }),
-});
-
-/**
- * The tools on the member's own account at a per-person MCP server.
- */
-export const AgentccMcpConnectToolsListParams = zod.object({
-  server_id: zod.string(),
-});
-
-export const AgentccMcpConnectToolsListResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    server_id: zod.string().min(1),
-    tools: zod.array(
-      zod.object({
-        name: zod.string().min(1).describe("The tool's name on the app."),
-        title: zod.string(),
-        description: zod.string(),
-        read_only: zod.boolean(),
-        destructive: zod.boolean(),
-      }),
-    ),
-  }),
-});
-
-export const AgentccMcpKeysPersonalCreateParams = zod.object({
-  key_id: zod.string(),
-});
-
-export const AgentccMcpKeysPersonalCreateBody = zod.object({
-  personal: zod
-    .boolean()
-    .describe(
-      "Whether the key acts as you on MCP servers that connect each member's own account.",
-    ),
-});
-
-export const AgentccMcpKeysPersonalCreateResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    key_id: zod.string().min(1),
-    personal: zod.boolean(),
   }),
 });

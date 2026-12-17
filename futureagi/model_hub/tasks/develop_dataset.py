@@ -464,7 +464,6 @@ def clear_synthetic_generation_error(
             dataset.save(update_fields=["dataset_config", "updated_at"])
 
 
-
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
