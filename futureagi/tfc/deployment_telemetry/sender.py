@@ -470,28 +470,34 @@ def run_telemetry_cycle() -> dict:
 FALLBACK_HEARTBEAT_CHECK_COOLDOWN_SECONDS = 5 * 60
 FALLBACK_HEARTBEAT_RETRY_SECONDS = 15 * 60
 
-_fallback_heartbeat_lock = threading.Lock()
-_fallback_heartbeat_thread: threading.Thread | None = None
-_last_fallback_check_monotonic: float | None = None
+
+class _FallbackHeartbeatState:
+    __slots__ = ("lock", "thread", "last_check_monotonic")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+        self.last_check_monotonic: float | None = None
+
+
+_fallback_heartbeat_state = _FallbackHeartbeatState()
 
 
 def _reset_fallback_heartbeat_state() -> None:
     """Reset in-process fallback throttle state (used by tests)."""
-    global _fallback_heartbeat_thread, _last_fallback_check_monotonic
-    with _fallback_heartbeat_lock:
-        _fallback_heartbeat_thread = None
-        _last_fallback_check_monotonic = None
+    with _fallback_heartbeat_state.lock:
+        _fallback_heartbeat_state.thread = None
+        _fallback_heartbeat_state.last_check_monotonic = None
 
 
 def _run_fallback_heartbeat() -> None:
-    global _fallback_heartbeat_thread
     close_old_connections()
     try:
         run_telemetry_cycle()
     finally:
         close_old_connections()
-        with _fallback_heartbeat_lock:
-            _fallback_heartbeat_thread = None
+        with _fallback_heartbeat_state.lock:
+            _fallback_heartbeat_state.thread = None
 
 
 def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
@@ -505,25 +511,23 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
     thread. Respects all telemetry opt-out flags and never races a healthy
     Temporal schedule.
     """
-    global _fallback_heartbeat_thread, _last_fallback_check_monotonic
-
     if not is_self_hosted_deployment() or telemetry_is_disabled():
         return False
 
-    with _fallback_heartbeat_lock:
+    with _fallback_heartbeat_state.lock:
         if (
-            _fallback_heartbeat_thread is not None
-            and _fallback_heartbeat_thread.is_alive()
+            _fallback_heartbeat_state.thread is not None
+            and _fallback_heartbeat_state.thread.is_alive()
         ):
             return False
         mono_now = time.monotonic()
         if (
-            _last_fallback_check_monotonic is not None
-            and (mono_now - _last_fallback_check_monotonic)
+            _fallback_heartbeat_state.last_check_monotonic is not None
+            and (mono_now - _fallback_heartbeat_state.last_check_monotonic)
             < FALLBACK_HEARTBEAT_CHECK_COOLDOWN_SECONDS
         ):
             return False
-        _last_fallback_check_monotonic = mono_now
+        _fallback_heartbeat_state.last_check_monotonic = mono_now
 
     try:
         state = DeploymentTelemetryState.objects.values(
@@ -598,18 +602,18 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
             window_end=window_end.isoformat(),
         )
 
-        with _fallback_heartbeat_lock:
+        with _fallback_heartbeat_state.lock:
             if (
-                _fallback_heartbeat_thread is not None
-                and _fallback_heartbeat_thread.is_alive()
+                _fallback_heartbeat_state.thread is not None
+                and _fallback_heartbeat_state.thread.is_alive()
             ):
                 return False
-            _fallback_heartbeat_thread = threading.Thread(
+            _fallback_heartbeat_state.thread = threading.Thread(
                 target=_run_fallback_heartbeat,
                 name="deployment-telemetry-heartbeat-fallback",
                 daemon=True,
             )
-            _fallback_heartbeat_thread.start()
+            _fallback_heartbeat_state.thread.start()
         return True
     except Exception:
         logger.warning("deployment_telemetry_heartbeat_fallback_failed", exc_info=True)
