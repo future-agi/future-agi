@@ -1603,6 +1603,17 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/best-of/", {
           dataset_id: datasetId,
         }),
+      // Analysis workbench paths, read through
+      // sections/common/Analysis/workbench/w5Api.js.
+      // GET two runs' rows matched by a key
+      resultsMatch: apiPath("/model-hub/results/match/"),
+      // GET · POST leaderboards across datasets
+      leaderboards: apiPath("/model-hub/leaderboards/"),
+      // GET · PATCH · DELETE one leaderboard
+      leaderboard: (leaderboardId) =>
+        apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
+          leaderboard_id: leaderboardId,
+        }),
     },
     // Side by side task compare and its review state: hooks in
     // api/develop/r3.js.
@@ -1616,19 +1627,6 @@ export const endpoints = {
       taskReview: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
           dataset_id: datasetId,
-        }),
-    },
-    // Analysis workbench paths, read through
-    // sections/common/Analysis/workbench/w5Api.js.
-    w5: {
-      // GET two runs' rows matched by a key
-      resultsMatch: apiPath("/model-hub/results/match/"),
-      // GET · POST leaderboards across datasets
-      leaderboards: apiPath("/model-hub/leaderboards/"),
-      // GET · PATCH · DELETE one leaderboard
-      leaderboard: (leaderboardId) =>
-        apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
-          leaderboard_id: leaderboardId,
         }),
     },
     apiKey: {

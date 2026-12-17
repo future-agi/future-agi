@@ -64,10 +64,10 @@ print(
 )
 `;
 
-test('DATA-E2E-010: record pairwise preference and verify workspace tenancy', {
+test('DATA-E2E-009: record pairwise preference and verify workspace tenancy', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-010',
+    id: 'DATA-E2E-009',
     area: 'datasets',
     userGoal: 'Record and summarize a human pairwise preference in the owner workspace while refusing viewers and cross-workspace or cross-org callers.',
     steps: [
