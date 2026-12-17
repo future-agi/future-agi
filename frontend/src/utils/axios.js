@@ -1442,6 +1442,10 @@ export const endpoints = {
         apiPath("/model-hub/experiments/v2/{experiment_id}/", {
           experiment_id: id,
         }),
+      ciSummary: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/ci-summary/", {
+          experiment_id: experimentId,
+        }),
       experimentListPaginated: apiPath("/model-hub/experiments/v2/list/"),
       experimentList: apiPath("/model-hub/experiment-detail/"),
       experimentDetail: (experimentId) =>

@@ -41150,6 +41150,302 @@
                 }
             ]
         },
+        "/model-hub/experiments/v2/{experiment_id}/ci-summary/": {
+            "get": {
+                "operationId": "experiment_ci_summary",
+                "description": "Read-only verdict against the pinned dataset baseline.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "max_regressed",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "experiment_id",
+                                "run_id",
+                                "baseline_run_id",
+                                "evaluators",
+                                "regressed_total",
+                                "passed"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "experiment_id": {
+                                    "title": "Experiment id",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "run_id": {
+                                    "title": "Run id",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "baseline_run_id": {
+                                    "title": "Baseline run id",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "evaluators": {
+                                    "title": "Evaluators",
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "required": [
+                                            "improved",
+                                            "regressed",
+                                            "unchanged",
+                                            "not_comparable",
+                                            "mean",
+                                            "baseline_mean"
+                                        ],
+                                        "type": "object",
+                                        "properties": {
+                                            "improved": {
+                                                "title": "Improved",
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "regressed": {
+                                                "title": "Regressed",
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "unchanged": {
+                                                "title": "Unchanged",
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "not_comparable": {
+                                                "title": "Not comparable",
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "mean": {
+                                                "title": "Mean",
+                                                "type": "number",
+                                                "x-nullable": true
+                                            },
+                                            "baseline_mean": {
+                                                "title": "Baseline mean",
+                                                "type": "number",
+                                                "x-nullable": true
+                                            }
+                                        }
+                                    }
+                                },
+                                "regressed_total": {
+                                    "title": "Regressed total",
+                                    "type": "integer",
+                                    "minimum": 0
+                                },
+                                "passed": {
+                                    "title": "Passed",
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "experiment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/experiments/v2/{experiment_id}/ci-summary/comment/": {
+            "get": {
+                "operationId": "experiment_ci_comment",
+                "description": "Read-only Markdown CI verdict for a completed run against a chosen baseline (the pinned dataset baseline when omitted).",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "max_regressed",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "baseline_run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "top_n",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 5,
+                        "maximum": 20,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "body",
+                                "passed",
+                                "results_path"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "body": {
+                                    "title": "Body",
+                                    "type": "string",
+                                    "minLength": 1
+                                },
+                                "passed": {
+                                    "title": "Passed",
+                                    "type": "boolean"
+                                },
+                                "results_path": {
+                                    "title": "Results path",
+                                    "type": "string",
+                                    "minLength": 1
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "experiment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/experiments/v2/{experiment_id}/compare-experiments/": {
             "post": {
                 "operationId": "model-hub_experiments_v2_compare-experiments_create",
