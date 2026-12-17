@@ -31,6 +31,7 @@ from tfc.temporal.schedules.managed_tool_pricing import (
 )
 from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
+from tfc.temporal.schedules.omega_host_events import OMEGA_HOST_EVENT_SCHEDULES
 from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
 from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
@@ -67,6 +68,9 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    # Omega host events: membership and user revocations and workspace and organization
+    # purges to Omega EE; hourly clean-up only where Omega is not configured.
+    *OMEGA_HOST_EVENT_SCHEDULES,
     # Workflow schedules on the ``webhooks`` queue, which the embedded and
     # all-queues workers poll; on hosted, opt in via WEBHOOKS_SCHEDULES_ENABLED=true.
     *webhooks_schedules(),
