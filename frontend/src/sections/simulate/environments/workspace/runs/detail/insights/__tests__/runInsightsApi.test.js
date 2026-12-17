@@ -3,47 +3,16 @@ import { validateContractedRequestConfig } from "src/api/contracts/openapi-contr
 
 const http = vi.hoisted(() => ({ post: vi.fn(), read: vi.fn() }));
 
-// The run's eight Insights routes, built as src/utils/axios builds them.
-// Observe's routes are left out (`project` is empty): reaching one would
-// throw.
-vi.mock("src/utils/axios", async () => {
-  const { apiPath: path } = await import("src/api/contracts/api-surface");
-  const base = "/simulate/v3/test-executions/{test_execution_id}/insights";
+// The routes are the app's own (src/utils/axios builds them), so a route renamed there is
+// caught here; only the transport is stubbed. Observe's routes are left out (`project` is
+// empty): reaching one would throw.
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
   return {
+    ...actual,
     default: { post: (...args) => http.post(...args) },
     readQuery: (...args) => http.read(...args),
-    endpoints: {
-      project: {},
-      runResultsV3: {
-        insightConfigs: (id) =>
-          path(`${base}/configs/`, { test_execution_id: id }),
-        insightConfig: (id, configId) =>
-          path(`${base}/configs/{config_id}/`, {
-            test_execution_id: id,
-            config_id: configId,
-          }),
-        insightPreview: (id) =>
-          path(`${base}/preview/`, { test_execution_id: id }),
-        insightEstimate: (id) =>
-          path(`${base}/estimate/`, { test_execution_id: id }),
-        insightRuns: (id) => path(`${base}/runs/`, { test_execution_id: id }),
-        insightRun: (id, runId) =>
-          path(`${base}/runs/{run_id}/`, {
-            test_execution_id: id,
-            run_id: runId,
-          }),
-        insightRunUnits: (id, runId) =>
-          path(`${base}/runs/{run_id}/units/`, {
-            test_execution_id: id,
-            run_id: runId,
-          }),
-        insightRunAsk: (id, runId) =>
-          path(`${base}/runs/{run_id}/ask/`, {
-            test_execution_id: id,
-            run_id: runId,
-          }),
-      },
-    },
+    endpoints: { project: {}, runResultsV3: actual.endpoints.runResultsV3 },
   };
 });
 
@@ -132,6 +101,7 @@ describe("the run's Insights requests", () => {
       executionId: EX,
       draft: reportDraft({ templateId: "custom", question: " Why? " }),
     });
+    expect(requestOk(...lastPost().slice(0, 2)).ok).toBe(true);
     expect(lastPost()[1]).toEqual({
       config: {
         ...FAILURES_CONFIG,
@@ -231,6 +201,14 @@ describe("the run's Insights requests", () => {
       url,
       { params: { offset: 200, limit: 200 }, signal: undefined },
     ]);
+    // The page request is one the contract describes, not skipped.
+    const request = validateContractedRequestConfig({
+      url,
+      method: "get",
+      params: { offset: 0, limit: 200 },
+    });
+    expect(request.skipped).toBeUndefined();
+    expect(request.error).toBeUndefined();
   });
 
   it("never reaches Observe's report routes", async () => {
