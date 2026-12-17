@@ -9,67 +9,186 @@ import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 import {
   ceilingCards,
   checkIcon,
-  checksLine,
+  checksSummary,
   describeChecks,
   headline,
   pct,
   provenOnTargetsOnly,
-  verdictCards,
+  resultRows,
+  resultSentence,
   verifiedHeldBackLabel,
   winnerOf,
+  worksOnNewCases,
 } from "./fixRunView";
 import { heldBackTally } from "./scenarioOutcomes";
 
 const num = { fontVariantNumeric: "tabular-nums" };
-const line = { typography: "s3", color: "text.subtitle" };
 
-// A rate card reads from → to, the gap in points; a cost or reply-time card
-// comes already worded.
-const cardValue = (card) => {
-  // The gap's size; its note says which side did better.
-  if (card.id === "gap") return `${Math.abs(card.value)} pts`;
-  if (card.from != null) return `${card.from}% → ${card.to}%`;
-  return card.value;
-};
+// The live version's bar is grey, the proposed version's is the brand colour.
+const BAR = { live: "border.strong", proposed: "primary.main" };
 
-function Card({ card }) {
-  const value = cardValue(card);
+function Swatch({ color }) {
   return (
     <Box
-      data-testid={`verdict-card-${card.id}`}
-      sx={{ px: 2, py: 0.875, minWidth: 0 }}
-    >
-      <Typography noWrap sx={line}>
-        {card.label}
-      </Typography>
-      <Stack direction="row" alignItems="baseline" spacing={1}>
-        <Typography noWrap sx={{ typography: "s1", fontWeight: 600, ...num }}>
-          {value}
-        </Typography>
-        {!!card.delta && (
-          <Typography
-            noWrap
-            sx={{
-              typography: "s3",
-              fontWeight: 600,
-              ...num,
-              color: card.delta > 0 ? "status.success.fg" : "status.danger.fg",
-            }}
-          >
-            {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
-          </Typography>
-        )}
-      </Stack>
-      {/* A why that does not fit on one line reads in full on hover. */}
-      <Tooltip arrow describeChild title={card.note} enterDelay={400}>
-        <Typography noWrap sx={line}>
-          {card.note}
-        </Typography>
-      </Tooltip>
-    </Box>
+      aria-hidden
+      sx={{ width: 10, height: 10, borderRadius: "2px", bgcolor: color }}
+    />
   );
 }
-Card.propTypes = { card: PropTypes.object.isRequired };
+Swatch.propTypes = { color: PropTypes.string.isRequired };
+
+function Legend() {
+  return (
+    <Stack
+      direction="row"
+      spacing={2}
+      data-testid="verdict-legend"
+      sx={{ ml: "auto", flexShrink: 0, display: { xs: "none", sm: "flex" } }}
+    >
+      {[
+        ["Live version", BAR.live],
+        ["Proposed version", BAR.proposed],
+      ].map(([label, color]) => (
+        <Stack key={label} direction="row" spacing={0.75} alignItems="center">
+          <Swatch color={color} />
+          <Typography
+            variant="label_sm"
+            sx={{ fontWeight: 400, color: "text.subtitle" }}
+          >
+            {label}
+          </Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function Bar({ value, version }) {
+  const proposed = version === "proposed";
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      data-testid={`bar-${version}`}
+    >
+      <Box
+        role="meter"
+        aria-label={proposed ? "Proposed version" : "Live version"}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        sx={{
+          flex: 1,
+          height: 8,
+          borderRadius: 999,
+          bgcolor: "background.muted",
+          overflow: "hidden",
+        }}
+      >
+        <Box
+          sx={{
+            // A 0% bar keeps a sliver, so the row still reads as a bar.
+            width: `${Math.max(value, 1)}%`,
+            height: "100%",
+            borderRadius: 999,
+            bgcolor: BAR[version],
+          }}
+        />
+      </Box>
+      <Typography
+        variant="body_sm"
+        sx={{
+          width: 36,
+          flexShrink: 0,
+          textAlign: "right",
+          ...num,
+          ...(proposed
+            ? { fontWeight: 600, color: "text.primary" }
+            : { color: "text.secondary" }),
+        }}
+      >
+        {`${value}%`}
+      </Typography>
+    </Stack>
+  );
+}
+Bar.propTypes = {
+  value: PropTypes.number.isRequired,
+  version: PropTypes.oneOf(["live", "proposed"]).isRequired,
+};
+
+const changeColor = (delta) =>
+  delta > 0
+    ? "status.success.fg"
+    : delta < 0
+      ? "status.danger.fg"
+      : "text.secondary";
+
+const changeText = (delta) =>
+  delta ? `${delta > 0 ? "↑" : "↓"} ${Math.abs(delta)} pts` : "No change";
+
+// One set of tests: its pass rate on the live version above the proposed one's.
+function RatePanel({ row }) {
+  return (
+    <Stack
+      spacing={1}
+      data-testid={`verdict-row-${row.id}`}
+      sx={{ minWidth: 0 }}
+    >
+      <Typography variant="label_md" sx={{ color: "text.primary", ...num }}>
+        {`Pass rate on ${row.label.toLowerCase()} `}
+        <Box
+          component="span"
+          data-testid={`verdict-change-${row.id}`}
+          sx={{ color: changeColor(row.delta) }}
+        >
+          {changeText(row.delta)}
+        </Box>
+      </Typography>
+      <Bar value={row.live} version="live" />
+      <Bar value={row.proposed} version="proposed" />
+    </Stack>
+  );
+}
+RatePanel.propTypes = { row: PropTypes.object.isRequired };
+
+// A label above its value, as the facts block shows them; detail reads on hover.
+function Fact({ id, label, value, note, color = "text.primary" }) {
+  const fact = (
+    <Box data-testid={`verdict-fact-${id}`} sx={{ minWidth: 0 }}>
+      <Typography
+        variant="label_sm"
+        component="div"
+        noWrap
+        sx={{ fontWeight: 400, color: "text.subtitle" }}
+      >
+        {label}
+      </Typography>
+      <Typography
+        variant="label_md"
+        component="div"
+        noWrap
+        sx={{ color, ...num }}
+      >
+        {value}
+      </Typography>
+    </Box>
+  );
+  if (!note) return fact;
+  return (
+    <Tooltip arrow describeChild title={note} enterDelay={400}>
+      {fact}
+    </Tooltip>
+  );
+}
+Fact.propTypes = {
+  id: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+  note: PropTypes.string,
+  color: PropTypes.string,
+};
 
 // What a reviewer must know before trusting the winner, in the server's words:
 // the pull request lists the same sentences.
@@ -221,36 +340,18 @@ function Checks({ tiers, caveats }) {
   return (
     <Box
       data-testid="verdict-checks"
-      sx={{ borderTop: "1px solid", borderColor: "divider" }}
+      sx={{ borderTop: "1px solid", borderColor: "border.subtle" }}
     >
       <Stack
         direction="row"
         alignItems="center"
-        spacing={1}
-        sx={{ px: 2, py: 0.75, minWidth: 0 }}
+        columnGap={1.5}
+        sx={{ px: 2, py: 1, minWidth: 0 }}
       >
-        <Iconify
-          icon={
-            failed.length
-              ? "solar:close-circle-bold"
-              : "solar:check-circle-linear"
-          }
-          width={14}
-          sx={{
-            color: failed.length ? "status.danger.fg" : "text.secondary",
-            flexShrink: 0,
-          }}
-        />
-        <Typography
-          noWrap
-          sx={{ typography: "s1", fontWeight: 600, flexShrink: 0 }}
-        >
-          {checksLine(tiers)}
-        </Typography>
         <Typography
           noWrap
           sx={{
-            typography: "s1",
+            typography: "body_sm",
             color: "status.danger.fg",
             flex: 1,
             minWidth: 0,
@@ -266,8 +367,7 @@ function Checks({ tiers, caveats }) {
             data-testid="verdict-caveat-count"
             sx={{ flexShrink: 0, color: "status.warning.fg" }}
           >
-            <Iconify icon="solar:danger-triangle-linear" width={14} />
-            <Typography noWrap sx={{ typography: "s1", fontWeight: 600 }}>
+            <Typography noWrap variant="label_md">
               {`${caveats.length} ${caveats.length === 1 ? "note" : "notes"}`}
             </Typography>
           </Stack>
@@ -397,17 +497,56 @@ HeldBackTally.propTypes = {
   winner: PropTypes.object.isRequired,
 };
 
-// The design's verdict block: the headline, the cards side by side, the checks
-// on one line, then its caveats.
+// The facts beside the bars: works on new cases, latency, cost per run and the
+// checks count, each a label above its value.
+function factsOf(fix, tiers) {
+  const newCases = worksOnNewCases(fix);
+  const ceilings = Object.fromEntries(ceilingCards(fix).map((c) => [c.id, c]));
+  return [
+    newCases && {
+      id: "new-cases",
+      label: "Works on new cases?",
+      value: newCases.value,
+      note: newCases.note,
+      color: newCases.ok ? "status.success.fg" : "status.warning.fg",
+    },
+    ceilings.latency,
+    ceilings.cost,
+    tiers.length > 0 && {
+      id: "checks",
+      label: "Checks",
+      value: checksSummary(tiers),
+    },
+  ].filter(Boolean);
+}
+
+// The design's verdict block: the Verified chip, the result in one line and the
+// legend; the live and proposed versions' pass rates as bars beside the facts;
+// then notes and every check behind Show all.
 export default function FixVerdict({ fix }) {
   const winner = winnerOf(fix);
   const text = headline(fix);
   if (!winner || !text) return null;
-  const cards = [...verdictCards(fix), ...ceilingCards(fix)];
+  const rows = resultRows(fix);
+  const tiers = winner.verdict.tiers || [];
+  const facts = factsOf(fix, tiers);
+  // The line says the result plainly; the server's own sentence reads on hover.
+  const sentence = resultSentence(fix);
   // Too few held back to call it verified, whatever the verdict says.
   const limited = !!fix.limited_validation;
   const provenOnTargets = provenOnTargetsOnly(fix);
   const verifiedLabel = verifiedHeldBackLabel(fix);
+  const heldCount = rows.find((r) => r.id === "held")?.count;
+  const title = (
+    <Typography
+      variant="label_md"
+      data-testid="verdict-sentence"
+      sx={{ color: "text.primary", minWidth: 0 }}
+    >
+      {sentence || text}
+    </Typography>
+  );
+  const panels = rows.length + (facts.length ? 1 : 0);
   return (
     <Box
       sx={{
@@ -422,65 +561,96 @@ export default function FixVerdict({ fix }) {
       <Stack
         direction="row"
         alignItems="center"
-        spacing={1}
-        sx={{ px: 2, py: 1 }}
+        spacing={1.5}
+        sx={{ px: 2, py: 1.25 }}
       >
         {limited && (
           <StatusBadge role="warning" size="sm" label="Limited validation" />
         )}
         {!limited && verifiedLabel && (
-          <StatusBadge
-            status="passed"
-            label={verifiedLabel}
-            size="sm"
-            data-testid="verified-held-back-badge"
-          />
+          <Tooltip
+            arrow
+            describeChild
+            title={`The proposed version was run again on the ${heldCount ? `${heldCount} ` : ""}tests it never saw and the must-pass tests after it was picked.`}
+            enterDelay={400}
+          >
+            <span>
+              <StatusBadge
+                status="passed"
+                label={verifiedLabel}
+                size="sm"
+                data-testid="verified-held-back-badge"
+              />
+            </span>
+          </Tooltip>
         )}
-        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-          {text}
-        </Typography>
+        {sentence ? (
+          <Tooltip arrow describeChild title={text} enterDelay={400}>
+            {title}
+          </Tooltip>
+        ) : (
+          title
+        )}
+        {rows.length > 0 && <Legend />}
       </Stack>
       {limited && <HeldBackTally fix={fix} winner={winner} />}
       {provenOnTargets && (
         <Typography
-          sx={{
-            px: 2,
-            mt: -0.75,
-            pb: 1,
-            typography: "s1",
-            color: "text.secondary",
-          }}
+          variant="body_sm"
+          sx={{ px: 2, mt: -0.75, pb: 1, color: "text.secondary" }}
         >
           Proven on the targets only
         </Typography>
       )}
-      <Box
-        data-testid="verdict-cards"
-        sx={{
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "repeat(2, minmax(0, 1fr))",
-            md: `repeat(${cards.length}, minmax(0, 1fr))`,
-          },
-          borderTop: "1px solid",
-          borderColor: "divider",
-          "& > *": {
-            borderColor: "divider",
-            borderStyle: "solid",
-            borderWidth: 0,
-          },
-          "& > *:not(:first-of-type)": { borderLeftWidth: 1 },
-        }}
-      >
-        {cards.map((card) => (
-          <Card key={card.id} card={card} />
-        ))}
-      </Box>
-      {/* Checks and caveats share one line; their detail opens with Show all. */}
-      {winner.verdict.tiers?.length > 0 ? (
+      {panels > 0 && (
+        <Box
+          data-testid="verdict-panels"
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "minmax(0, 1fr)",
+              md: [
+                ...rows.map(() => "minmax(0, 1fr)"),
+                ...(facts.length ? ["minmax(0, 1.3fr)"] : []),
+              ].join(" "),
+            },
+            borderTop: "1px solid",
+            borderColor: "border.subtle",
+            "& > *": { px: 2, py: 1.75, borderColor: "border.subtle" },
+            "& > *:not(:last-child)": {
+              borderRightWidth: { md: 1 },
+              borderBottomWidth: { xs: 1, md: 0 },
+              borderStyle: "solid",
+              borderTopWidth: 0,
+              borderLeftWidth: 0,
+            },
+          }}
+        >
+          {rows.map((row) => (
+            <RatePanel key={row.id} row={row} />
+          ))}
+          {facts.length > 0 && (
+            <Box
+              data-testid="verdict-facts"
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gap: "10px 16px",
+                alignContent: "start",
+              }}
+            >
+              {facts.map((f) => (
+                <Fact key={f.id} {...f} />
+              ))}
+            </Box>
+          )}
+        </Box>
+      )}
+      {/* Notes and every check open with Show all. */}
+      {tiers.length > 0 ? (
         <Checks
           tiers={describeChecks(
-            winner.verdict.tiers,
+            tiers,
             fix.request,
             winner.verdict,
             winner.wording,

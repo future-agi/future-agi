@@ -2493,6 +2493,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
 
     [[part.section.row]]
+    keys = ["AGENTCC_MCP_DJANGO_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
+
+    [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]

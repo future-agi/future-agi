@@ -79,7 +79,13 @@ vi.mock(
 );
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 
-vi.mock("../../guardrails/hooks/useGuardrailPolicies", async (importOriginal) => ({ ...(await importOriginal()), useGuardrailPolicies: () => ({ data: [] }) }));
+vi.mock(
+  "../../guardrails/hooks/useGuardrailPolicies",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useGuardrailPolicies: () => ({ data: [] }),
+  }),
+);
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({
     data: state.error ? undefined : state.keys,
@@ -485,7 +491,8 @@ describe("API keys page", () => {
     ).toBeVisible();
   });
 
-  it.each(Object.keys(LEVELS))(
+  // A Viewer is read-only and cannot create a key (see the Viewer tests).
+  it.each(Object.keys(LEVELS).filter((role) => role !== "Viewer"))(
     "%s creates a personal key and sees its secret once",
     async (role) => {
       state.role = role;
@@ -509,7 +516,9 @@ describe("API keys page", () => {
         name: "Copy your new key",
       });
       // The key is masked until shown (key-masking change): show it first.
-      await user.click(within(reveal).getByRole("button", { name: "Show key" }));
+      await user.click(
+        within(reveal).getByRole("button", { name: "Show key" }),
+      );
       expect(
         within(reveal).getByText("sk-agentcc-SECRET-ONCE"),
       ).toBeInTheDocument();
@@ -761,7 +770,7 @@ describe("API keys page", () => {
     expect(screen.queryByRole("link", { name: /Credits/ })).toBeNull();
   });
 
-  it.each(Object.keys(LEVELS))(
+  it.each(Object.keys(LEVELS).filter((role) => role !== "Viewer"))(
     "%s opens personal creation from the deep link without admin configuration access",
     async (role) => {
       state.role = role;
@@ -776,6 +785,7 @@ describe("API keys page", () => {
 
   it.each([
     ["Unknown", "org-a", true],
+    ["Viewer", "org-a", true],
     ["Member", null, true],
     ["Member", "org-a", false],
   ])(

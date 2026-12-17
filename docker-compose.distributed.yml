@@ -153,6 +153,7 @@ x-backend-env: &backend-env
   AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
   AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+  AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
   RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
   MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -678,6 +679,7 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
       # Serve admin endpoints (/-/*) on an internal-only port (not published to
       # the host) so only services on the Compose network can reach them. Set
       # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080

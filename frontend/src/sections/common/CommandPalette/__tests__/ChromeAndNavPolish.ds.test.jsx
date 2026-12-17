@@ -58,14 +58,14 @@ const SRC_ROOT = resolve(
 describe("CommandPalette, Evals header, Leaderboards menu, and 404 DS polish", () => {
   it("uses Solar icons in consoleBridge commands and CommandPalette, without forced uppercase group labels", () => {
     const link = consoleLinks({ href: "/console", current: false })[0];
-    expect(link.icon).toBe("solar:widget-linear");
+    expect(link.icon).toBe("solar:bot-linear");
 
     const bridgeSrc = readFileSync(
       resolve(SRC_ROOT, "sections/common/CommandPalette/consoleBridge.js"),
       "utf8",
     );
     expect(bridgeSrc).not.toMatch(/mdi:/);
-    expect(bridgeSrc).toContain("solar:widget-linear");
+    expect(bridgeSrc).toContain("solar:bot-linear");
 
     const cpSrc = readFileSync(
       resolve(SRC_ROOT, "sections/common/CommandPalette/CommandPalette.jsx"),

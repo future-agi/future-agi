@@ -3,6 +3,7 @@
 from django.urls import path
 
 from agentcc.views.connector_catalog import (
+    ConnectorAddView,
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
     ConnectorVirtualBundleView,
@@ -23,5 +24,10 @@ urlpatterns = [
         "connectors/catalog/<str:app_id>/",
         ConnectorCatalogAppView.as_view(),
         name="agentcc-connector-catalog-app",
+    ),
+    path(
+        "connectors/apps/<str:app_id>/add/",
+        ConnectorAddView.as_view(),
+        name="agentcc-connector-add",
     ),
 ]
