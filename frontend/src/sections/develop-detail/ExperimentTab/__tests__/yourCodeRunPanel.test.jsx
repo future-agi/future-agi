@@ -1,0 +1,115 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "src/utils/test-utils";
+import ExperimentRunTracesPanel from "../ExperimentRunTracesPanel";
+
+vi.mock("src/generated/api-contracts/api", () => ({
+  experimentRunRead: vi.fn(),
+  experimentRunTracesList: vi.fn(),
+}));
+
+const { experimentRunRead, experimentRunTracesList } = await import(
+  "src/generated/api-contracts/api"
+);
+
+const RUN = "11111111-1111-4111-8111-111111111111";
+const ok = (result) => ({ data: { status: true, result }, status: 200 });
+
+const renderPanel = () =>
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <ExperimentRunTracesPanel runId={RUN} />
+    </QueryClientProvider>,
+  );
+
+const trace = {
+  trace_id: "trace-a1",
+  root_span_id: "root-a1",
+  example_id: "44444444-4444-4444-8444-444444444444",
+  trial_number: 1,
+  item_status: "completed",
+  trace_run_id: RUN,
+  project_id: "33333333-3333-4333-8333-333333333333",
+  root_span_name: "experiment.trial",
+  start_time: null,
+  span_count: 3,
+  trace_example_id: null,
+  trace_trial: 1,
+};
+
+describe("the Your code run panel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    experimentRunTracesList.mockResolvedValue(
+      ok({
+        run_id: RUN,
+        traces: [trace],
+        not_joined: [],
+        items_with_trace: 1,
+        limit: 50,
+        offset: 0,
+        has_more: false,
+      }),
+    );
+  });
+
+  it("shows the run's pass rate and median time from its uploaded results", async () => {
+    experimentRunRead.mockResolvedValue(
+      ok({
+        id: RUN,
+        status: "completed",
+        metadata: { name: "nightly" },
+        label: "#1",
+        ordinal: 1,
+        app_url: null,
+        summary: {
+          passed: 2,
+          total: 3,
+          pass_rate: 2 / 3,
+          median_latency_ms: 2000,
+        },
+      }),
+    );
+    renderPanel();
+    const score = await screen.findByTestId("experiment-run-traces-score");
+    expect(score).toHaveTextContent("Pass rate 66.7% (2/3)");
+    expect(score).toHaveTextContent("Median time 2.0 s");
+  });
+
+  it("shows no score when the run has no result yet", async () => {
+    experimentRunRead.mockResolvedValue(
+      ok({
+        id: RUN,
+        status: "running",
+        metadata: {},
+        label: "#1",
+        summary: {
+          passed: 0,
+          total: 0,
+          pass_rate: null,
+          median_latency_ms: null,
+        },
+      }),
+    );
+    renderPanel();
+    await screen.findByTestId("experiment-run-traces-count");
+    expect(
+      screen.queryByTestId("experiment-run-traces-score"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lets the trace table scroll sideways at a phone width so the Item column is never clipped", async () => {
+    experimentRunRead.mockResolvedValue(
+      ok({ id: RUN, status: "completed", metadata: {}, label: "#1" }),
+    );
+    renderPanel();
+    const table = await screen.findByTestId("experiment-run-traces-table");
+    const scroll = screen.getByTestId("experiment-run-traces-scroll");
+    expect(scroll).toContainElement(table);
+    expect(getComputedStyle(scroll).overflowX).toBe("auto");
+  });
+});

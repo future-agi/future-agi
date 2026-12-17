@@ -68,7 +68,7 @@ const MODEL_HUB_EVALS = modelHubException(
   "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
 );
 const MODEL_HUB_ENDPOINTS = modelHubException(
-  "Run source endpoint test route not yet in backend Swagger.",
+  "Run source endpoint test and MCP tool run routes not yet in backend Swagger.",
 );
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
@@ -140,4 +140,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
   "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/list-tools/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/call/": MODEL_HUB_ENDPOINTS,
 });
