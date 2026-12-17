@@ -715,9 +715,10 @@ describe("Custom", () => {
     fireEvent.click(compareButton());
     fireEvent.click(await screen.findByTestId("why-compare-custom"));
     const field = await screen.findByTestId("why-compare-custom-day");
-    // Each side keeps a whole day at least, inside the window.
-    expect(field).toHaveAttribute("min", "2026-11-19");
-    expect(field).toHaveAttribute("max", "2026-12-01");
+    // Each side keeps three whole days, as the server needs to compare
+    // them: the window holds Nov 18 to Dec 1.
+    expect(field).toHaveAttribute("min", "2026-11-21");
+    expect(field).toHaveAttribute("max", "2026-11-29");
     fireEvent.change(field, { target: { value: "2026-11-25" } });
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));

@@ -340,6 +340,13 @@ def split_by(project, metric, before, after, key) -> dict | None:
         )
         .order_by()
     )
+    # A value holds at most two rows (one per side), and a missing value one
+    # more pair: past that many rows the key has too many values, so the
+    # read stops there rather than return one row per session.
+    cap = 2 * (MAX_LEVELS + 1)
+    rows = list(rows[: cap + 1])
+    if len(rows) > cap:
+        return None
     scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
     sums: dict[str | None, list[float]] = {}
     for row in rows:

@@ -725,6 +725,35 @@ def candidates(found: list[dict], onset: datetime, bucket: str) -> list[dict]:
     return picked[:MAX_COMPARED]
 
 
+def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[dict]:
+    """The changes a topic's sessions can be split by: as ``candidates``,
+    but a prompt version or a model needs no ramp on the spans. A topic's
+    sessions keep what they ran themselves, so a version the sampled spans
+    never named can still be compared over them; a version no session ran
+    leaves the with group empty, and so stays unchecked. A label moved onto
+    a version is not a new version, so it is never compared."""
+    near = sorted(
+        (event for event in found if _fits(event, onset, bucket)),
+        key=lambda event: (abs(lanes.utc(event["at"]) - onset), event["id"]),
+    )
+    picked: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for event in near:
+        key = (event["kind"], str(event.get("ref")))
+        if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
+            continue
+        if key in seen or str(event["id"]).startswith("prompt:label-"):
+            continue
+        if event["kind"] == "prompt":
+            try:
+                UUID(str(event["ref"]))
+            except ValueError:
+                continue
+        seen.add(key)
+        picked.append(event)
+    return picked[:MAX_COMPARED]
+
+
 def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
     return (
         max(start, lanes.utc(event["at"]) - explain.FIT_BEFORE),
@@ -754,7 +783,7 @@ def _topic_comparisons(
     start, end = window
     at = lanes.utc(onset["t"])
     found = _events_back(explanation.result.get("events") or [])
-    for event in candidates(found, at, bucket):
+    for event in topic_candidates(found, at, bucket):
         peers: list[str] | None = []
         if event["kind"] == "prompt":
             peers = _compare().prompt_peers(explanation.project, str(event["ref"]))

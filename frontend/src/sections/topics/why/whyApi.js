@@ -3052,10 +3052,30 @@ export function changeWindows(explanation) {
   if (onset === null || onset <= start || onset >= end) {
     return { window, before: null, after: null };
   }
+  // The same days the headline reads its two levels from: the change
+  // point's segment before the onset and the one after it (as the server's
+  // split reads them), else a before window as long as the after one.
+  const segments = listOf(result?.change?.segments);
+  const first = segments.find(
+    (s) => timeOf(s?.end) !== null && timeOf(s.end) < onset,
+  );
+  const later = segments.find(
+    (s) => timeOf(s?.start) !== null && timeOf(s.start) >= onset,
+  );
+  const step =
+    explanation?.request?.window?.bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  const from =
+    first && timeOf(first.start) !== null
+      ? Math.max(start, timeOf(first.start))
+      : Math.max(start, onset - (end - onset));
+  const to =
+    later && timeOf(later.end) !== null
+      ? Math.min(end, timeOf(later.end) + step)
+      : end;
   return {
     window,
-    before: [toIso(Math.max(start, onset - (end - onset))), toIso(onset)],
-    after: [toIso(onset), toIso(end)],
+    before: [toIso(from), toIso(onset)],
+    after: [toIso(onset), toIso(Math.max(onset, to))],
   };
 }
 
@@ -3573,11 +3593,15 @@ export function previousDaysRequest(body) {
 
 const DAY_SPAN_MS = 24 * HOUR_MS;
 
+// A side of a split needs this many points to be compared, as the server's
+// change test reads it.
+const MIN_SIDE_DAYS = 3;
+
 /**
  * The days a custom split can fall on, as a date field takes them
- * ("2026-12-04"): `{ min, max }`, the window's second day to its last
- * whole day, so each side keeps a day at least; null for an Ask answer or
- * a window shorter than two days.
+ * ("2026-12-04"): `{ min, max }`, so each side keeps MIN_SIDE_DAYS whole
+ * days, as the server needs to compare them; null for an Ask answer or a
+ * window too short for that.
  */
 export function customDayRange(explanation) {
   const request = explanation?.request ?? {};
@@ -3587,8 +3611,10 @@ export function customDayRange(explanation) {
   const start = timeOf(request.window?.start);
   const end = timeOf(request.window?.end);
   if (start === null || end === null) return null;
-  const first = Math.ceil(start / DAY_SPAN_MS) * DAY_SPAN_MS + DAY_SPAN_MS;
-  const last = Math.floor(end / DAY_SPAN_MS) * DAY_SPAN_MS - DAY_SPAN_MS;
+  const firstDay = Math.ceil(start / DAY_SPAN_MS) * DAY_SPAN_MS;
+  const lastDay = Math.floor(end / DAY_SPAN_MS) * DAY_SPAN_MS - DAY_SPAN_MS;
+  const first = firstDay + MIN_SIDE_DAYS * DAY_SPAN_MS;
+  const last = lastDay - (MIN_SIDE_DAYS - 1) * DAY_SPAN_MS;
   if (last < first) return null;
   const day = (t) => new Date(t).toISOString().slice(0, 10);
   return { min: day(first), max: day(last) };

@@ -112,6 +112,8 @@ def story(observe_project, organization, user, workspace):
 
 
 def _prompt_event(version):
+    """The version as the prompt lane reads it live when no sampled span
+    named it: saved in Prompts, with no ramp on the spans."""
     return lanes.event(
         "prompt",
         str(version.id),
@@ -119,7 +121,6 @@ def _prompt_event(version):
         "Support v2",
         "from Prompts",
         str(version.id),
-        ramp=[{"t": LANDED, "share": 0.75}],
     )
 
 
@@ -264,6 +265,16 @@ def _stored(story, event):
     )
 
 
+def test_a_version_no_span_named_is_still_compared_over_the_topics_sessions(story):
+    event = _prompt_event(story["new"])
+    label = {**event, "id": f"prompt:label-1:{LANDED:%Y%m%dT%H%M}"}
+    model = _model_event()
+    # The spans' rule needs a ramp; the sessions keep what they ran.
+    assert explanations.candidates([event], ONSET, "day") == []
+    picked = explanations.topic_candidates([event, label, model], ONSET, "day")
+    assert {item["id"] for item in picked} == {event["id"], model["id"]}
+
+
 def test_a_topic_drop_that_follows_a_prompt_version_names_it_the_cause(story):
     event = _prompt_event(story["new"])
     explanation = _stored(story, event)
@@ -353,6 +364,25 @@ def test_a_topic_change_is_split_by_the_attribute_it_moved_most_unevenly_across(
     # Neither the change's own attribute nor an id is split by.
     assert "attr:prompt_version" not in keys and "attr:session_id" not in keys
     assert set(found["splits"]) == set(keys)
+
+
+def test_an_attribute_with_a_value_per_session_is_not_split_by(story, monkeypatch):
+    # Every session its own value: one row per session would come back.
+    monkeypatch.setattr(topic_compare, "MAX_LEVELS", 3)
+    found = topic_compare.split_by(
+        story["project"], story["metric"], (DAY, ONSET), (ONSET, END), "model"
+    )
+    assert found is not None
+    assert (
+        topic_compare.split_by(
+            story["project"],
+            story["metric"],
+            (DAY, ONSET),
+            (ONSET, END),
+            "session_id",
+        )
+        is None
+    )
 
 
 def test_a_topic_with_no_attribute_to_split_by_says_so(story):

@@ -1456,6 +1456,33 @@ describe("the hand-off seeds", () => {
     expect(windowLabel(explanation().request)).toBe("Nov 18 – Dec 1");
   });
 
+  it("reads the same days as the headline's levels, not a window of equal length", () => {
+    const base = explanation();
+    const later = explanation({
+      result: {
+        change: {
+          ...base.result.change,
+          segments: [
+            {
+              start: "2026-11-21T00:00:00+00:00",
+              end: "2026-11-24T21:00:00+00:00",
+              mean: 92,
+            },
+            {
+              start: "2026-11-24T22:00:00+00:00",
+              end: "2026-11-30T23:00:00+00:00",
+              mean: 61,
+            },
+          ],
+        },
+      },
+    });
+    expect(changeWindows(later)).toMatchObject({
+      before: ["2026-11-21T00:00:00.000Z", "2026-11-24T22:00:00.000Z"],
+      after: ["2026-11-24T22:00:00.000Z", "2026-12-01T00:00:00.000Z"],
+    });
+  });
+
   it("has the window alone when nothing moved, and nothing without one", () => {
     const quiet = explanation({ result: { change: { is_noise: true } } });
     expect(changeWindows(quiet)).toEqual({

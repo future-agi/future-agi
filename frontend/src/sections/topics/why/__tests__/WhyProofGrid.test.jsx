@@ -427,6 +427,39 @@ describe("The grid by prompt version and model", () => {
     expect(within(proof).queryByTestId("why-paired-bars")).toBeNull();
   });
 
+  it("shows a cause's chip its two groups as bars alone, and a ruled-out one its whole grid alone", () => {
+    const whole = {
+      by: "prompt",
+      columns: [
+        {
+          level: EARLIER_VERSION,
+          with: { value: 60, n: 60, ci: 4.1 },
+          without: { value: 91, n: 250, ci: 2.3 },
+        },
+        {
+          level: "3f1c9a52-0000-4000-8000-000000000024",
+          with: { value: 56, n: 80, ci: 3 },
+          without: { value: 90, n: 900, ci: 1.6 },
+        },
+      ],
+    };
+    state.query = loaded(modelCause({ interaction_grid: whole }));
+    const { unmount } = renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model & provider, Cause" }),
+    );
+    const cause = screen.getByTestId("why-chip-popover");
+    expect(within(cause).getAllByTestId("why-bar-fill")).toHaveLength(2);
+    expect(within(cause).queryByTestId("why-grid")).toBeNull();
+    unmount();
+    state.query = loaded(withModel({ interaction_grid: whole }));
+    renderPage();
+    openModelChip();
+    const ruled = screen.getByTestId("why-chip-popover");
+    expect(within(ruled).getByTestId("why-grid")).toBeInTheDocument();
+    expect(within(ruled).queryAllByTestId("why-bar-fill")).toHaveLength(0);
+  });
+
   it("shows no grid where the run kept none", () => {
     renderPage();
     openModelProof();

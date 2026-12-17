@@ -606,14 +606,17 @@ export default function ChipPopover({
     [STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT].includes(source?.state);
   // The grid by the other lane, also beside a comparison that settled
   // nothing: it can show why. One that came after keeps to when it landed.
+  // A cause or part cause shows its two groups as bars alone, as the
+  // design's popover does; the grid is for a change ruled out or not
+  // settled, where it shows which axis moves.
   const grid =
-    source && ![STATE.AFTER, STATE.NOT_CONNECTED].includes(source.state)
+    source && [STATE.NOT_IT, STATE.NOT_TESTED].includes(source.state)
       ? interactionGridOf(result, source.eventId)
       : null;
   const unconnected = source?.state === STATE.NOT_CONNECTED;
-  // One proof: a whole grid already holds both groups, so the bars would
-  // only repeat it.
-  const oneProof = gridIsWhole(grid);
+  // One proof for a change ruled out: a whole grid already holds both
+  // groups, so the bars would only repeat it.
+  const oneProof = source?.state === STATE.NOT_IT && gridIsWhole(grid);
   const metric = explanation?.request?.metric;
   const noun =
     metric?.type === "topic_measure" ? metric.unit || "sessions" : "traces";
