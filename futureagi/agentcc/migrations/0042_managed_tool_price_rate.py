@@ -53,6 +53,7 @@ class Migration(migrations.Migration):
                             ("query", "Query"),
                             ("session", "Session"),
                             ("task", "Task"),
+                            ("credit", "Credit"),
                         ],
                         default="call",
                         max_length=32,

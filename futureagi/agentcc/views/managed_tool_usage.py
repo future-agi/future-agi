@@ -134,16 +134,23 @@ class ManagedToolUsageView(APIView):
     def get(self, request: Request) -> Response:
         org, workspace = _resolve_scope(request)
         params = request.query_params
+        validated = getattr(request, "validated_query_data", None) or {}
+        raw_from = (
+            validated.get("from") or params.get("from_time") or params.get("from")
+        )
+        raw_to = validated.get("to") or params.get("to")
+        raw_cursor = validated.get("cursor") or params.get("cursor")
+        raw_limit = validated.get("limit") or params.get("limit")
         try:
-            limit = usage.parse_limit(params.get("limit"))
-            start = usage.parse_time("from", params.get("from"))
-            end = usage.parse_time("to", params.get("to"))
+            limit = usage.parse_limit(raw_limit)
+            start = usage.parse_time("from", raw_from)
+            end = usage.parse_time("to", raw_to)
             page = usage.usage_page(
                 org,
                 workspace,
                 start=start,
                 end=end,
-                cursor=params.get("cursor"),
+                cursor=raw_cursor,
                 limit=limit,
             )
         except usage.UsageQueryError as exc:

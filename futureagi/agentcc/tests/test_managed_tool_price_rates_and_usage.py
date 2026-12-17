@@ -471,3 +471,155 @@ def test_workspace_member_cannot_read_another_workspace_usage_or_settings(monkey
     assert other_settings.status_code == 404
     assert "evt-ws-b-only" not in other_usage.content.decode()
     assert str(ws_b.pk) not in other_settings.content.decode()
+
+
+@pytest.mark.django_db
+def test_managed_tool_usage_filters_by_from_time_query_param(monkeypatch):
+    org, ws = _make_org_and_workspace("usage-from-time")
+    user = _make_member(org, ws, "owner-time@example.com", Level.OWNER)
+    key = AgentccAPIKey.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        name="key-time",
+        key_prefix="sk-t",
+        key_hash="hash-time-" + uuid.uuid4().hex,
+        gateway_key_id="gw-key-time",
+    )
+
+    t0 = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    for idx, offset in enumerate((0, 60, 120)):
+        AgentccToolCall.objects.create(
+            organization=org,
+            event_id=f"evt-time-{idx}",
+            tool_call_id=f"tc-time-{idx}",
+            api_key_id=key.gateway_key_id,
+            server_id="exa",
+            tool="web_search",
+            billing_mode=AgentccToolCall.BillingMode.MANAGED,
+            credential_type="managed",
+            billed_cost_micros=4_000,
+            cost_source="price_card",
+            started_at=t0 + timedelta(seconds=offset),
+        )
+    monkeypatch.setattr(managed_tool_usage, "is_booked", lambda keys: set())
+
+    client = _authed_client(user, org, ws)
+    # Generated OpenAPI clients send `from_time` (serializer source="from").
+    resp = client.get(
+        f"/agentcc/managed-tools/usage/?workspace={ws.pk}"
+        "&from_time=2026-12-17T10:00:30Z&to=2026-12-17T10:01:30Z"
+    )
+    assert resp.status_code == 200
+    assert [r["idempotency_key"] for r in resp.json()["results"]] == ["evt-time-1"]
+
+    bad_from = client.get(
+        f"/agentcc/managed-tools/usage/?workspace={ws.pk}&from_time=not-a-timestamp"
+    )
+    assert bad_from.status_code == 400
+
+
+@pytest.mark.django_db
+def test_seed_defaults_preserves_every_catalog_unit_including_diffbot_credit():
+    from django.core.exceptions import ValidationError as DjangoValidationError
+
+    from agentcc.services.managed_tool_pricing import (
+        VERIFIED_MANAGED_TOOL_CARDS,
+        sync_managed_tool_rates,
+    )
+
+    seed_default_managed_tool_rates()
+    by_app = {
+        row.app_id: row.unit
+        for row in ManagedToolPriceRate.objects.filter(tool_name="")
+    }
+    for card in VERIFIED_MANAGED_TOOL_CARDS:
+        assert by_app[card.app_id] == card.unit
+    assert by_app["diffbot"] == ManagedToolPriceRate.Unit.CREDIT
+
+    with pytest.raises(DjangoValidationError):
+        sync_managed_tool_rates(
+            [
+                {
+                    "app_id": "unknown-unit-app",
+                    "tool_name": "",
+                    "unit": "bogus_unit",
+                    "upstream_usd_per_unit": Decimal("0.001000"),
+                    "markup_bps": 0,
+                }
+            ]
+        )
+
+
+@pytest.mark.django_db
+def test_resolved_rate_enforces_max_usd_per_call_in_settlement():
+    from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
+
+    ManagedToolPriceRate.objects.update_or_create(
+        app_id="exa",
+        tool_name="deep_search",
+        defaults={
+            "unit": ManagedToolPriceRate.Unit.SEARCH,
+            "upstream_usd_per_unit": Decimal("0.010000"),
+            "markup_bps": 1000,
+            "max_usd_per_call": Decimal("0.015000"),
+            "is_active": True,
+        },
+    )
+
+    resolved = resolve_managed_tool_rate("exa", "deep_search")
+    assert resolved is not None
+    assert resolved.source == "db_tool_override"
+    assert resolved.max_usd_per_call == "0.015000"
+    assert resolved.max_micros_per_call == 15_000
+
+    # Two units uncapped would be 20_000 upstream micros; ceiling caps upstream to 15_000.
+    costs = resolved.compute_call_costs(units=2)
+    assert costs["upstream_cost_micros"] == 15_000
+    assert costs["billed_cost_micros"] == 16_500
+    assert costs["markup_micros"] == 1_500
+
+    # Single unit (10_000) stays below the 15_000 ceiling.
+    single = resolved.compute_call_costs(units=1)
+    assert single["upstream_cost_micros"] == 10_000
+    assert single["billed_cost_micros"] == 11_000
+
+    # End-to-end Django settlement backstop respects max_usd_per_call when units=2.
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.usage.services import tool_credit_settlement
+
+    org, ws = _make_org_and_workspace("settlement-cap")
+    with (
+        patch.object(
+            tool_credit_settlement,
+            "consume_scoped_credits",
+            return_value={
+                "applied_micros": 16_500,
+                "remainder_micros": 0,
+                "idempotent_replay": False,
+            },
+        ) as mock_consume,
+        patch.object(
+            tool_credit_settlement.managed_credits,
+            "settle_spend",
+            return_value=(SimpleNamespace(pk="entry-cap-1"), True),
+        ) as mock_settle,
+    ):
+        settled = tool_credit_settlement.settle_managed_tool_call(
+            org,
+            event_id="evt-cap-units-2",
+            app_id="exa",
+            tool_name="deep_search",
+            credential_type="managed_vendor",
+            succeeded=True,
+            units=2,
+            workspace_id=str(ws.pk),
+        )
+    assert settled.upstream_cost_micros == 15_000
+    assert settled.billed_cost_micros == 16_500
+    assert settled.markup_micros == 1_500
+    assert settled.charged_micros == 16_500
+    mock_consume.assert_called_once()
+    assert mock_consume.call_args.kwargs["amount_micros"] == 16_500
+    assert mock_settle.call_count <= 1

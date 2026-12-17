@@ -21,7 +21,10 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
-from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
+from agentcc.models.managed_tool_price_rate import (
+    ManagedToolPriceRate,
+    apply_markup_micros,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -369,6 +372,36 @@ class ResolvedManagedToolRate(ManagedToolPriceCard):
     """
 
     source: str = "code_default"
+    max_usd_per_call: str | None = None
+
+    @property
+    def max_micros_per_call(self) -> int | None:
+        if self.max_usd_per_call is None:
+            return None
+        cap = Decimal(self.max_usd_per_call)
+        if cap < Decimal("0"):
+            return None
+        return int(
+            (cap * Decimal("1000000")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        )
+
+    def compute_call_costs(self, units: int | float | Decimal = 1) -> dict[str, int]:
+        qty = max(Decimal("0"), Decimal(str(units)))
+        upstream = int(
+            (Decimal(self.upstream_micros_per_unit) * qty).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+        cap_micros = self.max_micros_per_call
+        if cap_micros is not None and upstream > cap_micros:
+            upstream = cap_micros
+        billed, delta = apply_markup_micros(upstream, self.markup_bps)
+        return {
+            "upstream_cost_micros": upstream,
+            "billed_cost_micros": billed,
+            "markup_micros": delta,
+            "markup_bps": int(self.markup_bps),
+        }
 
 
 class ToolRateEntry(TypedDict, total=False):
@@ -455,6 +488,9 @@ def resolve_managed_tool_rate(
             source_url=row.vendor_pricing_url,
             free_on_failure=bool(row.free_on_failure),
             source=source,
+            max_usd_per_call=(
+                str(row.max_usd_per_call) if row.max_usd_per_call is not None else None
+            ),
         )
     card = get_managed_tool_price_card(app_id)
     return None if card is None else ResolvedManagedToolRate(**asdict(card))
@@ -487,7 +523,6 @@ def sync_managed_tool_rates(
     free. Preserves rows with ``is_custom_override=True`` unless ``force=True``.
     """
     effective_now = now or timezone.now()
-    valid_units = set(ManagedToolPriceRate.Unit.values)
     created = 0
     updated = 0
     skipped_custom = 0
@@ -501,8 +536,6 @@ def sync_managed_tool_rates(
             unit = (
                 str(raw.get("unit") or ManagedToolPriceRate.Unit.CALL).strip().lower()
             )
-            if unit not in valid_units:
-                unit = ManagedToolPriceRate.Unit.CALL
 
             upstream_usd = _quantize_usd(raw.get("upstream_usd_per_unit", Decimal("0")))
             markup_bps = int(raw.get("markup_bps", DEFAULT_MANAGED_TOOL_MARKUP_BPS))
