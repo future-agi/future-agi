@@ -40,7 +40,7 @@ class RowActivityEventSerializer(serializers.Serializer):
     before_truncated = serializers.BooleanField()
     after_truncated = serializers.BooleanField()
     text = serializers.CharField()
-    source = RowActivitySourceSerializer(allow_null=True)
+    source = RowActivitySourceSerializer(allow_null=True)  # type: ignore[assignment]  # shadows Field.source
 
 
 class RowActivityResultSerializer(serializers.Serializer):

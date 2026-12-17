@@ -304,6 +304,7 @@ def _membership_changes(raw):
 
 def _entry(action, obj, requested_scope):
     note, source = None, "record"
+    changes: dict
     if action in ORG_GATEWAY_ACTIONS:
         scope, source = requested_scope, "log"
         label = summary = GATEWAY_LABELS[action]
@@ -437,7 +438,10 @@ def audit_page(*, datasets, experiment, scope, params, tenant):
     ceiling, position = _position(params, binding)
     size = params["page_size"]
     actions = {a for a in params.get("action", "").split(",") if a}
-    counts, actors, candidates, total = {}, {}, [], 0
+    counts: dict[str, int] = {}
+    actors: dict = {}
+    candidates: list[dict] = []
+    total = 0
     for action, source in _sources(datasets, experiment, tenant, scope):
         source = source.filter(audit_at__lte=ceiling)
         for key, lookup in (("since", "gte"), ("until", "lte")):
@@ -480,7 +484,7 @@ def audit_page(*, datasets, experiment, scope, params, tenant):
             salt=_CURSOR_SALT,
             compress=True,
         )
-    groups = GROUPS
+    groups: tuple[tuple[str, str, list[str]], ...] = GROUPS
     if scope["kind"] == "organization":
         groups = (("gateway", "Gateway keys", list(ORG_GATEWAY_ACTIONS)),)
     elif scope["kind"] == "workspace":

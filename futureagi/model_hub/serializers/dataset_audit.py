@@ -57,7 +57,7 @@ class DatasetAuditEntryActorSerializer(DatasetAuditActorSerializer):
 class DatasetAuditTargetSerializer(serializers.Serializer):
     kind = serializers.CharField()
     id = serializers.CharField()
-    label = serializers.CharField(allow_null=True, allow_blank=True)
+    label = serializers.CharField(allow_null=True, allow_blank=True)  # type: ignore[assignment]  # shadows Field.label
 
 
 class DatasetAuditDiffSerializer(serializers.Serializer):
@@ -78,12 +78,12 @@ class DatasetAuditEntrySerializer(serializers.Serializer):
     changes = serializers.JSONField()
     diff = DatasetAuditDiffSerializer(many=True)
     note = serializers.CharField(allow_null=True, allow_blank=True)
-    source = serializers.ChoiceField(choices=["record", "log"])
+    source = serializers.ChoiceField(choices=["record", "log"])  # type: ignore[assignment]  # shadows Field.source
 
 
 class DatasetAuditGroupSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # shadows Field.label
     actions = serializers.ListField(child=serializers.CharField())
     count = serializers.IntegerField(min_value=0)
 
