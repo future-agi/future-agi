@@ -121,7 +121,6 @@ describe("api surface contract", () => {
       "/model-hub/datasets/{dataset_id}/schema/",
       "/model-hub/datasets/{dataset_id}/trace-runs/",
       "/model-hub/eval-mapping-preview/",
-      "/model-hub/eval-templates/dag/inputs/",
       "/model-hub/eval-templates/{template_id}/composite/jury/",
       "/model-hub/eval-templates/{template_id}/composite/jury/config/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",

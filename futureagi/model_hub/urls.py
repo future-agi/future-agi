@@ -1756,3 +1756,38 @@ urlpatterns += [
         name="dataset-transfer",
     ),
 ]
+
+# Decision-tree evals: author, validate, test on a row, run on a dataset, paths.
+from model_hub.views.dag_eval import (  # noqa: E402
+    DagCreateView,
+    DagDetailView,
+    DagExecuteAdhocView,
+    DagPathsView,
+    DagRunView,
+)
+from model_hub.views.dag_inputs import DagInputsView  # noqa: E402
+
+urlpatterns += [
+    path("eval-templates/create-dag/", DagCreateView.as_view(), name="dag-create"),
+    path(
+        "eval-templates/dag/execute-adhoc/",
+        DagExecuteAdhocView.as_view(),
+        name="dag-execute-adhoc",
+    ),
+    path("eval-templates/dag/inputs/", DagInputsView.as_view(), name="dag-inputs"),
+    path(
+        "eval-templates/<uuid:template_id>/dag/",
+        DagDetailView.as_view(),
+        name="dag-detail",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/runs/",
+        DagRunView.as_view(),
+        name="dag-runs",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/paths/",
+        DagPathsView.as_view(),
+        name="dag-paths",
+    ),
+]
