@@ -6141,6 +6141,10 @@ export const AgentccGatewaysConfigResponse = zod.object({
     ),
     gateway: zod.object({
       status: zod.string().min(1),
+      deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
+      mcp_enabled: zod.boolean().optional(),
+      tools_enabled: zod.boolean().optional(),
+      triggers_enabled: zod.boolean().optional(),
     }),
   }),
 });
@@ -6260,6 +6264,11 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
       .describe(
         "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
       ),
+    reason: zod.string().min(1).optional(),
+    deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
+    gateway_mcp_enabled: zod.boolean().optional(),
+    gateway_tools_enabled: zod.boolean().optional(),
+    gateway_triggers_enabled: zod.boolean().optional(),
   }),
 });
 

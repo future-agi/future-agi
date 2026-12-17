@@ -3130,9 +3130,21 @@ export interface GatewayConfigProviderApi {
   conn_pool_size: number;
 }
 
+export type GatewayStatusApiDeploymentProfile =
+  (typeof GatewayStatusApiDeploymentProfile)[keyof typeof GatewayStatusApiDeploymentProfile];
+
+export const GatewayStatusApiDeploymentProfile = {
+  hosted: "hosted",
+  "self-hosted": "self-hosted",
+} as const;
+
 export interface GatewayStatusApi {
   /** @minLength 1 */
   status: string;
+  deployment_profile?: GatewayStatusApiDeploymentProfile;
+  mcp_enabled?: boolean;
+  tools_enabled?: boolean;
+  triggers_enabled?: boolean;
 }
 
 export type GatewayConfigResultApiGuardrails = { [key: string]: unknown };
@@ -3315,6 +3327,14 @@ export interface GatewayHealthErrorResponseApi {
   details?: GatewayHealthErrorResponseApiDetails;
 }
 
+export type GatewayMCPStatusResultApiDeploymentProfile =
+  (typeof GatewayMCPStatusResultApiDeploymentProfile)[keyof typeof GatewayMCPStatusResultApiDeploymentProfile];
+
+export const GatewayMCPStatusResultApiDeploymentProfile = {
+  hosted: "hosted",
+  "self-hosted": "self-hosted",
+} as const;
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
@@ -3326,6 +3346,12 @@ export interface GatewayMCPStatusResultApi {
   prompts: number;
   /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
   servers: GatewayMCPStatusResultApiServersItem[];
+  /** @minLength 1 */
+  reason?: string;
+  deployment_profile?: GatewayMCPStatusResultApiDeploymentProfile;
+  gateway_mcp_enabled?: boolean;
+  gateway_tools_enabled?: boolean;
+  gateway_triggers_enabled?: boolean;
 }
 
 export interface GatewayMCPStatusResponseApi {
