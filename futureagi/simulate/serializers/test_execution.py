@@ -18,7 +18,9 @@ from simulate.models import (
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
 from simulate.services.call_provider import call_agent_provider
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -665,7 +667,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_harness_outcome_status(self, obj):
         metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
-        return metadata.get("harness_outcome_status")
+        status = metadata.get("harness_outcome_status")
+        if (
+            is_harness_verdict_withheld(metadata)
+            and str(status or "").strip().lower() in HARNESS_PASSED
+        ):
+            return None
+        return status
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")

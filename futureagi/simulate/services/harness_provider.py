@@ -1953,6 +1953,9 @@ def serialize_job(
 
 def _scenario_status(reg: HostedHarnessScenario) -> str | None:
     """Derive a human-readable status for a scenario registration."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
     receipt = (
@@ -1962,6 +1965,13 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
         .values_list("status", flat=True)
         .first()
     )
+    if (
+        receipt
+        and str(receipt).strip().lower() in HARNESS_PASSED
+        and reg.call_execution is not None
+        and is_harness_verdict_withheld(reg.call_execution.call_metadata)
+    ):
+        return "inconclusive"
     return receipt or "running"
 
 

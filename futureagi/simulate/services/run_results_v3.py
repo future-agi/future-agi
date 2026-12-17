@@ -46,6 +46,7 @@ from simulate.services.hosted_harness_ingestion import (
     format_check_broken_message,
     graded_call_receipt,
     sub_goal_result,
+    withheld_sub_goals,
 )
 from simulate.services.run_results_v3_expressions import NUMERIC_JSON_PATTERN
 from simulate.services.run_results_v3_scoring import (
@@ -81,7 +82,12 @@ from simulate.types import (
     worker_subject_id,
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
-from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    REASON_INPUT_MISSING,
+    SILENT_AGENT_SKIP_REASON,
+    is_harness_verdict_withheld,
+)
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -139,6 +145,9 @@ CALL_ROW_METADATA_KEYS = (
     "harness_outcome_status",
     "harness_scenario_key",
     "harness_trial_index",
+    "processing_skipped",
+    "processing_skip_reason",
+    HARNESS_VERDICT_WITHHELD_KEY,
     STARTED_BY_KEY,
     *SCORING_META_KEYS,
 )
@@ -285,6 +294,7 @@ def call_outcome(
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
 
+    withheld = is_harness_verdict_withheld(metadata)
     required: set[str | None] = set()
     if judged_by_required_evals(
         [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
@@ -298,6 +308,12 @@ def call_outcome(
             and "failed" in required
         ):
             return "failed"
+        if (
+            harness_outcome
+            in (*HARNESS_NO_SCORE, *HARNESS_INCONCLUSIVE, *HARNESS_PASSED)
+            and withheld
+        ):
+            return "inconclusive"
         if harness_outcome in HARNESS_NO_SCORE:
             return "no_score"
         if harness_outcome in HARNESS_INCONCLUSIVE:
@@ -320,6 +336,8 @@ def call_outcome(
     ]
     if harness_outcome in HARNESS_FAILED or "failed" in verdicts:
         return "failed"
+    if withheld:
+        return "inconclusive"
     # Platform evals arrive after the receipt; one that passed scores the call.
     if harness_outcome in HARNESS_NO_SCORE and "passed" not in verdicts:
         return "no_score"
@@ -780,9 +798,16 @@ def sub_goal_entries(
 def receipt_sub_goals(metadata: Mapping[str, object] | None) -> list[SubGoalEntry]:
     """The judged sub-goals a call's metadata holds, its receipt's first."""
     receipt = graded_call_receipt(metadata)
-    raw = (receipt.get("sub_goals") if isinstance(receipt, dict) else None) or (
-        metadata or {}
-    ).get("sub_goals")
+    receipt_goals = receipt.get("sub_goals") if isinstance(receipt, dict) else None
+    if receipt_goals:
+        raw = receipt_goals
+    else:
+        fallback = (metadata or {}).get("sub_goals")
+        raw = (
+            withheld_sub_goals(fallback)
+            if isinstance(fallback, list) and is_harness_verdict_withheld(metadata)
+            else fallback
+        )
     return sub_goal_entries(
         raw if isinstance(raw, list) else [], recorded_worker_names(metadata)
     )
@@ -1126,11 +1151,15 @@ def build_call_rows(
         )
         harness_scenario = harness_scenarios.get(str(call.id))
         shared = _shared_columns(call, sources)
+        silent_agent = is_harness_verdict_withheld(metadata)
         receipt = graded_call_receipt(metadata)
         receipt = receipt if isinstance(receipt, dict) else {}
+        fallback_sub_goals = metadata.get("sub_goals")
+        if isinstance(fallback_sub_goals, list) and silent_agent:
+            fallback_sub_goals = withheld_sub_goals(fallback_sub_goals)
         raw_sub_goals = (
             receipt.get("sub_goals")
-            or metadata.get("sub_goals")
+            or fallback_sub_goals
             or (harness_scenario.sub_goals if harness_scenario else None)
             or []
         )
@@ -1232,7 +1261,13 @@ def build_call_rows(
                     if evaluation["required"] and evaluation["passed"] is False
                 ],
                 "execution_status": call.status,
-                "harness_outcome_status": metadata.get("harness_outcome_status"),
+                "harness_outcome_status": (
+                    None
+                    if silent_agent
+                    and str(metadata.get("harness_outcome_status") or "").lower()
+                    in HARNESS_PASSED
+                    else metadata.get("harness_outcome_status")
+                ),
                 # Why it was skipped, when the harness gave a reason; why an actor's call is inconclusive; a stopped call.
                 "outcome_reason": receipt.get("reason")
                 or _scenario_failure_reason(receipt)
@@ -1244,6 +1279,11 @@ def build_call_rows(
                     else None
                 )
                 or _errored_reason(outcome, call.error_message)
+                or (
+                    SILENT_AGENT_SKIP_REASON
+                    if silent_agent and outcome != "failed"
+                    else None
+                )
                 or _unscored_reason(outcome, sub_goal_results),
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),

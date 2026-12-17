@@ -20,6 +20,8 @@ from typing import Any, Literal
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import BooleanField, Case, F, JSONField, Q, Value, When
+from django.db.models.fields.json import KeyTransform
 from django.utils import timezone
 
 from simulate.models import (
@@ -55,8 +57,15 @@ from simulate.services.hosted_harness import (
     create_selected_harness_run,
     current_run_receipts,
 )
+from simulate.services.hosted_harness_ingestion import (
+    UNVERIFIED_KEY,
+    graded_receipt,
+    withheld_receipt_evaluations,
+    withheld_sub_goals,
+)
 from simulate.services.run_results_v3 import build_evaluation_catalog
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_PASSED,
     judge_stored_eval,
     live_eval_specs,
 )
@@ -65,6 +74,7 @@ from simulate.temporal.client import (
     start_evidence_reproduce_workflow,
     start_hosted_harness_gateway_workflow,
 )
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 logger = structlog.get_logger(__name__)
 
@@ -443,14 +453,46 @@ def _settle_chunk(
     ]
     if not chunk_cases:
         return
+    withheld_q = Q(
+        **{
+            f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        }
+    ) | Q(
+        execution__isnull=True,
+        **{
+            f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        },
+    )
     receipts = list(
-        current_run_receipts(run).values(
+        current_run_receipts(run)
+        .annotate(
+            _withheld=Case(
+                When(withheld_q, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            _unverified=Case(
+                When(
+                    execution__isnull=False,
+                    then=KeyTransform(
+                        UNVERIFIED_KEY, F("execution__call_execution__call_metadata")
+                    ),
+                ),
+                default=KeyTransform(
+                    UNVERIFIED_KEY, F("scenario__call_execution__call_metadata")
+                ),
+                output_field=JSONField(),
+            ),
+        )
+        .values(
             "scenario__scenario_key",
             "execution__source_scenario__scenario_key",
             "body",
             "status",
             "execution__call_execution_id",
             "scenario__call_execution_id",
+            "_withheld",
+            "_unverified",
         )
     )
     by_key: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -468,6 +510,10 @@ def _settle_chunk(
             "body": row["body"] if isinstance(row["body"], dict) else {},
             "status": row["status"],
             "call_execution_id": call_id,
+            "withheld": bool(row["_withheld"]),
+            "unverified": (
+                row["_unverified"] if isinstance(row["_unverified"], list) else None
+            ),
         }
         if key:
             by_key[key].append(normalized)
@@ -508,19 +554,41 @@ def _settle_chunk(
         rows = by_key.get(case.scenario_key, [])
         passed = failed = errored = 0
         for receipt in rows:
-            judged = judged_sub_goals(receipt["body"])
+            body = dict(receipt["body"])
+            raw_status = receipt["status"]
+            if raw_status is not None and "status" not in body:
+                body["status"] = raw_status
+            if receipt["withheld"]:
+                if isinstance(body.get("sub_goals"), list):
+                    body["sub_goals"] = withheld_sub_goals(body["sub_goals"])
+                if isinstance(body.get("evaluations"), list):
+                    body["evaluations"] = withheld_receipt_evaluations(
+                        body["evaluations"]
+                    )
+            if receipt["unverified"]:
+                body = graded_receipt(body, receipt["unverified"])
+            judged = judged_sub_goals(body)
             receipt_call_id = (
                 str(receipt["call_execution_id"])
                 if receipt["call_execution_id"]
                 else ""
             )
+            effective_status = (
+                body.get("status") if receipt["unverified"] else raw_status
+            )
+            is_withheld_pass = (
+                receipt["withheld"]
+                and str(raw_status or "").strip().lower() in HARNESS_PASSED
+            )
             if (
                 False in judged.values()
                 or receipt_call_id in failed_eval_calls
-                or receipt["status"] == "failed"
+                or effective_status == "failed"
             ):
                 failed += 1
-            elif receipt["status"] == "passed":
+            elif is_withheld_pass:
+                continue
+            elif effective_status == "passed":
                 passed += 1
             else:
                 errored += 1

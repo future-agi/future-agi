@@ -71,6 +71,13 @@ from simulate.services.public_benchmark_runtime.grading import (
 from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    SILENT_AGENT_SKIP_REASON,
+    is_harness_verdict_withheld,
+    is_silent_agent_skip,
+    set_processing_skip_metadata,
+)
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import (
@@ -1433,6 +1440,8 @@ def _attach_late_media_artifact(
         _apply_receipt_to_call(
             allocation, receipt.body, recovered_artifact_ids=merged_ids
         )
+        if artifact.kind == "transcript":
+            update_execution_counts(job)
 
 
 def _merge_recovered_call_artifacts(artifacts, recovered):
@@ -1559,6 +1568,7 @@ def _apply_receipt_to_call(
     ]
     tool_calls_projected = False
     tool_trace_lookup = _ToolTraceLookup()
+    infra_transcript_loss = False
     if call_data:
         artifact_ids = list(call_data.get("recording_artifacts") or [])
         transcript_id = call_data.get("transcript_artifact")
@@ -1704,6 +1714,7 @@ def _apply_receipt_to_call(
             and not isinstance(call_data.get("turns"), bool)
             and call_data["turns"] > 0
         ):
+            infra_transcript_loss = True
             logger.warning(
                 "hosted receipt completed with turns but no transcript artifact",
                 extra={
@@ -1834,6 +1845,7 @@ def _apply_receipt_to_call(
         _apply_harness_evaluation_outputs,
         _dispatch_csat_once,
         _dispatch_evaluations_once,
+        _skip_harness_evals_without_agent,
     )
     from simulate.services.harness_evals import (
         _tool_evaluation_on,
@@ -1842,6 +1854,18 @@ def _apply_receipt_to_call(
     from simulate.services.scoring_status import locked_call_metadata_update
 
     _apply_harness_evaluation_outputs(call)
+    # Withhold passing harness verdicts before saving and before eval dispatch reads call_metadata.
+    if infra_transcript_loss:
+        meta = call.call_metadata
+        if is_silent_agent_skip(meta):
+            meta = set_processing_skip_metadata(meta, skipped=False)
+        if is_harness_verdict_withheld(meta):
+            meta = {
+                k: v for k, v in meta.items() if k != HARNESS_VERDICT_WITHHELD_KEY
+            }
+        call.call_metadata = meta
+    else:
+        _skip_harness_evals_without_agent(call)
     update_fields.append("eval_outputs")
     # The same CallExecution row is intentionally reused across user-triggered reruns so the old
     # result remains visible until its replacement receipt arrives.  Once that receipt lands it
@@ -2408,14 +2432,156 @@ def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any
     return {**body, "sub_goals": sub_goals, "status": status}
 
 
+def _cua_agent_acted(call_execution: Any) -> bool:
+    """Whether a browser/desktop CUA call recorded agent actions in visual artifacts."""
+    metadata = getattr(call_execution, "call_metadata", None)
+    if not isinstance(metadata, Mapping):
+        return False
+    visual = metadata.get("alk_visual_artifacts")
+    if not isinstance(visual, Mapping):
+        return False
+    if "timeline" in visual and visual["timeline"] is not None:
+        timeline = visual["timeline"]
+        if isinstance(timeline, Mapping):
+            steps = timeline.get("steps")
+            return isinstance(steps, list) and bool(steps)
+        if isinstance(timeline, list):
+            return bool(timeline)
+        return False
+    rlds = visual.get("rlds_trajectory")
+    if not isinstance(rlds, Mapping) or not rlds:
+        return False
+    if "size" not in rlds or rlds["size"] is None:
+        return True
+    size = rlds["size"]
+    return isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0
+
+
+def _is_passing_sub_goal(goal: Any) -> bool:
+    if not isinstance(goal, Mapping):
+        return False
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+
+    result = sub_goal_result(goal)
+    if result is not None:
+        return str(result).strip().lower() in HARNESS_PASSED
+    return goal.get("passed") is True
+
+
+def withheld_sub_goals(sub_goals: list[Any]) -> list[Any]:
+    """Withhold passing sub-goals on a call the agent never answered; keep explicit failures."""
+    out: list[Any] = []
+    for goal in sub_goals:
+        if _is_passing_sub_goal(goal):
+            updated = {
+                k: v
+                for k, v in goal.items()
+                if k not in ("passed", "result", PROOF_EXCUSED_KEY)
+            }
+            updated["held"] = None
+            updated["verdict"] = "inconclusive"
+            updated["reason"] = SILENT_AGENT_SKIP_REASON
+            out.append(updated)
+        else:
+            out.append(goal)
+    return out
+
+
+def _is_failing_harness_entry(
+    entry: Mapping[str, Any],
+    spec: Any = None,
+) -> bool:
+    """Whether a harness evaluation or stored eval_outputs entry is an explicit failure."""
+    from simulate.services.run_results_v3_scoring import (
+        HARNESS_FAILED,
+        NATIVE_FAILED,
+        EvalScoringSpec,
+        judge_stored_eval,
+    )
+
+    if entry.get("passed") is False:
+        return True
+    result_token = str(entry.get("result") or "").strip().lower()
+    if result_token in NATIVE_FAILED or result_token in HARNESS_FAILED:
+        return True
+    sg_res = sub_goal_result(entry)
+    if sg_res is not None and str(sg_res).strip().lower() in HARNESS_FAILED:
+        return True
+    eval_data = dict(entry)
+    if "output" not in eval_data and eval_data.get("score") is not None:
+        eval_data["output"] = eval_data["score"]
+    if spec is not None:
+        return judge_stored_eval(eval_data, spec).outcome == "failed"
+    raw_threshold = (
+        entry.get("pass_threshold")
+        if entry.get("pass_threshold") is not None
+        else entry.get("threshold")
+    )
+    if (
+        isinstance(raw_threshold, (int, float))
+        and not isinstance(raw_threshold, bool)
+        and math.isfinite(float(raw_threshold))
+        and 0.0 <= float(raw_threshold) <= 1.0
+    ):
+        entry_spec = EvalScoringSpec(
+            output_type="percentage",
+            threshold=float(raw_threshold),
+            reverse_output=bool(entry.get("reverse_output", False)),
+            choice_scores={},
+        )
+        return judge_stored_eval(eval_data, entry_spec).outcome == "failed"
+    output = eval_data.get("output")
+    if isinstance(output, bool):
+        return output is False
+    if isinstance(output, str):
+        return output.strip().lower() in NATIVE_FAILED
+    return False
+
+
+def withheld_receipt_evaluations(evaluations: list[Any]) -> list[Any]:
+    """Withhold passing/scored receipt evaluations on a silent call; preserve explicit failures."""
+    out: list[Any] = []
+    for ev in evaluations:
+        if not isinstance(ev, Mapping):
+            out.append(ev)
+            continue
+        if ev.get("grading_error") or _is_failing_harness_entry(ev):
+            out.append(ev)
+            continue
+        updated = {k: v for k, v in ev.items() if k != "score"}
+        updated["passed"] = None
+        updated["result"] = "inconclusive"
+        updated["reason"] = SILENT_AGENT_SKIP_REASON
+        out.append(updated)
+    return out
+
+
+def withheld_receipt(body: dict[str, Any]) -> dict[str, Any]:
+    """Withhold passing sub-goals, evaluations, and passing status on a silent call."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+
+    updated = dict(body)
+    if isinstance(updated.get("sub_goals"), list):
+        updated["sub_goals"] = withheld_sub_goals(updated["sub_goals"])
+    if isinstance(updated.get("evaluations"), list):
+        updated["evaluations"] = withheld_receipt_evaluations(updated["evaluations"])
+    if str(updated.get("status") or "").strip().lower() in HARNESS_PASSED:
+        updated["status"] = "inconclusive"
+    return updated
+
+
 def graded_call_receipt(metadata: Any) -> Any:
     """A call's stored receipt as graded (`graded_receipt`), from the unverified checks kept beside it."""
     receipt = (
-        metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
+        metadata.get("hosted_harness_receipt")
+        if isinstance(metadata, Mapping)
+        else None
     )
-    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, Mapping) else None
     if not isinstance(receipt, dict):
         return receipt
+    if is_harness_verdict_withheld(metadata):
+        receipt = withheld_receipt(receipt)
     return (
         graded_receipt(receipt, unverified)
         if unverified
@@ -2726,7 +2892,7 @@ def live_web_run_metrics(
     in the denominator as an agent failure. When ``only_if_present`` is True, returns
     ``None`` for runs with no ``surface_measurement_status`` recorded on any call.
     """
-    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
 
     test_execution_id = getattr(test_execution, "id", test_execution)
     status_enum = CallExecution.SurfaceMeasurementStatus
@@ -2734,20 +2900,33 @@ def live_web_run_metrics(
         CallExecution.CallStatus.COMPLETED,
         CallExecution.CallStatus.FAILED,
     )
-    measured_q = Q(status__in=terminal_statuses) & (
-        Q(
-            surface_measurement_status__in=(
-                status_enum.MEASURED,
-                status_enum.AGENT_INDUCED_BLOCK,
+    not_withheld_q = Q(call_metadata__isnull=True) | ~Q(
+        call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True}
+    )
+    failing_or_not_withheld_q = (
+        not_withheld_q
+        | Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        | Q(call_metadata__harness_outcome_status__in=list(HARNESS_FAILED))
+    )
+    measured_q = (
+        Q(status__in=terminal_statuses)
+        & (
+            Q(
+                surface_measurement_status__in=(
+                    status_enum.MEASURED,
+                    status_enum.AGENT_INDUCED_BLOCK,
+                )
             )
+            | Q(surface_measurement_status__isnull=True)
         )
-        | Q(surface_measurement_status__isnull=True)
+        & failing_or_not_withheld_q
     )
     passed_q = (
         measured_q
         & ~Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
         & Q(status=CallExecution.CallStatus.COMPLETED)
         & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+        & not_withheld_q
     )
 
     agg = CallExecution.no_workspace_objects.filter(
@@ -2834,6 +3013,12 @@ def live_web_run_metrics_from_rows(
             sms in (status_enum.MEASURED, status_enum.AGENT_INDUCED_BLOCK)
             or sms is None
         ):
+            if (
+                bool(row.get("result_verdict_withheld"))
+                and sms != status_enum.AGENT_INDUCED_BLOCK
+                and row.get("result_outcome") != "failed"
+            ):
+                continue
             measured_calls += 1
             if (
                 sms != status_enum.AGENT_INDUCED_BLOCK
@@ -2935,6 +3120,7 @@ def _ingest_hosted_visual_artifacts(
             "object_key": rlds_art.object_key,
             "sha256": rlds_art.sha256,
             "format": "parquet" if is_parquet else "jsonl",
+            "size": rlds_art.size,
         }
         visual["rlds_trajectory"] = rlds_meta
     timeline_steps = (

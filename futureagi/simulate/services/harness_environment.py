@@ -2530,8 +2530,25 @@ def _receipts(job: HostedHarnessJob) -> dict[str, HostedHarnessReceipt]:
         str(receipt.scenario_id): receipt
         for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
             job=job, deleted=False
-        ).select_related("scenario")
+        ).select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     }
+
+
+def _receipt_call_metadata(
+    receipt: HostedHarnessReceipt, reg: Any = None
+) -> Any:
+    execution = getattr(receipt, "execution", None)
+    if execution is not None:
+        call_exec = getattr(execution, "call_execution", None)
+        return getattr(call_exec, "call_metadata", None)
+    scenario = getattr(receipt, "scenario", None) or reg
+    call_exec = getattr(scenario, "call_execution", None) if scenario is not None else None
+    return getattr(call_exec, "call_metadata", None)
 
 
 def _persona_rows(registrations: list) -> dict[str, dict[str, str]]:
@@ -2679,9 +2696,19 @@ def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
 
 
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
-    return receipt.status if receipt is not None else "running"
+    if receipt is None:
+        return "running"
+    if (
+        is_harness_verdict_withheld(_receipt_call_metadata(receipt, reg))
+        and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+    ):
+        return "inconclusive"
+    return receipt.status
 
 
 def _scenarios(
@@ -2921,18 +2948,32 @@ def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
     from simulate.services.hosted_harness_ingestion import (
         _receipt_evaluation_coverage,
         _receipt_evaluations,
+        withheld_receipt,
     )
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 
-    results = [
-        {
-            "scenario_key": receipt.scenario.scenario_key,
-            "status": receipt.status,
-            "attempt_number": receipt.attempt_number,
-            "evaluations": _receipt_evaluations(receipt.body or {}),
-            "coverage": _receipt_evaluation_coverage(receipt.body or {}),
-        }
-        for receipt in receipts.values()
-    ]
+    results = []
+    for receipt in receipts.values():
+        body = receipt.body if isinstance(receipt.body, dict) else {}
+        withheld = is_harness_verdict_withheld(_receipt_call_metadata(receipt))
+        graded = (
+            withheld_receipt({**body, "status": receipt.status}) if withheld else body
+        )
+        status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
+        results.append(
+            {
+                "scenario_key": receipt.scenario.scenario_key,
+                "status": status,
+                "attempt_number": receipt.attempt_number,
+                "evaluations": _receipt_evaluations(graded),
+                "coverage": _receipt_evaluation_coverage(graded),
+            }
+        )
     return sorted(results, key=lambda item: item["scenario_key"])
 
 

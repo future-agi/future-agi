@@ -70,6 +70,14 @@ from simulate.services.test_executor import (
 from simulate.types import worker_subject_id
 from simulate.utils.ended_reason import to_canonical_ended_reason
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    SILENT_AGENT_SKIP_REASON,
+    build_skipped_eval_output_payload,
+    is_harness_verdict_withheld,
+    is_silent_agent_skip,
+    set_processing_skip_metadata,
+)
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -2501,7 +2509,6 @@ def _apply_payload(
     _reconcile_template_row_attribution(call_execution, payload, sdk_caller=sdk_caller)
 
     segments = payload.get("transcript") or []
-    _apply_harness_evaluation_outputs(call_execution, transcript_segments=segments)
     is_text = (
         call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT
     )
@@ -2519,6 +2526,7 @@ def _apply_payload(
             _store_alk_chat_messages(call_execution, segments)
             call_execution.transcript_available = True
             call_execution.message_count = len(segments)
+        _apply_harness_verdicts(call_execution, segments)
         call_execution.save()
         from simulate.utils.chat_simulation import _aggregate_chat_metrics
 
@@ -2569,6 +2577,7 @@ def _apply_payload(
             )
             call_execution.transcript_available = True
 
+        _apply_harness_verdicts(call_execution, segments)
         _apply_conversation_metrics(call_execution)
         if not duration_frozen:
             # A re-PATCH that omits the duration cannot lower the stored one.
@@ -2840,7 +2849,7 @@ def _store_alk_chat_messages(
     current: dict | None = None
     for seg in segments:
         role = (seg.get("speaker_role") or "").lower()
-        if not (seg.get("content") or "").strip():
+        if not (seg.get("content") or "").strip() and not seg.get("tool_calls"):
             continue
         if role in {"user", "customer", "actor", "task"}:
             # Someone else in the conversation (an actor) writes on the person's side, as their own turn.
@@ -3159,10 +3168,122 @@ def _render_harness_transcript(segments: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _agent_acted_in(segments: list[dict[str, Any]] | None) -> bool:
+    """Whether an agent segment carries tool calls: it answered without words."""
+    return any(
+        isinstance(segment, dict)
+        and segment.get("tool_calls")
+        and str(segment.get("speaker_role") or "").lower()
+        in {"assistant", "tool_calls"}
+        for segment in segments or ()
+    )
+
+
+def _call_agent_acted(
+    call_execution: CallExecution, segments: list[dict[str, Any]] | None = None
+) -> bool:
+    """Whether the tested agent spoke, called tools, or took visual CUA actions."""
+    from simulate.services.hosted_harness_ingestion import (
+        _cua_agent_acted,
+        has_stored_tool_calls_data,
+    )
+    from simulate.services.test_executor import conversation_presence_signals
+
+    _, has_agent_message, _ = conversation_presence_signals(call_execution)
+    return (
+        has_agent_message
+        or _agent_acted_in(segments)
+        or has_stored_tool_calls_data(getattr(call_execution, "provider_call_data", None))
+        or _cua_agent_acted(call_execution)
+    )
+
+
+def _skip_harness_evals_without_agent(
+    call_execution: CallExecution, segments: list[dict[str, Any]] | None = None
+) -> bool:
+    """Withhold passing harness verdicts of a call the agent never answered.
+
+    Explicit failing harness entries are preserved; passing, scored, and other
+    non-failing harness entries become skipped payloads, and the call is marked
+    ``processing_skipped`` and ``harness_verdict_withheld``. Run once transcript
+    rows and visual/tool artifacts are stored. A call that later shows agent
+    activity loses an earlier silent-agent mark.
+    """
+    from simulate.services.hosted_harness_ingestion import _is_failing_harness_entry
+
+    if _call_agent_acted(call_execution, segments):
+        metadata = call_execution.call_metadata
+        if is_silent_agent_skip(metadata):
+            metadata = set_processing_skip_metadata(metadata, skipped=False)
+        if is_harness_verdict_withheld(metadata):
+            metadata = {
+                k: v for k, v in metadata.items() if k != HARNESS_VERDICT_WITHHELD_KEY
+            }
+        call_execution.call_metadata = metadata
+        return False
+
+    outputs = dict(call_execution.eval_outputs or {})
+    harness_ids = [
+        output_id
+        for output_id, entry in outputs.items()
+        if isinstance(entry, dict) and entry.get("source") == "harness"
+    ]
+    specs: Mapping[str, Any] = {}
+    if harness_ids:
+        execution = getattr(call_execution, "test_execution", None)
+        run_test_id = getattr(execution, "run_test_id", None)
+        if run_test_id is not None:
+            from simulate.services.run_results_v3_scoring import live_eval_specs
+
+            specs = live_eval_specs(run_test_id)
+
+    for output_id in harness_ids:
+        entry = outputs[output_id]
+        live = specs.get(str(output_id))
+        spec = live.spec if live is not None else None
+        if _is_failing_harness_entry(entry, spec):
+            continue
+        skipped_entry: dict[str, Any] = {
+            **build_skipped_eval_output_payload(
+                eval_name=entry.get("name") or "",
+                reason=SILENT_AGENT_SKIP_REASON,
+            ),
+            "source": "harness",
+        }
+        for preserved_key in ("subject", "kind", "platform_template"):
+            if preserved_key in entry:
+                skipped_entry[preserved_key] = entry[preserved_key]
+        outputs[output_id] = skipped_entry
+
+    call_execution.eval_outputs = outputs
+    call_execution.call_metadata = {
+        **set_processing_skip_metadata(
+            call_execution.call_metadata,
+            skipped=True,
+            reason=SILENT_AGENT_SKIP_REASON,
+        ),
+        HARNESS_VERDICT_WITHHELD_KEY: True,
+    }
+    return True
+
+
+def _apply_harness_verdicts(
+    call_execution: CallExecution, segments: list[dict[str, Any]]
+) -> None:
+    """Store harness verdicts, then withhold passing ones if the agent never answered."""
+    _apply_harness_evaluation_outputs(
+        call_execution,
+        transcript_segments=segments,
+        localize_errors=_call_agent_acted(call_execution, segments),
+    )
+    _skip_harness_evals_without_agent(call_execution, segments)
+
+
 def _apply_harness_evaluation_outputs(
     call_execution: CallExecution,
     *,
     transcript_segments: list[dict[str, Any]] | None = None,
+    localize_errors: bool = True,
 ) -> None:
     """Normalize execution-backed harness checks into the platform eval shape.
 
@@ -3247,7 +3368,7 @@ def _apply_harness_evaluation_outputs(
         # that the native evaluator would create; merely setting
         # SimulateEvalConfig.error_localizer does not dispatch one. The task's
         # deterministic (call, config) source ID keeps result retries idempotent.
-        if config is not None and config.error_localizer:
+        if localize_errors and config is not None and config.error_localizer:
             if check_run is None:
                 check_run = is_fix_check_run(call_execution.test_execution_id)
             transcript = (
