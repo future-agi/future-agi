@@ -69,6 +69,7 @@ E2E_LICENSED_FEATURES = frozenset(
         "turing_models",
         "fix_my_agent",
         "error_feed",
+        "falcon_ai",
         "audit_logs",
     }
 )
@@ -93,6 +94,14 @@ def _e2e_check_self_hosted_ee(feature, org_id):
 
 
 _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
+
+# The Topics fault switch (tracer/services/topics/faults.py): a recording arms
+# `manage.py topics_fault` to make the overview, changes or an Explore view
+# fail and show its error states. Production settings keep it off and never
+# read it; the switch also stays shut unless ENV_TYPE is local or test and the
+# install is not hosted. Off unless the backend container sets
+# TOPICS_FAULT_SWITCH=1.
+TOPICS_FAULT_SWITCH = os.environ.get("TOPICS_FAULT_SWITCH", "").strip() == "1"
 
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports

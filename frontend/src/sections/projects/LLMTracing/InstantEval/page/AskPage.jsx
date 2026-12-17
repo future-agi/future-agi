@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -69,9 +70,9 @@ const RAIL_KEY = "ask-rail-collapsed";
 const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
 
-const readRailCollapsed = () => {
+const readRailCollapsed = (key) => {
   try {
-    const saved = globalThis.localStorage?.getItem(RAIL_KEY);
+    const saved = globalThis.localStorage?.getItem(key);
     return saved == null ? null : saved === "1";
   } catch {
     return null;
@@ -200,6 +201,8 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
 export default function AskPage() {
   const { observeId } = useParams();
+  const { inHub } = useInsightsHub();
+  const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
   const runId = searchParams.get(ASK_RUN_PARAM);
   const isNew = searchParams.get(ASK_NEW_PARAM) === "1";
@@ -257,15 +260,20 @@ export default function AskPage() {
     typedQuestions.current = next;
   }, []);
 
-  const railFits = useMediaQuery(`(min-width:${RAIL_FITS_WIDTH}px)`, {
-    noSsr: true,
-  });
-  const [savedCollapsed, setCollapsed] = useState(readRailCollapsed);
+  const railFits = useMediaQuery(
+    `(min-width:${inHub ? 1200 : RAIL_FITS_WIDTH}px)`,
+    {
+      noSsr: true,
+    },
+  );
+  const [savedCollapsed, setCollapsed] = useState(() =>
+    readRailCollapsed(railKey),
+  );
   const collapsed = savedCollapsed ?? !railFits;
   const toggleRail = () => {
     const next = !collapsed;
     try {
-      globalThis.localStorage?.setItem(RAIL_KEY, next ? "1" : "0");
+      globalThis.localStorage?.setItem(railKey, next ? "1" : "0");
     } catch {
       // The choice lasts until the page reloads.
     }
@@ -281,12 +289,12 @@ export default function AskPage() {
         {
           ...params,
           [ASK_UNIT_PARAM]: nextUnit,
-          [OBSERVE_TAB_PARAM]: tabForUnit(nextUnit),
+          ...(!inHub && { [OBSERVE_TAB_PARAM]: tabForUnit(nextUnit) }),
         },
         options,
       );
     },
-    [setSearchParams, unit],
+    [inHub, setSearchParams, unit],
   );
 
   const queryClient = useQueryClient();
@@ -330,23 +338,32 @@ export default function AskPage() {
   const tabParam = searchParams.get(OBSERVE_TAB_PARAM);
   const syncRunUnit = useCallback(
     (runUnit) => {
-      if (unitParam === runUnit && tabParam === tabForUnit(runUnit)) return;
+      if (unitParam === runUnit && (inHub || tabParam === tabForUnit(runUnit)))
+        return;
       go(
         { [ASK_RUN_PARAM]: runId, [ASK_UNIT_PARAM]: runUnit },
         { replace: true },
       );
     },
-    [unitParam, tabParam, runId, go],
+    [inHub, unitParam, tabParam, runId, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
     setStartError(null);
     go({ [ASK_NEW_PARAM]: "1", [ASK_UNIT_PARAM]: nextUnit });
   };
-  // A fresh question from the rail or the welcome: the past week again.
+  // A fresh question from the rail or the welcome: the past week again. In
+  // the hub the whole draft starts again with it (questions, answer type,
+  // labels, what Jev reads), so New question never keeps a typed draft over a
+  // date range it has just reset.
   const startOver = (nextUnit = unit) => {
     setEdited(null);
     setCarriedQuestions(null);
+    if (inHub) {
+      typedQuestions.current = null;
+      setComposerConfirm(null);
+      setDraftVersion((version) => version + 1);
+    }
     newQuestion(nextUnit);
   };
   const recreateQuestions = (questions, nextUnit) => {
@@ -387,6 +404,7 @@ export default function AskPage() {
     filters,
     search,
     ids,
+    topic,
     sampleSize,
     confirm,
     rows,
@@ -421,6 +439,7 @@ export default function AskPage() {
         filters,
         search,
         ids,
+        topic,
         sampleSize,
         confirm,
         confirmedRows: confirm ? rows : undefined,
@@ -489,10 +508,11 @@ export default function AskPage() {
     });
 
   // The same questions over the same filters and sample (the same
-  // hash-ordered rows), a date preset re-anchored to now, or the same rows
-  // handed over. A window moved to now can hold more rows than were
-  // confirmed (or than whoever started the run confirmed), so a run past
-  // the confirm size restates its credits here first, as the composer does.
+  // hash-ordered rows), a date preset re-anchored to now, the same rows
+  // handed over, or the same topic (read again by the server, as it stands
+  // now). A window moved to now can hold more rows than were confirmed (or
+  // than whoever started the run confirmed), so a run past the confirm size
+  // restates its credits here first, as the composer does.
   const runAgain = async (run, { confirm = false } = {}) => {
     if (run.questions.some(evaluatorGone)) {
       recreateQuestions(run.questions, run.unit);
@@ -512,7 +532,8 @@ export default function AskPage() {
         existingItems: run.questions,
         filters: again.filters,
         search: asked.search || undefined,
-        ids: asked.ids || undefined,
+        ids: again.topic ? undefined : asked.ids || undefined,
+        topic: again.topic || undefined,
         sampleSize: asked.sample_size ?? null,
         confirm,
         rows: confirmedRows ?? undefined,
@@ -533,7 +554,16 @@ export default function AskPage() {
 
   // The composer stays mounted while its run starts, so a failed start
   // keeps the question as typed.
-  const composer = isNew && (
+  // In the hub an empty history opens the editor immediately, as in
+  // the prototype. Only a deliberate submit can start an evaluation.
+  const composing =
+    isNew ||
+    (inHub &&
+      !runId &&
+      !latest.isLoading &&
+      !latest.isError &&
+      !latest.runs.length);
+  const composer = composing && (
     // Fills the pane, so the composer's action row sits at its bottom from
     // the start and the questions growing above it never move it.
     <Box
@@ -564,7 +594,11 @@ export default function AskPage() {
           sx={{ mb: 2.5, alignSelf: "flex-start" }}
         >
           {UNIT_CHOICES.map((choice) => (
-            <ToggleButton key={choice} value={choice}>
+            <ToggleButton
+              key={choice}
+              value={choice}
+              aria-label={inHub ? `Ask about recent ${choice}` : undefined}
+            >
               {UNITS[choice].title}
             </ToggleButton>
           ))}
@@ -613,7 +647,7 @@ export default function AskPage() {
         onRunAgain={runAgain}
       />
     );
-  } else if (isNew) {
+  } else if (composing) {
     content = null;
   } else if (runId) {
     content = (
@@ -660,6 +694,7 @@ export default function AskPage() {
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
         <AskRail
+          key={observeId}
           projectId={observeId}
           configsById={configsById}
           selectedId={isNew ? null : runId}
@@ -692,7 +727,7 @@ export default function AskPage() {
               }),
           }}
         >
-          {startError && !isNew && (
+          {startError && !composing && (
             <Alert
               severity="error"
               onClose={() => setStartError(null)}

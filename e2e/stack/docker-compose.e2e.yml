@@ -192,6 +192,14 @@ services:
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
+      TOPICS_EXPLORE: "on"
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # Test-only: lets `manage.py topics_fault` fail a Topics read to record
+      # its error states (e2e/demo/insights/README.md). Off unless set to 1;
+      # only tfc.settings.e2e reads it.
+      TOPICS_FAULT_SWITCH: ${TOPICS_FAULT_SWITCH:-0}
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
       # rollout flag, off by default (tracer/services/derived_metrics/feature_flag.py).
       # Off, MetricsGate routes to /404 and the API 404s. The API and both workers
@@ -240,6 +248,10 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
+      TOPICS_EXPLORE: "on"
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
@@ -596,6 +608,10 @@ services:
     # ordinary, Skills and Error Feed E2E legs share one frontend image.
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
+      VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
+      VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
       VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}

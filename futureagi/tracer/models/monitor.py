@@ -274,6 +274,12 @@ class MonitorMetricTypeChoices(models.TextChoices):
     ANNOTATION_SCORE = "annotation_score", "Feedback score"
     # RATE_LIMIT_ALERT = "rate_limit_alert", "Rate limit alert" # we don't have this data in the db yet, removed for now
 
+    # Topics: set on a topic page in Insights › Topics, evaluated from the
+    # Topics store (tracer.services.topics.alerts), never from ClickHouse.
+    TOPIC_MEASURE = "topic_measure", "Topic measure"
+    TOPIC_VOLUME = "topic_volume", "Topic volume"
+    TOPIC_NEW = "topic_new", "New topic"
+
 
 # The ``UserAlertMonitor.filters`` key that narrows a feedback-score monitor to
 # one score source (``human``, ``end_user``, ``api``, ...). Absent means every

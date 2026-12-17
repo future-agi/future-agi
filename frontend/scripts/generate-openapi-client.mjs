@@ -397,6 +397,10 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // A comparison with no day both groups ran has no grid or sides, and a grid
+  // cell with too few traces is null.
+  WhyCompareResult: ["interaction_grid", "sides"],
+  WhyGridColumn: ["with", "without"],
   // RL access attempts: a "train my model" episode has no trainer session, and an
   // attempt still running has no reward, end or grading yet.
   RlAccessSession: [],
@@ -416,6 +420,8 @@ function hasNullableFields(name) {
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
     name in NULLABLE_REFS ||
+    // A group with no root span in the window has no mean latency.
+    name === "WhyAlsoMoved" ||
     name === "AgentFixEpochIssue" ||
     // The launch form's parts of an agent: a part it may change has no reason.
     name === "AgentFixLaunchSurface" ||

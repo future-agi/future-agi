@@ -68,6 +68,7 @@ class SdkConfig(AppConfig):
             shared_link,  # noqa: F401
             span_notes,  # noqa: F401
             sql_query,  # noqa: F401
+            topics,  # noqa: F401
             trace,  # noqa: F401
             trace_annotation,  # noqa: F401
             trace_error_analysis,  # noqa: F401
@@ -76,6 +77,7 @@ class SdkConfig(AppConfig):
             trace_investigation,  # noqa: F401
             trace_scan,  # noqa: F401
             trace_session,  # noqa: F401
+            why,  # noqa: F401
         )
         from tracer.services.feed_escalation_settings import provision_policy
 

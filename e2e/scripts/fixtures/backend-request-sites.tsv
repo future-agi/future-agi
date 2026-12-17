@@ -8,6 +8,9 @@ benchmarks/context-hub/drivers/j3.mjs	factory context=browser	1	browser; not an 
 benchmarks/context-hub/drivers/j4.mjs	factory context=browser	1	browser; not an API context
 benchmarks/context-hub/drivers/j6.mjs	factory ctx=browser	1	browser; not an API context
 demo/explore.demo.ts	factory context=browser	1	browser; not an API context
+demo/insights/live-topics.spec.ts	factory req=request	1	collector
+demo/insights/observe-why.spec.ts	factory req=request	1	collector
+demo/insights/support-traces.ts	factory req=request	1	collector
 demo/walkthrough.demo.ts	binding browser,request	1	collector + backend via backendRequestContext
 demo/walkthrough.demo.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	send request.fetch `${E2E.apiUrl}${S}${path}`	1	backendRequestContext
@@ -107,6 +110,7 @@ flows/gateway/unpriced-request-cost.spec.ts	factory gateway=request	1	gateway â†
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
+flows/insights-hub/why-explain-number.spec.ts	factory req=request	1	collector
 flows/journeys/onboarding-org-name-reload.spec.ts	binding page,request	1	backendRequestContext
 flows/journeys/onboarding-org-name-reload.spec.ts	send request.get `${E2E.apiUrl}/accounts/organizations/`	1	reviewed first-hop expression
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext

@@ -9,6 +9,7 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Divider,
   Link,
   MenuItem,
   Radio,
@@ -60,11 +61,26 @@ import {
   useAskScope,
   withSampleChoice,
 } from "./askPopulation";
-import { creditAmount, creditWords, durationWords } from "./askFilter";
+import {
+  creditAmount,
+  creditCount,
+  creditWords,
+  durationWords,
+} from "./askFilter";
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
+
+// The way back a hand-off carries (`{label, href, from}`, as a topic's
+// hand-offs build it), when it says where it came from and leads to a page
+// of this app.
+const handoffBack = (seed) => {
+  const back = seed?.back;
+  const href = typeof back?.href === "string" ? back.href : "";
+  const inApp = href.startsWith("/") && !href.startsWith("//");
+  return back?.from && inApp ? back : null;
+};
 
 const ALL = "all";
 // The least a size choice's skeleton fills (padding, title row and its
@@ -91,6 +107,11 @@ const RESERVE_SAMPLE_DETAIL =
 const RESERVE_ALL_DETAIL =
   "Reads up to 100,000 rows · about 6,000 points · about 7 h";
 const RESERVE_ALL_NOTE = "You confirm the cost here before it begins.";
+// A hub row's short cost, as long as a big view's.
+const RESERVE_SHORT_COST = "~6,000 credits · ~7 h";
+// The least a hub size row's skeleton fills.
+const CHOICE_ROW_HEIGHT = 40;
+const SAMPLE_PICK = "Picked at random; the same rows each time.";
 // A sample size typed in rather than picked from the menu.
 const CUSTOM = "custom";
 
@@ -122,6 +143,39 @@ HubAskTip.propTypes = {
   children: PropTypes.node,
 };
 
+// An ⓘ in the hub composer: what a line used to say under it.
+function HubInfo({ tip, name }) {
+  return (
+    <CustomTooltip show describeChild placement="top" title={tip}>
+      <Box
+        component="span"
+        tabIndex={0}
+        aria-label={name}
+        // Inside a size choice it explains the choice; it doesn't pick it.
+        onClick={(event) => event.stopPropagation()}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          flexShrink: 0,
+          color: "text.disabled",
+          cursor: "help",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+          },
+        }}
+      >
+        <Iconify icon="solar:info-circle-linear" width={14} />
+      </Box>
+    </CustomTooltip>
+  );
+}
+
+HubInfo.propTypes = {
+  tip: PropTypes.node.isRequired,
+  name: PropTypes.string.isRequired,
+};
+
 function ChoiceCard({
   selected,
   onSelect,
@@ -132,11 +186,120 @@ function ChoiceCard({
   disabled,
   aside,
   children,
+  variant = "card",
+  cost,
+  info,
 }) {
+  const titleId = useId();
+  // In the hub a choice is one row of the composer's panel: its short cost
+  // on the title row, the full cost in the title's ⓘ, no border of its own.
+  const row = variant === "row";
   // The note sits outside the radio, at full opacity: it can say why the
   // choice can't run (in full contrast) and hold the way forward (a smaller
   // sample, billing), which stays usable when the choice is not. `aside` is
   // a way forward too, so it sits outside the radio, in the card's corner.
+  const radio = (
+    <Box
+      role="radio"
+      aria-checked={selected}
+      aria-disabled={disabled || undefined}
+      aria-labelledby={row ? titleId : undefined}
+      tabIndex={disabled ? -1 : 0}
+      onClick={disabled ? undefined : onSelect}
+      onKeyDown={(event) => {
+        // Only keys aimed at the radio itself: the size menu inside it
+        // (portalled, but still bubbling through React) handles its own.
+        if (event.target !== event.currentTarget) return;
+        if (!disabled && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
+      sx={{
+        borderRadius: 1,
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.55 : 1,
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+          outlineOffset: 4,
+        },
+      }}
+    >
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ pr: aside && !row ? 16 : 0 }}
+      >
+        {/* The card is the radio; the themed box only shows its state. */}
+        <Box aria-hidden sx={{ display: "flex", flexShrink: 0 }}>
+          <Radio
+            checked={selected}
+            disabled={disabled}
+            tabIndex={-1}
+            disableRipple
+            sx={{ p: 0 }}
+          />
+        </Box>
+        <Typography
+          id={row ? titleId : undefined}
+          variant="body2"
+          component="div"
+          fontWeight={600}
+          sx={{ flex: row ? "0 1 auto" : 1 }}
+        >
+          {title}
+        </Typography>
+        {row && info && <HubInfo tip={info} name="What this choice reads" />}
+        {children}
+        {row && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="span"
+            data-testid="choice-cost"
+            sx={{
+              ml: "auto",
+              pl: 1,
+              flexShrink: 0,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {cost}
+          </Typography>
+        )}
+      </Stack>
+      {!row && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          component="p"
+          sx={{ mt: 0.5, pl: 3.25, fontVariantNumeric: "tabular-nums" }}
+        >
+          {detail}
+        </Typography>
+      )}
+    </Box>
+  );
+  const noteLine = note && (
+    <Typography
+      variant="caption"
+      color={noteIsReason ? "text.primary" : "text.secondary"}
+      component="p"
+      sx={{ mt: noteIsReason ? 0.5 : 0, pl: 3 }}
+    >
+      {note}
+    </Typography>
+  );
+  if (row)
+    return (
+      <Box sx={{ py: 1.25 }}>
+        {radio}
+        {aside && <Box sx={{ mt: 0.5, pl: 3.25 }}>{aside}</Box>}
+        {noteLine}
+      </Box>
+    );
   return (
     <Section
       variant="panel"
@@ -151,80 +314,11 @@ function ChoiceCard({
         borderColor: selected ? "border.selected" : "divider",
       }}
     >
-      <Box
-        role="radio"
-        aria-checked={selected}
-        aria-disabled={disabled || undefined}
-        tabIndex={disabled ? -1 : 0}
-        onClick={disabled ? undefined : onSelect}
-        onKeyDown={(event) => {
-          // Only keys aimed at the radio itself: the size menu inside it
-          // (portalled, but still bubbling through React) handles its own.
-          if (event.target !== event.currentTarget) return;
-          if (!disabled && (event.key === "Enter" || event.key === " ")) {
-            event.preventDefault();
-            onSelect();
-          }
-        }}
-        sx={{
-          borderRadius: 1,
-          cursor: disabled ? "not-allowed" : "pointer",
-          opacity: disabled ? 0.55 : 1,
-          "&:focus-visible": {
-            outline: "2px solid",
-            outlineColor: "border.focus",
-            outlineOffset: 4,
-          },
-        }}
-      >
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="center"
-          sx={{ pr: aside ? 16 : 0 }}
-        >
-          {/* The card is the radio; the themed box only shows its state. */}
-          <Box aria-hidden sx={{ display: "flex", flexShrink: 0 }}>
-            <Radio
-              checked={selected}
-              disabled={disabled}
-              tabIndex={-1}
-              disableRipple
-              sx={{ p: 0 }}
-            />
-          </Box>
-          <Typography
-            variant="body2"
-            component="div"
-            fontWeight={600}
-            sx={{ flex: 1 }}
-          >
-            {title}
-          </Typography>
-          {children}
-        </Stack>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          component="p"
-          sx={{ mt: 0.5, pl: 3.25, fontVariantNumeric: "tabular-nums" }}
-        >
-          {detail}
-        </Typography>
-      </Box>
+      {radio}
       {aside && (
         <Box sx={{ position: "absolute", top: 12, right: 12 }}>{aside}</Box>
       )}
-      {note && (
-        <Typography
-          variant="caption"
-          color={noteIsReason ? "text.primary" : "text.secondary"}
-          component="p"
-          sx={{ mt: noteIsReason ? 0.5 : 0, pl: 3 }}
-        >
-          {note}
-        </Typography>
-      )}
+      {noteLine}
     </Section>
   );
 }
@@ -241,6 +335,20 @@ ChoiceCard.propTypes = {
   // A link beside the choice, kept out of the radio.
   aside: PropTypes.node,
   children: PropTypes.node,
+  // "card" (Observe) or "row" (the hub's panel).
+  variant: PropTypes.oneOf(["card", "row"]),
+  // A row's short cost ("~59 credits · ~4 min") and its title's ⓘ.
+  cost: PropTypes.node,
+  info: PropTypes.node,
+};
+
+// "~59 credits · ~4 min", or "~4 min" where answers aren't billed: a hub
+// size choice's cost, beside its title.
+const shortCost = (cost) => {
+  if (!cost) return "";
+  const time = durationWords(cost.seconds).replace(/^about /, "~");
+  if (cost.credits == null) return time;
+  return `~${creditCount(cost.credits)} · ${time}`;
 };
 
 // "Reads 1,000 sessions · about 60 credits · about 4 min"; without credits
@@ -315,10 +423,10 @@ CreditNote.propTypes = {
 };
 
 // "A sample of [1500] sessions": a sample size typed in, costed as it settles.
-function SampleSizeBox({ custom, plural }) {
+function SampleSizeBox({ custom, plural, lead = "A sample of" }) {
   return (
     <Stack component="span" direction="row" spacing={0.75} alignItems="center">
-      <span>A sample of</span>
+      <span>{lead}</span>
       <TextField
         size="small"
         variant="standard"
@@ -359,6 +467,7 @@ function SampleSizeBox({ custom, plural }) {
 SampleSizeBox.propTypes = {
   custom: PropTypes.object.isRequired,
   plural: PropTypes.string.isRequired,
+  lead: PropTypes.string,
 };
 
 // Why a typed size can't run, and the largest that can, one click away.
@@ -408,11 +517,18 @@ function ScopeCard({
   sizeNotice,
   onChoose,
   questions,
+  empty = false,
+  embedded = false,
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
+  // Every unit of a topic, counted by the server in the date range alone.
+  const { topic } = population;
   const words = fixed ? scopeWords(from) : "";
   const { estimate } = population;
+  // In the hub the choices are rows of the composer's panel, every one first.
+  const variant = embedded ? "row" : "card";
+  const rowsSx = embedded ? { flexDirection: "column" } : choiceRowSx;
   const count = estimate?.population ?? 0;
   const sampled =
     choice !== ALL && !custom.coversAll && (sizes.length > 0 || custom.small);
@@ -429,16 +545,102 @@ function ScopeCard({
   const noteHere = (cost, chosen) => !cost?.blocked || chosen;
   const noun = count === 1 ? meta.noun : meta.plural;
   const counted = `${formatCount(count, estimate?.population_is_lower_bound)} ${noun}`;
-  const headline = fixed
-    ? `${formatCount(count)} selected ${noun}${words ? ` from ${words}` : ""}`
-    : population.fallback
-      ? `${counted}, the newest in the ${sourceViewTitle(unit)} view`
-      : `${counted} in the ${sourceViewTitle(unit)} view`;
-  return (
-    <Section variant="panel" sx={{ p: 2 }}>
+  const view = sourceViewTitle(unit);
+  const fromWords = words ? ` from ${words}` : "";
+  let headline = `${counted} in the ${view} view`;
+  if (topic) headline = `${counted} in ${topic.name || "this topic"}`;
+  else if (fixed)
+    headline = `${formatCount(count)} selected ${noun}${fromWords}`;
+  else if (population.fallback)
+    headline = `${counted}, the newest in the ${view} view`;
+  // What the count is of; the hub says it in the headline's ⓘ.
+  const startedWords = startedFrom ? `, started from ${startedFrom}` : "";
+  let about = `Counted with this date range and filters${startedWords}.`;
+  if (topic)
+    about = `Every ${meta.noun} Topics put in this topic, in this date range.`;
+  else if (fixed) about = "Exactly the rows handed over.";
+  // Where the count stands: said in words, in the hub too.
+  let status = null;
+  if (population.tooMany)
+    status = `Only the first ${MAX_HANDOVER.toLocaleString()} rows handed over are read.`;
+  else if (population.fallback)
+    status = `The server can't count these filters, so Jev reads the newest ${count.toLocaleString()} the view shows.`;
+  else if (population.counting)
+    status = `Still counting the ${meta.plural} these filters match; you can start now.`;
+  // A count that failed. The server's refusal of a topic (Topics off, the
+  // topic gone, another unit) is said in its words: asking again won't help.
+  const refused = topic ? population.refusal : null;
+  const countFailed = topic
+    ? `The ${meta.plural} in ${topic.name || "this topic"} couldn't be counted.`
+    : `The ${meta.plural} in that view couldn't be counted.`;
+  const useView = fixed && onUseView && (
+    <Link component="button" type="button" onClick={onUseView}>
+      Use the view&apos;s filters instead
+    </Link>
+  );
+  // The sample's words: its cost line (an ⓘ in the hub) and its title.
+  const sampleLead = embedded ? "A random sample of" : "A sample of";
+  const sampleDetail = sampleCost
+    ? `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. ${SAMPLE_PICK}`
+    : null;
+  let everyNote = null;
+  if (allCost?.creditLimited) {
+    if (noteHere(allCost, !sampled))
+      everyNote = (
+        <CreditNote
+          cost={allCost}
+          estimate={estimate}
+          unit={unit}
+          onChoose={onChoose}
+        />
+      );
+  } else if (allCost && !allCost.allowed) {
+    // A topic is narrowed by its date range alone.
+    everyNote = `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the ${topic ? "date range" : "filters"}.`;
+  } else if (allCost?.needsConfirm) {
+    everyNote =
+      allCost.credits != null
+        ? "You confirm the credits before it starts."
+        : "You confirm before it starts.";
+  }
+  // Every row: "Every one of the N" in the hub (and on a view too small to
+  // sample), "All N" beside a sample on Observe.
+  const everyLead = sizes.length && !embedded ? "All " : "Every one of the ";
+  const everyTitle = `${everyLead}${count.toLocaleString()}`;
+  const everyChoice = (
+    <ChoiceCard
+      key="every"
+      variant={variant}
+      selected={!sampled}
+      onSelect={() => onChoose(ALL)}
+      disabled={!allCost?.allowed}
+      title={everyTitle}
+      detail={costLine(allCost, unit, estimate)}
+      cost={shortCost(allCost)}
+      info={costLine(allCost, unit, estimate) || undefined}
+      noteIsReason={!allCost?.allowed}
+      note={everyNote}
+      aside={
+        count > 1 && custom.small && !custom.shown ? (
+          // On a view too small for the fixed sizes, the way to a typed
+          // sample sits in the card, so it adds no row once counted.
+          <Link
+            component="button"
+            type="button"
+            variant="caption"
+            onClick={custom.onOpen}
+          >
+            Read a sample instead
+          </Link>
+        ) : null
+      }
+    />
+  );
+  const content = (
+    <>
       <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Iconify
-          icon="solar:eye-scan-linear"
+          icon={embedded ? "solar:widget-linear" : "solar:eye-scan-linear"}
           width={20}
           sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
         />
@@ -447,14 +649,19 @@ function ScopeCard({
             <Skeleton variant="text" width={300} height={18} />
           ) : population.isError ? (
             <Typography variant="body2" color="status.danger.fg">
-              The {meta.plural} in that view couldn&apos;t be counted.{" "}
-              <Link
-                component="button"
-                type="button"
-                onClick={() => population.refetch()}
-              >
-                Retry
-              </Link>
+              {refused || countFailed}
+              {!refused && (
+                <>
+                  {" "}
+                  <Link
+                    component="button"
+                    type="button"
+                    onClick={() => population.refetch()}
+                  >
+                    Retry
+                  </Link>
+                </>
+              )}
             </Typography>
           ) : (
             <Stack direction="row" spacing={1} alignItems="center">
@@ -468,6 +675,7 @@ function ScopeCard({
               >
                 {headline}
               </Typography>
+              {embedded && <HubInfo tip={about} name="What this counts" />}
               {(population.isUpdating || population.counting) && (
                 <CircularProgress
                   size={12}
@@ -477,27 +685,25 @@ function ScopeCard({
               )}
             </Stack>
           )}
-          <Typography variant="caption" color="text.secondary" component="p">
-            {population.tooMany
-              ? `Only the first ${MAX_HANDOVER.toLocaleString()} rows handed over are read.`
-              : population.fallback
-                ? `The server can't count these filters, so Jev reads the newest ${count.toLocaleString()} the view shows.`
-                : population.counting
-                  ? `Still counting the ${meta.plural} these filters match; you can start now.`
-                  : fixed
-                    ? "Exactly the rows handed over."
-                    : `Counted with the date range and filters above${
-                        startedFrom ? `, started from ${startedFrom}` : ""
-                      }.`}
-            {fixed && onUseView && (
-              <>
-                {" "}
-                <Link component="button" type="button" onClick={onUseView}>
-                  Use the view&apos;s filters instead
-                </Link>
-              </>
-            )}
-          </Typography>
+          {embedded ? (
+            (status || useView) && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                component="p"
+                role={status ? "status" : undefined}
+              >
+                {status}
+                {status && useView && " "}
+                {useView}
+              </Typography>
+            )
+          ) : (
+            <Typography variant="caption" color="text.secondary" component="p">
+              {status || about}
+              {useView && <> {useView}</>}
+            </Typography>
+          )}
           {!fixed && (
             <Box sx={{ mt: 1.25 }}>
               <ScopeFilterBar
@@ -505,6 +711,7 @@ function ScopeCard({
                 unit={unit}
                 scope={scope}
                 onChange={onScopeChange}
+                dateOnly={Boolean(topic)}
               />
             </Box>
           )}
@@ -527,24 +734,28 @@ function ScopeCard({
           cell with what shows: the skeleton
           while counting, nothing after a failed or empty count, the real
           cards once counted. The cell is never shorter than a counted row,
-          so the question box and suggestions below never jump. */}
+          so the question box and suggestions below never jump. In the hub a
+          count settled at 0 has no choices coming, so the place goes too. */}
       <Box
         data-testid="scope-choices"
         sx={{
-          display: "grid",
+          display: empty ? "none" : "grid",
           mt: 1.75,
           containerType: "inline-size",
           "& > *": { gridArea: "1 / 1" },
         }}
       >
         <Stack
-          spacing={CHOICE_GAP}
+          spacing={embedded ? 0 : CHOICE_GAP}
           useFlexGap
           aria-hidden
           data-testid="scope-choices-reserve"
-          sx={{ ...choiceRowSx, visibility: "hidden" }}
+          divider={embedded ? <Divider /> : undefined}
+          sx={{ ...rowsSx, visibility: "hidden" }}
         >
           <ChoiceCard
+            variant={variant}
+            cost={RESERVE_SHORT_COST}
             selected={false}
             onSelect={noop}
             title={"\u00a0"}
@@ -561,6 +772,8 @@ function ScopeCard({
             />
           </ChoiceCard>
           <ChoiceCard
+            variant={variant}
+            cost={RESERVE_SHORT_COST}
             selected={false}
             onSelect={noop}
             title={"\u00a0"}
@@ -572,7 +785,7 @@ function ScopeCard({
           <Stack
             spacing={CHOICE_GAP}
             useFlexGap
-            sx={choiceRowSx}
+            sx={rowsSx}
             aria-hidden
             data-testid={
               population.isLoading && !estimate
@@ -586,40 +799,51 @@ function ScopeCard({
                 <Skeleton
                   key={key}
                   variant="rounded"
-                  sx={{
-                    // Stacked, two cells' worth would overflow.
-                    flex: "none",
-                    height: CHOICE_CARD_HEIGHT,
-                    minHeight: CHOICE_CARD_HEIGHT,
-                    borderRadius: "8px",
-                    [CHOICES_SIDE_BY_SIDE]: {
-                      flex: 1,
-                      height: "100%",
-                      minWidth: CHOICE_CARD_MIN_WIDTH,
-                    },
-                  }}
+                  sx={
+                    embedded
+                      ? { flex: "none", height: CHOICE_ROW_HEIGHT }
+                      : {
+                          // Stacked, two cells' worth would overflow.
+                          flex: "none",
+                          height: CHOICE_CARD_HEIGHT,
+                          minHeight: CHOICE_CARD_HEIGHT,
+                          borderRadius: "8px",
+                          [CHOICES_SIDE_BY_SIDE]: {
+                            flex: 1,
+                            height: "100%",
+                            minWidth: CHOICE_CARD_MIN_WIDTH,
+                          },
+                        }
+                  }
                 />
               ))}
           </Stack>
         )}
         {estimate && count > 0 && (
           <Stack
-            spacing={CHOICE_GAP}
+            spacing={embedded ? 0 : CHOICE_GAP}
             useFlexGap
-            sx={choiceRowSx}
+            divider={embedded ? <Divider /> : undefined}
+            sx={rowsSx}
             role="radiogroup"
             aria-label="How many to read"
           >
+            {embedded && everyChoice}
             {sizes.length > 0 && (
               <ChoiceCard
+                variant={variant}
                 selected={sampled}
                 onSelect={() => onChoose(typed ? CUSTOM : shownSize)}
                 title={
                   typed ? (
-                    <SampleSizeBox custom={custom} plural={meta.plural} />
+                    <SampleSizeBox
+                      custom={custom}
+                      plural={meta.plural}
+                      lead={sampleLead}
+                    />
                   ) : (
                     <>
-                      A sample of{" "}
+                      {sampleLead}{" "}
                       <Box
                         component="span"
                         sx={{ fontVariantNumeric: "tabular-nums" }}
@@ -629,11 +853,9 @@ function ScopeCard({
                     </>
                   )
                 }
-                detail={
-                  sampleCost
-                    ? `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. Picked at random; the same rows each time.`
-                    : null
-                }
+                detail={sampleDetail}
+                cost={shortCost(sampleCost)}
+                info={sampleDetail || SAMPLE_PICK}
                 noteIsReason={Boolean(
                   (typed && custom.problem) || sampleCost?.creditLimited,
                 )}
@@ -685,47 +907,7 @@ function ScopeCard({
                 </TextField>
               </ChoiceCard>
             )}
-            <ChoiceCard
-              selected={!sampled}
-              onSelect={() => onChoose(ALL)}
-              disabled={!allCost?.allowed}
-              title={`${sizes.length ? "All " : "Every one of the "}${count.toLocaleString()}`}
-              detail={costLine(allCost, unit, estimate)}
-              noteIsReason={!allCost?.allowed}
-              note={
-                allCost?.creditLimited && noteHere(allCost, !sampled) ? (
-                  <CreditNote
-                    cost={allCost}
-                    estimate={estimate}
-                    unit={unit}
-                    onChoose={onChoose}
-                  />
-                ) : allCost?.creditLimited ? null : !allCost?.allowed ? (
-                  `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the filters.`
-                ) : allCost.needsConfirm ? (
-                  allCost.credits != null ? (
-                    "You confirm the credits before it starts."
-                  ) : (
-                    "You confirm before it starts."
-                  )
-                ) : null
-              }
-              aside={
-                count > 1 && custom.small && !custom.shown ? (
-                  // On a view too small for the fixed sizes, the way to a
-                  // typed sample sits in the card, so it adds no row once
-                  // counted.
-                  <Link
-                    component="button"
-                    type="button"
-                    variant="caption"
-                    onClick={custom.onOpen}
-                  >
-                    Read a sample instead
-                  </Link>
-                ) : null
-              }
-            />
+            {!embedded && everyChoice}
           </Stack>
         )}
       </Box>
@@ -739,7 +921,11 @@ function ScopeCard({
             useFlexGap
           >
             <Typography variant="body2" component="div" fontWeight={600}>
-              <SampleSizeBox custom={custom} plural={meta.plural} />
+              <SampleSizeBox
+                custom={custom}
+                plural={meta.plural}
+                lead={sampleLead}
+              />
             </Typography>
             <Link
               component="button"
@@ -792,6 +978,13 @@ function ScopeCard({
           {sizeNotice}
         </Typography>
       )}
+    </>
+  );
+  // In the hub the scope is the first part of the composer's one panel.
+  if (embedded) return content;
+  return (
+    <Section variant="panel" sx={{ p: 2 }}>
+      {content}
     </Section>
   );
 }
@@ -818,6 +1011,11 @@ ScopeCard.propTypes = {
   sizeNotice: PropTypes.string,
   onChoose: PropTypes.func.isRequired,
   questions: PropTypes.number.isRequired,
+  // The count settled at 0 in the hub: the size choices keep no place.
+  empty: PropTypes.bool,
+  // The hub: the scope's content without a panel of its own, the size
+  // choices as rows (every one first), and what the count is of in an ⓘ.
+  embedded: PropTypes.bool,
 };
 
 /**
@@ -1103,6 +1301,8 @@ export default function AskComposer({
       filters: population.filters,
       search: population.search,
       ids: population.ids,
+      // A topic is read by the server, in the scope's window.
+      topic: population.topic || undefined,
       sampleSize,
       confirm: confirmed,
       handedOver,
@@ -1118,11 +1318,31 @@ export default function AskComposer({
     ? `${cost.rows.toLocaleString()} ${unit === "users" ? "sessions" : meta.plural}`
     : "";
   const questionWords = `${filled} question${filled === 1 ? "" : "s"}`;
+  const nothingInView =
+    !population.isLoading &&
+    !population.isError &&
+    !population.isUpdating &&
+    Boolean(estimate) &&
+    !count;
+  // In the hub, a count of 0 (not a first count still loading, a failed one
+  // or one still climbing) has nothing to read: Ask names no count or time,
+  // and the size choices keep no place. It stays so while a new date or
+  // filter is counted again, so the place doesn't open and shut on each
+  // edit; it opens once, if the new count finds rows.
+  const nothingToRead =
+    inHub &&
+    Boolean(estimate) &&
+    !count &&
+    !population.isLoading &&
+    !population.isError &&
+    !population.counting;
   // The hub's Ask tooltip: what it reads, costs and takes, and what it saves.
   const askTip = canRun
     ? [
         // The size cards' words: a user question's sessions are a bound.
-        costLine(cost, unit, estimate),
+        nothingToRead
+          ? `No ${meta.plural} to read`
+          : costLine(cost, unit, estimate),
         "Saved as a reusable Jev evaluator",
         "TypeSafe bills its tokens to your own key",
       ].filter(Boolean)
@@ -1137,12 +1357,13 @@ export default function AskComposer({
     questions.length < MAX_QUESTIONS ||
     questions.some((question) => !question.question.trim());
   const recent = (saved.items || []).slice(0, 6);
-  const nothingInView =
-    !population.isLoading &&
-    !population.isError &&
-    !population.isUpdating &&
-    Boolean(estimate) &&
-    !count;
+  // Where a hand-off in the hub came from, with its way back.
+  const cameFrom = inHub ? handoffBack(seed) : null;
+  // A topic's scope keeps its topic, and its name, through a new date.
+  const changeScope = (next) =>
+    onScopeChange(
+      scope?.topic ? { ...next, topic: scope.topic, label: scope.label } : next,
+    );
 
   const scopeCard = (
     <ScopeCard
@@ -1154,7 +1375,7 @@ export default function AskComposer({
         seed ? seed.source || `the ${sourceViewTitle(unit)} view` : undefined
       }
       population={population}
-      onScopeChange={onScopeChange}
+      onScopeChange={changeScope}
       notice={scopeNotice}
       onUseView={onUseView}
       choice={choice}
@@ -1173,6 +1394,8 @@ export default function AskComposer({
         setConfirming(false);
       }}
       questions={filled}
+      empty={nothingToRead}
+      embedded={inHub}
     />
   );
 
@@ -1191,20 +1414,166 @@ export default function AskComposer({
     (confirmShown ? backRef : askRef).current?.focus();
   }, [confirmShown]);
 
+  const editors = questions.map((value, index) => (
+    <QuestionEditor
+      key={index}
+      index={index}
+      value={value}
+      autoFocus={index === questions.length - 1}
+      placeholder={EXAMPLES[unit]?.[0]?.question}
+      error={touched ? errors[index] : null}
+      onChange={(next) =>
+        setQuestions((prev) => prev.map((q, i) => (i === index ? next : q)))
+      }
+      onRemove={
+        questions.length > 1
+          ? () => setQuestions((prev) => prev.filter((_, i) => i !== index))
+          : undefined
+      }
+      // In the hub each question is a part of the one panel, its answer
+      // type labelled; a lone question is just "Question".
+      bare={inHub}
+      answerLabel={inHub ? "Answer as" : undefined}
+      label={inHub && questions.length === 1 ? "Question" : undefined}
+    />
+  ));
+  // The button's words. In the hub it is "Ask": what it reads and costs is
+  // its tooltip's first line. On Observe it names the rows it reads.
+  const askedNoun = asked === 1 ? meta.noun : meta.plural;
+  const askedSample = sampleSize ? "a sample of " : "";
+  let askLabel = "Ask Jev";
+  if (starting) askLabel = "Starting…";
+  else if (population.isLoading || population.isUpdating)
+    askLabel = `Counting the ${meta.plural}…`;
+  else if (inHub) askLabel = "Ask";
+  else if (cost)
+    askLabel = `Ask Jev about ${askedSample}${asked.toLocaleString()} ${askedNoun}`;
+  const addOne = () => setQuestions((prev) => [...prev, emptyDraft()]);
+  const fullOfQuestions = questions.length >= MAX_QUESTIONS;
+  const readsTitle = (value) => readOption(unit, value).label;
+  const readsMenu = readChoices.map((value) => (
+    <MenuItem key={value} value={value} sx={{ display: "block" }}>
+      <Typography variant="body2">{readOption(unit, value).label}</Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        component="p"
+        sx={{ whiteSpace: "normal" }}
+      >
+        {readOption(unit, value).hint}
+      </Typography>
+    </MenuItem>
+  ));
+
+  const title = (
+    <Typography
+      variant="m1"
+      component={inHub ? "h2" : "h1"}
+      sx={{ fontWeight: 600 }}
+    >
+      {inHub ? "Ask about these" : "Ask Jev about these"} {meta.plural}
+    </Typography>
+  );
+
+  // Inside the hub, one panel holds what the question reads, the
+  // questions and what Jev reads of each, with Ask under it.
+  const hubPanel = inHub && (
+    <Section variant="panel" sx={{ p: 2 }} data-testid="ask-composer-panel">
+      {!phone && scopeCard}
+      {!phone && <Divider sx={{ my: 2 }} />}
+      <Stack spacing={2.5} ref={questionsRef}>
+        {editors}
+      </Stack>
+      <CustomTooltip
+        show
+        placement="right"
+        title={`Up to ${MAX_QUESTIONS} in one pass`}
+      >
+        <Box component="span" sx={{ display: "inline-flex", mt: 1.5 }}>
+          <Button
+            size="small"
+            variant="text"
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            disabled={fullOfQuestions}
+            onClick={addOne}
+          >
+            Add another question
+          </Button>
+        </Box>
+      </CustomTooltip>
+      {/* On a phone the count comes after the questions (see below). */}
+      {phone && <Divider sx={{ my: 2 }} />}
+      {phone && scopeCard}
+      <Divider sx={{ my: 2 }} />
+      <TextField
+        select
+        fullWidth
+        size="small"
+        label="Reads"
+        value={reads}
+        onChange={(event) => setReads(event.target.value)}
+        SelectProps={{
+          // What it reads stays a hover away, as each option says it.
+          renderValue: (value) => (
+            <CustomTooltip
+              show
+              describeChild
+              placement="top"
+              title={readOption(unit, value).hint}
+            >
+              <span>{readsTitle(value)}</span>
+            </CustomTooltip>
+          ),
+        }}
+      >
+        {readsMenu}
+      </TextField>
+    </Section>
+  );
+
   return (
     // Gaps rather than margins, so the action row's auto top margin can
     // hold it at the bottom of the pane.
     <Stack spacing={3} useFlexGap sx={{ maxWidth: 880, flexGrow: 1 }}>
       <Box>
-        <Typography variant="m1" component="h1" sx={{ fontWeight: 600 }}>
-          Ask Jev about these {meta.plural}
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          Jev answers your question for each {meta.noun} it reads, a sample of
-          the view or every one. The first answers come in seconds and land on a
-          timeline as they arrive.
-        </Typography>
+        {inHub ? (
+          <Stack direction="row" spacing={0.75} alignItems="center">
+            {title}
+            <HubInfo
+              name="About Ask"
+              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.`}
+            />
+          </Stack>
+        ) : (
+          title
+        )}
+        {!inHub && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Jev answers your question for each {meta.noun} it reads, a sample of
+            the view or every one. The first answers come in seconds and land on
+            a timeline as they arrive.
+          </Typography>
+        )}
       </Box>
+
+      {cameFrom && (
+        <Alert
+          severity="info"
+          icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              component={RouterLink}
+              to={cameFrom.href}
+            >
+              {cameFrom.label || "Back"}
+            </Button>
+          }
+        >
+          {cameFrom.from}
+        </Alert>
+      )}
 
       {!jev.isLoading && !jev.available && (
         <Alert
@@ -1227,76 +1596,62 @@ export default function AskComposer({
         </Alert>
       )}
 
-      {!phone && scopeCard}
+      {hubPanel}
 
-      <Stack spacing={1.25} ref={questionsRef}>
-        {questions.map((value, index) => (
-          <QuestionEditor
-            key={index}
-            index={index}
-            value={value}
-            autoFocus={index === questions.length - 1}
-            placeholder={EXAMPLES[unit]?.[0]?.question}
-            error={touched ? errors[index] : null}
-            onChange={(next) =>
-              setQuestions((prev) =>
-                prev.map((q, i) => (i === index ? next : q)),
-              )
-            }
-            onRemove={
-              questions.length > 1
-                ? () =>
-                    setQuestions((prev) => prev.filter((_, i) => i !== index))
-                : undefined
-            }
-          />
-        ))}
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
-            disabled={questions.length >= MAX_QUESTIONS}
-            onClick={() => setQuestions((prev) => [...prev, emptyDraft()])}
-          >
-            Add another question
-          </Button>
-          <Typography variant="caption" color="text.secondary">
-            Up to {MAX_QUESTIONS} in one pass
-          </Typography>
-        </Stack>
-      </Stack>
+      {!inHub && !phone && scopeCard}
 
-      <Box>
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          component="h2"
-          fontWeight="fontWeightMedium"
-          sx={{ display: "block", mb: 0.75 }}
-        >
-          Try one
-        </Typography>
-        <Stack direction="row" gap={0.75} flexWrap="wrap">
-          {(EXAMPLES[unit] || EXAMPLES.traces).map((example) => (
-            <Chip
-              key={example.question}
+      {!inHub && (
+        <Stack spacing={1.25} ref={questionsRef}>
+          {editors}
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Button
               size="small"
               variant="outlined"
-              label={example.question}
-              title={example.question}
-              disabled={
-                askedKeys.has(example.question.trim().toLowerCase()) ||
-                !roomForExample
-              }
-              onClick={() => addQuestion(example)}
-              sx={{ maxWidth: "100%" }}
-            />
-          ))}
+              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              disabled={fullOfQuestions}
+              onClick={addOne}
+            >
+              Add another question
+            </Button>
+            <Typography variant="caption" color="text.secondary">
+              Up to {MAX_QUESTIONS} in one pass
+            </Typography>
+          </Stack>
         </Stack>
-      </Box>
+      )}
 
-      {recent.length > 0 && (
+      {!inHub && (
+        <Box>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            component="h2"
+            fontWeight="fontWeightMedium"
+            sx={{ display: "block", mb: 0.75 }}
+          >
+            Try one
+          </Typography>
+          <Stack direction="row" gap={0.75} flexWrap="wrap">
+            {(EXAMPLES[unit] || EXAMPLES.traces).map((example) => (
+              <Chip
+                key={example.question}
+                size="small"
+                variant="outlined"
+                label={example.question}
+                title={example.question}
+                disabled={
+                  askedKeys.has(example.question.trim().toLowerCase()) ||
+                  !roomForExample
+                }
+                onClick={() => addQuestion(example)}
+                sx={{ maxWidth: "100%" }}
+              />
+            ))}
+          </Stack>
+        </Box>
+      )}
+
+      {!inHub && recent.length > 0 && (
         <Box>
           <Typography
             variant="s3"
@@ -1336,62 +1691,55 @@ export default function AskComposer({
           order too (not only drawn there), so a count that lands, fails or
           wraps never moves the box being typed in, and Tab and screen
           readers meet things in the order they are seen. */}
-      {phone && scopeCard}
+      {!inHub && phone && scopeCard}
 
-      <Box sx={{ maxWidth: 432 }}>
-        <TextField
-          select
-          fullWidth
-          size="small"
-          label="Jev reads"
-          value={reads}
-          onChange={(event) => setReads(event.target.value)}
-          helperText={readOption(unit, reads).hint}
-          SelectProps={{
-            renderValue: (value) => readOption(unit, value).label,
-          }}
-        >
-          {readChoices.map((value) => (
-            <MenuItem key={value} value={value} sx={{ display: "block" }}>
-              <Typography variant="body2">
-                {readOption(unit, value).label}
-              </Typography>
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                component="p"
-                sx={{ whiteSpace: "normal" }}
-              >
-                {readOption(unit, value).hint}
-              </Typography>
-            </MenuItem>
-          ))}
-        </TextField>
-      </Box>
+      {!inHub && (
+        <Box sx={{ maxWidth: 432 }}>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Jev reads"
+            value={reads}
+            onChange={(event) => setReads(event.target.value)}
+            helperText={readOption(unit, reads).hint}
+            SelectProps={{ renderValue: readsTitle }}
+          >
+            {readsMenu}
+          </TextField>
+        </Box>
+      )}
 
-      {/* Pinned to the bottom of the page while the questions above grow
-          (another example, a category question's definitions), so Ask Jev
-          and its confirmations stay where they were. */}
+      {/* On Observe, pinned to the bottom of the page while the questions
+          above grow (another example, a category question's definitions),
+          so Ask Jev and its confirmations stay where they were. In the hub
+          it sits under the composer's panel. */}
       <Stack
         spacing={1.5}
         data-testid="ask-actions"
-        sx={{
-          mt: "auto",
-          position: "sticky",
-          bottom: 0,
-          zIndex: 1,
-          bgcolor: "background.paper",
-          borderTop: 1,
-          borderColor: "divider",
-          py: 1.5,
-        }}
+        sx={
+          inHub
+            ? { py: 0.5 }
+            : {
+                mt: "auto",
+                position: "sticky",
+                bottom: 0,
+                zIndex: 1,
+                bgcolor: "background.paper",
+                borderTop: 1,
+                borderColor: "divider",
+                py: 1.5,
+              }
+        }
       >
         {error && <Alert severity="error">{error}</Alert>}
         {nothingInView && (
           <Alert severity="info">
             {population.handedOver
               ? `None of the ${meta.plural} handed over can be read.`
-              : `No ${meta.plural} match this date range and these filters. Widen the date range or remove a filter.`}
+              : population.topic
+                ? `Topics put no ${meta.plural} in ${population.topic.name || "this topic"} in this date range. Widen the date range.`
+                : `No ${meta.plural} match this date range and these filters. Widen the date range or remove a filter.`}
           </Alert>
         )}
 
@@ -1504,15 +1852,7 @@ export default function AskComposer({
                   )
                 }
               >
-                {starting
-                  ? "Starting…"
-                  : population.isLoading || population.isUpdating
-                    ? `Counting the ${meta.plural}…`
-                    : cost
-                      ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
-                          asked === 1 ? meta.noun : meta.plural
-                        }`
-                      : `Ask Jev`}
+                {askLabel}
               </Button>
             </HubAskTip>
           )}
@@ -1527,7 +1867,9 @@ export default function AskComposer({
                 <>
                   Each question is saved as a Jev evaluator you can reuse or
                   edit.
-                  {billed ? " Every answer is billed as one eval run;" : ""}{" "}
+                  {billed
+                    ? " Every answer is billed as one eval run;"
+                    : ""}{" "}
                   TypeSafe bills its tokens to your own key.
                 </>
               ) : (

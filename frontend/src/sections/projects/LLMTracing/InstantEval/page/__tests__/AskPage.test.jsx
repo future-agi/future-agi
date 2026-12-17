@@ -15,6 +15,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { EXAMPLES } from "../askExamples";
 
@@ -258,7 +259,10 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-function renderAt(path) {
+// The page as the Insights hub mounts it.
+const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
+
+function renderAt(path, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -268,7 +272,7 @@ function renderAt(path) {
     </QueryClientProvider>
   );
   Shell.propTypes = { children: PropTypes.node };
-  return render(
+  const page = (
     <Shell>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -284,7 +288,16 @@ function renderAt(path) {
           <Route path="*" element={<Where />} />
         </Routes>
       </MemoryRouter>
-    </Shell>,
+    </Shell>
+  );
+  return render(
+    hub ? (
+      <InsightsHubContext.Provider value={HUB}>
+        {page}
+      </InsightsHubContext.Provider>
+    ) : (
+      page
+    ),
   );
 }
 
@@ -2190,7 +2203,7 @@ describe("a new question's date and filters", () => {
     expect(screen.queryByText(/Change them in/)).toBeNull();
     expect(
       screen.getByText(
-        "Counted with the date range and filters above, started from the Sessions view.",
+        "Counted with this date range and filters, started from the Sessions view.",
       ),
     ).toBeInTheDocument();
 
@@ -2303,7 +2316,7 @@ describe("a new question's date and filters", () => {
     renderAt(`/dashboard/observe/${PROJECT}/ask?new=1&unit=traces&tab=traces`);
     await screen.findByText(/104,233 traces in the Traces view/);
     expect(
-      screen.getByText("Counted with the date range and filters above."),
+      screen.getByText("Counted with this date range and filters."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
@@ -2362,6 +2375,30 @@ describe("a new question's date and filters", () => {
     expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue(
       QUESTION,
     );
+  });
+
+  it("starts the whole draft again on New question in the hub", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1&unit=sessions`, {
+      hub: true,
+    });
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Past 7D" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    expect(
+      screen.getByRole("button", { name: "Past 30D" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "New question" }));
+    // The date range goes back to the past week, and the question typed
+    // over the old one goes with it: never one half of the old draft.
+    expect(
+      await screen.findByRole("button", { name: "Past 7D" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Past 30D" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Question 1" })).toHaveValue("");
   });
 
   it("remembers the sample size picked after a turn to every row", async () => {
@@ -2525,6 +2562,27 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(OLD)],
         datePreset: "Custom",
         label: "Custom range · 1 filter",
+      }),
+    );
+  });
+
+  it("asks a topic again by its topic, read as it stands now", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      topic,
+    });
+    await runAgain();
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [windowItem(presetWindow("7D", NOW))],
+        topic,
+        ids: undefined,
+        datePreset: "7D",
+        label: "Refund status",
+        sampleSize: 1000,
       }),
     );
   });
@@ -2903,8 +2961,8 @@ describe("a sample size typed in", () => {
       // composer: its 240 px floor and its share of the row apply only side
       // by side.
       const card = own(
-        screen.getByRole("radio", { name: /Every one of the 42/ })
-          .parentElement.parentElement,
+        screen.getByRole("radio", { name: /Every one of the 42/ }).parentElement
+          .parentElement,
       ).join("|");
       const base = css.match(new RegExp(`(^|[}\\s])\\.(${card})\\{[^}]*\\}`));
       expect(base?.[0]).toMatch(/(\{|;)flex:none/);
