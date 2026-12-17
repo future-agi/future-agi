@@ -847,6 +847,36 @@ def test_normal_ups_and_downs_name_the_day_the_range_was_read_for():
     )
 
 
+def test_a_normal_range_never_reads_below_what_its_unit_can_hold():
+    """Mean ± 2 sd of a small, noisy cost reaches below zero; the range the
+    answer prints is held at zero, and a rate's at 100, while the chance of
+    noise and whether the last point is inside are read from the band."""
+    raw = {"lo": -20.34, "hi": 22.69, "method": "before_change"}
+    cost = explain.explain(
+        {**NOISE, "normal_band": raw},
+        sources(),
+        [],
+        bucket="day",
+        metric="cost",
+        latest=1.2,
+        unit="USD",
+    )
+    assert cost["verdict"]["sentence"] == (
+        "Cost on Nov 25 is inside its normal range, $0 to $22.69."
+    )
+    assert (cost["odds"]["lo"], cost["odds"]["hi"]) == (0.0, 22.69)
+    assert cost["odds"]["p"] == explain._band_odds(raw, 1.2)["p"]
+    assert cost["odds"]["inside"] is True
+    rate = {"lo": 91.0, "hi": 103.5, "method": "before_change"}
+    held = explain.explain(
+        {**NOISE, "normal_band": rate}, sources(), [], latest=97.0, unit="%"
+    )
+    assert held["odds"]["hi"] == 100.0
+    # A unit that is not known keeps the band as read.
+    kept = explain.explain({**NOISE, "normal_band": raw}, sources(), [], latest=1.2)
+    assert kept["odds"]["lo"] == -20.34
+
+
 def test_a_lane_with_events_and_no_points_reads_its_last_change():
     empty = change_points.detect([])
     result = explain.explain(empty, sources(), [PROMPT])

@@ -114,18 +114,39 @@ export function compareValue(explanation) {
   if (comparesPreviousDays(explanation)) return PREVIOUS_LABEL;
   const windows = changeDayWindows(explanation);
   if (windows) return `${WHEN_IT_STARTED}: ${windows.after.split("–")[0]}`;
+  if (readNormalRange(explanation)) return NORMAL_RANGE;
   return windowDays(explanation) || "The whole window";
+}
+
+// What a run that found no break compared the last point with.
+const NORMAL_RANGE = "Normal range";
+
+// Whether nothing moved and the run read the number's normal range, which
+// the last point was compared with.
+function readNormalRange(explanation) {
+  const change = explanation?.result?.change;
+  const band = change?.normal_band;
+  return (
+    Boolean(change?.is_noise) &&
+    Number.isFinite(band?.lo) &&
+    Number.isFinite(band?.hi)
+  );
 }
 
 /**
  * The days on either side, for the Compare tooltip: "Changed Nov 24, 22:00
- * UTC · Before Nov 18–24 · After Nov 25–Dec 1", or the whole window when
- * nothing moved.
+ * UTC · Before Nov 18–24 · After Nov 25–Dec 1", or, when nothing moved,
+ * the normal range the last point was read against, or the whole window.
  */
 export function compareTip(explanation) {
   const windows = changeDayWindows(explanation);
   if (!windows) {
     const days = windowDays(explanation);
+    if (readNormalRange(explanation)) {
+      return days
+        ? `The last point against its normal range, ${days}`
+        : "The last point against its normal range";
+    }
     return days ? `The whole window, ${days}` : "";
   }
   return [

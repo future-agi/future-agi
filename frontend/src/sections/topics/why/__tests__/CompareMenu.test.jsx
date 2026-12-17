@@ -688,11 +688,18 @@ describe("What Compare names", () => {
     expect(compareValue(unnamed)).toBe("Before a release");
   });
 
-  it("names the whole window, to its last day, when nothing moved", () => {
-    expect(compareValue(noiseExplanation())).toBe("Nov 18–Dec 1");
+  it("says Normal range when nothing moved and a range was read", () => {
+    expect(compareValue(noiseExplanation())).toBe("Normal range");
     expect(compareTip(noiseExplanation())).toBe(
-      "The whole window, Nov 18–Dec 1",
+      "The last point against its normal range, Nov 18–Dec 1",
     );
+  });
+
+  it("names the whole window, to its last day, when nothing moved and no range was read", () => {
+    const bandless = noiseExplanation();
+    bandless.result.change.normal_band = { lo: null, hi: null };
+    expect(compareValue(bandless)).toBe("Nov 18–Dec 1");
+    expect(compareTip(bandless)).toBe("The whole window, Nov 18–Dec 1");
   });
 });
 

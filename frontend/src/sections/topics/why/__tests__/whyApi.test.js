@@ -33,6 +33,7 @@ import {
   groupSources,
   checkedFooter,
   headlineOf,
+  heldRange,
   howChecks,
   isCurrentMeasure,
   isFinalError,
@@ -2025,6 +2026,38 @@ describe("oddsTiles", () => {
 
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {
     expect(oddsTiles({ odds })).toEqual([]);
+  });
+
+  it("never reads a normal range below zero, or a rate above 100", () => {
+    const tile = (unit, lo, hi) =>
+      oddsTiles({
+        series: { unit },
+        odds: { p: 0.44, bucket: "1 in 2", lo, hi, inside: true },
+      })[1].value;
+    // Saved before the server held the range to the unit.
+    expect(tile("USD", -20.34, 22.69)).toBe("$0–$22.69");
+    expect(tile("spans", -4667.8, 5207)).toBe("0–5,207");
+    expect(tile("%", -3, 104)).toBe("0%–100%");
+    // A unit that can go below zero keeps its range.
+    expect(tile("", -3, 4)).toBe("−3–4");
+  });
+});
+
+describe("heldRange", () => {
+  it("holds a range to what its unit can read", () => {
+    expect(heldRange(-2, 5, "ms")).toEqual({ lo: 0, hi: 5 });
+    expect(heldRange(90, 101, "%")).toEqual({ lo: 90, hi: 100 });
+    expect(heldRange(-2, 5, "")).toEqual({ lo: -2, hi: 5 });
+    expect(heldRange(null, 5, "%")).toEqual({ lo: null, hi: 5 });
+  });
+
+  it("writes a negative value with a true minus sign in every unit", () => {
+    expect(formatValue(-4667.8, "spans")).toBe("−4,668");
+    expect(formatValue(-20.34, "USD")).toBe("−$20.34");
+    expect(formatValue(-5, "%")).toBe("−5%");
+    expect(formatValue(-120, "ms")).toBe("−120 ms");
+    // A value that rounds to zero takes no sign.
+    expect(formatValue(-0.01, "%")).toBe("0%");
   });
 });
 

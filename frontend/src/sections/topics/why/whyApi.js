@@ -531,14 +531,33 @@ function unitDigits(value, unit) {
   return Math.abs(value) < 10 ? 1 : 0;
 }
 
-// `value` in its unit, its size written by `write`.
+// `value` in its unit, its size written by `write`. A negative value takes
+// a true minus sign ("−4,668", "−$20.34"), never a hyphen, in every unit.
 function inUnit(value, unit, write) {
-  if (unit === "%") return `${write(value)}%`;
-  if (unit === "ms") return `${write(value)} ms`;
-  if (unit === "USD") {
-    return `${value < 0 ? "−" : ""}$${write(Math.abs(value))}`;
-  }
-  return write(value);
+  const size = write(Math.abs(value));
+  // A value that rounds to zero is written without a sign.
+  const sign = value < 0 && /[1-9]/.test(size) ? "−" : "";
+  if (unit === "%") return `${sign}${size}%`;
+  if (unit === "ms") return `${sign}${size} ms`;
+  if (unit === "USD") return `${sign}$${size}`;
+  return `${sign}${size}`;
+}
+
+// Units whose values are never below zero; a rate is never above 100.
+const NON_NEGATIVE_UNITS = new Set(["%", "ms", "USD", "spans", "count", "score"]);
+
+/**
+ * A normal range `{ lo, hi }` held to what the unit can read: never below
+ * zero, and a rate never above 100. The range is the mean ± 2 sd of the
+ * days before, so a small, noisy number reaches past them; explanations
+ * saved before the server held it still carry such a range.
+ */
+export function heldRange(lo, hi, unit) {
+  if (!NON_NEGATIVE_UNITS.has(unit)) return { lo, hi };
+  return {
+    lo: isNumber(lo) ? Math.max(0, lo) : lo,
+    hi: isNumber(hi) && unit === "%" ? Math.min(100, hi) : hi,
+  };
 }
 
 /**
@@ -1418,9 +1437,10 @@ export function oddsTiles(result) {
     });
   } else if (band) {
     const method = result?.change?.normal_band?.method;
+    const { lo, hi } = heldRange(odds.lo, odds.hi, unit);
     tiles.push({
       key: "range",
-      value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
+      value: `${formatValue(lo, unit)}–${formatValue(hi, unit)}`,
       label: "Normal range",
       tooltip: BAND_TIP[method] ?? BAND_TIP_ANY,
     });

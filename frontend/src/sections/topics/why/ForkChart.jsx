@@ -19,6 +19,7 @@ import {
   formatAmount,
   formatValue,
   formatWhen,
+  heldRange,
   leadEventId,
   rolloutFor,
   rolloutText,
@@ -498,7 +499,8 @@ export function forkChartModel(
         to: drawn.last.x,
         at: drawn.last.y,
       });
-      return { role: line.role, name: word, byDay: drawn.byDay };
+      // The readout names each group as its end label does ("Prompt v2.4").
+      return { role: line.role, name: line.name, byDay: drawn.byDay };
     });
   } else if (onset !== null && cmp && end > onset) {
     const span = (value) => [
@@ -580,8 +582,13 @@ export function forkChartModel(
   let band = null;
   let bandLabel = "";
   let lastPoint = null;
-  const normal = result?.change?.normal_band;
-  if (!change && isNumber(normal?.lo) && isNumber(normal?.hi)) {
+  const saved = result?.change?.normal_band;
+  if (!change && isNumber(saved?.lo) && isNumber(saved?.hi)) {
+    // Held to what the unit can read: a count never below zero.
+    const normal = {
+      ...saved,
+      ...heldRange(saved.lo, saved.hi, unitOf(result)),
+    };
     // The same-weekday range is read for the last point's weekday and hour.
     const weekly = normal.method === "same_weekday_4w";
     band = { lo: normal.lo, hi: normal.hi, at: weekly ? last : null };
@@ -763,7 +770,10 @@ export function readoutAt(model, t, unit) {
       : point.x < model.onset
         ? "Before"
         : "After";
-  const when = tooltipWhen(point.x - offset);
+  // A daily point is a whole day: its day alone, with no time of day.
+  const when = offset
+    ? tooltipWhen(point.x - offset).split(",")[0]
+    : tooltipWhen(point.x);
   return { t: point.x, when, side, rows };
 }
 
@@ -1138,7 +1148,7 @@ SideLabels.propTypes = {
 };
 
 // The readout card's width and its gap from the line, in px.
-const READOUT_WIDTH = 184;
+const READOUT_WIDTH = 232;
 const READOUT_GAP = 12;
 
 /**
@@ -1298,10 +1308,15 @@ function DayReadout({ model, plot, scale, unit, onInspect }) {
                 data-testid="why-fork-readout-row"
                 data-row={row.key}
               >
+                {/* A long label ("Share on the new setting") wraps rather
+                    than being cut off. */}
                 <Typography
                   variant="s3"
-                  noWrap
-                  sx={{ color: "text.secondary", minWidth: 0 }}
+                  sx={{
+                    color: "text.secondary",
+                    minWidth: 0,
+                    overflowWrap: "anywhere",
+                  }}
                 >
                   {row.label}
                 </Typography>
@@ -1671,6 +1686,9 @@ export default function ForkChart({
               label: {
                 text: formatValue(model.lastPoint.y, unit),
                 borderWidth: 0,
+                // The dot is at the plot's right edge: the label ends at it,
+                // so it is never cut off.
+                textAnchor: "end",
                 offsetY: -4,
                 style: {
                   color: theme.palette.text.primary,

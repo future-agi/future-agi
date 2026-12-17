@@ -94,6 +94,9 @@ STRONG_SHARE = 0.6
 LEADS_SHARE = 0.15
 # change_points draws the normal band at mean ± 2 sd.
 BAND_SD = 2.0
+# Series units whose values are never below zero: rates, latency, cost,
+# counts and scores. Any other unit ("" when it is not known) is left as is.
+NON_NEGATIVE_UNITS = frozenset({"%", "ms", "USD", "spans", "count", "score"})
 # A headline is at most this many words, counting "·" and "+". Labels are cut
 # to fit, and a cut label never ends on one of these words.
 HEADLINE_WORDS = 10
@@ -351,6 +354,22 @@ def _band_odds(band: dict, value: float | None) -> dict | None:
     else:
         p = 1.0 if value == centre else 0.0
     return _chance(p, lo=lo, hi=hi, inside=lo <= value <= hi)
+
+
+def bounded(band: dict | None, unit: str) -> dict | None:
+    """The band with its limits held to what the unit can read: none of
+    these numbers goes below zero, and a rate never above 100. The band is
+    the mean ± 2 sd of the days before, so a small, noisy number reaches
+    past them ("−$20.34 to $22.69"). Its chance of noise and whether the
+    last point is inside were read from the band itself, so they stay."""
+    if not band or unit not in NON_NEGATIVE_UNITS:
+        return band
+    held = dict(band)
+    if _finite(held.get("lo")):
+        held["lo"] = max(0.0, float(held["lo"]))
+    if unit == "%" and _finite(held.get("hi")):
+        held["hi"] = min(100.0, float(held["hi"]))
+    return held
 
 
 def _tangled(
@@ -946,6 +965,7 @@ def explain(
     # last point is only read against the normal band.
     noise = bool(change.get("is_noise")) or not (onset and onset.get("delta"))
     band = _band_odds(change.get("normal_band") or {}, latest) if noise else None
+    band = bounded(band, unit)
     ref = (segments[-1]["end"] if segments else None) if noise else onset["t"]
     at = lanes.utc(ref) if ref is not None else None
     kind, delta = NOISE, 0.0

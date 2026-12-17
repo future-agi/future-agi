@@ -766,6 +766,19 @@ describe("The verdict", () => {
     );
   });
 
+  it("says Normal range when nothing moved and the last point was read against one", () => {
+    const quiet = noiseExplanation();
+    quiet.result.change = {
+      ...quiet.result.change,
+      normal_band: { lo: 85, hi: 87, method: "before_change" },
+    };
+    state.query = loaded(quiet);
+    renderPage();
+    expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
+      /^Compare Normal range$/,
+    );
+  });
+
   it("labels Measure, Scope and Compare in one row, in that order", () => {
     renderPage();
     const measure = screen.getByTestId("why-scope-measure");

@@ -938,12 +938,13 @@ describe("ForkChart", () => {
       [at(25), at(26) + DAY],
       [at(25), at(26) + DAY],
     ]);
-    // Any time in a day reads that day, named by its start.
+    // Any time in a day reads that day, named by the day alone: a daily
+    // point holds no time of day.
     const early = readoutAt(model, at(25) + 2 * HOUR, "%");
-    expect(early.when).toBe("Nov 25, 00:00 UTC");
+    expect(early.when).toBe("Nov 25");
     expect(early.side).toBe("After");
     const late = readoutAt(model, at(24) + 20 * HOUR, "%");
-    expect(late.when).toBe("Nov 24, 00:00 UTC");
+    expect(late.when).toBe("Nov 24");
     expect(late.side).toBe("Before");
     // Hourly points stay where they are, and so does the onset.
     const hourly = forkChartModel(explanation().result);
@@ -1192,6 +1193,30 @@ describe("ForkChart", () => {
     ]);
   });
 
+  it("holds a quiet chart's range at zero and ends the last day's label at its dot", () => {
+    const base = noise();
+    const result = {
+      ...base,
+      series: { ...base.series, unit: "USD" },
+      change: {
+        ...base.change,
+        normal_band: { lo: -20.34, hi: 22.69, method: "before_change" },
+      },
+    };
+    const model = forkChartModel(result, { bucket: "day" });
+    expect(model.band).toMatchObject({ lo: 0, hi: 22.69 });
+    const normal = model.series.find((line) => line.role === "normal");
+    expect(normal.data[0].y).toEqual([0, 22.69]);
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} bucket="day" />
+      </ThemeProvider>,
+    );
+    // The dot is at the plot's right edge, so its label ends there.
+    const [dot] = state.apex.at(-1).options.annotations.points;
+    expect(dot.label.textAnchor).toBe("end");
+  });
+
   it("puts a quiet daily chart's last-day dot where the line ends", () => {
     const DAY = 24 * 3600 * 1000;
     const model = forkChartModel(noise(), { bucket: "day" });
@@ -1382,8 +1407,9 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       [
+        // Named as its end label names it, not "This change".
         "with",
-        "This change",
+        "Prompt v2.4",
         [
           [at(25), 60],
           [at(26), 56],
@@ -1406,7 +1432,7 @@ describe("Each version's days", () => {
       readoutAt(model, t, "%").rows.map((row) => [row.label, row.text]);
     expect(labels(at(25) + 2 * HOUR)).toEqual([
       ["Overall", "64%"],
-      ["This change", "60%"],
+      ["Prompt v2.4", "60%"],
       ["Other versions", "92%"],
       // The day's traces with the change: 100 of 120.
       ["Share on the new setting", "83%"],
@@ -1449,7 +1475,7 @@ describe("Each version's days", () => {
     const rows = readoutAt(model, at(26), "%").rows;
     expect(rows.map((row) => [row.label, row.text])).toEqual([
       ["Overall", "61%"],
-      ["This change (day)", "56%"],
+      ["Prompt v2.4 (day)", "56%"],
       ["Other versions (day)", "90%"],
     ]);
     expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
