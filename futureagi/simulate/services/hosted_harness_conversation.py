@@ -14,7 +14,8 @@ from functools import partial
 from typing import Any
 
 from django.conf import settings
-from django.db import transaction
+from django.db import Error as DatabaseDriverError
+from django.db import connection, transaction
 from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
@@ -616,6 +617,9 @@ def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
         .order_by("heartbeat_at", "id")
         .values_list("id", "conversation_id", "provider_ref")[:limit]
     )
+    started_in_autocommit = (
+        not connection.in_atomic_block and transaction.get_autocommit()
+    )
     stops: list[tuple[str, str]] = []
     try:
         for lease_id, conversation_id, provider_ref in dead:
@@ -649,9 +653,16 @@ def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
                     conversation.save(update_fields=["state", "updated_at"])
             stops.append((str(conversation_id), str(provider_ref)))
     finally:
-        # Flush already-committed stops even if a later row fails; outer rollback still drops the hook.
+        # Flush committed stops even if a later row fails or drops the connection;
+        # outer rollback still drops the hook.
         if stops:
-            stop_chat_sandboxes_after_commit(stops)
+            try:
+                stop_chat_sandboxes_after_commit(stops)
+            except DatabaseDriverError:
+                if started_in_autocommit and not connection.in_atomic_block:
+                    _dispatch_chat_sandbox_stops(stops)
+                else:
+                    raise
     reaped = len(stops)
     if limit > 0 and len(dead) == limit:
         logger.warning(
@@ -660,6 +671,25 @@ def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
             limit,
         )
     return reaped
+
+
+def _dispatch_chat_sandbox_stops(pending: list[tuple[str, str]]) -> None:
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+    from simulate.tasks import harness_nudges as nudge_tasks
+
+    for index, (conversation_id, provider_ref) in enumerate(pending):
+        try:
+            nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
+        except Exception:  # noqa: BLE001 - durable markers cover remaining stops
+            remaining = pending[index:]
+            logger.exception(
+                "stop_chat_sandboxes_failed conversation=%s skipped=%d",
+                conversation_id,
+                len(remaining) - 1,
+            )
+            for rem_conversation_id, rem_provider_ref in remaining:
+                retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
+            return
 
 
 def stop_chat_sandbox_after_commit(conversation_id: Any, provider_ref: str) -> None:
@@ -681,22 +711,7 @@ def stop_chat_sandboxes_after_commit(stops: Iterable[tuple[Any, str]]) -> None:
         return
 
     def stop_chat_sandboxes() -> None:
-        from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
-        from simulate.tasks import harness_nudges as nudge_tasks
-
-        for index, (conversation_id, provider_ref) in enumerate(pending):
-            try:
-                nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
-            except Exception:  # noqa: BLE001 - durable markers cover remaining stops
-                remaining = pending[index:]
-                logger.exception(
-                    "stop_chat_sandboxes_failed conversation=%s skipped=%d",
-                    conversation_id,
-                    len(remaining) - 1,
-                )
-                for rem_conversation_id, rem_provider_ref in remaining:
-                    retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
-                return
+        _dispatch_chat_sandbox_stops(pending)
 
     transaction.on_commit(stop_chat_sandboxes, robust=True)
 

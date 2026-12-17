@@ -2760,6 +2760,107 @@ def test_dead_lease_reaper_flushes_committed_stops_when_later_row_raises(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_flushes_committed_stops_when_db_becomes_unreachable(
+    organization, storage, stops, monkeypatch, caplog
+):
+    from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX, _stop_key
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-1",
+        provider_ref="sbx-db-drop-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-2",
+        provider_ref="sbx-db-drop-2",
+        polled_ago=timedelta(minutes=14),
+    )
+    _, conv_3, lease_3 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-3",
+        provider_ref="sbx-db-drop-3",
+        polled_ago=timedelta(minutes=13),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+    db_conn = connections[DEFAULT_DB_ALIAS]
+    original_ensure_connection = db_conn.ensure_connection
+
+    def run_with_dropped_db() -> int:
+        unreachable = False
+        ensure_failures = 0
+        calls = 0
+
+        def ensure_connection_or_fail():
+            nonlocal ensure_failures
+            if unreachable:
+                ensure_failures += 1
+                raise OperationalError("db unreachable")
+            return original_ensure_connection()
+
+        def drop_on_second_lock(*args, **kwargs):
+            nonlocal calls, unreachable
+            calls += 1
+            if calls == 2:
+                unreachable = True
+                db_conn.close()
+                raise OperationalError("db connection lost")
+            return original_lock(*args, **kwargs)
+
+        try:
+            with monkeypatch.context() as mp:
+                mp.setattr(db_conn, "ensure_connection", ensure_connection_or_fail)
+                mp.setattr(conv_manager, "select_for_update", drop_on_second_lock)
+                with pytest.raises(OperationalError, match="db connection lost"):
+                    conversations._reap_dead_chat_leases(timezone.now())
+        finally:
+            unreachable = False
+            db_conn.close()
+            db_conn.ensure_connection()
+        return ensure_failures
+
+    assert run_with_dropped_db() >= 1
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-db-drop-1")]
+
+    # If Temporal also fails while the DB is unreachable, the already-committed row
+    # still retains its durable marker and the original DB error propagates.
+    stops.clear()
+    stops.error = RuntimeError("temporal unavailable")
+    with caplog.at_level(
+        "ERROR", logger="simulate.services.hosted_harness_conversation"
+    ):
+        assert run_with_dropped_db() >= 1
+    lease_2.refresh_from_db()
+    lease_3.refresh_from_db()
+    conv_2.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_2.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_2.state == HostedHarnessConversation.State.COLD
+    assert lease_3.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_3.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == [
+        _stop_key(conv_2.id, "sbx-db-drop-2")
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
 def test_dead_lease_reaper_drops_stops_when_outer_transaction_rolls_back(
     organization, storage, stops, monkeypatch
 ):
