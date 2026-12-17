@@ -31,6 +31,7 @@ from simulate.selectors.run_resume import (
     native_has_usage_refusal,
     native_stopped_by_usage_limit,
 )
+from simulate.services.credit_cap_migration import job_dollar_cap
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
     SIMULATION_CREDITS_PER_USD,
@@ -282,7 +283,7 @@ def _hosted_job_cost(
             "credits": None,
             "basis": "list_rate",
             "state": state,
-            "max_credits": job.max_credits,
+            "max_credits": job_dollar_cap(job),
             "limit_reached_at": job.limit_reached_at,
             "stopped_by": stopped_by,
             "not_started": not_started,
@@ -333,7 +334,7 @@ def _hosted_job_cost(
             "credits": None,
             "basis": "list_rate",
             "state": state,
-            "max_credits": job.max_credits,
+            "max_credits": job_dollar_cap(job),
             "limit_reached_at": job.limit_reached_at,
             "stopped_by": stopped_by,
             "not_started": not_started,
@@ -374,7 +375,7 @@ def _hosted_job_cost(
         "credits": total_credits,
         "basis": "list_rate",
         "state": state,
-        "max_credits": job.max_credits,
+        "max_credits": job_dollar_cap(job),
         "limit_reached_at": job.limit_reached_at,
         "stopped_by": stopped_by,
         "not_started": not_started,
