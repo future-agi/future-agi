@@ -130,6 +130,30 @@ def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, m
     assert resolve(agent) == Refused(Reason.TARGET)
 
 
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_a_destination_edit_that_forks_moves_the_agent_in_the_list(
+    auth_client, agent, version, method
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    fresh(auth_client, agent)
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+    values = {"provider": "vapi", "assistant_id": "assistant-b", "api_key": "k-two"}
+    if method == "put":
+        response = edit(auth_client, agent, source_version_id=str(version.pk), **values)
+    else:
+        response = auth_client.patch(
+            f"/simulate/api/agent-definition-operations/{agent.pk}/",
+            values,
+            format="json",
+        )
+    assert response.status_code == 200
+    assert AgentDefinition.no_workspace_objects.get(pk=agent.pk).updated_at > long_ago
+
+
 @pytest.mark.parametrize(
     ("method", "provider", "target"),
     [("put", "bland", "assistant-a"), ("patch", "vapi", "assistant-b")],

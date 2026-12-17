@@ -877,6 +877,17 @@ def version_runtime(
     )
 
 
+def _touch_agent(definition_id: Any) -> None:
+    """Mark the agent as just used: the Agents list orders by ``updated_at``.
+
+    A queryset update, so no stale copy of the row is written back while the
+    caller holds its lock.
+    """
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+        updated_at=timezone.now()
+    )
+
+
 # --- credential sets ----------------------------------------------------------------
 
 
@@ -1583,6 +1594,10 @@ def create_agent_version(
         definition = AgentDefinition.no_workspace_objects.select_for_update().get(
             id=definition.id
         )
+        # Every route that makes or reuses a version of an agent comes through
+        # here, and the Agents list orders by this. Rolled back with the rest if
+        # the version is refused.
+        _touch_agent(definition.id)
         organization = definition.organization
         if parent is not None and parent.agent_definition_id != definition.id:
             raise HostedHarnessError(
@@ -5502,6 +5517,8 @@ def bind_version(
                 status_code=409,
             )
         _require_ready(runtime, job_id=job_id)
+        # An environment bound to the agent is use of it.
+        _touch_agent(definition.id)
         return BoundVersion(definition, version, runtime)
     if readiness in (READY_NAMED, READY_HELD):
         require_found_check(definition)
@@ -5523,6 +5540,8 @@ def bind_version(
             status_code=422,
             details={"names": names},
         )
+    # An environment bound to the agent is use of it.
+    _touch_agent(definition.id)
     return BoundVersion(definition, version, runtime)
 
 

@@ -499,9 +499,9 @@ class AgentDefinitionView(APIView):
                         default=models.Value(1),
                         output_field=models.IntegerField(),
                     )
-                ).order_by("_pin_order", "-created_at", "-id")
+                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
             else:
-                agents = agents.order_by("-created_at", "-id")
+                agents = agents.order_by("-updated_at", "-created_at", "-id")
 
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
