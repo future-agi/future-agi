@@ -230,6 +230,7 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(
     dataset.refresh_from_db()
     running_col.refresh_from_db()
     running_cell.refresh_from_db()
+    assert isinstance(dataset.dataset_config, dict)
     assert dataset.dataset_config["synthetic_generation_status"] == "failed"
     assert (
         dataset.dataset_config["synthetic_generation_error"]
