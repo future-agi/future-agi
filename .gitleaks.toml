@@ -16,6 +16,8 @@ paths = [
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
     '''docs/.*\.md$''',                   # documentation examples
     '''\.env\.example$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouse\.test\.jsx$''',
+    '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouseEdit\.test\.jsx$''',
 ]
 
 # Specific stopwords that are clearly placeholder values anywhere they appear.
@@ -40,4 +42,17 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    '''^__encrypted__[0-9a-z]{8}$''',     # masked saved-secret sentinel in gateway settings test fixtures
+]
+
+[[rules]]
+id = "bank-wire-routing-account"
+description = "Bank wire transfer details with 9-digit routing number and account number"
+regex = '''(?i)Routing:\s*\d{9}[\s\S]{0,80}Account:\s*\d{6,17}'''
+tags = ["pii", "financial", "bank-wire"]
+
+[[rules.allowlists]]
+description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001)"
+regexes = [
+    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001\b''',
 ]

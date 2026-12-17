@@ -54,6 +54,11 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=backend
+      - CODE_EXECUTOR_EGRESS_PORTS=${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      - CODE_EXECUTOR_INTERNAL_CIDRS=${CODE_EXECUTOR_INTERNAL_CIDRS:-}
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      - ID_TOKEN_SECRET=${ID_TOKEN_SECRET:-}
+      - FI_REQUIRE_ID_TOKEN_SECRET=${FI_REQUIRE_ID_TOKEN_SECRET:-false}
       - DOCS_AGENT_URL=${DOCS_AGENT_URL}
       - DOCS_AGENT_API_KEY=${DOCS_AGENT_API_KEY:-falcon-docs-secret-key-change-in-prod}
       - TEMPORAL_HOST=temporal:7233
@@ -71,6 +76,9 @@ services:
       # - PGBOUNCER_READ_HOST=pgbouncer
       # - PGBOUNCER_READ_PORT=6432
       # - READ_REPLICA_OPT_IN=feature:org_config_bulk
+    # default: the data stores and Temporal. executor: code-executor, which
+    # only the API and the Temporal workers join.
+    networks: [default, executor]
     depends_on:
       pgbouncer:
         condition: service_started
@@ -135,7 +143,16 @@ services:
       # pattern and the warning about mounting Vertex_AI_Creds.json.
     restart: unless-stopped
 
-  # Sandboxed code executor — nsjail-based isolation for eval code
+  # Sandboxed code executor — nsjail-based isolation for eval code. It runs
+  # code only for callers with its bearer token (CODE_EXECUTOR_API_TOKEN,
+  # which the backend and the Temporal workers get too), and only this host
+  # reaches it.
+  # It is on the executor network alone: the backend and Temporal workers join
+  # that network to call it, while Temporal, the data stores and every other
+  # service are only on default. The executor network is not internal: code
+  # evals may fetch URLs, and the loopback host port needs it.
+  # A service added in an override file that calls code-executor
+  # must list both networks: [default, executor].
   code-executor:
     platform: linux/amd64
     container_name: code-executor
@@ -144,8 +161,26 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:8060:8060"
-    # Privileged needed for nsjail namespace creation
-    privileged: true
+    networks: [executor]
+    environment:
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+    # On Docker Desktop and Colima these names resolve to the host. Pointing
+    # them at the container only stops the names resolving to the host; it does
+    # not block the host's address. See the Code Executor notes in .env.example.
+    extra_hosts:
+      - "host.docker.internal:127.0.0.1"
+      - "gateway.docker.internal:127.0.0.1"
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-../deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     restart: unless-stopped
     deploy:
       resources:
@@ -368,6 +403,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_CH_URL: http://clickhouse:8123
       FI_CH_DATABASE: ${CH25_DATABASE:-futureagi}
       FI_GRPC_ADDR: ":4317"
@@ -473,7 +509,7 @@ services:
       start_period: 30s
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: temporal-admin-tools
     environment:
       - TEMPORAL_CLI_ADDRESS=temporal:7233
@@ -518,6 +554,7 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=default
@@ -526,6 +563,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_DEFAULT_MAX_WORKFLOWS:-100}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Workers run code evals on code-executor (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -548,6 +587,7 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_l
@@ -556,6 +596,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_L_MAX_WORKFLOWS:-50}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -578,6 +620,7 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_xl
@@ -586,6 +629,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_XL_MAX_WORKFLOWS:-20}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -608,6 +653,7 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_s
@@ -616,6 +662,8 @@ services:
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TASKS_S_MAX_WORKFLOWS:-200}
       - TEMPORAL_TARGET_MEMORY_USAGE=${TEMPORAL_TARGET_MEMORY_USAGE:-}
       - TEMPORAL_TARGET_CPU_USAGE=${TEMPORAL_TARGET_CPU_USAGE:-}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -638,12 +686,15 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=trace_ingestion
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_TRACE_MAX_ACTIVITIES:-100}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_TRACE_MAX_WORKFLOWS:-100}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -668,12 +719,15 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=temporal-worker
+      - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=agent_compass
       - FAST_STARTUP=${FAST_STARTUP:-true}
       - TEMPORAL_MAX_CONCURRENT_ACTIVITIES=${TEMPORAL_COMPASS_MAX_ACTIVITIES:-50}
       - TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS=${TEMPORAL_COMPASS_MAX_WORKFLOWS:-50}
+    # Every per-queue worker can run code evals (see backend).
+    networks: [default, executor]
     depends_on:
       temporal:
         condition: service_healthy
@@ -826,7 +880,7 @@ services:
       - peerdb-flow-api
 
   peerdb-temporal-init:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: peerdb-temporal-init
     restart: "no"
     depends_on:
@@ -924,3 +978,6 @@ networks:
   default:
     name: futureagi-network
     driver: bridge
+  # code-executor's own network (<project name>_executor); only the backend
+  # and the Temporal workers join it besides the executor. See code-executor.
+  executor: {}

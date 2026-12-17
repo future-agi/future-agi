@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nuclino"
+version: "1.0.1"
+name: "Nuclino"
+description: "Lightweight visual team wiki linking Markdown items, collections, and fields."
+vendor:
+  name: "Nuclino"
+  domains:
+    - "nuclino.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wiki"
+  - "knowledge-base"
+  - "collaboration"
+tags:
+  - "nuclino"
+  - "workspaces"
+  - "items"
+  - "graph"
+docsUrl: "https://help.nuclino.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.nuclino.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

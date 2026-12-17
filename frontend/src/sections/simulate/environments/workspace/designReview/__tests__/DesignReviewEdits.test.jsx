@@ -106,36 +106,36 @@ beforeEach(() => {
   });
 });
 
-async function editRule(user, text) {
-  await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
-  const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
-  await user.clear(field);
-  await user.type(field, text);
-  await user.click(screen.getByRole("button", { name: REVIEW_COPY.save }));
-  await screen.findByText(text);
-}
+const EDIT_RULE = REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(1));
 
 describe("DesignReviewStage edits", () => {
-  it("drops the Undo bar once a later edit lands, so Undo cannot undo the wrong change", async () => {
+  it("keeps a removed tool in its table's row, marked Removed, with its own Undo", async () => {
+    review = {
+      ...base,
+      tables: [{ id: "tb1", name: "orders", columns: ["order_id"] }],
+      tools: [
+        {
+          id: "t1",
+          name: "lookup_order",
+          source: "agent_prompt",
+          tables_read: ["orders"],
+        },
+      ],
+    };
     const user = userEvent.setup();
     renderStage();
-    await screen.findByText("Greet the caller.");
-
-    await editRule(user, "Greet the caller by name.");
-
     await user.click(
-      screen.getByRole("button", {
+      await screen.findByRole("button", {
         name: REVIEW_COPY.removeNamed("lookup_order"),
       }),
     );
-    expect(
-      await screen.findByRole("button", { name: REVIEW_COPY.undo }),
-    ).toBeInTheDocument();
 
-    await editRule(user, "Greet the caller warmly.");
-
-    expect(screen.queryByRole("button", { name: REVIEW_COPY.undo })).toBeNull();
-    expect(axios.delete).not.toHaveBeenCalled();
+    const undo = await screen.findByRole("button", {
+      name: REVIEW_COPY.undoNamed("lookup_order"),
+    });
+    const row = screen.getByText("orders").closest("tr");
+    expect(row).toContainElement(undo);
+    expect(within(row).getByText(REVIEW_COPY.removed)).toBeInTheDocument();
   });
 
   it("undoes by the change's id and explains a change another tab already took back", async () => {
@@ -160,7 +160,9 @@ describe("DesignReviewStage edits", () => {
     const editId = review.edits[review.edits.length - 1].edit_id;
     const readsBefore = reviewReads();
     await user.click(
-      await screen.findByRole("button", { name: REVIEW_COPY.undo }),
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.undoNamed("lookup_order"),
+      }),
     );
 
     await waitFor(() =>
@@ -197,7 +199,7 @@ describe("DesignReviewStage edits", () => {
     await screen.findByText("Greet the caller.");
     expect(approveButton()).toBeEnabled();
 
-    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    await user.click(screen.getByRole("button", { name: EDIT_RULE }));
     expect(approveButton()).toBeDisabled();
 
     await user.click(screen.getByText(REVIEW_COPY.cancel));
@@ -222,7 +224,7 @@ describe("DesignReviewStage edits", () => {
     renderStage();
     await screen.findByText("Greet the caller.");
 
-    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    await user.click(screen.getByRole("button", { name: EDIT_RULE }));
     const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
     await user.type(field, " Always.{enter}");
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
@@ -237,7 +239,7 @@ describe("DesignReviewStage edits", () => {
     const user = userEvent.setup();
     renderStage();
     await screen.findByText("Greet the caller.");
-    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    await user.click(screen.getByRole("button", { name: EDIT_RULE }));
     const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
     const saveButton = screen.getByRole("button", { name: REVIEW_COPY.save });
 
@@ -260,7 +262,7 @@ describe("DesignReviewStage edits", () => {
     const user = userEvent.setup();
     renderStage();
     await screen.findByText("Greet the caller.");
-    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    await user.click(screen.getByRole("button", { name: EDIT_RULE }));
     await user.clear(
       screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel }),
     );
@@ -335,7 +337,7 @@ describe("DesignReviewStage in a stale tab", () => {
     renderStage();
     await screen.findByText("Greet the caller.");
 
-    await user.click(screen.getByRole("button", { name: REVIEW_COPY.edit }));
+    await user.click(screen.getByRole("button", { name: EDIT_RULE }));
     const field = screen.getByRole("textbox", { name: REVIEW_COPY.ruleLabel });
     await user.type(field, " Always.{enter}");
 
@@ -343,7 +345,7 @@ describe("DesignReviewStage in a stale tab", () => {
     expect(
       screen.queryByRole("textbox", { name: REVIEW_COPY.ruleLabel }),
     ).toBeNull();
-    expect(screen.queryByRole("button", { name: REVIEW_COPY.edit })).toBeNull();
+    expect(screen.queryByRole("button", { name: EDIT_RULE })).toBeNull();
     expect(
       screen.queryByRole("button", {
         name: REVIEW_COPY.removeNamed("lookup_order"),
@@ -416,8 +418,5 @@ describe("DesignReviewStage removed items", () => {
         name: REVIEW_COPY.undoNamed("Check an order."),
       }),
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: REVIEW_COPY.undo }),
-    ).toBeInTheDocument();
   });
 });

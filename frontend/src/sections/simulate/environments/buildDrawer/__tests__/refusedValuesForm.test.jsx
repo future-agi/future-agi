@@ -124,4 +124,54 @@ describe("RefusedValuesForm", () => {
       files: ["ref-1"],
     });
   });
+
+  it("leaves the drawer's values to the fields above when they are inline", () => {
+    render(
+      <RefusedValuesForm
+        build={build({ valuesToFix: rows })}
+        canEdit
+        valuesInline
+      />,
+    );
+
+    expect(screen.queryByTestId("values-to-update")).toBeNull();
+    expect(screen.queryByTestId("values-to-update-rows")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Update and continue" }),
+    ).toBeNull();
+  });
+
+  it("still asks for the agent's values when the drawer's are inline", () => {
+    render(
+      <RefusedValuesForm
+        build={build({
+          valuesToFix: rows,
+          agentValuesToFix: rows,
+          keysAgentId: "a1",
+        })}
+        canEdit
+        valuesInline
+      />,
+    );
+
+    expect(screen.getByTestId("agent-keys-rows")).toBeInTheDocument();
+    expect(screen.queryByTestId("values-to-update-rows")).toBeNull();
+  });
+
+  it("reads missing keys from credentials_present when status is warn and ready_to_submit is true", () => {
+    const warnRows = valuesFromPreflight({
+      ready_to_submit: true,
+      rejected: [],
+      credential_files: [FILE],
+      checks: [
+        { id: "credentials_present", status: "warn", missing: [MISSING] },
+        { id: "credential_files", status: "warn", missing: [FILE] },
+      ],
+    });
+
+    expect(warnRows).toEqual([
+      { name: FILE, reason: "missing", kind: "file" },
+      { name: MISSING, reason: "missing", kind: "value" },
+    ]);
+  });
 });

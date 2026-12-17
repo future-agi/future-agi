@@ -13,8 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -194,16 +195,21 @@ class TestStart:
             conversation__job=environment
         ).exists()
 
-    def test_the_turn_keeps_how_many_scenarios_it_starts_from(
+    def test_the_turn_keeps_what_its_sandbox_composed_it_from(
         self, environment, cases, user, scheduled
     ):
-        """The sandbox composes the suite draft over the default, so the command
-        keeps that suite's count (a draft that dropped one of two scenarios)."""
+        """The start is taken when the sandbox composes the suite draft over the
+        default, not when the turn is queued: an edit in between (a draft that
+        dropped one of two scenarios) is in it."""
+        conversation = _start(cases, user)
+        assert "_starting_scenarios" not in _command(conversation).payload
         _other_edit(environment, user)
 
-        command = _command(_start(cases, user))
+        drafts.compose_workspace(environment, conversation)
 
-        assert command.payload["_starting_scenarios"] == 1
+        payload = _command(conversation).payload
+        assert payload["_starting_scenarios"] == 1
+        assert len(payload["_starting_keys"]) == 1
 
     def test_a_second_draft_while_one_runs_waits_for_its_batch(
         self, cases, user, scheduled
@@ -563,6 +569,82 @@ class TestSettleAndForget:
         } == {evidence_drafts.TIMED_OUT}
         assert not any(_gone(conversation).values())
 
+    def test_sweep_does_not_overwrite_a_case_that_lands_after_waiting_read(
+        self, cases, user, scheduled
+    ):
+        conversation = _start(cases, user)
+        HostedHarnessJob._base_manager.filter(id=conversation.job_id).update(
+            created_at=timezone.now()
+            - evidence_drafts.DRAFTING_TIMEOUT
+            - timedelta(minutes=1)
+        )
+        landed, still_queued = cases[0], cases[1]
+        original_exists = QuerySet.exists
+        raced = False
+
+        def land_after_exists(qs):
+            nonlocal raced
+            result = original_exists(qs)
+            if not raced and result and qs.model is EvidenceImportCase:
+                raced = True
+                EvidenceImportCase.objects.filter(id=landed.id).update(
+                    status=EvidenceImportCase.Status.DRAFTED,
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
+                    reason="",
+                    reason_code=EvidenceImportCase.ReasonCode.NONE,
+                )
+            return result
+
+        with patch.object(QuerySet, "exists", land_after_exists):
+            swept = evidence_drafts.sweep()
+
+        assert raced is True
+        assert swept == {"timed_out": 1, "forgotten": 1}
+        landed.refresh_from_db()
+        still_queued.refresh_from_db()
+        assert landed.status == EvidenceImportCase.Status.DRAFTED
+        assert landed.scenario_key == "landed_scenario"
+        assert landed.reason == ""
+        assert still_queued.status == EvidenceImportCase.Status.BLOCKED
+        assert still_queued.reason == evidence_drafts.TIMED_OUT
+
+    def test_sweep_skips_timeout_when_all_cases_land_before_lock(
+        self, cases, user, scheduled
+    ):
+        conversation = _start(cases, user)
+        HostedHarnessJob._base_manager.filter(id=conversation.job_id).update(
+            created_at=timezone.now()
+            - evidence_drafts.DRAFTING_TIMEOUT
+            - timedelta(minutes=1)
+        )
+        original_exists = QuerySet.exists
+        raced = False
+
+        def land_all_after_exists(qs):
+            nonlocal raced
+            result = original_exists(qs)
+            if not raced and result and qs.model is EvidenceImportCase:
+                raced = True
+                EvidenceImportCase.objects.filter(id__in=[c.id for c in cases]).update(
+                    status=EvidenceImportCase.Status.DRAFTED,
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
+                    reason="",
+                    reason_code=EvidenceImportCase.ReasonCode.NONE,
+                )
+            return result
+
+        with patch.object(QuerySet, "exists", land_all_after_exists):
+            swept = evidence_drafts.sweep()
+
+        assert raced is True
+        assert swept == {"timed_out": 0, "forgotten": 1}
+        for case in cases:
+            case.refresh_from_db()
+            assert case.status == EvidenceImportCase.Status.DRAFTED
+            assert case.reason == ""
+
     def test_a_young_turn_is_left_to_finish(self, cases, user, scheduled):
         conversation = _start(cases, user)
 
@@ -610,14 +692,20 @@ class TestSettleAndForget:
 
     @patch("simulate.services.hosted_harness_gateway.get_sandbox_provider")
     def test_unavailable_provider_keeps_job_until_it_confirms_sandbox_is_absent(
-        self, get_provider, cases, user, scheduled
+        self, get_provider, cases, user, scheduled, caplog
     ):
         conversation = _start(cases, user)
         _lease(conversation)
         import_id = str(cases[0].evidence_import_id)
         get_provider.side_effect = SandboxProviderConfigurationError("not configured")
-        with pytest.raises(HostedHarnessError, match="not configured"):
+        with (
+            caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+            pytest.raises(HostedHarnessError) as raised,
+        ):
             evidence_drafts.forget(import_id)
+        assert raised.value.code == "sandbox_provider_not_configured"
+        assert raised.value.status_code == 503
+        assert "not configured" in caplog.text
         assert _gone(conversation)["job"]
 
         get_provider.side_effect = None
@@ -1217,6 +1305,57 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
         document = evidence_drafts.sandbox_evidence(conversation).decode()
     assert f"[expected outcome]: {EXPECTED}" in document
     assert "rows a person picked from dataset" in document
+
+
+def test_a_dataset_row_imported_again_is_read_before_the_environment_row_lock(
+    environment, user, dataset, columns, rows
+):
+    """The row a new import repeats is read again to tell a repeat from a row that
+    changed, and that read is made before the environment's row is locked."""
+    from simulate.pydantic_schemas.evidence_import import DatasetColumns
+    from simulate.services import evidence_import as service
+
+    def import_row():
+        made, _ = service.create_dataset_import(
+            environment=environment,
+            dataset=dataset,
+            columns=DatasetColumns(
+                conversation=columns["chat"].id,
+                labels=[columns["intent"].id],
+                expected=columns["expected"].id,
+            ),
+            row_ids=[str(rows[0].id)],
+            production=True,
+            user=user,
+        )
+        return made
+
+    first = import_row()
+    read = service.current_evidence
+    locked_at_read = []
+
+    with CaptureQueriesContext(connection) as seen:
+
+        def traced(*args, **kwargs):
+            locked_at_read.append(
+                any(
+                    "FOR UPDATE" in query["sql"]
+                    and HostedHarnessJob._meta.db_table in query["sql"]
+                    for query in seen.captured_queries
+                )
+            )
+            return read(*args, **kwargs)
+
+        with patch.object(service, "current_evidence", traced):
+            second = import_row()
+
+    # One read, of the first import's row: made before the lock (False). Without
+    # the read made ahead it is made under the lock and noted True.
+    assert locked_at_read == [False]
+    [original] = first.cases.all()
+    [repeat] = second.cases.all()
+    assert (original.status, repeat.status) == ("pending", "duplicate")
+    assert repeat.duplicate_of_id == original.id
 
 
 def test_only_a_dataset_turn_carries_the_expected_outcome_rule(cases, user, scheduled):

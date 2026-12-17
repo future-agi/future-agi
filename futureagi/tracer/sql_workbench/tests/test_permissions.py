@@ -2039,3 +2039,71 @@ def test_saved_runs_preserve_fresh_execution_behavior(
     assert response.data["id"] != str(first.id)
     assert dispatch.call_count == 1
     assert SQLExecution.objects.get(id=response.data["id"]).cache_key == ""
+
+
+def test_rename_patch_keeps_omitted_settings_and_shared_widget_runnable(
+    tenants, django_capture_on_commit_callbacks
+):
+    """A PATCH naming only the name and SQL must not reset the other settings."""
+    from tracer.models.dashboard import Dashboard
+    from tracer.views.sql_query import SavedSQLQueryViewSet, SQLQueryViewSet
+
+    (actor, project, user), _ = tenants
+    member, member_user = _colleague(actor)
+    chart = {"type": "bar", "x": "name", "y": "n"}
+    saved = service.save_query(
+        actor,
+        project_id=project.id,
+        name="Shared bar",
+        sql=REUSE_SQL,
+        visibility="project",
+        chart=chart,
+        window_hours=168,
+    )
+    dashboard = Dashboard.no_workspace_objects.create(
+        workspace_id=actor.workspace_id, name="team", created_by_id=actor.user_id
+    )
+    widget = service.add_widget(actor, project.id, saved.id, dashboard.id)
+
+    def member_runs_widget():
+        with (
+            patch("tracer.sql_workbench.service.connection_config"),
+            patch("tracer.sql_workbench.tasks.execute_sql.apply_async"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            return SQLQueryViewSet.as_view({"post": "run_saved"})(
+                api_request(
+                    member,
+                    member_user,
+                    "post",
+                    "/tracer/sql-query/run-saved/",
+                    {
+                        "project_id": widget.query_config["project_id"],
+                        "saved_query_id": widget.query_config["saved_query_id"],
+                    },
+                )
+            )
+
+    before = member_runs_widget()
+    assert before.status_code == 202, before.data
+    _complete(SQLExecution.objects.get(id=before.data["id"]))
+    response = SavedSQLQueryViewSet.as_view({"patch": "partial_update"})(
+        api_request(
+            actor,
+            user,
+            "patch",
+            f"/tracer/saved-sql-query/{saved.id}/",
+            {"project_id": str(project.id), "name": "Renamed bar", "sql": REUSE_SQL},
+        ),
+        pk=str(saved.id),
+    )
+    assert response.status_code == 200, response.data
+    saved.refresh_from_db()
+    assert saved.name == "Renamed bar"
+    assert saved.visibility == "project"
+    assert saved.chart == chart
+    assert saved.window_hours == 168
+    after = member_runs_widget()
+    assert after.status_code == 202, after.data
+    job = SQLExecution.objects.get(id=after.data["id"])
+    assert job.end - job.start == timedelta(hours=168)

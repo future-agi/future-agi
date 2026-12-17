@@ -6,14 +6,26 @@ Tasks for creating datasets from observation spans.
 
 import json
 import uuid
+from typing import Any
 
 import structlog
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
+from django.db.models import Q
 
 from tfc.temporal import temporal_activity
-from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+from tracer.services.clickhouse.v2.span_reader import (
+    ConflictingSpanOwnerError,
+    UnscopedSpanReadError,
+)
 
 logger = structlog.get_logger(__name__)
+
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+class SpansUnavailableForExport(RuntimeError):
+    """Raised when one or more requested spans cannot be read for export."""
+
 
 CHUNK_SIZE = 500  # Process 500 spans at a time
 CH_EXPORT_READ_BATCH_SIZE = 25
@@ -115,7 +127,22 @@ def _chspan_field_value(span, field_name):
             return json.loads(span.output) if span.output else None
         except (json.JSONDecodeError, TypeError):
             return span.output
+    if field_name in ("session_id", "trace_session_id"):
+        raw = getattr(span, "trace_session_id", None)
+        if raw is None:
+            trace = getattr(span, "trace", None)
+            raw = getattr(trace, "session_id", None)
+        return _normalize_nullable_uuid(raw)
     return getattr(span, field_name, None)
+
+
+def _normalize_nullable_uuid(value):
+    if value in (None, "", "NULL", _NIL_UUID):
+        return None
+    text = str(value).strip()
+    if text in ("", "NULL", _NIL_UUID):
+        return None
+    return text
 
 
 def _json_value(raw, default=None):
@@ -184,14 +211,23 @@ def _export_span_field_value(span, field_name):
     if field_name == "trace":
         return span.get("trace_id")
 
+    if field_name in ("session_id", "trace_session_id"):
+        return _normalize_nullable_uuid(span.get("trace_session_id"))
+
     return span.get(field_name)
+
+
+def _mapping_field_name(mapping):
+    if "span_field" in mapping:
+        return mapping["span_field"]
+    return mapping.get("column_name")
 
 
 def _mapped_span_fields(column_span_mapping_data):
     virtual_fields = {"child_spans", "eval_metrics", "annotation_metrics"}
     fields = set()
     for mapping in column_span_mapping_data:
-        field_name = mapping.get("span_field") or mapping.get("column_name")
+        field_name = _mapping_field_name(mapping)
         if field_name and field_name not in virtual_fields:
             fields.add(field_name)
     return fields
@@ -235,7 +271,7 @@ def _export_span_rows(
 
 
 def _child_tree_spans_by_trace_ids(
-    reader, trace_ids, project_id=None, project_ids=None
+    reader, trace_ids, project_id=None, project_ids=None, owner_org_id=None
 ):
     if not trace_ids:
         return {}
@@ -245,9 +281,10 @@ def _child_tree_spans_by_trace_ids(
             [str(trace_id) for trace_id in trace_ids],
             project_id=str(project_id) if project_id else None,
             project_ids=project_ids,
+            owner_org_id=str(owner_org_id) if owner_org_id else None,
         )
-    except UnscopedSpanReadError:
-        raise  # a missing scope fails every half too: never bisect it
+    except (UnscopedSpanReadError, ConflictingSpanOwnerError):
+        raise  # a missing scope or another owner's span fails every half too
     except Exception:
         if len(trace_ids) == 1:
             raise
@@ -257,12 +294,14 @@ def _child_tree_spans_by_trace_ids(
             trace_ids[:midpoint],
             project_id=project_id,
             project_ids=project_ids,
+            owner_org_id=owner_org_id,
         )
         right = _child_tree_spans_by_trace_ids(
             reader,
             trace_ids[midpoint:],
             project_id=project_id,
             project_ids=project_ids,
+            owner_org_id=owner_org_id,
         )
         left.update(right)
         return left
@@ -298,6 +337,8 @@ def _serialize_span_trees_batch(
 
     The trace reads are pinned to ``project_id``, or to ``org_id``'s projects
     for an org-wide export: the same trace id can exist in another tenant.
+    With ``org_id``, a span of those traces tagged with another organization
+    fails the read (``ConflictingSpanOwnerError``); a NULL tag is accepted.
     """
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -326,6 +367,7 @@ def _serialize_span_trees_batch(
                     trace_chunk,
                     project_id=project_id,
                     project_ids=scope_project_ids,
+                    owner_org_id=org_id,
                 )
             )
 
@@ -374,13 +416,372 @@ def _build_subtree_from_dicts(children_map, parent_id, depth=0) -> list[dict]:
     return result
 
 
-def _serialize_cell_value(value):
+def _is_json_container(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "[{":
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(parsed, (dict, list))
+
+
+def _serialize_cell_value(value, *, data_type=None, field_name=None):
     """Serialize a value for storage in a Cell's TextField."""
     if value is None:
         return None
+    if data_type == "json":
+        if value == "":
+            return None
+        if isinstance(value, (dict, list, bool, int, float)):
+            return json.dumps(value, default=str)
+        if isinstance(value, str):
+            if field_name not in ("input", "output") and _is_json_container(value):
+                return value
+            return json.dumps(value)
+        return json.dumps(value, default=str)
     if isinstance(value, (dict, list)):
         return json.dumps(value, default=str)
     return str(value)
+
+
+def _canonical_trace_id(value):
+    """``value`` as the canonical UUID text Postgres stores for a trace id, or
+    None when it is not a UUID (a row with such a trace gets no metrics)."""
+    if value in (None, ""):
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _row_metric_pairs(observation_spans):
+    """``{span_id: (trace_id, span_id)}``: the owner a metric record must name
+    to be copied to that row. A row whose trace id is not a UUID is left out."""
+    pairs: dict = {}
+    for observation_span in observation_spans:
+        span_id = str(observation_span["id"])
+        trace_id = _canonical_trace_id(observation_span.get("trace_id"))
+        if trace_id:
+            pairs[span_id] = (trace_id, span_id)
+    return pairs
+
+
+def _eval_score(log):
+    if log.output_float is not None:
+        return log.output_float
+    if log.output_bool is not None:
+        return log.output_bool
+    if log.output_str:
+        return log.output_str
+    return log.output_str_list
+
+
+def _eval_metrics_by_pair(pairs, project_id, org_id):
+    """``{(trace_id, span_id): {eval key: result}}`` for the exported rows.
+
+    A result is copied only when it names the exported row's span and
+    canonical trace and its owner is the export's project in the export's
+    organization. The owner is the result's eval config or, for a result with
+    no eval config, the Trace row it links to. A result with no eval config
+    and no linked Trace row (a matching trace id alone is not an owner), or
+    one owned by another trace, project or organization that reuses the span
+    id, is left out.
+    """
+    from tracer.models.observation_span import EvalLogger
+    from tracer.models.trace import Trace
+
+    by_pair: dict = {}
+    if not pairs:
+        return by_pair
+    by_config = Q(
+        custom_eval_config__project_id=project_id,
+        custom_eval_config__project__organization_id=org_id,
+    )
+    trace_ids = {trace_id for trace_id, _span_id in pairs}
+    # A result without an eval config is owned through the live Trace row its
+    # trace id links to. Checked with a subquery on the result's own trace_id,
+    # not a join through the trace relation, so results whose trace has no
+    # Trace row still match by_config.
+    owned_trace_ids = Trace.no_workspace_objects.using("default").filter(
+        id__in=trace_ids,
+        project_id=project_id,
+        project__organization_id=org_id,
+    )
+    by_linked_trace = Q(
+        custom_eval_config__isnull=True,
+        trace_id__in=owned_trace_ids.values("id"),
+    )
+    # Primary: the copy is permanent, and a result the user sees (from
+    # ClickHouse) may not have reached a lagging replica yet.
+    logs = (
+        EvalLogger.objects.using("default")
+        .filter(
+            by_config | by_linked_trace,
+            observation_span_id__in={span_id for _trace_id, span_id in pairs},
+            trace_id__in=trace_ids,
+        )
+        .order_by("created_at")
+    )
+    for log in logs:  # ascending, so the most recent wins per key
+        pair = (str(log.trace_id), str(log.observation_span_id))
+        if pair not in pairs:
+            continue
+        key = log.eval_type_id or str(log.id)
+        by_pair.setdefault(pair, {})[key] = {
+            "score": _eval_score(log),
+            "explanation": log.results_explanation,
+            "error": log.error,
+            "error_message": log.error_message if log.error else None,
+        }
+    return by_pair
+
+
+def _sole_live_trace_by_span_id(span_ids, project_id):
+    """``{span_id: canonical trace id}`` for each span id that exactly one live
+    trace of the project holds at export time; an id held by several traces
+    is left out. One read of the ``spans`` rows the export copies from, pinned
+    to the project and to these ids (at most one chunk's)."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as reader:
+        sole = reader.sole_live_trace_ids_for_span_ids(
+            sorted(span_ids), project_id=str(project_id)
+        )
+    return {span_id: _canonical_trace_id(trace) for span_id, trace in sole.items()}
+
+
+def _annotation_metrics_by_pair(pairs, project_id, org_id):
+    """``{(trace_id, span_id): {label name: value}}`` for the exported rows.
+
+    A score is copied only when it records the export's organization and
+    project and names the row's span and canonical trace. A score that
+    records no trace names the one live trace of the project that holds its
+    span id at export time; when several traces hold that span id it is left
+    out. A score with no project recorded is left out.
+    """
+    from model_hub.models.score import Score
+
+    by_pair: dict = {}
+    if not pairs:
+        return by_pair
+    trace_ids = {trace_id for trace_id, _span_id in pairs}
+    recorded_or_no_trace = Q(trace_id__in=trace_ids) | Q(trace_id__isnull=True)
+    scores = list(
+        Score.objects.filter(
+            recorded_or_no_trace,
+            organization_id=org_id,
+            tracer_project_id=project_id,
+            observation_span_id__in={span_id for _trace_id, span_id in pairs},
+            deleted=False,
+        )
+        .select_related("label")
+        .order_by("created_at")
+    )
+    traceless = {str(s.observation_span_id) for s in scores if s.trace_id is None}
+    sole_trace: dict = {}
+    if traceless:
+        sole_trace = _sole_live_trace_by_span_id(traceless, project_id)
+    for score in scores:  # ascending, so the most recent wins per label
+        span_id = str(score.observation_span_id)
+        if score.trace_id is None:
+            pair = (sole_trace.get(span_id), span_id)
+        else:
+            pair = (str(score.trace_id), span_id)
+        if pair in pairs:
+            by_pair.setdefault(pair, {})[score.label.name] = score.value
+    return by_pair
+
+
+def _column_data_types(column_span_mapping_data):
+    from model_hub.models.develop_dataset import Column
+
+    column_ids = [
+        str(m["column_id"]) for m in column_span_mapping_data if m.get("column_id")
+    ]
+    types = {}
+    if column_ids:
+        try:
+            for cid, data_type in Column.no_workspace_objects.filter(
+                id__in=column_ids
+            ).values_list("id", "data_type"):
+                types[str(cid)] = data_type
+        except (DatabaseError, InterfaceError):
+            logger.debug("column_data_types_lookup_skipped")
+    for mapping in column_span_mapping_data:
+        cid = mapping.get("column_id")
+        if cid and mapping.get("data_type") and str(cid) not in types:
+            types[str(cid)] = mapping["data_type"]
+    return types
+
+
+def _write_span_rows_and_cells(
+    span_ids,
+    dataset_id,
+    column_span_mapping_data,
+    *,
+    project_id=None,
+    org_id=None,
+    source_context=None,
+    before_write=None,
+):
+    from model_hub.models.develop_dataset import Cell, Row
+    from tracer.services.clickhouse.v2 import get_reader
+
+    needs_eval_metrics = any(
+        _mapping_field_name(m) == "eval_metrics" for m in column_span_mapping_data
+    )
+    needs_annotation_metrics = any(
+        _mapping_field_name(m) == "annotation_metrics" for m in column_span_mapping_data
+    )
+    needs_metrics = needs_eval_metrics or needs_annotation_metrics
+
+    mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
+    if needs_metrics:
+        mapped_span_fields.add("trace_id")
+    with get_reader() as reader:
+        by_id = {}
+        for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
+            chunk = span_ids[start : start + CH_EXPORT_READ_BATCH_SIZE]
+            by_id.update(
+                _export_span_rows(
+                    reader,
+                    chunk,
+                    mapped_span_fields,
+                    project_id=project_id,
+                    org_id=org_id,
+                )
+            )
+    observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
+
+    if len(observation_spans) != len(span_ids):
+        missing = [str(s) for s in span_ids if str(s) not in by_id]
+        logger.error(
+            "dataset_chunk_ch_spans_missing",
+            requested=len(span_ids),
+            found=len(observation_spans),
+            missing_count=len(missing),
+            missing_sample=missing[:10],
+            dataset_id=str(dataset_id),
+        )
+        raise SpansUnavailableForExport(
+            f"CH missing {len(missing)} of {len(span_ids)} requested spans "
+            f"for dataset {dataset_id}; refusing to silently drop rows. "
+            f"Sample missing ids: {missing[:5]}. "
+            f"Action: let Celery retry, OR re-run after rebackfill if "
+            f"misses are sustained beyond the dual-write window."
+        )
+
+    rows_to_create = []
+    cells_to_create = []
+
+    rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+
+    needs_child_spans = any(
+        _mapping_field_name(m) == "child_spans" for m in column_span_mapping_data
+    )
+    child_spans_cache = {}
+    if needs_child_spans:
+        child_spans_cache = _serialize_span_trees_batch(
+            span_ids, project_id=project_id, org_id=org_id
+        )
+
+    row_pairs: dict = {}
+    if needs_metrics:
+        row_pairs = _row_metric_pairs(observation_spans)
+    pairs = set(row_pairs.values())
+    eval_metrics_cache: dict = {}
+    if needs_eval_metrics:
+        eval_metrics_cache = _eval_metrics_by_pair(pairs, project_id, org_id)
+    annotation_metrics_cache: dict = {}
+    if needs_annotation_metrics:
+        annotation_metrics_cache = _annotation_metrics_by_pair(
+            pairs, project_id, org_id
+        )
+
+    column_types = _column_data_types(column_span_mapping_data)
+    row_metadata = (
+        {"source_context": dict(source_context)}
+        if isinstance(source_context, dict)
+        else {}
+    )
+    for i, _observation_span in enumerate(observation_spans):
+        row = Row(
+            id=uuid.uuid4(),
+            dataset_id=dataset_id,
+            order=rows_count + i,
+            metadata=dict(row_metadata),
+        )
+        rows_to_create.append(row)
+
+    with transaction.atomic():
+        if before_write is not None:
+            before_write()
+
+        created_rows = Row.objects.bulk_create(rows_to_create)
+
+        for observation_span, row in zip(observation_spans, created_rows, strict=True):
+            for column_mapping in column_span_mapping_data:
+                column_id = column_mapping["column_id"]
+                field_name = _mapping_field_name(column_mapping)
+
+                observation_span_id = str(observation_span["id"])
+                metric_pair = row_pairs.get(observation_span_id)
+                value: Any
+                if not field_name:
+                    value = None
+                elif field_name == "child_spans":
+                    value = child_spans_cache.get(observation_span_id, [])
+                elif field_name == "eval_metrics":
+                    value = dict(eval_metrics_cache.get(metric_pair, {}))
+                elif field_name == "annotation_metrics":
+                    value = dict(annotation_metrics_cache.get(metric_pair, {}))
+                else:
+                    value = _export_span_field_value(observation_span, field_name)
+
+                cell = Cell(
+                    id=uuid.uuid4(),
+                    dataset_id=dataset_id,
+                    column_id=column_id,
+                    row=row,
+                    value=_serialize_cell_value(
+                        value,
+                        data_type=column_types.get(str(column_id)),
+                        field_name=field_name,
+                    ),
+                )
+                cells_to_create.append(cell)
+
+        Cell.objects.bulk_create(cells_to_create, batch_size=1000)
+
+    return created_rows, cells_to_create
+
+
+def write_spans_to_dataset(
+    span_ids,
+    dataset_id,
+    column_span_mapping_data,
+    project_id=None,
+    org_id=None,
+    *,
+    source_context=None,
+):
+    """Synchronously write ClickHouse spans into dataset rows and cells."""
+    created_rows, cells_to_create = _write_span_rows_and_cells(
+        span_ids,
+        dataset_id,
+        column_span_mapping_data,
+        project_id=project_id,
+        org_id=org_id,
+        source_context=source_context,
+    )
+    return {
+        "row_ids": [row.id for row in created_rows],
+        "rows_created": len(created_rows),
+        "cells_created": len(cells_to_create),
+    }
 
 
 @temporal_activity(
@@ -394,6 +795,8 @@ def process_spans_chunk_task(
     column_span_mapping_data,
     project_id=None,
     org_id=None,
+    *,
+    scope=None,
 ):
     """
     Process a chunk of observation spans and create rows + cells.
@@ -408,180 +811,49 @@ def process_spans_chunk_task(
             - column_id: UUID of the column
             - span_field: Field name on ObservationSpan
             - column_name: Column name (fallback if span_field not provided)
+        project_id: The source project the request verified
+        org_id: The organization the request verified
+        scope: Keyword-only. The request's authorized scope (``export_scope``
+            in ``tracer.services.dataset_export_scope``). It is checked before
+            any read and again, with the dataset and project rows locked,
+            before the write. A payload without a valid scope, such as one
+            with only the five positional arguments, writes no rows or cells;
+            a refused chunk marks Failed the Completed columns it maps that
+            hold no rows yet, and fails with the refusal's reason, the
+            dataset id and how many columns it marked.
 
     Returns:
         Dict with rows_created and cells_created counts
     """
-    from model_hub.models.develop_dataset import Cell, Row
-    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.dataset_export_scope import (
+        is_export_refusal,
+        mark_refused_export_columns_failed,
+        refused_export_failure,
+        verify_export_scope,
+    )
 
     try:
         close_old_connections()
 
-        # Span data comes from ClickHouse. Fetch only columns that are mapped to
-        # dataset cells; hydrating full CHSpan rows reads fat payload columns
-        # and can exceed CH memory limits on large exports.
-        mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-        with get_reader() as reader:
-            by_id = {}
-            for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
-                chunk = span_ids[start : start + CH_EXPORT_READ_BATCH_SIZE]
-                by_id.update(
-                    _export_span_rows(
-                        reader,
-                        chunk,
-                        mapped_span_fields,
-                        project_id=project_id,
-                        org_id=org_id,
-                    )
-                )
-        observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
-
-        # Codex consolidated review P0 (2026-05-26): silently dropping
-        # missing-CH spans is data loss. Caller derived span_ids from a
-        # PG queryset — the legacy ORM path would have built dataset rows
-        # for ALL of them. We FAIL FAST so Celery retry can absorb
-        # transient CH lag; sustained misses surface as a real divergence
-        # the operator must triage (rebackfill or rerun once CH catches up).
-        if len(observation_spans) != len(span_ids):
-            missing = [str(s) for s in span_ids if str(s) not in by_id]
-            logger.error(
-                "dataset_chunk_ch_spans_missing",
-                requested=len(span_ids),
-                found=len(observation_spans),
-                missing_count=len(missing),
-                missing_sample=missing[:10],
-                dataset_id=str(dataset_id),
-            )
-            raise RuntimeError(
-                f"CH missing {len(missing)} of {len(span_ids)} requested spans "
-                f"for dataset {dataset_id}; refusing to silently drop rows. "
-                f"Sample missing ids: {missing[:5]}. "
-                f"Action: let Celery retry, OR re-run after rebackfill if "
-                f"misses are sustained beyond the dual-write window."
-            )
-
-        rows_to_create = []
-        cells_to_create = []
-
-        rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
-
-        # Check if any mapping needs child_spans
-        needs_child_spans = any(
-            (m.get("span_field") or m.get("column_name")) == "child_spans"
-            for m in column_span_mapping_data
+        # Nothing is read unless the request's scope still holds.
+        verify_export_scope(
+            scope, dataset_id=dataset_id, project_id=project_id, org_id=org_id
         )
 
-        # Check if any mapping needs virtual eval/annotation fields
-        needs_eval_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "eval_metrics"
-            for m in column_span_mapping_data
+        created_rows, cells_to_create = _write_span_rows_and_cells(
+            span_ids,
+            dataset_id,
+            column_span_mapping_data,
+            project_id=project_id,
+            org_id=org_id,
+            before_write=lambda: verify_export_scope(
+                scope,
+                dataset_id=dataset_id,
+                project_id=project_id,
+                org_id=org_id,
+                lock=True,
+            ),
         )
-        needs_annotation_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "annotation_metrics"
-            for m in column_span_mapping_data
-        )
-
-        # Pre-fetch child span trees if needed (batch to avoid N+1 CH queries)
-        child_spans_cache = {}
-        if needs_child_spans:
-            child_spans_cache = _serialize_span_trees_batch(
-                span_ids, project_id=project_id, org_id=org_id
-            )
-
-        # Pre-fetch eval metrics (EvalLogger) if needed — single bulk query, no N+1
-        from collections import defaultdict
-
-        eval_metrics_cache = defaultdict(dict)
-        if needs_eval_metrics:
-            from tracer.models.observation_span import EvalLogger
-
-            # Primary: the copy is permanent, and a result the user sees (from
-            # ClickHouse) may not have reached a lagging replica yet.
-            for log in (
-                EvalLogger.objects.using("default")
-                .filter(observation_span_id__in=span_ids)
-                .order_by("created_at")
-            ):  # ascending → most recent wins per key
-                key = log.eval_type_id or str(log.id)
-                if log.output_float is not None:
-                    score = log.output_float
-                elif log.output_bool is not None:
-                    score = log.output_bool
-                elif log.output_str:
-                    score = log.output_str
-                else:
-                    score = log.output_str_list
-                eval_metrics_cache[log.observation_span_id][key] = {
-                    "score": score,
-                    "explanation": log.results_explanation,
-                    "error": log.error,
-                    "error_message": log.error_message if log.error else None,
-                }
-
-        # Pre-fetch annotation metrics (Score) if needed — single bulk query, no N+1
-        annotation_metrics_cache = defaultdict(dict)
-        if needs_annotation_metrics:
-            from model_hub.models.score import Score
-
-            for score in (
-                Score.objects.filter(
-                    observation_span_id__in=span_ids,
-                    deleted=False,
-                )
-                .select_related("label")
-                .order_by("created_at")
-            ):  # ascending → most recent wins per label
-                annotation_metrics_cache[score.observation_span_id][
-                    score.label.name
-                ] = score.value
-
-        # Create all Row objects for this chunk (in memory - no DB operation)
-        for i, observation_span in enumerate(observation_spans):
-            row = Row(id=uuid.uuid4(), dataset_id=dataset_id, order=rows_count + i)
-            rows_to_create.append(row)
-
-        # Create all Rows and Cells in a single transaction for atomicity
-        # If either fails, both roll back - prevents orphaned rows without cells
-        with transaction.atomic():
-            # Bulk create rows (DB operation)
-            created_rows = Row.objects.bulk_create(rows_to_create)
-
-            # Create all Cell objects (in memory - no DB operation yet)
-            for observation_span, row in zip(observation_spans, created_rows):
-                for column_mapping in column_span_mapping_data:
-                    column_id = column_mapping["column_id"]
-                    span_field = column_mapping["span_field"]
-                    column_name = column_mapping["column_name"]
-
-                    # Use span_field if provided, otherwise fall back to column_name
-                    field_name = span_field or column_name
-
-                    observation_span_id = str(observation_span["id"])
-                    if field_name == "child_spans":
-                        # Virtual field: recursively collected child span data
-                        value = child_spans_cache.get(observation_span_id, [])
-                    elif field_name == "eval_metrics":
-                        value = dict(eval_metrics_cache.get(observation_span_id, {}))
-                    elif field_name == "annotation_metrics":
-                        value = dict(
-                            annotation_metrics_cache.get(observation_span_id, {})
-                        )
-                    else:
-                        value = _export_span_field_value(observation_span, field_name)
-
-                    # Use ForeignKey _id fields directly - no need to fetch objects!
-                    cell = Cell(
-                        id=uuid.uuid4(),
-                        dataset_id=dataset_id,
-                        column_id=column_id,
-                        row=row,  # Uses row with ID from bulk_create
-                        value=_serialize_cell_value(value),
-                    )
-                    cells_to_create.append(cell)
-
-            # Bulk create all cells (DB operation)
-            Cell.objects.bulk_create(cells_to_create, batch_size=1000)
 
         logger.info(
             f"dataset_chunk_processed: chunk_size={len(span_ids)}, "
@@ -631,6 +903,27 @@ def process_spans_chunk_task(
             f"dataset_chunk_processing_failed: span_ids={span_ids[:5]}, "
             f"dataset_id={dataset_id}, error={str(exc)}"
         )
+        if is_export_refusal(exc):
+            # After the write transaction has rolled back: the refusal shows as
+            # the Failed status on the Completed columns this chunk maps that
+            # hold no rows yet; a column that already holds rows keeps its
+            # status. That status is the only change; no row or cell is
+            # written. The job's failure records the refusal either way.
+            columns_marked_failed: int | None = None
+            try:
+                columns_marked_failed = mark_refused_export_columns_failed(
+                    column_span_mapping_data, dataset_id=dataset_id, org_id=org_id
+                )
+            except (DatabaseError, InterfaceError):
+                logger.warning(
+                    "dataset_export_refusal_columns_not_marked",
+                    dataset_id=str(dataset_id),
+                )
+            raise refused_export_failure(
+                exc,
+                dataset_id=dataset_id,
+                columns_marked_failed=columns_marked_failed,
+            ) from exc
         raise  # Re-raise for Temporal to handle retry
     finally:
         close_old_connections()

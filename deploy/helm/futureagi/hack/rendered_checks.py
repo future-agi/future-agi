@@ -308,12 +308,96 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_url_db(url: str) -> str:
+    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
+    no_query = re.sub(r"[?#].*$", "", url or "")
+    match = re.search(r"/([0-9]+)$", no_query)
+    return match.group(1) if match else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
+    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
+    consumer in every chart mode."""
+    failed = []
+    backend_redis_url = next(
+        (
+            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        None,
+    )
+    if not backend_redis_url:
+        return failed
+    expected_db = _redis_url_db(backend_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
+            continue
+        values = env_values(pod_spec(doc)["containers"][0])
+        actual_db = values.get("FI_AUTH_REDIS_DB")
+        if actual_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
+                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
+            )
+    return failed
+
+
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
         return int(pre["sleep"]["seconds"])
     command = pre.get("exec", {}).get("command", [])
     return int(command[1]) if command[:1] == ["sleep"] else 0
+
+
+def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """A collector whose data volume is a claim writes one directory per pod,
+    never surges while its claim is ReadWriteOnce (the new pod could not
+    attach it), and the chart's claim survives helm uninstall."""
+    spec = pod_spec(doc)
+    data = next((v for v in spec.get("volumes", []) if v["name"] == "data"), {})
+    claim = data.get("persistentVolumeClaim", {}).get("claimName")
+    if not claim:
+        return []
+    failed = []
+    container = spec["containers"][0]
+    env = container.get("env", [])
+    names = [e["name"] for e in env]
+    values = env_values(container)
+    # The collector creates its own directory (as its user, under fsGroup);
+    # POD_NAME must come first for $(POD_NAME) to expand.
+    per_pod = "/var/lib/fi-collector/$(POD_NAME)/"
+    if (
+        not names
+        or names[0] != "POD_NAME"
+        or env[0].get("valueFrom", {}).get("fieldRef", {}).get("fieldPath")
+        != "metadata.name"
+        or not (values.get("FI_DEAD_LETTER_FILE") or "").startswith(per_pod)
+        or not (values.get("FI_OBSERVED_CATALOG_SPOOL_DIR") or "").startswith(per_pod)
+    ):
+        failed.append(f"{where}: the data claim is not split into per-pod directories")
+    pvc = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "PersistentVolumeClaim" and d["metadata"]["name"] == claim
+        ),
+        None,
+    )
+    if pvc is None:
+        return failed  # existingClaim: not ours to check
+    rolling = doc["spec"].get("strategy", {}).get("rollingUpdate", {})
+    if (
+        "ReadWriteMany" not in pvc["spec"].get("accessModes", [])
+        and rolling.get("maxSurge") != 0
+    ):
+        failed.append(f"{where}: a ReadWriteOnce data claim with a surge rollout")
+    annotations = pvc["metadata"].get("annotations") or {}
+    if annotations.get("helm.sh/resource-policy") != "keep":
+        failed.append(f"{where}: helm uninstall would delete the dead-letter claim")
+    return failed
 
 
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
@@ -348,12 +432,15 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                 r"(\d+)s", env_values(container).get("FI_SHUTDOWN_DRAIN_TIMEOUT", "")
             )
             if not drain:
-                failed.append(f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds")
+                failed.append(
+                    f"{where}: FI_SHUTDOWN_DRAIN_TIMEOUT is not whole seconds"
+                )
             elif grace - prestop_seconds(container) - int(drain.group(1)) < 10:
                 failed.append(
                     f"{where}: grace {grace} leaves under 10s after the preStop "
                     "sleep and the shutdown drain deadline"
                 )
+            failed.extend(collector_volume_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -382,7 +469,7 @@ def check_worker_queues(docs: list[dict]) -> list[str]:
     generic = env_values(pod_spec(deployments["worker"])["containers"][0])
     if (
         generic.get("TEMPORAL_EXCLUDED_QUEUES")
-        != "simulation_runner,tasks_xl,agent_compass"
+        != "simulation_runner,simulation_runner_launch,simulation_runner_poll,tasks_xl,agent_compass"
     ):
         failed.append(
             "worker-queues: the all-queues worker still polls the dedicated queues "
@@ -650,8 +737,64 @@ def check_local(docs: list[dict]) -> list[str]:
     return failed
 
 
+def _redis_db_from_url(url: str) -> str:
+    path = (urlparse(url).path or "").lstrip("/")
+    return path if path.isdigit() else "0"
+
+
+def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
+    """The collector's usage-stream Redis DB must match the backend/worker REDIS_URL."""
+    failed = []
+    app = next(
+        (
+            env_values(pod_spec(d)["containers"][0])
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "backend"
+        ),
+        {},
+    )
+    app_redis_url = app.get("REDIS_URL") or ""
+    if not app_redis_url:
+        return failed
+    expected_db = _redis_db_from_url(app_redis_url)
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        comp = component(doc)
+        values = env_values(pod_spec(doc)["containers"][0])
+        if comp != "fi-collector":
+            # Verify any worker Deployment carrying REDIS_URL uses the same DB as backend
+            worker_redis = values.get("REDIS_URL") or ""
+            if worker_redis and _redis_db_from_url(worker_redis) != expected_db:
+                failed.append(
+                    f"{name}: {comp} REDIS_URL DB {_redis_db_from_url(worker_redis)} != backend REDIS_URL DB {expected_db}"
+                )
+            continue
+        addr = values.get("FI_AUTH_REDIS_ADDR") or ""
+        explicit_db = values.get("FI_AUTH_REDIS_DB")
+        if explicit_db is None:
+            failed.append(
+                f"{name}: fi-collector missing FI_AUTH_REDIS_DB (expected {expected_db})"
+            )
+            continue
+        if addr.startswith(("redis://", "rediss://")):
+            url_path = (urlparse(addr).path or "").lstrip("/")
+            collector_db = url_path if url_path.isdigit() else str(explicit_db)
+        else:
+            collector_db = str(explicit_db)
+        if collector_db != expected_db:
+            failed.append(
+                f"{name}: fi-collector Redis DB {collector_db} != backend REDIS_URL DB {expected_db}"
+            )
+    return failed
+
+
 def check_render(name: str, docs: list[dict]) -> list[str]:
-    failed = check_gateway_redis(name, docs) + check_scheduling(name, docs)
+    failed = (
+        check_gateway_redis(name, docs)
+        + check_collector_redis_db(name, docs)
+        + check_scheduling(name, docs)
+    )
     workloads = [d for d in docs if d["kind"] in WORKLOADS]
     job_hooks = [
         d["metadata"].get("annotations", {}).get("helm.sh/hook", "")
@@ -822,6 +965,87 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         failed.append(
             f"{name}: the gateway and the backend do not share AGENTCC_WEBHOOK_SECRET"
         )
+    # code-executor runs only calls that carry its bearer token: every Python
+    # pod that calls it reads the token from the Secret key code-executor does,
+    # and a Secret the chart renders holds it (secrets.existingSecret aside).
+    token_refs = {}
+    for doc in workloads:
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "CODE_EXECUTOR_API_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    executors = [
+        d["metadata"]["name"] for d in workloads if component(d) == "code-executor"
+    ]
+    for executor in executors:
+        expected = token_refs.get(executor)
+        if not expected or None in expected:
+            failed.append(
+                f"{name}: {executor} reads no CODE_EXECUTOR_API_TOKEN from a Secret"
+            )
+            continue
+        for doc in workloads:
+            calls = any(env_values(c).get("CODE_EXECUTOR_URL") for c in containers(doc))
+            if calls and token_refs.get(doc["metadata"]["name"]) != expected:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']} calls code-executor without "
+                    f"its CODE_EXECUTOR_API_TOKEN {expected}"
+                )
+    rendered = {
+        (d["metadata"]["name"], key)
+        for d in docs
+        if d["kind"] == "Secret"
+        for key in d.get("data") or {}
+    }
+    for ref in set(token_refs.values()):
+        if (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
+            failed.append(f"{name}: no Secret holds CODE_EXECUTOR_API_TOKEN {ref}")
+    collector_token_refs = {}
+    for doc in workloads:
+        if component(doc) != "fi-collector":
+            continue
+        for container in containers(doc):
+            for entry in container.get("env", []):
+                if entry["name"] == "FI_COLLECTOR_ADMIN_TOKEN":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    collector_token_refs[doc["metadata"]["name"]] = (
+                        ref.get("name"),
+                        ref.get("key"),
+                    )
+    for collector_name in [
+        d["metadata"]["name"] for d in workloads if component(d) == "fi-collector"
+    ]:
+        ref = collector_token_refs.get(collector_name)
+        if not ref or None in ref:
+            failed.append(
+                f"{name}: {collector_name} reads no FI_COLLECTOR_ADMIN_TOKEN from a Secret"
+            )
+        elif (
+            ref[0] in {d["metadata"]["name"] for d in docs if d["kind"] == "Secret"}
+            and ref not in rendered
+        ):
+            failed.append(f"{name}: no Secret holds FI_COLLECTOR_ADMIN_TOKEN {ref}")
+    if name in ("bundled", "all-components"):
+        for doc in (d for d in workloads if d["kind"] in ("Deployment", "Job")):
+            for container in containers(doc):
+                vals = env_values(container)
+                if "DJANGO_SETTINGS_MODULE" not in vals:
+                    continue
+                if vals.get("ADMIN_ENABLED") != "false":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_ENABLED={vals.get('ADMIN_ENABLED')!r}, expected 'false'"
+                    )
+                if vals.get("ADMIN_REQUIRE_2FA") != "true":
+                    failed.append(
+                        f"{name}: {doc['metadata']['name']}/{container['name']} ADMIN_REQUIRE_2FA={vals.get('ADMIN_REQUIRE_2FA')!r}, expected 'true'"
+                    )
     # The gateway and the backend refuse or allow private provider URLs alike.
     private_urls = {
         component(doc): env_values(container).get("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS")
@@ -846,6 +1070,99 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         # (secrets.existingSecret) only when the chart renders no copy of it.
         if ref not in secret_keys and (holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds AGENTCC_WEBHOOK_SECRET {ref}")
+
+    # The gateway's Connected Accounts vault needs GATEWAY_POOL_MASTER_KEY and
+    # a durable store (shared Redis or a mounted PVC backing GATEWAY_POOL_STORE_PATH).
+    pool_keys = []
+    for doc in workloads:
+        if component(doc) != "agentcc-gateway":
+            continue
+        spec = pod_spec(doc)
+        pvc_volumes = {
+            v["name"]
+            for v in spec.get("volumes", [])
+            if v.get("persistentVolumeClaim")
+        }
+        for container in containers(doc):
+            ev = env_values(container)
+            pool_path = ev.get("GATEWAY_POOL_STORE_PATH")
+            if not pool_path:
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_STORE_PATH")
+            has_redis = bool(ev.get("AGENTCC_REDIS_ADDRESS"))
+            mounted_pvc_paths = [
+                m["mountPath"].rstrip("/")
+                for m in container.get("volumeMounts", [])
+                if m.get("name") in pvc_volumes and m.get("mountPath")
+            ]
+            has_pvc_store = bool(
+                pool_path
+                and any(
+                    pool_path == mp or pool_path.startswith(mp + "/")
+                    for mp in mounted_pvc_paths
+                )
+            )
+            if not has_redis and not has_pvc_store and not any(
+                "rediss://" in str(env_values(c).get("REDIS_URL", ""))
+                for w in workloads
+                if component(w) == "backend"
+                for c in containers(w)
+            ):
+                failed.append(
+                    f"{name}: gateway lacks a durable Connected Accounts store "
+                    "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
+                )
+            found_key = None
+            for entry in container.get("env", []):
+                if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
+                    ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                    found_key = (ref.get("name"), ref.get("key"))
+            if not found_key or not all(found_key):
+                failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            else:
+                pool_keys.append(found_key)
+    pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
+    for ref in set(pool_keys):
+        if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
+            failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
+
+    # Django (backend, workers, bootstrap/migration Jobs) and fi-collector must
+    # share FI_API_SECRET_PEPPER and FI_API_SECRET_PEPPERS_RETIRED from the
+    # same Secret so local/production installs never hash under a key the
+    # collector lacks.
+    for pepper_var in ("FI_API_SECRET_PEPPER", "FI_API_SECRET_PEPPERS_RETIRED"):
+        pepper_refs = {}
+        expected_targets = []
+        for doc in workloads:
+            comp = component(doc)
+            for container in containers(doc):
+                vals = env_values(container)
+                is_target = comp == "fi-collector" or "DJANGO_SETTINGS_MODULE" in vals
+                if not is_target:
+                    continue
+                target_id = (
+                    f"{doc['kind']} {doc['metadata']['name']}/{container['name']}"
+                )
+                expected_targets.append(target_id)
+                found_ref = None
+                for entry in container.get("env", []):
+                    if entry["name"] == pepper_var:
+                        ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                        found_ref = (ref.get("name"), ref.get("key"))
+                if not found_ref or not all(found_ref):
+                    failed.append(f"{name}: {target_id} is missing {pepper_var}")
+                else:
+                    pepper_refs[target_id] = found_ref
+        distinct_refs = set(pepper_refs.values())
+        if expected_targets and len(distinct_refs) != 1:
+            failed.append(
+                f"{name}: Python workloads and fi-collector disagree on {pepper_var}: {pepper_refs}"
+            )
+        pepper_holders = {ref for ref in secret_keys if ref[1] == pepper_var}
+        for ref in distinct_refs:
+            if ref not in secret_keys and (
+                pepper_holders or ref[0] in rendered_secrets
+            ):
+                failed.append(f"{name}: no Secret holds {pepper_var} {ref}")
 
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
@@ -1263,6 +1580,53 @@ def check_external_secrets(docs: list[dict]) -> list[str]:
     return failed
 
 
+
+EXECUTOR_APPARMOR = "container.apparmor.security.beta.kubernetes.io/code-executor"
+# codeExecutor.confinement: the named profiles by default (the node-installed
+# seccomp JSON and AppArmor profile), Unconfined only with "relaxed".
+EXECUTOR_CONFINEMENT = {
+    "profiles": (
+        {"type": "Localhost", "localhostProfile": "futureagi/fa-code-executor.json"},
+        "localhost/fa-code-executor",
+    ),
+    "relaxed": ({"type": "Unconfined"}, "unconfined"),
+}
+
+
+def check_executor_confinement(name: str, docs: list[dict]) -> list[str]:
+    """The code executor runs non-privileged under the named seccomp and AppArmor
+    profiles, except in the executor-relaxed render (codeExecutor.confinement=relaxed)."""
+    failed = []
+    mode = "relaxed" if name == "executor-relaxed" else "profiles"
+    seccomp, apparmor = EXECUTOR_CONFINEMENT[mode]
+    executors = [
+        d for d in docs if d["kind"] == "Deployment" and component(d) == "code-executor"
+    ]
+    if name in ("all-components", "executor-relaxed") and not executors:
+        failed.append(f"{name}: no code executor Deployment rendered")
+    for doc in executors:
+        annotations = doc["spec"]["template"]["metadata"].get("annotations") or {}
+        if annotations.get(EXECUTOR_APPARMOR) != apparmor:
+            failed.append(
+                f"{name}: code executor AppArmor is {annotations.get(EXECUTOR_APPARMOR)!r}, "
+                f"expected {apparmor!r} ({mode})"
+            )
+        spec = pod_spec(doc)
+        if (spec.get("securityContext") or {}).get("seccompProfile"):
+            failed.append(f"{name}: the code executor pod sets a pod-level seccompProfile")
+        for container in containers(doc):
+            sc = container.get("securityContext") or {}
+            if sc.get("privileged") is not False:
+                failed.append(f"{name}: code executor {container['name']} privileged={sc.get('privileged')!r}")
+            got = sc.get("seccompProfile")
+            if got != seccomp:
+                failed.append(
+                    f"{name}: code executor container {container['name']} seccompProfile is "
+                    f"{got}, expected {seccomp} ({mode})"
+                )
+    return failed
+
+
 def check_openshift(name: str, docs: list[dict]) -> list[str]:
     """No fixed IDs or seccomp profile anywhere; datastore overrides apply."""
     failed = []
@@ -1347,6 +1711,56 @@ def check_overrides(bundled: list[dict], overrides: list[dict]) -> list[str]:
     }:
         failed.append("overrides: the MinIO Service does not publish downloadPort 9100")
 
+    # fiCollector.persistence: overrides turns it on, so the collector's data
+    # volume is the chart's own claim and that claim renders; the bundled
+    # render keeps it off, so the data volume is an emptyDir with a surge
+    # rollout. collector_volume_failures checks a claim only when one renders,
+    # so these pin that each render is the shape it should be.
+    for render, docs, persistent in (
+        ("bundled", bundled, False),
+        ("overrides", overrides, True),
+    ):
+        collector = next(
+            (
+                d
+                for d in docs
+                if d["kind"] == "Deployment" and component(d) == "fi-collector"
+            ),
+            None,
+        )
+        if collector is None:
+            failed.append(f"{render}: no fi-collector Deployment rendered")
+            continue
+        data = next(
+            (v for v in pod_spec(collector).get("volumes", []) if v["name"] == "data"),
+            {},
+        )
+        rolling = collector["spec"].get("strategy", {}).get("rollingUpdate", {})
+        claim = f"{collector['metadata']['name']}-data"
+        pvcs = {
+            d["metadata"]["name"] for d in docs if d["kind"] == "PersistentVolumeClaim"
+        }
+        if persistent:
+            if data.get("persistentVolumeClaim", {}).get("claimName") != claim:
+                failed.append(
+                    f"{render}: the collector's data volume is not the claim {claim}"
+                )
+            if claim not in pvcs:
+                failed.append(f"{render}: the collector claim {claim} does not render")
+        else:
+            if "emptyDir" not in data:
+                failed.append(
+                    f"{render}: the collector's data volume is not an emptyDir"
+                )
+            if claim in pvcs:
+                failed.append(
+                    f"{render}: a collector claim renders with persistence off"
+                )
+            if (rolling.get("maxSurge"), rolling.get("maxUnavailable")) != (1, 0):
+                failed.append(
+                    f"{render}: the collector without a volume does not roll out with surge 1/0"
+                )
+
     mounts = {
         component(d): {
             m["mountPath"] for m in pod_spec(d)["containers"][0].get("volumeMounts", [])
@@ -1371,22 +1785,46 @@ def check_gitops(docs: list[dict]) -> list[str]:
     for doc in (d for d in docs if d["kind"] in WORKLOADS):
         for container in containers(doc):
             for entry in container.get("env", []):
-                if entry["name"] != "AGENTCC_WEBHOOK_SECRET":
+                if entry["name"] not in (
+                    "AGENTCC_WEBHOOK_SECRET",
+                    "GATEWAY_POOL_MASTER_KEY",
+                    "FI_API_SECRET_PEPPER",
+                    "FI_API_SECRET_PEPPERS_RETIRED",
+                ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                 if (ref.get("name"), ref.get("key")) != (
                     "futureagi-app",
-                    "AGENTCC_WEBHOOK_SECRET",
+                    entry["name"],
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} reads "
-                        f"AGENTCC_WEBHOOK_SECRET from {ref}, not secrets.existingSecret"
+                        f"{entry['name']} from {ref}, not secrets.existingSecret"
+                    )
+                if (
+                    entry["name"]
+                    in (
+                        "GATEWAY_POOL_MASTER_KEY",
+                        "FI_API_SECRET_PEPPER",
+                        "FI_API_SECRET_PEPPERS_RETIRED",
+                    )
+                    and ref.get("optional") is not True
+                ):
+                    failed.append(
+                        f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
+                        f"{entry['name']} optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        if "AGENTCC_WEBHOOK_SECRET" in (secret.get("data") or {}):
-            failed.append(
-                f"gitops: Secret {secret['metadata']['name']} generates AGENTCC_WEBHOOK_SECRET"
-            )
+        for key in (
+            "AGENTCC_WEBHOOK_SECRET",
+            "GATEWAY_POOL_MASTER_KEY",
+            "FI_API_SECRET_PEPPER",
+            "FI_API_SECRET_PEPPERS_RETIRED",
+        ):
+            if key in (secret.get("data") or {}):
+                failed.append(
+                    f"gitops: Secret {secret['metadata']['name']} generates {key}"
+                )
     return failed
 
 

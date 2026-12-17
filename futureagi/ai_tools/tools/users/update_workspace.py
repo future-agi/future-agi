@@ -58,6 +58,8 @@ class UpdateWorkspaceTool(BaseTool):
 
         changes = []
         if params.name is not None:
+            if not params.name.strip():
+                return ToolResult.validation_error("Workspace name cannot be blank.")
             old_name = workspace.name
             workspace.name = params.name
             workspace.display_name = params.name

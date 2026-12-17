@@ -12,6 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -184,29 +185,53 @@ def subscribe(ws, target):
     return confirmed["current_subscription"]
 
 
+def create_template(org):
+    """Return the id of a prompt template in ``org``'s default workspace."""
+
+    from model_hub.models.run_prompt import PromptTemplate
+
+    workspace = Workspace.no_workspace_objects.get(organization=org, is_default=True)
+    return str(
+        PromptTemplate.no_workspace_objects.create(
+            name=f"Synthetic relay template {uuid4().hex}",
+            organization=org,
+            workspace=workspace,
+        ).pk
+    )
+
+
 @contextmanager
-def subscriber(server, org, owner, target):
+def subscriber(server, org, owner, target, *, foreign=False):
     token = login(server, owner)["access"]
     with connect(
-        f"{server[2]}/ws/connect/?token={token}&organization_id={org.pk}",
+        f"{server[2]}/ws/connect/?organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
         proxy=None,
         open_timeout=30,
     ) as ws:
         ping(ws)
-        if target:
+        if target and foreign:
+            # Another organization's template is not a target this socket may join.
+            ws.send(json.dumps({"type": "subscribe", "uuid": target}))
+            denied = json.loads(ws.recv(timeout=10))
+            assert (denied["type"], denied["reason"]) == (
+                "subscription_denied",
+                "unknown_target",
+            ), denied
+        elif target:
             assert subscribe(ws, target) == f"ws2.{org.pk}.{target}"
         yield ws
 
 
 @contextmanager
-def socket_or_refusal(url):
+def socket_or_refusal(url, *, subprotocols=None):
     """Yield ``(ws, None)`` for an open socket or ``(None, status)`` if refused.
 
     A consumer that closes before accepting is reported by the server as an
     HTTP status on the handshake, unlike a socket that opens and then drops.
     """
     try:
-        ws = connect(url, proxy=None, open_timeout=30)
+        ws = connect(url, subprotocols=subprotocols, proxy=None, open_timeout=30)
     except InvalidStatus as exc:
         yield None, exc.response.status_code
         return
@@ -290,10 +315,10 @@ def remove_member_and_log_in_again(server, org, owner, member):
 def test_system_key_delivers_only_to_its_organization(relay_server, targeted):
     org, owner, _, key = create_organization()
     other_org, other_owner, _, _ = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with (
         subscriber(relay_server, org, owner, target) as own,
-        subscriber(relay_server, other_org, other_owner, target) as other,
+        subscriber(relay_server, other_org, other_owner, target, foreign=True) as other,
     ):
         response, message = relay(relay_server, internal_headers(key), target)
         assert response.status_code == 200, response.text
@@ -313,7 +338,7 @@ def test_removed_member_fresh_login_cannot_relay(
     relay_server, targeted, former_org_header
 ):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     old_login = login(relay_server, member)
     assert not old_login.get("requires_org_setup", False)
     with subscriber(relay_server, org, owner, target) as ws:
@@ -338,7 +363,8 @@ def test_removed_member_fresh_login_cannot_relay(
         assert control.status_code == 200, control.text
         assert json.loads(ws.recv(timeout=10)) == control_message
         assert (response.status_code, delivered) == (403, None)
-        assert response.json()["code"] == "permission_denied"
+        # The removed member is in no organization now.
+        assert response.json()["code"] == "no_active_organization"
 
 
 def caller_headers(server, caller, org, owner, member, key):
@@ -389,7 +415,7 @@ def caller_headers(server, caller, org, owner, member, key):
 )
 def test_relay_accepts_only_internal_callers(relay_server, caller, targeted):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     headers = caller_headers(relay_server, caller, org, owner, member, key)
     with subscriber(relay_server, org, owner, target) as ws:
         # A rejected request must not even reach the publisher, regardless of
@@ -413,10 +439,11 @@ def test_relay_accepts_only_internal_callers(relay_server, caller, targeted):
 def test_removed_member_socket_is_refused(relay_server, former_org_param):
     org, owner, member, _ = create_organization()
     token = remove_member_and_log_in_again(relay_server, org, owner, member)["access"]
-    query = f"token={token}"
+    url = f"{relay_server[2]}/ws/connect/"
     if former_org_param:
-        query += f"&organization_id={org.pk}"
-    with socket_or_refusal(f"{relay_server[2]}/ws/connect/?{query}") as (ws, status):
+        url += f"?organization_id={org.pk}"
+    subprotocols = ["fi.auth.v1", f"bearer.{quote(token, safe='')}"]
+    with socket_or_refusal(url, subprotocols=subprotocols) as (ws, status):
         group = subscribe(ws, str(uuid4())) if ws is not None else None
         assert (status, group) == (403, None)
 
@@ -427,11 +454,12 @@ def test_removed_member_socket_receives_no_former_org_traffic(
     relay_server, targeted, publisher
 ):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with subscriber(relay_server, org, owner, target) as own:
         token = remove_member_and_log_in_again(relay_server, org, owner, member)
-        url = f"{relay_server[2]}/ws/connect/?token={token['access']}"
-        with socket_or_refusal(url) as (removed, status):
+        url = f"{relay_server[2]}/ws/connect/"
+        subprotocols = ["fi.auth.v1", f"bearer.{quote(token['access'], safe='')}"]
+        with socket_or_refusal(url, subprotocols=subprotocols) as (removed, status):
             if removed is not None and target:
                 subscribe(removed, target)
             if publisher == "system_key":
@@ -451,7 +479,7 @@ def test_removed_member_socket_receives_no_former_org_traffic(
 
 def test_client_frames_never_reach_stream_subscribers(relay_server):
     org, owner, member, _ = create_organization()
-    target = str(uuid4())
+    target = create_template(org)
     with subscriber(relay_server, org, owner, target) as own:
         # Stream frames come only from the server-side relay, even for members.
         with subscriber(relay_server, org, member, target) as peer:
@@ -464,8 +492,9 @@ def test_client_frames_never_reach_stream_subscribers(relay_server):
             assert receive_optional(own) is None
 
         token = remove_member_and_log_in_again(relay_server, org, owner, member)
-        url = f"{relay_server[2]}/ws/connect/?token={token['access']}"
-        with socket_or_refusal(url) as (removed, status):
+        url = f"{relay_server[2]}/ws/connect/"
+        subprotocols = ["fi.auth.v1", f"bearer.{quote(token['access'], safe='')}"]
+        with socket_or_refusal(url, subprotocols=subprotocols) as (removed, status):
             if removed is not None:
                 subscribe(removed, target)
                 frame = {"type": "client_stream", "uuid": target, "data": {"text": "x"}}
@@ -486,7 +515,7 @@ def close_code(ws):
 @pytest.mark.parametrize("targeted", [False, True], ids=["broadcast", "targeted"])
 def test_open_member_socket_closes_when_membership_is_removed(relay_server, targeted):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with (
         subscriber(relay_server, org, owner, target) as own,
         subscriber(relay_server, org, member, target) as open_member,
@@ -515,13 +544,13 @@ def test_internal_relay_client_reaches_only_its_organization(
     other_org, other_owner, _, _ = create_organization()
     settings.CLOUD_DEPLOYMENT = ""
     settings.WEBSOCKET_ENDPOINT = relay_server[1] + "/call-websocket/"
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     message = {"alert_title": "Synthetic usage", "marker": uuid4().hex}
     if target:
         message["uuid"] = target
     with (
         subscriber(relay_server, org, owner, target) as own,
-        subscriber(relay_server, other_org, other_owner, target) as other,
+        subscriber(relay_server, other_org, other_owner, target, foreign=True) as other,
     ):
         # Callers pass the organization as a UUID or as its string form.
         result = call_websocket(

@@ -81,7 +81,15 @@ def bound_pair(observe_project, user, monkeypatch):
         assert (list(analyses.values()), list(details.values())) == before
         summary.assert_not_called()
     finally:
-        delete_ch_spans([span_id for span_id, _ in roots.values()])
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
+        delete_ch_spans(
+            [span_id for span_id, _ in roots.values()],
+            project_ids=[project.pk],
+        )
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id], trace_ids=trace_ids
+        )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -205,6 +213,74 @@ def test_held_empty_list_refuses_before_project_trace_discovery(observe_project)
     assert denied.is_error and denied.error_code == HOLD_CODE and denied.data is None
     assert_hold(denied.error_code, denied.content)
     assert not list(queries)
+
+
+def test_tools_override_skips_mcp_connector_loading_and_enforces_mixed_turn(
+    observe_project, monkeypatch
+):
+    import ee.falcon_ai.agent as agent_mod
+    from ee.falcon_ai.agent import AgentLoop
+
+    monkeypatch.setattr(agent_mod, "workspace_access_allowed", lambda *a, **k: True)
+
+    project = observe_project
+    ctx = ToolContext(
+        project.workspace.created_by, project.organization, project.workspace
+    )
+    allowed = registry.get("list_projects")
+    disallowed = registry.get("analyze_project_traces")
+    assert allowed is not None and disallowed is not None
+
+    allowed_calls: list[dict] = []
+    disallowed_calls: list[dict] = []
+
+    def fake_allowed_run(params, tool_ctx):
+        allowed_calls.append(dict(params))
+        return SimpleNamespace(
+            is_error=False,
+            content='{"projects": []}',
+            data={"projects": []},
+            error_code=None,
+            to_llm_message=lambda: '{"projects": []}',
+        )
+
+    def fake_disallowed_run(params, tool_ctx):
+        disallowed_calls.append(dict(params))
+        raise AssertionError("disallowed tool must not execute")
+
+    monkeypatch.setattr(allowed, "run", fake_allowed_run)
+    monkeypatch.setattr(allowed, "execute", fake_allowed_run)
+    monkeypatch.setattr(disallowed, "run", fake_disallowed_run)
+    monkeypatch.setattr(disallowed, "execute", fake_disallowed_run)
+
+    agent = AgentLoop(
+        ctx, SimpleNamespace(title="Restricted tool list", context_summary="")
+    )
+    load_mcp = AsyncMock(return_value=[])
+    monkeypatch.setattr(agent, "_load_mcp_tools", load_mcp)
+    monkeypatch.setattr(
+        agent.llm_client,
+        "stream_completion",
+        Mock(
+            side_effect=scripted_tool_stream(
+                (allowed.name, {}),
+                (disallowed.name, {"project_id": str(project.pk)}),
+            )
+        ),
+    )
+
+    async_to_sync(agent.run)(
+        user_message="Run allowed and disallowed tools",
+        history_messages=[],
+        send_callback=AsyncMock(),
+        system_prompt_override="Use only allowed tools.",
+        tools_override=[allowed],
+        raise_on_stream_error=True,
+    )
+
+    load_mcp.assert_not_awaited()
+    assert len(allowed_calls) == 1
+    assert disallowed_calls == []
 
 
 @pytest.mark.parametrize(

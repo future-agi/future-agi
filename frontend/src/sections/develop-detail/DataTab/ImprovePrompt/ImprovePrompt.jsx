@@ -171,17 +171,43 @@ const LeftSection = ({
 
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
-      mutationFn: (formData) => {
+      mutationFn: async (formData) => {
+        let resolvedUrl;
+        try {
+          resolvedUrl =
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
+        } catch (err) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
+          throw err;
+        }
+        if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          const err = new Error("Prompt stream WebSocket URL is unavailable");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
+
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
           let settled = false;
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
@@ -194,7 +220,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url: promptStreamUrl,
+            url: resolvedUrl,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,

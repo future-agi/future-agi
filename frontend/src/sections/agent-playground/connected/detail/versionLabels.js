@@ -59,8 +59,26 @@ export const isStalled = (v, now = Date.now()) => {
   );
   return started > 0 && now - started >= CHECK_WAIT_LIMIT_MS;
 };
+// Reading failures that are marked non-retryable for automatic Temporal retries
+// (so the platform doesn't automatically burn another call budget), while still
+// allowing a user to trigger a manual Retry read from the UI.
+const MANUAL_RETRY_READING_CODES = new Set([
+  "agent_reading_call_limit",
+  "agent_reading_timed_out",
+  "agent_reading_incomplete",
+  "agent_reading_model_error",
+  "agent_reading_crashed",
+  "agent_reading_invalid",
+  "agent_reading_unavailable",
+]);
+
+export const canRetryFailure = (failure) =>
+  !failure ||
+  failure.retryable !== false ||
+  Boolean(failure.code && MANUAL_RETRY_READING_CODES.has(failure.code));
+
 export const canRetry = (v, now = Date.now()) =>
-  (v.check === "failed" && v.checkFailure?.retryable !== false) ||
+  (v.check === "failed" && canRetryFailure(v.checkFailure)) ||
   isStalled(v, now);
 
 export const missingCredentials = (failure) =>
@@ -75,6 +93,8 @@ export const FAILURE_TEXT = {
   subfolder_not_found: "The folder named isn't in the repository.",
   channel_changed:
     "This version changed from chat to voice or back; connect it as a new agent.",
+  agent_reading_call_limit:
+    "Reading this agent took too many steps and was stopped before anything was saved.",
   agent_reading_unavailable: "The reading couldn't run. Try again in a moment.",
   agent_reading_timed_out: "Reading the agent took too long and was stopped.",
   agent_reading_crashed: "Reading the agent stopped before it finished.",
@@ -92,10 +112,39 @@ export const FAILURE_TEXT = {
     "The reading couldn't start because of a problem on our side.",
 };
 
+export const noCodeChangesLabel = (from) =>
+  Number.isInteger(from) ? `No code changes from v${from}` : null;
+
 export const isReadingFailure = (failure) =>
   Boolean(failure?.code && Object.hasOwn(FAILURE_TEXT, failure.code));
 
+const PROVIDER_FAILURE_TEXT = {
+  provider_busy:
+    "The model provider is busy right now. Try Retry read in a few minutes.",
+  provider_refused:
+    "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.",
+};
+
+const modelErrorText = (failure) =>
+  PROVIDER_FAILURE_TEXT[failure.providerFailure] ||
+  (failure.retryable === false
+    ? FAILURE_TEXT.agent_reading_model_error
+    : `${FAILURE_TEXT.agent_reading_model_error} Try Retry read.`);
+
 export const failureText = (failure) => {
   if (!failure) return "";
-  return FAILURE_TEXT[failure.code] || failure.message || failure.code;
+  if (failure.code === "agent_reading_model_error") {
+    return modelErrorText(failure);
+  }
+  const base = FAILURE_TEXT[failure.code] || failure.message || failure.code;
+  if (
+    failure.code === "agent_reading_call_limit" &&
+    Number.isInteger(failure.calls) &&
+    failure.calls > 0 &&
+    Number.isInteger(failure.limit) &&
+    failure.limit > 0
+  ) {
+    return `${base} (${failure.calls}/${failure.limit} model calls)`;
+  }
+  return base;
 };

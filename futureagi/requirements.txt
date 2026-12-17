@@ -154,7 +154,7 @@ distro==1.9.0
     #   openai
     #   posthog
     #   retell-sdk
-django==5.1.15
+django==5.2.20
     # via
     #   channels
     #   core-backend
@@ -216,7 +216,9 @@ fi-instrumentation-otel==0.1.16
     #   traceai-litellm
     #   traceai-openai
 filelock==3.20.3
-    # via huggingface-hub
+    # via
+    #   huggingface-hub
+    #   tldextract
 filetype==1.2.0
     # via core-backend
 frozenlist==1.8.0
@@ -325,6 +327,7 @@ idna==3.11
     #   django-anymail
     #   httpx
     #   requests
+    #   tldextract
     #   yarl
 importlib-metadata==8.7.1
     # via
@@ -763,9 +766,13 @@ requests==2.32.5
     #   opentelemetry-exporter-otlp-proto-http
     #   posthog
     #   pysaml2
+    #   requests-file
     #   requests-toolbelt
     #   stripe
     #   tiktoken
+    #   tldextract
+requests-file==3.0.1
+    # via tldextract
 requests-toolbelt==1.0.0
     # via langsmith
 restrictedpython==8.5
@@ -838,6 +845,8 @@ threadpoolctl==3.6.0
     # via scikit-learn
 tiktoken==0.12.0
     # via litellm
+tldextract==5.3.1
+    # via core-backend
 tokenizers==0.22.2
     # via litellm
 tqdm==4.67.1

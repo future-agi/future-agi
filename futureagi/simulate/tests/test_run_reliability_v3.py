@@ -1,5 +1,6 @@
 """Regression tests for pass^1 / pass^k and the scenario-clustered interval."""
 
+import itertools
 import random
 from unittest.mock import MagicMock
 
@@ -11,15 +12,22 @@ from simulate.services.run_reliability_v3 import (
 )
 
 
-def _reliability(calls, trials):
+def _reliability(calls, trials, *, ended=False):
     queryset = MagicMock()
-    queryset.order_by.return_value.values_list.return_value.iterator.return_value = (
-        iter(
-            (f"call-{index}", key, label, outcome)
-            for index, (key, label, outcome) in enumerate(calls)
+    rows = queryset.order_by.return_value.annotate.return_value.values_list
+    rows.return_value.iterator.return_value = iter(
+        (
+            f"call-{index}",
+            entry[0],
+            entry[1],
+            entry[2],
+            None,
+            True,
+            entry[3] if len(entry) > 3 else None,
         )
+        for index, entry in enumerate(calls)
     )
-    return build_reliability(queryset, trials=trials)
+    return build_reliability(queryset, trials=trials, ended=ended)
 
 
 def test_interval_is_withheld_below_ten_scenarios():
@@ -50,6 +58,55 @@ def test_interval_keeps_width_when_every_scenario_agrees(clusters):
     assert interval["high"] - interval["low"] > 10
     # No spread between scenarios: one verdict per scenario, not per trial.
     assert interval["effective_n"] == len(clusters)
+
+
+def test_one_failed_trial_does_not_raise_the_floor():
+    all_pass = scenario_interval([(3, 3)] * 10)
+    one_fail = scenario_interval([(3, 3)] * 9 + [(2, 3)])
+    assert one_fail["low"] <= all_pass["low"]
+    assert one_fail["high"] - one_fail["low"] >= all_pass["high"] - all_pass["low"]
+    # Trials of one scenario never count as independent samples.
+    assert one_fail["effective_n"] <= one_fail["scenarios"]
+
+
+def test_failing_any_passed_trial_never_raises_the_floor():
+    # Every run of ten scenarios at three trials, each with one passed trial
+    # turned into a failed one, scenarios unchanged.
+    for passes in itertools.combinations_with_replacement(range(4), 10):
+        before = scenario_interval([(passed, 3) for passed in passes])
+        for index in sorted({passes.index(passed) for passed in passes if passed}):
+            worse = list(passes)
+            worse[index] -= 1
+            after = scenario_interval([(passed, 3) for passed in worse])
+            assert after["low"] <= before["low"], (passes, index)
+
+
+def test_one_failed_trial_does_not_raise_the_floor_at_ten_trials():
+    # Many trials per scenario: a near all-or-nothing run is where a size taken
+    # from the spread of rates grew faster than the rate fell.
+    before = scenario_interval([(10, 10)] * 9 + [(0, 10)])
+    after = scenario_interval([(10, 10)] * 8 + [(9, 10), (0, 10)])
+    assert after["low"] <= before["low"]
+    assert after["effective_n"] == before["effective_n"] == 10
+
+
+def test_failing_a_passed_trial_never_raises_the_floor_at_any_trial_count():
+    # Up to twenty trials per scenario, uneven across scenarios, mostly all or
+    # nothing.
+    rng = random.Random(0)
+    for _ in range(500):
+        clusters = []
+        for _ in range(rng.randint(10, 20)):
+            n = rng.randint(1, 20)
+            clusters.append((rng.choice([n, n, n, n - 1, 0, rng.randint(0, n)]), n))
+        before = scenario_interval(clusters)
+        for index, (passed, n) in enumerate(clusters):
+            if not passed:
+                continue
+            worse = list(clusters)
+            worse[index] = (passed - 1, n)
+            after = scenario_interval(worse)
+            assert after["low"] <= before["low"], (clusters, index)
 
 
 @pytest.mark.parametrize("scenarios", [10, 20, 50])
@@ -102,9 +159,21 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
     assert result["pass_rate_interval"] is None
     rows = {row["scenario_key"]: row for row in result["rows"]}
     assert (rows["pass-error"]["passed"], rows["pass-error"]["evaluated"]) == (2, 2)
-    assert rows["pass-error"]["verdict"] == "passed"
-    assert rows["all-error"]["verdict"] == "not_evaluated"
-    assert sorted(rows["two-of-three"]["call_ids"]) == ["call-3", "call-4", "call-5"]
+    # An errored trial next to passes is not a pass: the scenario is flaky.
+    assert rows["pass-error"]["verdict"] == "flaky"
+    assert rows["all-error"]["verdict"] == "not_scored"
+    assert [one["call_execution_id"] for one in rows["two-of-three"]["trials"]] == [
+        "call-3",
+        "call-4",
+        "call-5",
+    ]
+    assert (
+        result["consistent_pass"],
+        result["flaky"],
+        result["scenarios_failed"],
+        result["not_scored"],
+    ) == (1, 2, 0, 1)
+    assert result["scenario_pass_rate"] == 33.33
 
 
 @pytest.mark.parametrize(
@@ -140,3 +209,123 @@ def test_fifty_scenarios_at_k_three_report_an_interval():
     interval = result["pass_rate_interval"]
     assert interval["scenarios"] == 50
     assert interval["low"] < result["pass_hat_1"] < interval["high"]
+
+
+def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
+    from simulate.services.run_results_v3 import _FIXED_FAILURE_REASONS
+
+    expected = _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+
+    all_voice = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged"),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert all_voice["scenario_pass_rate"] is None
+    assert all_voice["not_scored_cause"] == expected
+
+    mixed_codes = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
+            ("s2", "S2", "error", "other_error"),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert mixed_codes["not_scored_cause"] is None
+
+    mixed_with_none = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
+            ("s2", "S2", "error", None),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert mixed_with_none["not_scored_cause"] is None
+
+    some_scored = _reliability(
+        [
+            ("s1", "S1", "passed", None),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged"),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert some_scored["not_scored_cause"] is None
+
+    unknown_code = _reliability(
+        [("s1", "S1", "error", "some_unknown_code")],
+        trials=1,
+        ended=True,
+    )
+    assert unknown_code["not_scored_cause"] is None
+
+    empty = _reliability([], trials=1, ended=True)
+    assert empty["not_scored_cause"] is None
+
+
+@pytest.mark.django_db
+def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
+    organization, workspace
+):
+    """Exercises the real Postgres KT('call_metadata__hosted_harness_receipt__failure__code')
+    annotation end-to-end via build_run_reliability."""
+    from simulate.models import CallExecution, RunTest, Scenarios, TestExecution
+    from simulate.services.run_results_v3 import _FIXED_FAILURE_REASONS
+    from simulate.services.run_results_v3_queries import build_run_reliability
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Voice reliability DB run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="Voice reliability scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        trials=1,
+    )
+    for key in ("s1", "s2"):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            call_metadata={
+                "harness_scenario_key": key,
+                "hosted_harness_receipt": {
+                    "failure": {
+                        "code": "voice_dispatch_unacknowledged",
+                        "message": "voice_dispatch_unacknowledged: agent never joined",
+                    }
+                },
+            },
+        )
+
+    reliability = build_run_reliability(execution)
+    assert reliability["scenario_pass_rate"] is None
+    assert (
+        reliability["not_scored_cause"]
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+
+    # Adding a call with a different failure code clears not_scored_cause.
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        call_metadata={
+            "harness_scenario_key": "s3",
+            "hosted_harness_receipt": {
+                "failure": {"code": "other_failure", "message": "boom"}
+            },
+        },
+    )
+    assert build_run_reliability(execution)["not_scored_cause"] is None

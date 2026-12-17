@@ -2,7 +2,7 @@ import copy
 import re
 import uuid
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import structlog
 from django.contrib.postgres.fields import ArrayField
@@ -150,9 +150,20 @@ class EvalTemplate(ModelBaseModel):
     # --- Eval Type ---
     eval_type = models.CharField(
         max_length=10,
-        choices=[("agent", "Agent"), ("llm", "LLM"), ("code", "Code")],
+        choices=[
+            ("agent", "Agent"),
+            ("llm", "LLM"),
+            ("code", "Code"),
+            ("external", "External"),
+            ("dag", "Decision tree"),
+            ("remote", "Remote scorer"),
+        ],
         default="llm",
-        help_text="Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), code (custom code)",
+        help_text=(
+            "Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), "
+            "code (custom code), dag (decision tree), external (scored by the "
+            "caller, e.g. the SDK; never executed by the server)"
+        ),
     )
 
     # --- Permissions ---
@@ -413,6 +424,14 @@ class UserEvalMetric(ModelBaseModel):
         help_text="Pin to a specific template version for runtime.",
     )
 
+    # Dataset evals preselected in the dataset's new experiments ("Use in new
+    # experiments"). Written only by model_hub.services.experiment_defaults.
+    is_experiment_default = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Preselect this dataset eval in the dataset's new experiments.",
+    )
+
     def clean(self):
         super().clean()
         # try:
@@ -585,6 +604,8 @@ class EvalTemplateVersionManager(models.Manager):
         eval_tags=_UNSET,
         choices=_UNSET,
         multi_choice=_UNSET,
+        created_source=None,
+        previous_default_version_id=None,
         *,
         make_default: bool = True,
     ):
@@ -667,6 +688,8 @@ class EvalTemplateVersionManager(models.Manager):
                 eval_tags=eval_tags,
                 choices=choices,
                 multi_choice=multi_choice,
+                created_source=created_source,
+                previous_default_version_id=previous_default_version_id,
             )
 
             return version
@@ -690,6 +713,22 @@ class EvalTemplateVersionManager(models.Manager):
                 .first()
             )
         return version
+
+    def get_defaults(self, eval_templates):
+        """``get_default`` for each of many templates, in one query: the version
+        flagged default, else the highest version number, among the live ones.
+        Returns ``{template id: version}``; a template with no live version is
+        absent."""
+        ids = [template.id for template in eval_templates]
+        if not ids:
+            return {}
+        # The flagged version sorts first, then the newest; one row a template.
+        rows = (
+            self.filter(eval_template_id__in=ids, deleted=False)
+            .order_by("eval_template_id", "-is_default", "-version_number")
+            .distinct("eval_template_id")
+        )
+        return {cast("EvalTemplateVersion", row).eval_template_id: row for row in rows}
 
     def resolve_for_metric(self, user_eval_metric):
         """Version that will actually run for a UserEvalMetric.
@@ -825,6 +864,25 @@ class EvalTemplateVersion(ModelBaseModel):
         null=True,
         blank=True,
         help_text="Whether several choices may be picked at this version. NULL on pre-snapshot versions.",
+    )
+    created_source = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Origin marker for automated passes (such as 'alignment_pass'); "
+            "NULL for normal user-created versions."
+        ),
+    )
+    previous_default_version_id = models.UUIDField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Default version UUID replaced by an automated alignment pass; "
+            "NULL for normal user-created versions."
+        ),
     )
 
     objects = EvalTemplateVersionManager()

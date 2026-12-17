@@ -2,7 +2,14 @@
   "schema_version": 1,
   "generators": [
     {
-      "variables": ["SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD"],
+      "variables": [
+        "SECRET_KEY",
+        "PG_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN",
+        "CH_PASSWORD"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
@@ -11,7 +18,9 @@
       "reason": "The installer generates these only for a fresh installation; retained credentials must not be rotated on update."
     },
     {
-      "variables": ["INTEGRATION_ENCRYPTION_KEY"],
+      "variables": [
+        "INTEGRATION_ENCRYPTION_KEY"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_fernet_key",
@@ -20,13 +29,18 @@
       "reason": "The installer fills an absent Fernet key without replacing an existing key."
     },
     {
-      "variables": ["AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD"],
+      "variables": [
+        "AGENTCC_WEBHOOK_SECRET",
+        "REDIS_PASSWORD",
+        "CODE_EXECUTOR_API_TOKEN",
+        "FI_COLLECTOR_ADMIN_TOKEN"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills absent webhook and Standalone Redis credentials; existing values are retained."
+      "reason": "The installer fills absent webhook, code-executor, collector-admin and Standalone Redis credentials; existing values are retained."
     }
   ]
 }

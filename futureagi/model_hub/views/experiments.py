@@ -1,9 +1,10 @@
 # views.py
+import copy
 import hashlib
 import io
 import json
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -55,6 +56,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
+    ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
     ExperimentDerivedVariablesResponseSerializer,
     ExperimentEvaluationStatsResponseSerializer,
@@ -63,7 +65,9 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentMessageResponseSerializer,
     ExperimentNameSuggestionResponseSerializer,
     ExperimentNameValidationResponseSerializer,
+    ExperimentRerunStartResponseSerializer,
     ExperimentRowDiffResponseSerializer,
+    ExperimentRunStartResponseSerializer,
     ExperimentStatsResponseSerializer,
     ExperimentStopResponseSerializer,
     ExperimentStringResultResponseSerializer,
@@ -98,9 +102,20 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_cells_within_limits,
     assert_dataset_table_response_within_limits,
 )
+from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
+)
+from model_hub.utils.eval_reasons import (
+    eval_name_from_reason_column_name,
+    is_reason_column_name,
+)
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
@@ -109,7 +124,7 @@ from model_hub.utils.utils import get_diff
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
 from tfc.utils.general_methods import GeneralMethods
@@ -154,7 +169,8 @@ _DEFAULT_EXPERIMENT_COMPARISON_WEIGHTS = {
 def _request_workspace_filter(request, field_name="dataset__workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})
@@ -180,6 +196,39 @@ def _scoped_experiment_queryset(request, organization=None):
     )
 
 
+def _scoped_prompt_template_queryset(organization, *, request=None, workspace=None):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptTemplate.objects.filter(
+        organization=organization,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(_request_workspace_filter(request, "workspace"))
+    if workspace is not None:
+        return qs.filter(workspace_filter(workspace, field_name="workspace"))
+    return qs
+
+
+def _scoped_prompt_version_queryset(organization, *, request=None, workspace=None):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptVersion.objects.select_related("original_template").filter(
+        original_template__organization=organization,
+        original_template__deleted=False,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(
+            _request_workspace_filter(request, "original_template__workspace")
+        )
+    if workspace is not None:
+        return qs.filter(
+            workspace_filter(workspace, field_name="original_template__workspace")
+        )
+    return qs
+
+
 def _scoped_dataset_queryset(request, organization=None):
     organization = organization or getattr(request, "organization", None)
     if organization is None:
@@ -203,13 +252,40 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
     )
 
 
-def _scoped_eval_template(organization, template_id):
-    """Return the eval template if it is built-in or owned by the organization."""
+def _scoped_eval_template(organization, template_id, *, request=None):
+    """Return the eval template if it is built-in or readable by the caller."""
+    if request is not None:
+        return EvalTemplate.no_workspace_objects.filter(
+            _readable_eval_template_filter(request, organization, field_prefix=""),
+            id=template_id,
+        ).first()
     return EvalTemplate.no_workspace_objects.filter(
         Q(organization=organization)
         | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
         id=template_id,
     ).first()
+
+
+def _readable_eval_template_filter(
+    request, organization=None, field_prefix="template__"
+):
+    """Scope related eval templates to built-in or caller-readable org/workspace rows."""
+    built_in_filter = Q(
+        **{
+            f"{field_prefix}owner": OwnerChoices.SYSTEM.value,
+            f"{field_prefix}organization__isnull": True,
+            f"{field_prefix}workspace__isnull": True,
+        }
+    )
+    organization = organization or getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(request.user, "organization", None)
+    if organization is None:
+        return built_in_filter
+    return built_in_filter | (
+        Q(**{f"{field_prefix}organization": organization})
+        & _request_workspace_filter(request, f"{field_prefix}workspace")
+    )
 
 
 def _bounded_experiment_read_error(*, status_code, code, detail):
@@ -536,7 +612,7 @@ class ExperimentsTableView(APIView):
     @validated_request(
         request_serializer=ExperimentsTableSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -565,15 +641,20 @@ class ExperimentsTableView(APIView):
                 experiment.user_eval_template_ids.set(eval_metrics)
 
             # Start Temporal workflow immediately (don't wait for periodic task)
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_workflow
 
-                workflow_id = start_experiment_workflow(
+                started_id = start_experiment_workflow(
                     experiment_id=str(experiment.id),
                     max_concurrent_rows=10,
                 )
+                if isinstance(started_id, str) and started_id:
+                    workflow_id = started_id
                 logger.info(
-                    f"Started Temporal workflow {workflow_id} for new experiment {experiment.id}"
+                    "Started Temporal workflow %s for new experiment %s",
+                    started_id,
+                    experiment.id,
                 )
             except Exception as e:
                 logger.warning(
@@ -581,7 +662,14 @@ class ExperimentsTableView(APIView):
                     "Will be picked up by periodic task."
                 )
 
-            return self._gm.success_response("Experiment created successfully.")
+            return self._gm.success_response(
+                {
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id or str(experiment.id),
+                    "status": experiment.status,
+                    "message": f"Experiment created successfully. experiment_id={experiment.id}",
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in creating experiment: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_EXP"))
@@ -777,6 +865,7 @@ class DatasetExperimentsView(APIView):
             if base_reason_value is not None and "reason" not in base_value_infos:
                 base_value_infos["reason"] = base_reason_value
 
+            trace_id = value_infos.get("trace_id") or metadata.get("trace_id")
             # Prepare cell data
             cell_data = {
                 "cell_value": (
@@ -795,6 +884,7 @@ class DatasetExperimentsView(APIView):
                     "cost": metadata.get("cost", {}),
                     "cell_metadata": metadata,
                     "reason": reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
                 },
             }
 
@@ -819,6 +909,8 @@ class DatasetExperimentsView(APIView):
                 cell_data["value_infos"] = {
                     "reason": value_infos.get("reason") or reason_value
                 }
+            if trace_id:
+                cell_data.setdefault("value_infos", {})["trace_id"] = trace_id
 
             # Preserve credit-limit / upgrade metadata so the frontend can
             # render the upgrade CTA instead of a bare error message.
@@ -840,6 +932,7 @@ class DatasetExperimentsView(APIView):
             if reason_value is not None and "reason" not in value_infos:
                 value_infos["reason"] = reason_value
 
+            trace_id = value_infos.get("trace_id") or metadata.get("trace_id")
             cell_data = {
                 "cell_value": cell.value or "",
                 "status": (
@@ -853,8 +946,12 @@ class DatasetExperimentsView(APIView):
                     "cost": metadata.get("cost", {}),
                     "cell_metadata": metadata,
                     "reason": reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
                 },
-                "value_infos": {"reason": value_infos.get("reason") or reason_value},
+                "value_infos": {
+                    "reason": value_infos.get("reason") or reason_value,
+                    **({"trace_id": trace_id} if trace_id else {}),
+                },
             }
 
             _passthrough_usage_limit_fields(cell_data, value_infos)
@@ -1151,6 +1248,40 @@ class DatasetExperimentsView(APIView):
             eval_metric_map: dict[str, UserEvalMetric] = {
                 str(m.id): m for m in eval_metrics_qs
             }
+            req_org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            has_global_access = bool(
+                req_org is not None
+                and hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(req_org)
+            )
+            deadline.before_query()
+            visible_template_ids = visible_eval_template_ids(
+                [m.template_id for m in eval_metric_map.values() if m.template_id],
+                getattr(req_org, "id", None),
+                getattr(request, "workspace", None),
+                has_global_workspace_access=has_global_access,
+            )
+
+            # Bulk-load error/total cell counts once for errored eval columns so
+            # the experiment grid header can surface exact failure counts.
+            errored_eval_column_ids = [
+                col.id
+                for col in [*dataset_other_columns, *all_cols]
+                if col.source
+                in (
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.EVALUATION.value,
+                    SourceChoices.EVALUATION_REASON.value,
+                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                )
+                and col.status in ERRORED_EVAL_COLUMN_STATUSES
+            ]
+            eval_cell_counts = {}
+            if errored_eval_column_ids:
+                deadline.before_query()
+                eval_cell_counts = get_errored_eval_cell_counts(errored_eval_column_ids)
 
             # ── Build columnConfig for dataset_other_columns ──────────
             column_config = []
@@ -1188,77 +1319,86 @@ class DatasetExperimentsView(APIView):
                     if eval_id:
                         em = eval_metric_map.get(eval_id)
                         if em and not em.deleted:
-                            col_status = em.status
-                            choices_map = em.template.config.get("choices_map", {})
-                            eval_output_type = em.template.config.get("output", "score")
-                            eval_template_id = str(em.template.id)
+                            col_status = grid_eval_column_status(
+                                em.status, column.status
+                            )
+                            if (
+                                em.template_id
+                                and str(em.template_id) in visible_template_ids
+                            ):
+                                choices_map = em.template.config.get("choices_map", {})
+                                eval_output_type = em.template.config.get(
+                                    "output", "score"
+                                )
+                                eval_template_id = str(em.template.id)
 
-                column_config.append(
-                    {
-                        "id": str(column.id),
-                        "name": column.name,
-                        "origin_type": (
-                            "evaluation"
+                base_col_config_entry = {
+                    "id": str(column.id),
+                    "name": column.name,
+                    "origin_type": (
+                        "evaluation"
+                        if column.source
+                        in [
+                            SourceChoices.EXPERIMENT_EVALUATION.value,
+                            SourceChoices.EVALUATION.value,
+                            SourceChoices.EVALUATION_REASON.value,
+                        ]
+                        else column.source
+                    ),
+                    "data_type": (
+                        column.data_type
+                        if not is_reason_column_name(column.name)
+                        else column.source
+                    ),
+                    "status": col_status,
+                    "group": {
+                        "id": (
+                            str(column.source_id.split("-sourceid-")[1])
+                            if is_reason_column_name(column.name)
+                            and column.source_id
+                            and "-sourceid-" in column.source_id
+                            else (
+                                str(column.source_id)
+                                if column.source_id
+                                and target_column
+                                and str(column.id) != str(target_column.id)
+                                else str(column.id)
+                            )
+                        ),
+                        "name": eval_name_from_reason_column_name(column.name),
+                        "data_type": (
+                            column.data_type
+                            if not is_reason_column_name(column.name)
+                            else "text"
+                        ),
+                        "origin": (
+                            "Evaluation"
                             if column.source
                             in [
                                 SourceChoices.EXPERIMENT_EVALUATION.value,
                                 SourceChoices.EVALUATION.value,
                                 SourceChoices.EVALUATION_REASON.value,
                             ]
-                            else column.source
+                            else "Dataset"
                         ),
-                        "data_type": (
-                            column.data_type
-                            if "-reason" not in column.name
-                            else column.source
-                        ),
-                        "status": col_status,
-                        "group": {
-                            "id": (
-                                str(column.source_id.split("-sourceid-")[1])
-                                if "-reason" in column.name
-                                and column.source_id
-                                and "-sourceid-" in column.source_id
-                                else (
-                                    str(column.source_id)
-                                    if column.source_id
-                                    and target_column
-                                    and str(column.id) != str(target_column.id)
-                                    else str(column.id)
-                                )
-                            ),
-                            "name": (
-                                column.name
-                                if "-reason" not in column.name
-                                else column.name.split("-reason")[0]
-                            ),
-                            "data_type": (
-                                column.data_type
-                                if "-reason" not in column.name
-                                else "text"
-                            ),
-                            "origin": (
-                                "Evaluation"
-                                if column.source
-                                in [
-                                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                                    SourceChoices.EVALUATION.value,
-                                    SourceChoices.EVALUATION_REASON.value,
-                                ]
-                                else "Dataset"
-                            ),
-                        },
-                        "average_score": col_avgs.get(str(column.id)),
-                        "dataset_id": str(query_dataset.id),
-                        "choices_map": choices_map,
-                        "is_base_column": (
-                            target_column is not None
-                            and str(column.id) == str(target_column.id)
-                        ),
-                        "output_type": eval_output_type,
-                        "eval_template_id": eval_template_id,
+                    },
+                    "average_score": col_avgs.get(str(column.id)),
+                    "dataset_id": str(query_dataset.id),
+                    "choices_map": choices_map,
+                    "is_base_column": (
+                        target_column is not None
+                        and str(column.id) == str(target_column.id)
+                    ),
+                    "output_type": eval_output_type,
+                    "eval_template_id": eval_template_id,
+                }
+                cell_counts = eval_cell_counts.get(column.id)
+                if col_status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
+                    base_col_config_entry["metadata"] = {
+                        "error_count": cell_counts["error"],
+                        "cell_count": cell_counts["total"],
                     }
-                )
+                column_config.append(base_col_config_entry)
 
             # ── Bulk-fetch dataset cells for the page ─────────────────
             if not column_config_only and row_ids_list:
@@ -1397,11 +1537,23 @@ class DatasetExperimentsView(APIView):
                             )
                             em = eval_metric_map.get(eval_id) if eval_id else None
                             if em:
-                                col_status = em.status
-                                data_type = infer_eval_result_column_data_type(
-                                    em.template
+                                col_status = grid_eval_column_status(
+                                    em.status, column.status
                                 )
-                                choices_map = em.template.config.get("choices_map", {})
+                                readable = bool(
+                                    em.template_id
+                                    and str(em.template_id) in visible_template_ids
+                                )
+                                data_type = (
+                                    infer_eval_result_column_data_type(em.template)
+                                    if readable
+                                    else column.data_type
+                                )
+                                choices_map = (
+                                    em.template.config.get("choices_map", {})
+                                    if readable
+                                    else {}
+                                )
                                 group = {
                                     "id": str(eval_id),
                                     "name": em.name,
@@ -1424,7 +1576,9 @@ class DatasetExperimentsView(APIView):
                             )
                             em = eval_metric_map.get(eval_id) if eval_id else None
                             if em:
-                                col_status = em.status
+                                col_status = grid_eval_column_status(
+                                    em.status, column.status
+                                )
                                 group = {
                                     "id": str(eval_id),
                                     "name": em.name + "-tags",
@@ -1450,7 +1604,7 @@ class DatasetExperimentsView(APIView):
                             "name": grp_name,
                             "data_type": (
                                 column.data_type
-                                if "-reason" not in column.name
+                                if not is_reason_column_name(column.name)
                                 else "text"
                             ),
                             "origin": "Experiment",
@@ -1461,7 +1615,9 @@ class DatasetExperimentsView(APIView):
                         "name": column.name,
                         "origin_type": origin_type,
                         "data_type": (
-                            column.data_type if "-reason" not in column.name else "text"
+                            column.data_type
+                            if not is_reason_column_name(column.name)
+                            else "text"
                         ),
                         "status": col_status,
                         "group": group,
@@ -1473,6 +1629,12 @@ class DatasetExperimentsView(APIView):
                     }
                     if origin_type in ("evaluation", "evaluation_tags"):
                         col_config_entry["source_id"] = str(exp_dataset.id)
+                        cell_counts = eval_cell_counts.get(column.id)
+                        if col_status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
+                            col_config_entry["metadata"] = {
+                                "error_count": cell_counts["error"],
+                                "cell_count": cell_counts["total"],
+                            }
                     elif column.source_id:
                         col_config_entry["source_id"] = str(column.source_id)
 
@@ -1558,12 +1720,9 @@ class DatasetExperimentsView(APIView):
 
             if column_config_only:
                 # Determine experiment-level output format (uniform across all prompt configs)
-                try:
-                    experiment_output_format = (experiment.prompt_config or [{}])[
-                        0
-                    ].get("output_format", "text")
-                except Exception:
-                    experiment_output_format = "text"
+                experiment_output_format = _rows_output_format(
+                    experiment, is_v2, deadline
+                )
 
                 response_data = {
                     "column_config": column_config,
@@ -1578,18 +1737,17 @@ class DatasetExperimentsView(APIView):
             table_data = [cells_by_row[rid] for rid in row_ids_list]
 
             # Determine experiment-level output format (uniform across all prompt configs)
-            try:
-                experiment_output_format = (experiment.prompt_config or [{}])[0].get(
-                    "output_format", "text"
-                )
-            except Exception:
-                experiment_output_format = "text"
+            experiment_output_format = _rows_output_format(experiment, is_v2, deadline)
 
             deadline.before_query()
             descriptions = {
                 str(eval.id): eval.template.description
                 for eval in experiment.user_eval_template_ids.select_related("template")
-                .filter(deleted=False, template__deleted=False)
+                .filter(
+                    _readable_eval_template_filter(request),
+                    deleted=False,
+                    template__deleted=False,
+                )
                 .all()
             }
             response_data = {
@@ -3462,16 +3620,16 @@ class AddExperimentEvalView(APIView):
             save_as_template = validated_data.get("save_as_template", False)
             run = validated_data.get("run", False)
             try:
-                experiment = ExperimentsTable.objects.select_related("dataset").get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    deleted=False,
+                experiment = (
+                    _scoped_experiment_queryset(request, organization)
+                    .select_related("dataset")
+                    .get(id=experiment_id)
                 )
             except ExperimentsTable.DoesNotExist:
                 return self._gm.not_found("Experiment not found")
 
             template_id = validated_data.get("template_id")
-            template = _scoped_eval_template(organization, template_id)
+            template = _scoped_eval_template(organization, template_id, request=request)
             if template is None:
                 return self._gm.not_found("Eval template not found")
 
@@ -3484,82 +3642,101 @@ class AddExperimentEvalView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
-            if save_as_template:
-                if (
-                    EvalTemplate.objects.filter(
-                        name=validated_data.get("name"),
-                        organization=organization,
-                        deleted=False,
-                    ).exists()
-                    or EvalTemplate.no_workspace_objects.filter(
-                        name=validated_data.get("name"),
-                        owner=OwnerChoices.SYSTEM.value,
-                        deleted=False,
-                    ).exists()
-                ):
-                    return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
-
-                new_template = EvalTemplate(
-                    name=validated_data.get("name"),
-                    description=template.description,
-                    config=template.config,
-                    eval_tags=template.eval_tags,
-                    criteria=template.criteria,
-                    choices=template.choices,
-                    multi_choice=template.multi_choice,
-                    organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    output_type_normalized=template.output_type_normalized,
-                    choice_scores=template.choice_scores,
-                    pass_threshold=template.pass_threshold,
+            # V2 experiments use snapshot_dataset for eval execution. Validate
+            # mapped columns and required mapping keys before anything (including
+            # a save-as-template copy) is written, so a rejected request leaves
+            # no template behind to block a retry with the same name.
+            eval_dataset = experiment.snapshot_dataset or experiment.dataset
+            raw_config = validated_data.get("config") or {}
+            raw_mapping = (
+                raw_config.get("mapping") if isinstance(raw_config, dict) else None
+            )
+            logger.info("experiment_eval_config", config=raw_config)
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
                 )
-                new_config = template.config
-                runtime_config = normalize_eval_runtime_config(
-                    template.config, validated_data.get("config", {})
-                )
-                input_config = runtime_config.get("config", {})
-                input_params = runtime_config.get("params", {})
-                for key in input_config:
-                    if key in new_config.get("config", {}):
-                        new_config["config"][key]["default"] = input_config[key]
-                if has_function_params_schema(new_config):
-                    for key, value in input_params.items():
-                        if key in new_config.get("function_params_schema", {}):
-                            new_config["function_params_schema"][key]["default"] = value
-                new_template.config = new_config
-                new_template.save()
-                template_id = new_template.id
-                template = new_template
-
-            logger.info(f"CONFIG: {validated_data.get('config')}")
-            selected_template = template
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
-                normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                _validate_experiment_eval_mapping_columns(
+                    raw_mapping,
+                    eval_dataset,
+                    is_snapshot=bool(experiment.snapshot_dataset_id),
                 )
-                _validate_eval_metric_mapping(selected_template, normalized_config)
+                normalized_config = normalize_eval_runtime_config(
+                    template.config, raw_config
+                )
+                _validate_eval_metric_mapping(template, normalized_config)
             except ValueError as e:
                 return self._gm.bad_request(str(e))
-            normalized_config = _with_default_reason_column(normalized_config)
-            # Create UserEvalMetric
-            # V2 experiments use snapshot_dataset for eval execution
-            eval_dataset = experiment.snapshot_dataset or experiment.dataset
-            user_eval_metric = UserEvalMetric.objects.create(
-                name=validated_data.get("name"),
-                organization=organization,
-                dataset_id=eval_dataset.id,
-                template_id=template_id,
-                config=normalized_config,
-                status=StatusType.EXPERIMENT_EVALUATION.value,
-                source_id=experiment.id,
-                user=request.user,
-                model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
-                composite_weight_overrides=validated_data.get(
-                    "composite_weight_overrides"
-                ),
-            )
 
-            experiment.user_eval_template_ids.add(user_eval_metric)
+            if save_as_template and (
+                EvalTemplate.objects.filter(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    deleted=False,
+                ).exists()
+                or EvalTemplate.no_workspace_objects.filter(
+                    name=validated_data.get("name"),
+                    owner=OwnerChoices.SYSTEM.value,
+                    deleted=False,
+                ).exists()
+            ):
+                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
+            normalized_config = _with_default_reason_column(normalized_config)
+            with transaction.atomic():
+                if save_as_template:
+                    new_config = copy.deepcopy(template.config or {})
+                    input_config = normalized_config.get("config", {})
+                    input_params = normalized_config.get("params", {})
+                    for key in input_config:
+                        if key in new_config.get("config", {}):
+                            new_config["config"][key]["default"] = input_config[key]
+                    if has_function_params_schema(new_config):
+                        for key, value in input_params.items():
+                            if key in new_config.get("function_params_schema", {}):
+                                new_config["function_params_schema"][key]["default"] = (
+                                    value
+                                )
+                    new_template = EvalTemplate.objects.create(
+                        name=validated_data.get("name"),
+                        description=template.description,
+                        config=new_config,
+                        eval_tags=template.eval_tags,
+                        criteria=template.criteria,
+                        choices=template.choices,
+                        multi_choice=template.multi_choice,
+                        organization=organization,
+                        owner=OwnerChoices.USER.value,
+                        output_type_normalized=template.output_type_normalized,
+                        choice_scores=template.choice_scores,
+                        pass_threshold=template.pass_threshold,
+                    )
+                    template_id = new_template.id
+                    template = new_template
+
+                # Create UserEvalMetric
+                user_eval_metric = UserEvalMetric.objects.create(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    dataset_id=eval_dataset.id,
+                    template_id=template_id,
+                    config=normalized_config,
+                    status=StatusType.EXPERIMENT_EVALUATION.value,
+                    source_id=experiment.id,
+                    user=request.user,
+                    model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+                    composite_weight_overrides=validated_data.get(
+                        "composite_weight_overrides"
+                    ),
+                )
+
+                experiment.user_eval_template_ids.add(user_eval_metric)
 
             if run:
                 experiment.status = StatusType.RUNNING.value
@@ -3736,7 +3913,7 @@ class ExperimentRerunView(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -3772,14 +3949,18 @@ class ExperimentRerunView(APIView):
                     status=StatusType.QUEUED.value
                 )
 
-                workflow_ids = []
+                run_ids: list[str] = []
                 for experiment_id in experiment_ids:
                     try:
                         workflow_id = start_experiment_workflow(
                             experiment_id=str(experiment_id),
                             max_concurrent_rows=max_concurrent_rows,
                         )
-                        workflow_ids.append(workflow_id)
+                        run_ids.append(
+                            workflow_id
+                            if isinstance(workflow_id, str) and workflow_id
+                            else str(experiment_id)
+                        )
                         logger.info(
                             f"Started Temporal workflow {workflow_id} for experiment {experiment_id}"
                         )
@@ -3795,9 +3976,17 @@ class ExperimentRerunView(APIView):
                             status=StatusType.RUNNING.value
                         )
                         process_experiments.apply_async(args=([str(experiment_id)],))
+                        run_ids.append(str(experiment_id))
 
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": run_ids[0] if run_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": run_ids,
+                        "status": StatusType.QUEUED.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
             else:
                 # Use Celery (legacy)
@@ -3806,7 +3995,14 @@ class ExperimentRerunView(APIView):
                 )
                 process_experiments.apply_async(args=(experiment_ids,))
                 return self._gm.success_response(
-                    "Re-Run has started for the experiments."
+                    {
+                        "experiment_id": experiment_ids[0] if experiment_ids else None,
+                        "run_id": experiment_ids[0] if experiment_ids else None,
+                        "experiment_ids": experiment_ids,
+                        "run_ids": list(experiment_ids),
+                        "status": StatusType.RUNNING.value,
+                        "message": "Re-Run has started for the experiments.",
+                    }
                 )
 
         except Exception as e:
@@ -3999,14 +4195,14 @@ class ExperimentsTableV2View(APIView):
 
         serializer = ExperimentDetailV2Serializer(
             experiment,
-            context={"organization_id": str(organization.id)},
+            context={"organization_id": str(organization.id), "request": request},
         )
         return self._gm.success_response(serializer.data)
 
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentCreateV2ResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4050,42 +4246,28 @@ class ExperimentsTableV2View(APIView):
             validated_prompt_versions = {}
             validated_agent_versions = {}
             if experiment_type == "llm":
-                from agent_playground.models.graph_version import GraphVersion as GV
-
                 for entry in data["prompt_config"]:
                     is_agent = bool(entry.get("agent_id")) and bool(
                         entry.get("agent_version")
                     )
 
                     if is_agent:
-                        try:
-                            gv = GV.no_workspace_objects.select_related("graph").get(
-                                id=entry["agent_version"],
-                                graph__organization=organization,
-                            )
-                        except GV.DoesNotExist:
-                            return self._gm.bad_request(
-                                f"Agent version {entry['agent_version']} not found."
-                            )
-
-                        if str(gv.graph_id) != str(entry["agent_id"]):
-                            return self._gm.bad_request(
-                                "Selected agent version does not belong to the selected agent."
-                            )
-                        if gv.status == "draft":
-                            return self._gm.bad_request(
-                                f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                            )
+                        # The pair must be a live agent of the dataset's
+                        # workspace; a draft raises ValueError (answered 400).
+                        gv = resolve_agent_version(
+                            dataset.id,
+                            entry["agent_id"],
+                            entry["agent_version"],
+                            workspace=getattr(request, "workspace", None),
+                        )
 
                         validated_agent_versions[entry["agent_version"]] = gv
                     else:
                         try:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         except PromptVersion.DoesNotExist:
                             return self._gm.bad_request(
                                 f"PromptVersion {entry['prompt_version']} not found."
@@ -4110,7 +4292,9 @@ class ExperimentsTableV2View(APIView):
             # the experiment, its snapshot or its configs are written.
             try:
                 _check_eval_entries_before_write(
-                    data.get("user_eval_metrics", []), organization
+                    data.get("user_eval_metrics", []),
+                    organization,
+                    request=request,
                 )
             except _EvalTemplateOutOfScope:
                 return self._gm.not_found("Eval template not found")
@@ -4145,14 +4329,13 @@ class ExperimentsTableV2View(APIView):
 
                 if is_agent:
                     # Agent entry → one EDT + one EAC
-                    from agent_playground.models.graph_version import GraphVersion as GV
-
                     gv = validated_agent_versions.get(entry["agent_version"])
                     if not gv:
-                        gv = GV.no_workspace_objects.select_related("graph").get(
-                            id=entry["agent_version"],
-                            graph_id=entry["agent_id"],
-                            graph__organization=organization,
+                        gv = resolve_agent_version(
+                            dataset.id,
+                            entry["agent_id"],
+                            entry["agent_version"],
+                            workspace=getattr(request, "workspace", None),
                         )
 
                     agent_name = (
@@ -4213,12 +4396,10 @@ class ExperimentsTableV2View(APIView):
                             entry["prompt_version"]
                         )
                         if not prompt_version:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         prompt_template = prompt_version.original_template
 
                     # Resolve voice_input_column for STT
@@ -4313,6 +4494,7 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, snapshot_dataset)
 
             # Start V2 Temporal workflow
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_v2_workflow
 
@@ -4332,12 +4514,25 @@ class ExperimentsTableV2View(APIView):
                     error=str(e),
                 )
 
-            # Carry the id in the message: the response contract is
-            # {status, result: str}, and without the id a caller that just
-            # created an experiment has no handle to poll it with. Keeping it
-            # inside `result` avoids changing the published response shape.
             return self._gm.success_response(
-                f"Experiment created successfully. experiment_id={experiment.id}"
+                {
+                    "id": str(experiment.id),
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id,
+                    "name": experiment.name,
+                    "status": experiment.status,
+                    "dataset_id": str(experiment.dataset_id),
+                    "snapshot_dataset_id": (
+                        str(experiment.snapshot_dataset_id)
+                        if experiment.snapshot_dataset_id
+                        else None
+                    ),
+                    "experiment_type": experiment.experiment_type,
+                    "workflow_id": workflow_id,
+                    "message": (
+                        f"Experiment created successfully. experiment_id={experiment.id}"
+                    ),
+                }
             )
 
         except ValueError as e:
@@ -4370,10 +4565,8 @@ class ExperimentsTableV2View(APIView):
         )
 
         try:
-            experiment = ExperimentsTable.objects.get(
+            experiment = _scoped_experiment_queryset(request, organization).get(
                 id=experiment_id,
-                dataset__organization=organization,
-                deleted=False,
             )
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
@@ -4388,13 +4581,20 @@ class ExperimentsTableV2View(APIView):
                     for metric in experiment.user_eval_template_ids.all()
                 }
                 _check_eval_entries_before_write(
-                    data["user_eval_metrics"], organization, stored_metrics
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
                 )
             # New or changed prompt and agent refs are checked here too, before
             # the column change and the config writes below.
             if "prompt_config" in data:
                 _check_config_entries_before_write(
-                    experiment, data["prompt_config"], organization
+                    experiment,
+                    data["prompt_config"],
+                    organization,
+                    workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
             # --- Update column_id with change detection ---
@@ -4438,6 +4638,8 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data["prompt_config"],
                     organization,
+                    workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
                 # Pre-create eval columns for NEW EDTs so the FE can
@@ -4498,7 +4700,7 @@ class ExperimentsTableV2View(APIView):
 
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id)},
+                context={"organization_id": str(organization.id), "request": request},
             )
             return self._gm.success_response(exp_serializer.data)
 
@@ -4674,6 +4876,69 @@ def _translate_single_mapping_value(value, column_mapping):
     return value  # No mapping found — keep original
 
 
+def _validate_experiment_eval_mapping_columns(
+    mapping, eval_dataset, *, is_snapshot: bool = False
+):
+    """Reject column UUIDs in ``mapping`` that do not belong to ``eval_dataset``."""
+    if not isinstance(mapping, dict) or eval_dataset is None:
+        return
+
+    from uuid import UUID as _UUID
+
+    from model_hub.views.eval_runner import (
+        _extract_column_id_and_path,
+        _is_knowledge_base_uuid,
+        _is_special_mapping_value,
+    )
+
+    candidate_uuids: list[str] = []
+    raw_by_norm: dict[str, str] = {}
+    for raw_val in mapping.values():
+        items = raw_val if isinstance(raw_val, list) else [raw_val]
+        for item in items:
+            if not item or not isinstance(item, str):
+                continue
+            stripped = item.strip()
+            if not stripped or _is_special_mapping_value(stripped):
+                continue
+            if "{{" in stripped and "}}" in stripped:
+                continue
+            base_ref, _ = _extract_column_id_and_path(stripped)
+            if not base_ref or not isinstance(base_ref, str):
+                continue
+            try:
+                norm_uuid = str(_UUID(base_ref))
+            except (ValueError, AttributeError):
+                continue
+            if _is_knowledge_base_uuid(norm_uuid, eval_dataset):
+                continue
+            if norm_uuid not in raw_by_norm:
+                candidate_uuids.append(norm_uuid)
+                raw_by_norm[norm_uuid] = base_ref
+
+    if not candidate_uuids:
+        return
+
+    valid_ids = {
+        str(col_id)
+        for col_id in Column.objects.filter(
+            dataset=eval_dataset,
+            id__in=candidate_uuids,
+            deleted=False,
+        ).values_list("id", flat=True)
+    }
+    invalid_ids = [raw_by_norm[uid] for uid in candidate_uuids if uid not in valid_ids]
+    if invalid_ids:
+        scope = "snapshot dataset" if is_snapshot else "dataset"
+        joined = ", ".join(f"'{cid}'" for cid in invalid_ids)
+        label = "ID" if len(invalid_ids) == 1 else "IDs"
+        verb = "does" if len(invalid_ids) == 1 else "do"
+        raise ValueError(
+            f"Invalid column {label} {joined} in evaluation mapping: "
+            f"{verb} not belong to the experiment's {scope}."
+        )
+
+
 def _validate_eval_metric_mapping(template, config):
     from model_hub.utils.eval_validators import (
         get_required_mapping_keys_for_template,
@@ -4699,6 +4964,22 @@ def _kb_id_in_organization(kb_id, organization):
     ).exists()
 
 
+def _stored_eval_params_unchanged(stored: Any, entry: dict[str, Any]) -> bool:
+    """True when an existing metric keeps its template and its stored params.
+
+    Rows saved before params were checked may hold no params. Sending such a
+    row back unchanged must neither fail the params check nor re-run the eval.
+    Absent, None and empty params count as equal.
+    """
+    if stored is None:
+        return False
+    if str(stored.template_id) != str(entry.get("template_id")):
+        return False
+    stored_params = (stored.config or {}).get("params") or {}
+    incoming_params = (entry.get("config") or {}).get("params") or {}
+    return stored_params == incoming_params
+
+
 class _EvalTemplateOutOfScope(ValueError):
     """An eval template that is neither built-in nor owned by the organization."""
 
@@ -4707,13 +4988,16 @@ def _check_eval_entries_before_write(
     eval_entries: list[dict[str, Any]],
     organization: Any,
     stored_by_id: dict[str, Any] | None = None,
+    *,
+    request: Any = None,
 ) -> dict[str, EvalTemplate]:
     """Check every eval entry before any experiment or eval metric write.
 
     Every knowledge base must be in the organization, every template must be
     built-in or owned by the organization, and every required mapping key must
     be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
-    keeps its stored kb_id is left as is, so older rows keep working.
+    keeps its stored kb_id, or its template and stored params, is left as is
+    for that check, so older rows keep working.
 
     Returns the templates keyed by template id. Raises ValueError on the first
     refusal; a template refusal raises _EvalTemplateOutOfScope.
@@ -4732,7 +5016,9 @@ def _check_eval_entries_before_write(
         template_key = str(entry["template_id"])
         if template_key in templates:
             continue
-        template = _scoped_eval_template(organization, entry["template_id"])
+        template = _scoped_eval_template(
+            organization, entry["template_id"], request=request
+        )
         if template is None:
             raise _EvalTemplateOutOfScope("Eval template not found")
         templates[template_key] = template
@@ -4740,9 +5026,12 @@ def _check_eval_entries_before_write(
     # Mapping translation to snapshot column ids keeps keys and empty values,
     # so checking the incoming mapping gives the same answer as the helpers.
     for entry in eval_entries:
-        _validate_eval_metric_mapping(
-            templates[str(entry["template_id"])], entry.get("config")
-        )
+        template = templates[str(entry["template_id"])]
+        _validate_eval_metric_mapping(template, entry.get("config"))
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        if _stored_eval_params_unchanged(stored, entry):
+            continue
+        normalize_eval_runtime_config(template.config, entry.get("config"))
     return templates
 
 
@@ -4750,17 +5039,21 @@ def _check_config_entries_before_write(
     experiment: Any,
     config_entries: list[dict[str, Any]],
     organization: Any,
+    *,
+    workspace: Any = None,
+    request: Any = None,
 ) -> None:
     """Check prompt and agent refs before any V2 experiment update write.
 
     Runs the lookups of _diff_and_update_configs ahead of the column, config
-    and eval writes, with the same messages. As there, an entry that keeps its
-    stored refs reuses them and only new or changed refs are looked up.
+    and eval writes, with the same messages. An entry can reuse its stored
+    agent refs only if its id occurs once: the diff applies entries in order.
+    Agent refs resolve in the workspace that holds the experiment's dataset;
+    ``workspace`` is the request's workspace and, when given, must be that one.
     Raises ValueError on the first refusal.
     """
     if experiment.experiment_type != "llm":
         return
-    from agent_playground.models.graph_version import GraphVersion as GV
 
     stored_epc_rows = ExperimentPromptConfig.objects.filter(
         experiment_dataset__experiment=experiment,
@@ -4771,34 +5064,28 @@ def _check_config_entries_before_write(
         experiment_dataset__experiment=experiment,
         experiment_dataset__deleted=False,
     )
-    stored_eacs: dict[str, Any] = {str(eac.id): eac for eac in stored_eac_rows}
+    stored_agent_refs = {
+        str(eac.id): (str(eac.graph_id), str(eac.graph_version_id))
+        for eac in stored_eac_rows
+    }
+    id_counts = Counter(str(e["id"]) for e in config_entries if e.get("id"))
 
     for entry in config_entries:
         entry_id = str(entry["id"]) if entry.get("id") else None
         if entry.get("agent_id") and entry.get("agent_version"):
-            stored_eac = stored_eacs.get(entry_id) if entry_id else None
             incoming_agent_refs = (str(entry["agent_id"]), str(entry["agent_version"]))
-            if stored_eac is not None and incoming_agent_refs == (
-                str(stored_eac.graph_id),
-                str(stored_eac.graph_version_id),
+            if (
+                entry_id
+                and id_counts[entry_id] == 1
+                and incoming_agent_refs == stored_agent_refs.get(entry_id)
             ):
                 continue
-            gv = (
-                GV.no_workspace_objects.select_related("graph")
-                .filter(
-                    id=entry["agent_version"],
-                    graph_id=entry["agent_id"],
-                    graph__organization=organization,
-                )
-                .first()
+            resolve_agent_version(
+                experiment.dataset_id,
+                entry["agent_id"],
+                entry["agent_version"],
+                workspace=workspace,
             )
-            if gv is None:
-                raise ValueError(f"Agent version {entry['agent_version']} not found.")
-            if gv.status == "draft":
-                raise ValueError(
-                    f"Agent '{gv.graph.name} v{gv.version_number}' is in draft "
-                    "state and cannot be used in experiments."
-                )
             continue
 
         if not entry.get("prompt_id"):
@@ -4817,18 +5104,34 @@ def _check_config_entries_before_write(
             prompt_template = stored_epc.prompt_template
             prompt_version = stored_epc.prompt_version
         else:
-            prompt_template = PromptTemplate.objects.filter(
-                id=entry["prompt_id"],
-                organization=organization,
-            ).first()
+            effective_workspace = workspace or getattr(
+                experiment.dataset, "workspace", None
+            )
+            prompt_template = (
+                _scoped_prompt_template_queryset(
+                    organization,
+                    request=request,
+                    workspace=effective_workspace,
+                )
+                .filter(id=entry["prompt_id"])
+                .first()
+            )
             if prompt_template is None:
                 raise ValueError(f"Prompt {entry['prompt_id']} not found.")
             prompt_version_id = entry.get("prompt_version")
             if prompt_version_id:
-                prompt_version = PromptVersion.objects.filter(
-                    id=prompt_version_id,
-                    original_template__organization=organization,
-                ).first()
+                prompt_version = (
+                    _scoped_prompt_version_queryset(
+                        organization,
+                        request=request,
+                        workspace=effective_workspace,
+                    )
+                    .filter(
+                        id=prompt_version_id,
+                        original_template=prompt_template,
+                    )
+                    .first()
+                )
                 if prompt_version is None:
                     raise ValueError(f"PromptVersion {prompt_version_id} not found.")
         if prompt_version is not None and prompt_version.is_draft:
@@ -4893,6 +5196,7 @@ def _create_eval_metrics_inline(
             }
 
         _validate_eval_metric_mapping(template, config)
+        config = normalize_eval_runtime_config(template.config, config)
 
         metric = UserEvalMetric.objects.create(
             name=entry["name"],
@@ -5137,7 +5441,9 @@ def _update_epc_fields(
     epc.save()
 
 
-def _diff_and_update_configs(experiment, new_entries, organization):
+def _diff_and_update_configs(
+    experiment, new_entries, organization, *, workspace=None, request=None
+):
     """Diff old EPC/EAC configs with new entries using ID-based matching.
 
     For each entry in new_entries:
@@ -5195,25 +5501,11 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     eac.graph_version_id
                 ) != str(entry["agent_version"])
                 if changed:
-                    from agent_playground.models.graph_version import GraphVersion as GV
-
-                    gv = (
-                        GV.no_workspace_objects.select_related("graph")
-                        .filter(
-                            id=entry["agent_version"],
-                            graph_id=entry["agent_id"],
-                            graph__organization=organization,
-                        )
-                        .first()
+                    gv = resolve_agent_version(
+                        experiment.dataset_id,
+                        entry["agent_id"],
+                        entry["agent_version"],
                     )
-                    if gv is None:
-                        raise ValueError(
-                            f"Agent version {entry['agent_version']} not found."
-                        )
-                    if gv.status == "draft":
-                        raise ValueError(
-                            f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                        )
 
                     eac.graph_id = entry["agent_id"]
                     eac.graph_version_id = entry["agent_version"]
@@ -5227,26 +5519,13 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     rerun_agent_ids.append(entry_id)
             else:
                 # NEW agent → create EDT + EAC + output columns
-                from agent_playground.models.graph_version import GraphVersion as GV
                 from model_hub.views.experiment_runner import ExperimentRunner
 
-                gv = (
-                    GV.no_workspace_objects.select_related("graph")
-                    .filter(
-                        id=entry["agent_version"],
-                        graph_id=entry["agent_id"],
-                        graph__organization=organization,
-                    )
-                    .first()
+                gv = resolve_agent_version(
+                    experiment.dataset_id,
+                    entry["agent_id"],
+                    entry["agent_version"],
                 )
-                if gv is None:
-                    raise ValueError(
-                        f"Agent version {entry['agent_version']} not found."
-                    )
-                if gv.status == "draft":
-                    raise ValueError(
-                        f"Agent '{gv.graph.name} v{gv.version_number}' is in draft state and cannot be used in experiments."
-                    )
                 agent_name = (
                     entry.get("name") or f"{gv.graph.name} v{gv.version_number}"
                 )
@@ -5323,18 +5602,34 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     prompt_template = existing_epc.prompt_template
                     prompt_version = existing_epc.prompt_version
                 else:
-                    prompt_template = PromptTemplate.objects.filter(
-                        id=entry["prompt_id"],
-                        organization=organization,
-                    ).first()
+                    effective_workspace = workspace or getattr(
+                        experiment.dataset, "workspace", None
+                    )
+                    prompt_template = (
+                        _scoped_prompt_template_queryset(
+                            organization,
+                            request=request,
+                            workspace=effective_workspace,
+                        )
+                        .filter(id=entry["prompt_id"])
+                        .first()
+                    )
                     if prompt_template is None:
                         raise ValueError(f"Prompt {entry['prompt_id']} not found.")
                     prompt_version_id = entry.get("prompt_version")
                     if prompt_version_id:
-                        prompt_version = PromptVersion.objects.filter(
-                            id=prompt_version_id,
-                            original_template__organization=organization,
-                        ).first()
+                        prompt_version = (
+                            _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                                workspace=effective_workspace,
+                            )
+                            .filter(
+                                id=prompt_version_id,
+                                original_template=prompt_template,
+                            )
+                            .first()
+                        )
                         if prompt_version is None:
                             raise ValueError(
                                 f"PromptVersion {prompt_version_id} not found."
@@ -5457,11 +5752,18 @@ def _diff_and_update_configs(experiment, new_entries, organization):
     return rerun_prompt_ids, rerun_agent_ids
 
 
-def _has_eval_changed(metric, entry, translated_mapping):
+def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None):
     """Check if any field on an eval metric has changed."""
     old_mapping = (metric.config or {}).get("mapping", {})
     old_config_inner = (metric.config or {}).get("config", {})
-    new_config_inner = (entry.get("config") or {}).get("config", {})
+    old_params = (metric.config or {}).get("params") or {}
+    incoming_cfg = (
+        normalized_config
+        if normalized_config is not None
+        else (entry.get("config") or {})
+    )
+    new_config_inner = incoming_cfg.get("config", {})
+    new_params = incoming_cfg.get("params") or {}
 
     if str(metric.template_id) != str(entry["template_id"]):
         return True
@@ -5472,6 +5774,8 @@ def _has_eval_changed(metric, entry, translated_mapping):
     if json.dumps(old_config_inner, sort_keys=True) != json.dumps(
         new_config_inner, sort_keys=True
     ):
+        return True
+    if json.dumps(old_params, sort_keys=True) != json.dumps(new_params, sort_keys=True):
         return True
     if (metric.model or "") != (entry.get("model") or ""):
         return True
@@ -5526,14 +5830,25 @@ def _diff_and_update_evals(
             if template is None:
                 raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
+            if _stored_eval_params_unchanged(metric, entry):
+                # Unchanged params stay as stored, so a row saved before
+                # params were checked keeps working and does not re-run.
+                normalized_config = _with_default_reason_column(entry["config"])
+            else:
+                normalized_config = normalize_eval_runtime_config(
+                    template.config, _with_default_reason_column(entry["config"])
+                )
+            normalized_config["mapping"] = incoming_mapping
 
-            if _has_eval_changed(metric, entry, incoming_mapping):
+            if _has_eval_changed(
+                metric, entry, incoming_mapping, normalized_config=normalized_config
+            ):
                 # Update in-place — same metric ID → same column source_ids → no duplicates
-                new_config = _with_default_reason_column(entry["config"])
-                new_config["mapping"] = incoming_mapping
                 metric.name = entry["name"]
+                if str(metric.template_id) != str(entry["template_id"]):
+                    metric.pinned_version = None
                 metric.template_id = entry["template_id"]
-                metric.config = new_config
+                metric.config = normalized_config
                 metric.model = entry.get("model", "")
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
@@ -5643,6 +5958,22 @@ def get_v2_output_format(experiment):
         experiment_dataset__deleted=False,
     ).first()
     return epc.output_format if epc else "string"
+
+
+def _rows_output_format(experiment, is_v2, deadline):
+    """Experiment-level output format reported by the rows view.
+
+    V2 experiments keep their configs in ExperimentPromptConfig and save the
+    deprecated ``prompt_config`` JSON as ``[]``, so reading that JSON reported
+    "text" for every V2 experiment and the Data tab never offered Show Diff.
+    """
+    if is_v2:
+        deadline.before_query()
+        return get_v2_output_format(experiment)
+    try:
+        return (experiment.prompt_config or [{}])[0].get("output_format", "text")
+    except Exception:
+        return "text"
 
 
 def get_working_dataset(experiment):
@@ -5819,7 +6150,7 @@ class ExperimentRerunV2View(APIView):
     @validated_request(
         request_serializer=ExperimentRerunRequestSerializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentRerunStartResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -5850,19 +6181,39 @@ class ExperimentRerunV2View(APIView):
 
             from tfc.temporal.experiments import start_experiment_v2_workflow
 
+            run_ids_by_exp: dict[str, str] = {}
             for experiment in experiments:
+                exp_id_str = str(experiment.id)
                 try:
-                    start_experiment_v2_workflow(
-                        experiment_id=str(experiment.id),
+                    started_id = start_experiment_v2_workflow(
+                        experiment_id=exp_id_str,
                         max_concurrent_rows=max_concurrent_rows,
+                    )
+                    run_ids_by_exp[exp_id_str] = (
+                        started_id
+                        if isinstance(started_id, str) and started_id
+                        else exp_id_str
                     )
                     logger.info(f"Started V2 workflow for experiment {experiment.id}")
                 except Exception as e:
+                    run_ids_by_exp[exp_id_str] = exp_id_str
                     logger.exception(
                         f"Failed V2 workflow for experiment {experiment.id}: {e}"
                     )
 
-            return self._gm.success_response("Re-Run has started for the experiments.")
+            ordered_run_ids = [
+                run_ids_by_exp.get(exp_id, exp_id) for exp_id in experiment_ids
+            ]
+            return self._gm.success_response(
+                {
+                    "experiment_id": experiment_ids[0] if experiment_ids else None,
+                    "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                    "experiment_ids": experiment_ids,
+                    "run_ids": ordered_run_ids,
+                    "status": StatusType.QUEUED.value,
+                    "message": "Re-Run has started for the experiments.",
+                }
+            )
 
         except Exception as e:
             logger.exception(f"Error in re-run experiment: {str(e)}")

@@ -14,9 +14,11 @@ from django.db import (
     transaction,
 )
 from django.db.models import Q
+from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
 from tfc.utils.media_tools import MediaToolUnavailable
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 try:
@@ -164,6 +166,7 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
 
         updated = 0
         created = 0
+        eval_column_id_set = set(eval_column_ids)
         for column_id in eval_column_ids + reason_column_ids:
             u, c = bulk_update_or_create_cells(
                 row_ids,
@@ -172,6 +175,7 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
                 new_values,
                 user_eval_metric_id=str(user_eval_metric.id),
                 skip_completed=True,
+                preserve_existing_value=column_id in eval_column_id_set,
             )
             updated += u
             created += c
@@ -261,7 +265,9 @@ def process_single_evaluation(user_eval_metric):
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _err_msg = (
                 "Agent evaluations are not available on your plan. "
                 "Use LLM-as-a-Judge or Code evaluations instead."
@@ -297,7 +303,9 @@ def process_single_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -307,18 +315,28 @@ def process_single_evaluation(user_eval_metric):
         "dataset_id": str(user_eval_metric.dataset.id),
         "source": "dataset",
     }
-    try:
-        version = EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric)
-        if version:
-            source_configs["version_id"] = str(version.id)
-            source_configs["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="dataset_eval",
-            eval_id=str(eval_id),
-            exc_info=True,
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+
+    version = resolve_version_for_tracking(
+        lambda: EvalTemplateVersion.objects.resolve_for_metric(user_eval_metric),
+        path="tasks.user_evaluation.process_single_evaluation",
+        pinned=bool(getattr(user_eval_metric, "pinned_version_id", None)),
+        eval_id=str(getattr(user_eval_metric, "id", "")),
+    )
+    if version:
+        from model_hub.services.eval_template_as_of import (
+            validate_pinned_version_template,
         )
+
+        if build_from_version_enabled():
+            validate_pinned_version_template(
+                version, getattr(user_eval_metric, "template_id", None)
+            )
+        source_configs["version_id"] = str(version.id)
+        source_configs["version_number"] = version.version_number
 
     runner = EvaluationRunner(
         user_eval_metric_id=user_eval_metric.id,
@@ -379,14 +397,18 @@ def process_single_evaluation(user_eval_metric):
                 "process_single_evaluation_skipped_dependent_prompt",
                 eval_id=str(user_eval_metric.id),
             )
+            now = timezone.now()
             user_eval_metric.status = StatusType.NOT_STARTED.value
-            user_eval_metric.save()
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.NOT_STARTED.value,
+                updated_at=now,
+            )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_single_evaluation_error",
             eval_id=str(eval_id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -462,7 +484,9 @@ def process_experiment_evaluation(user_eval_metric):
         usage_check = check_usage(str(user_eval_metric.organization.id), api_call_type)
         if not usage_check.allowed:
             user_eval_metric.status = StatusType.FAILED.value
-            user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
@@ -507,12 +531,12 @@ def process_experiment_evaluation(user_eval_metric):
                 experiment_id=str(experiment_id),
             )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_experiment_evaluation_error",
             experiment_id=str(experiment_id),
             eval_metric_id=str(user_eval_metric.id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -570,7 +594,11 @@ def execute_evaluation():
             process_evaluation_single_task.apply_async(args=(eval,))
 
     except Exception as e:
-        logger.error(f"Fatal error in execute_evaluation: {str(e)}")
+        logger.error(
+            "execute_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         raise
 
 
@@ -578,11 +606,26 @@ def execute_evaluation():
 def process_evaluation_single_task(evaluation):
     close_old_connections()
 
-    # select_related avoids an N+1 when resolve_for_metric touches
-    # pinned_version/template during version stamping.
-    eval_obj = UserEvalMetric.objects.select_related(
-        "dataset", "template", "pinned_version"
-    ).get(id=evaluation["eval_id"])
+    if evaluation.get("type") == "summary_run":
+        from model_hub.services.experiment_summary import process_summary_result
+
+        try:
+            return process_summary_result(evaluation["result_id"])
+        finally:
+            close_old_connections()
+
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    # Only join pinned_version when building from saved versions is enabled so
+    # switch-off version-table outages stay inside resolve_version_for_tracking.
+    metric_related = (
+        ("dataset", "template", "pinned_version")
+        if build_from_version_enabled()
+        else ("dataset", "template")
+    )
+    eval_obj = UserEvalMetric.objects.select_related(*metric_related).get(
+        id=evaluation["eval_id"]
+    )
     logger.info(f"Processing evaluation {eval_obj.id}")
 
     if evaluation["type"] == "single":
@@ -754,9 +797,12 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             f"Completed processing batch of {len(row_ids)} rows for column {column_id}"
         )
 
-    except Exception as e:
-        logger.exception(
-            f"Error in process_eval_batch_async_task for column {column_id}: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - task boundary; sanitized log
+        logger.error(
+            "process_eval_batch_async_task_failed",
+            column_id=str(column_id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
     finally:
         close_old_connections()
@@ -1190,7 +1236,14 @@ def _get_input_keys(input_data):
 def trigger_error_localization_for_standalone(evaluation: Evaluation):
     try:
         input_keys = _get_input_keys(evaluation.input_data)
-        input_types = _get_input_type(evaluation.input_data)
+        # Type detection fetches URL inputs, so the SDK request leaves it to
+        # the localizer worker (empty = not detected yet). Non-dict input
+        # fails here as before.
+        input_types = (
+            {}
+            if isinstance(evaluation.input_data, dict)
+            else _get_input_type(evaluation.input_data)
+        )
 
         workspace = evaluation.workspace
         if not workspace:
@@ -1240,6 +1293,29 @@ def trigger_error_localization_for_standalone(evaluation: Evaluation):
         )
 
 
+# The task metadata key that holds the usage event id of the task's
+# localization.
+_USAGE_EVENT_ID = "usage_event_id"
+
+
+def _usage_event_metadata(usage_event_id: str | None) -> dict:
+    """The task's metadata entry for ``usage_event_id``, the id the evaluation
+    step that made the task keyed its localization to; nothing when it has
+    none, so the localization gets a fresh event id and is billed."""
+    return {_USAGE_EVENT_ID: usage_event_id} if usage_event_id else {}
+
+
+def _stored_usage_event_id(task: ErrorLocalizerTask) -> str | None:
+    """The usage event id the task's localization emits under: the one stored
+    when the task was made. A localization of the task that runs again in the
+    same evaluation run (a retry of the evaluation or of the localization)
+    emits the same id and is billed once. None when the task holds none; the
+    localization then gets a fresh event id and is billed."""
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    value = metadata.get(_USAGE_EVENT_ID)
+    return value if isinstance(value, str) and value else None
+
+
 def trigger_error_localization_for_playground(
     eval_template: EvalTemplate,
     log: "APICallLog",
@@ -1247,6 +1323,7 @@ def trigger_error_localization_for_playground(
     mapping: dict,
     eval_explanation: str,
     eval_config: dict | None = None,
+    usage_event_id: str | None = None,
 ) -> None:
     try:
         """
@@ -1287,6 +1364,8 @@ def trigger_error_localization_for_playground(
             task.error_message = error_message
             metadata = task.metadata or {}
             metadata.update({"pass_threshold": pass_threshold})
+            metadata.pop(_USAGE_EVENT_ID, None)
+            metadata.update(_usage_event_metadata(usage_event_id))
             task.metadata = metadata
         except ErrorLocalizerTask.DoesNotExist:
             task = ErrorLocalizerTask(
@@ -1303,7 +1382,10 @@ def trigger_error_localization_for_playground(
                 workspace=workspace,
                 status=initial_status,
                 error_message=error_message,
-                metadata={"pass_threshold": pass_threshold},
+                metadata={
+                    "pass_threshold": pass_threshold,
+                    **_usage_event_metadata(usage_event_id),
+                },
             )
 
         task.save()
@@ -1320,6 +1402,7 @@ def trigger_error_localization_for_simulate(
     mapping: dict,
     eval_explanation: str,
     log_id: str | None = None,
+    usage_event_id: str | None = None,
 ) -> None:
     try:
         """
@@ -1399,6 +1482,9 @@ def trigger_error_localization_for_simulate(
                     "eval_config_id": str(eval_config.id),
                     "simulation_audio": simulation_audio,
                     "pass_threshold": resolve_pass_threshold(eval_template, config),
+                    # Each evaluation replaces the metadata: a rerun stores
+                    # its own run's key, and an unknown run stores none.
+                    **_usage_event_metadata(usage_event_id),
                 },
                 "status": initial_status,
                 "error_message": error_message,
@@ -1451,6 +1537,15 @@ def process_single_error_localization(task_id):
             task.workspace = Workspace.objects.get(
                 organization=task.organization, is_default=True, is_active=True
             )
+        if (
+            task.source == ErrorLocalizerSource.STANDALONE
+            and not task.input_types
+            and isinstance(task.input_data, dict)
+            and task.input_data
+        ):
+            # Standalone evaluations leave type detection to this worker.
+            task.input_types = _get_input_type(task.input_data)
+            task.save(update_fields=["input_types"])
         # Pre-check: enforce free tier limits
         try:
             from ee.usage.services.metering import check_usage
@@ -1593,13 +1688,13 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
             if not actual_cost:
                 error_agent = getattr(localizer, "error_agent", None)
                 error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
@@ -1608,8 +1703,12 @@ def process_single_error_localization(task_id):
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                from evaluations.usage_step import usage_event_id_kwargs
+
+                _event_id = _stored_usage_event_id(task)
                 emit(
                     UsageEvent(
+                        **usage_event_id_kwargs(_event_id),
                         org_id=str(task.organization.id),
                         event_type=BillingEventType.ERROR_LOCALIZER,
                         amount=credits,

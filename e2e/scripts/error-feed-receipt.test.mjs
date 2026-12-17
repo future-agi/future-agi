@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { errorFeedLegSpecs, errorFeedSpecWeight, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
-import { legManifest, reconcile, wholeManifest } from './error-feed-receipt.mjs';
+import { errorFeedLegSpecs, errorFeedSpecWeight, errorFeedSpecWeights, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
+import { legManifest, reconcile, sanitizedFailure, wholeManifest } from './error-feed-receipt.mjs';
 
 const manifest = { 'one.spec.ts': ['CASE'] };
 const pass = { status: 'passed', retry: 0, duration: 17, attachments: ['private'] };
@@ -106,6 +106,80 @@ test('the plan is a function of the specs on disk, weighted by their budgets', t
   assert.throws(() => errorFeedLegSpecs('0/2', dir), /E2E_SHARD must be k\/N/);
 });
 
+// The same five specs as above: by budget the long spec fills one leg.
+function weighedSpecs(t, durations) {
+  const dir = mkdtempSync(join(tmpdir(), 'error-feed-weights-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'flows/error-feed'), { recursive: true });
+  mkdirSync(join(dir, 'harness'), { recursive: true });
+  const spec = budget => `import { test } from '../../lib/error-feed-fixtures';\ntest.setTimeout(${budget});`;
+  writeFileSync(join(dir, 'flows/error-feed/long.spec.ts'), spec('1_440_000'));
+  for (const name of ['a', 'b', 'c']) writeFileSync(join(dir, `flows/error-feed/${name}.spec.ts`), spec('400_000'));
+  writeFileSync(join(dir, 'harness/source.spec.ts'), "test.skip(process.env.E2E_STACK !== 'error-feed', 'entitled');");
+  if (durations !== undefined) {
+    writeFileSync(join(dir, '.error-feed-durations.json'),
+      typeof durations === 'string' ? durations : JSON.stringify(durations));
+  }
+  return dir;
+}
+const BY_BUDGET = [['flows/error-feed/long.spec.ts'],
+  ['flows/error-feed/a.spec.ts', 'flows/error-feed/b.spec.ts', 'flows/error-feed/c.spec.ts', 'harness/source.spec.ts']];
+
+test('recorded seconds, not budgets, weigh the legs when the durations file has them', t => {
+  const durations = { 'flows/error-feed/a.spec.ts': 100, 'flows/error-feed/b.spec.ts': 100,
+    'flows/error-feed/c.spec.ts': 100, 'flows/error-feed/long.spec.ts': 10, 'harness/source.spec.ts': 10 };
+  const dir = weighedSpecs(t, durations);
+  assert.deepEqual(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir), durations);
+  // Longest first to the least loaded leg: a, b, c, then the two 10 s specs.
+  assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), [
+    ['flows/error-feed/a.spec.ts', 'flows/error-feed/c.spec.ts'],
+    ['flows/error-feed/b.spec.ts', 'flows/error-feed/long.spec.ts', 'harness/source.spec.ts']]);
+  assert.throws(() => errorFeedLegSpecs('6/6', dir), /has no spec files/);
+});
+
+test('without a record for any entitled spec, every spec weighs its budget', t => {
+  // No file, an empty one, or one naming only other specs: the budget split, never mixed units.
+  for (const durations of [undefined, {}, { 'flows/error-feed/gone.spec.ts': 500 },
+    { 'flows/error-feed/a.spec.ts': 0 }]) {
+    const dir = weighedSpecs(t, durations);
+    assert.equal(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir)['flows/error-feed/long.spec.ts'],
+      1_440_000, JSON.stringify(durations));
+    assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), BY_BUDGET,
+      JSON.stringify(durations));
+  }
+  // A durations file that is not an object of spec to seconds fails instead of falling back.
+  const broken = weighedSpecs(t, '[1, 2]');
+  assert.throws(() => errorFeedLegSpecs('1/2', broken), /must be an object/);
+});
+
+test('a spec without recorded seconds counts as the median recorded spec, not its budget', t => {
+  // c and the harness have no record: each weighs the median of 10, 100, 100.
+  const durations = { 'flows/error-feed/a.spec.ts': 100, 'flows/error-feed/b.spec.ts': 100,
+    'flows/error-feed/long.spec.ts': 10 };
+  const dir = weighedSpecs(t, durations);
+  assert.deepEqual(errorFeedSpecWeights(listEntitledErrorFeedSpecs(dir), dir), durations);
+  assert.deepEqual([1, 2].map(index => errorFeedLegSpecs(`${index}/2`, dir)), [
+    ['flows/error-feed/a.spec.ts', 'flows/error-feed/c.spec.ts', 'flows/error-feed/long.spec.ts'],
+    ['flows/error-feed/b.spec.ts', 'harness/source.spec.ts']]);
+});
+
+test('the committed durations name only entitled specs on disk, in whole seconds', () => {
+  const file = new URL('../.error-feed-durations.json', import.meta.url);
+  const durations = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(durations && typeof durations === 'object' && !Array.isArray(durations));
+  const all = listEntitledErrorFeedSpecs();
+  const keys = Object.keys(durations);
+  assert.deepEqual(keys, [...keys].sort(), 'keys are sorted');
+  // A renamed or deleted spec must leave the file with it, so the file cannot go stale silently.
+  for (const key of keys) assert.ok(all.includes(key), `${key} is not an entitled Error Feed spec on disk`);
+  for (const [key, seconds] of Object.entries(durations)) assert.ok(Number.isInteger(seconds) && seconds >= 1, key);
+  // The real legs are weighed by these seconds, not by budgets.
+  const recordedSpecs = all.filter(spec => keys.includes(spec));
+  assert.ok(recordedSpecs.length > 0);
+  assert.deepEqual(errorFeedSpecWeights(all),
+    Object.fromEntries(recordedSpecs.map(spec => [spec, durations[spec]])));
+});
+
 test('a leg checks its own slice, and every leg checks the whole manifest', () => {
   const manifest = { 'a.spec.ts': ['A'], 'b.spec.ts': ['B1', 'B2'] };
   assert.deepEqual(legManifest(manifest, ['b.spec.ts']), { 'b.spec.ts': ['B1', 'B2'] });
@@ -119,4 +193,66 @@ test('a leg checks its own slice, and every leg checks the whole manifest', () =
   assert.equal(wholeManifest({ 'a.spec.ts': [] }, ['a.spec.ts']), false);
   assert.equal(wholeManifest({ 'a.spec.ts': 'A' }, ['a.spec.ts']), false);
   assert.equal(wholeManifest({}, []), false);
+});
+
+test('failed cases record only sanitized spec location and allowlisted matcher without free text', () => {
+  const failed = {
+    status: 'failed',
+    retry: 0,
+    duration: 42,
+    attachments: ['private-attachment'],
+    error: {
+      location: {
+        file: '/home/runner/work/future-agi/future-agi/e2e/flows/error-feed/membership-revisions.spec.ts',
+        line: 51,
+        column: 5,
+      },
+      message: 'Error: expect(received).toBe(expected)\nExpected: 8\nReceived: "private-actor-value"',
+    },
+  };
+  const receipt = reconcile(manifest, ['one.spec.ts'], report(), report(failed));
+  assert.equal(receipt.parity, false);
+  assert.deepEqual(receipt.cases, [{
+    id: 'CASE',
+    listed: 1,
+    status: 'failed',
+    duration_ms: 42,
+    failure: {
+      file: 'flows/error-feed/membership-revisions.spec.ts',
+      line: 51,
+      column: 5,
+      matcher: 'toBe',
+    },
+  }]);
+  const serialized = JSON.stringify(receipt);
+  assert.equal(serialized.includes('private-actor-value'), false);
+  assert.equal(serialized.includes('private-attachment'), false);
+  assert.equal(serialized.includes('/home/runner'), false);
+
+  // Timed-out cases capture a closed timeout tag without copying message text.
+  const timedOut = {
+    status: 'timedOut',
+    retry: 0,
+    duration: 1440000,
+    errors: [{ message: 'Test timeout of 1440000ms exceeded. actor=sensitive@example.com' }],
+  };
+  const timeoutReceipt = reconcile(manifest, ['one.spec.ts'], report(), report(timedOut));
+  assert.deepEqual(timeoutReceipt.cases[0].failure, { matcher: 'testTimeout' });
+  assert.equal(JSON.stringify(timeoutReceipt).includes('sensitive@example.com'), false);
+
+  // Passing cases never emit failure metadata, and unsafe paths or unknown matchers are dropped.
+  const passingWithError = { ...pass, error: failed.error };
+  assert.deepEqual(reconcile(manifest, ['one.spec.ts'], report(), report(passingWithError)), {
+    parity: true,
+    cases: [{ id: 'CASE', listed: 1, status: 'passed', duration_ms: 17 }],
+  });
+  assert.equal(sanitizedFailure({
+    error: {
+      location: { file: '/etc/passwd', line: 0, column: -1 },
+      message: 'expect(x).toLeakCustomValue("secret")',
+    },
+  }), null);
+  assert.equal(sanitizedFailure({
+    error: { location: { file: 'e2e/flows/error-feed/../../secret.ts' } },
+  }), null);
 });

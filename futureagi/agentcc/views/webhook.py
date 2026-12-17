@@ -37,12 +37,35 @@ class GatewayWebhookView(APIView):
         if not expected_secret:
             return self._gm.bad_request("Webhook secret not configured")
         provided = request.headers.get("X-Webhook-Secret", "")
-        if not hmac.compare_digest(provided, expected_secret):
+        # Compared as bytes: compare_digest refuses non-ASCII str input.
+        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
             return self._gm.bad_request("Invalid webhook secret")
 
         logs = request.validated_data.get("logs", [])
         if not logs:
             return self._gm.success_response({"ingested": 0})
+
+        gateway_id = (request.validated_data.get("gateway_id") or "").strip()
+        if gateway_id:
+            prepared_logs = []
+            for entry in logs:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("kind") == "tool_call"
+                    and not str(entry.get("gateway_id") or "").strip()
+                    and not (
+                        isinstance(entry.get("evidence"), dict)
+                        and str(entry["evidence"].get("gateway_id") or "").strip()
+                    )
+                    and (
+                        gateway_id.lower() != "default"
+                        or not str(entry.get("virtual_server_id") or "").strip()
+                    )
+                ):
+                    prepared_logs.append({**entry, "gateway_id": gateway_id})
+                else:
+                    prepared_logs.append(entry)
+            logs = prepared_logs
 
         try:
             count = ingest_request_logs(logs)

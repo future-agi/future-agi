@@ -58,9 +58,30 @@ vi.mock("src/components/data-table", () => {
 let allFixes;
 let loading = false;
 let failing = null;
+let launchOptions = null;
+let runsLoading = false;
 const asked = [];
+vi.mock(
+  "src/api/simulate-environments/verifyChange",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useVerifyOptions: () =>
+      runsLoading
+        ? { data: undefined, isLoading: true, isError: false }
+        : {
+            data: { baseline_runs: [{ id: "run-5" }] },
+            isLoading: false,
+            isError: false,
+          },
+  }),
+);
+vi.mock("../LaunchFixDialog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  LaunchFixSetup: () => <p>Launch setup</p>,
+}));
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   ...(await importOriginal()),
+  useFixLaunchOptions: () => ({ options: launchOptions, error: null }),
   FIX_RUNS_PAGE_SIZE: 25,
   FIX_LIVE_STATES: new Set(["queued", "running", "stopping"]),
   isNotFound: (error) => error?.statusCode === 404,
@@ -99,6 +120,8 @@ describe("ImprovementsPanel", () => {
     asked.length = 0;
     loading = false;
     failing = null;
+    launchOptions = null;
+    runsLoading = false;
     allFixes = FIX_RUN_FIXTURES.map((f) => ({ ...f, environment_id: "env-1" }));
   });
 
@@ -304,5 +327,49 @@ describe("ImprovementsPanel", () => {
     expect(screen.getByTestId("epochs-tab-verify-change")).toHaveTextContent(
       "Verify a change",
     );
+  });
+
+  it("keeps one Run Epoch drawer open while the newest run's setup loads", async () => {
+    const user = userEvent.setup();
+    runsLoading = true;
+    const { rerender } = render(<ImprovementsPanel env={env} />);
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    const drawer = document.querySelector(".MuiDrawer-paper");
+    const sameDrawer = () => {
+      expect(document.querySelectorAll(".MuiDrawer-paper")).toHaveLength(1);
+      expect(document.querySelector(".MuiDrawer-paper")).toBe(drawer);
+    };
+
+    runsLoading = false;
+    rerender(<ImprovementsPanel env={env} />);
+    sameDrawer();
+    expect(drawer).toHaveTextContent(
+      "Starts from this environment's newest finished run.",
+    );
+
+    launchOptions = {};
+    rerender(<ImprovementsPanel env={env} />);
+    sameDrawer();
+    expect(drawer).toHaveTextContent("Launch setup");
+  });
+
+  it("shows queue rank next to Queued in EpochStatusCell", () => {
+    allFixes = allFixes.map((f) =>
+      f.id === "fix-queued"
+        ? {
+            ...f,
+            queue: {
+              position: 3,
+              ahead: 2,
+              reason: "platform_capacity",
+              estimated_wait_seconds: 300,
+            },
+          }
+        : f,
+    );
+    render(<ImprovementsPanel env={env} />);
+    expect(
+      screen.getByTestId("epoch-queue-position-fix-queued"),
+    ).toHaveTextContent("· #3");
   });
 });

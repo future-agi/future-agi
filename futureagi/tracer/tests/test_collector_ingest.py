@@ -7,13 +7,17 @@ import pytest
 from django.db import connection
 from django.db.models.query import QuerySet
 
+from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
+from accounts.services.org_api_key_secret import verify_org_api_secret_hash
 from simulate.models.agent_definition import AgentDefinition
-from tfc.middleware.workspace_context import workspace_context
+from tfc.middleware.workspace_context import clear_workspace_context, workspace_context
 from tracer.services.collector_ingest import (
     ExportCredentials,
     get_or_create_export_credentials,
+    resolve_system_emit_credentials,
+    resolve_workspace_emit_credentials,
 )
 
 # The collector's key lookup (fi-collector/pkg/auth/pgresolver.go, ValidateKey)
@@ -23,10 +27,11 @@ from tracer.services.collector_ingest import (
 # collector's query changes, this copy will not, and these tests stay green.
 COLLECTOR_VALIDATE_KEY_SQL = """
     SELECT k.organization_id, k.workspace_id, k.user_id, k.type,
-           k.simulation_agent_id, a.organization_id, a.deleted
+           k.simulation_agent_id, a.organization_id, a.deleted,
+           k.secret_key, COALESCE(k.secret_key_hash, '')
     FROM accounts_orgapikey k
     LEFT JOIN simulate_agent_definition a ON a.id = k.simulation_agent_id
-    WHERE k.api_key = %s AND k.secret_key = %s
+    WHERE k.api_key = %s
       AND k.enabled = true AND k.deleted = false
     LIMIT 1
 """
@@ -366,7 +371,7 @@ def test_collector_validate_key_query_accepts_the_ingest_row(
     with connection.cursor() as cursor:
         cursor.execute(
             COLLECTOR_VALIDATE_KEY_SQL,
-            [credentials.api_key, credentials.secret_key],
+            [credentials.api_key],
         )
         rows = cursor.fetchall()
 
@@ -379,7 +384,11 @@ def test_collector_validate_key_query_accepts_the_ingest_row(
         agent_id,
         agent_organization_id,
         agent_deleted,
+        raw_secret,
+        secret_hash,
     ) = rows[0]
+    assert raw_secret != credentials.secret_key
+    assert verify_org_api_secret_hash(secret_hash, credentials.secret_key)
     assert str(organization_id) == str(organization.id)
     assert str(workspace_id) == str(workspace.id)
     assert user_id is None
@@ -417,13 +426,137 @@ def test_collector_validate_key_query_keeps_the_row_of_a_hard_deleted_agent(
     with connection.cursor() as cursor:
         cursor.execute(
             COLLECTOR_VALIDATE_KEY_SQL,
-            [credentials.api_key, credentials.secret_key],
+            [credentials.api_key],
         )
         rows = cursor.fetchall()
 
     assert len(rows) == 1
-    _, _, _, key_type, agent_id, agent_organization_id, agent_deleted = rows[0]
+    (
+        _,
+        _,
+        _,
+        key_type,
+        agent_id,
+        agent_organization_id,
+        agent_deleted,
+        raw_secret,
+        secret_hash,
+    ) = rows[0]
+    assert raw_secret != credentials.secret_key
+    assert verify_org_api_secret_hash(secret_hash, credentials.secret_key)
     assert key_type == "ingest"
     assert str(agent_id) == str(agent.id)
     assert agent_organization_id is None
     assert agent_deleted is None
+
+
+def _foreign_workspace(user):
+    other = Organization.objects.create(name="Other Organization")
+    return Workspace.objects.create(
+        name="Other Workspace",
+        organization=other,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _system_rows(organization):
+    return OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system", deleted=False
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_takes_a_workspace_of_its_own_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    own = _second_workspace(organization, user)
+
+    credentials = resolve_system_emit_credentials(str(organization.id), str(own.id))
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id == own.id
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_never_takes_a_workspace_of_another_organization(
+    user, organization, workspace
+):
+    # No request context, as in the workers that emit spans: nothing else
+    # assigns a workspace to the new key.
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+
+    credentials = resolve_system_emit_credentials(str(organization.id), str(foreign.id))
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id is None
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_system_key_ignores_a_workspace_id_that_is_not_a_uuid(
+    user, organization, workspace
+):
+    clear_workspace_context()
+
+    credentials = resolve_system_emit_credentials(str(organization.id), "not-a-uuid")
+
+    key = _system_rows(organization).get()
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id is None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_workspace_emit_key_is_made_only_for_a_workspace_of_the_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+
+    assert (
+        resolve_workspace_emit_credentials(str(organization.id), str(foreign.id))
+        is None
+    )
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()
+    assert not OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="platform_emit"
+    ).exists()
+
+    credentials = resolve_workspace_emit_credentials(
+        str(organization.id), str(workspace.id)
+    )
+    key = OrgApiKey.no_workspace_objects.get(
+        organization=organization, type="platform_emit"
+    )
+    assert credentials == (key.api_key, key.secret_key)
+    assert key.workspace_id == workspace.id
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_export_key_is_made_only_for_a_workspace_of_the_organization(
+    user, organization, workspace
+):
+    clear_workspace_context()
+    foreign = _foreign_workspace(user)
+    agent = _agent_definition(organization, workspace)
+
+    assert (
+        get_or_create_export_credentials(
+            organization_id=str(organization.id),
+            workspace_id=str(foreign.id),
+            agent_definition_id=str(agent.id),
+        )
+        is None
+    )
+    assert not _ingest_rows(organization).exists()
+    assert not OrgApiKey.no_workspace_objects.filter(workspace=foreign).exists()

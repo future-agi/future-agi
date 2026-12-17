@@ -1,0 +1,798 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getport.io/api-reference/port-api",
+    "sha256": "47084f3fd525d37493e5f6349aea8eebb76ef27f6331c44f70edc74a5b3dff5b"
+  },
+  "tools": [
+    {
+      "name": "list_port_blueprints",
+      "title": "List Port port blueprints",
+      "description": "Retrieve a paginated list of port blueprints from Port.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum port blueprints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_port_blueprint",
+      "title": "Get Port port blueprint",
+      "description": "Fetch full details for one Port port blueprint by blueprint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Port port blueprint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_port_blueprint",
+      "title": "Create Port port blueprint",
+      "description": "Create a new port blueprint record in Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/blueprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Blueprint slug (e.g. service)"
+          },
+          "title": {
+            "type": "string",
+            "description": "Blueprint display title"
+          },
+          "schema": {
+            "type": "object",
+            "description": "JSON property schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "identifier",
+          "title",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_port_blueprint",
+      "title": "Update Port port blueprint",
+      "description": "Update fields on an existing Port port blueprint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Port port blueprint identifier"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Blueprint slug (e.g. service)"
+          },
+          "title": {
+            "type": "string",
+            "description": "Blueprint display title"
+          },
+          "schema": {
+            "type": "object",
+            "description": "JSON property schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_port_blueprint",
+      "title": "Delete Port port blueprint",
+      "description": "Permanently delete a port blueprint from Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/blueprints/{blueprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Port port blueprint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_port_entities",
+      "title": "List Port port entities",
+      "description": "Retrieve a paginated list of port entities from Port.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints/{blueprint_id}/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum port entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_port_entity",
+      "title": "Get Port port entity",
+      "description": "Fetch full details for one Port port entity by entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints/{blueprint_id}/entities/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Port port entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_port_entity",
+      "title": "Create Port port entity",
+      "description": "Create a new port entity record in Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/blueprints/{blueprint_id}/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Entity slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Entity title"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Entity property map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "identifier",
+          "title",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_port_entity",
+      "title": "Update Port port entity",
+      "description": "Update fields on an existing Port port entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/blueprints/{blueprint_id}/entities/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Port port entity identifier"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Entity slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Entity title"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Entity property map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_port_entity",
+      "title": "Delete Port port entity",
+      "description": "Permanently delete a port entity from Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/blueprints/{blueprint_id}/entities/{entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Port port entity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_port_scorecards",
+      "title": "List Port port scorecards",
+      "description": "Retrieve a paginated list of port scorecards from Port.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints/{blueprint_id}/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum port scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_port_scorecard",
+      "title": "Get Port port scorecard",
+      "description": "Fetch full details for one Port port scorecard by scorecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/blueprints/{blueprint_id}/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "scorecard_id": {
+            "type": "string",
+            "description": "Port port scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_port_scorecard",
+      "title": "Create Port port scorecard",
+      "description": "Create a new port scorecard record in Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/blueprints/{blueprint_id}/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Scorecard slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Scorecard title"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Production readiness rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "identifier",
+          "title",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_port_scorecard",
+      "title": "Delete Port port scorecard",
+      "description": "Permanently delete a port scorecard from Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/blueprints/{blueprint_id}/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_id": {
+            "type": "string",
+            "description": "Blueprint slug"
+          },
+          "scorecard_id": {
+            "type": "string",
+            "description": "Port port scorecard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "blueprint_id",
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_port_actions",
+      "title": "List Port port actions",
+      "description": "Retrieve a paginated list of port actions from Port.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum port actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_port_action",
+      "title": "Get Port port action",
+      "description": "Fetch full details for one Port port action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Port port action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_port_action",
+      "title": "Create Port port action",
+      "description": "Create a new port action record in Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifier": {
+            "type": "string",
+            "description": "Self-service action slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Action title"
+          },
+          "trigger": {
+            "type": "object",
+            "description": "User input form schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "identifier",
+          "title",
+          "trigger"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_port_action",
+      "title": "Delete Port port action",
+      "description": "Permanently delete a port action from Port.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Port port action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_port_action",
+      "title": "Execute Port self-service action",
+      "description": "Trigger a catalog self-service scaffolding or Day-2 operational run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/actions/{action_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "Action identifier"
+          },
+          "properties": {
+            "type": "object",
+            "description": "User input values"
+          },
+          "entity": {
+            "type": "string",
+            "description": "Target entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "action_id",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_port_entities",
+      "title": "Search Port catalog entities",
+      "description": "Query Internal Developer Portal entities using structured combinator rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "combinator": {
+            "type": "string",
+            "description": "and or or"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Property filter rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getport.io",
+        "required": [
+          "combinator",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -76,6 +76,86 @@ describe("property catalog rollout fallback", () => {
       }),
     ).toBe(false);
   });
+
+  describe("with a search that matches only non-attribute definitions", () => {
+    const systemMatch = { name: "latency", category: "system_metric" };
+    const base = {
+      unifiedCatalogActive: true,
+      open: true,
+      hasScope: true,
+      source: "traces",
+      search: "latency",
+      searchSettled: true,
+      category: "all",
+      catalog: {
+        isSuccess: true,
+        isFetching: false,
+        isError: false,
+        cursorChainStopped: false,
+        hasNextPage: false,
+        metrics: [systemMatch],
+      },
+    };
+    const withCatalog = (overrides, rest = {}) => ({
+      ...base,
+      ...rest,
+      catalog: { ...base.catalog, ...overrides },
+    });
+
+    // A non-empty first page of non-attribute rows must not decide the
+    // outcome on its own: only the exhausted page chain can prove that no
+    // attribute definition matches. A guard that only checks whether the
+    // first page is non-empty returns false for the exhausted case too.
+    it("waits for further pages, then starts once they are exhausted", () => {
+      expect(
+        shouldUseLegacyAttributeSearchFallback(
+          withCatalog({ hasNextPage: true }),
+        ),
+      ).toBe(false);
+      expect(
+        shouldUseLegacyAttributeSearchFallback(
+          withCatalog({ hasNextPage: false }),
+        ),
+      ).toBe(true);
+    });
+
+    it("does not start while an attribute definition is among the matches", () => {
+      expect(
+        shouldUseLegacyAttributeSearchFallback(
+          withCatalog({
+            metrics: [systemMatch, { name: "x", category: "custom_attribute" }],
+          }),
+        ),
+      ).toBe(false);
+    });
+
+    it.each([
+      ["all", true],
+      ["attribute", true],
+      ["system_metric", false],
+      ["eval_metric", false],
+    ])("with the %s category selected returns %s", (category, expected) => {
+      expect(
+        shouldUseLegacyAttributeSearchFallback(withCatalog({}, { category })),
+      ).toBe(expected);
+    });
+
+    it.each(["users", "sessions"])("never starts for %s", (source) => {
+      expect(
+        shouldUseLegacyAttributeSearchFallback(withCatalog({}, { source })),
+      ).toBe(false);
+    });
+
+    it.each([
+      ["an unsettled search", { searchSettled: false }],
+      ["a closed picker", { open: false }],
+      ["an empty search", { search: "  " }],
+    ])("never starts with %s", (_, rest) => {
+      expect(
+        shouldUseLegacyAttributeSearchFallback(withCatalog({}, rest)),
+      ).toBe(false);
+    });
+  });
 });
 
 const parseQueryMock = vi.fn();
@@ -6253,6 +6333,32 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
+  // Only a schema field's fixedValues shortens the message; a Tracing
+  // property with allowCustomValue: false keeps it as it was.
+  it("keeps the read message of a Tracing property that allows no custom value", () => {
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      isError: true,
+      queryReadState: "error",
+    });
+    const { anchorEl } = renderPanel({
+      currentFilters,
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+    });
+
+    openValuePicker();
+    expect(
+      screen.getByText(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Suggestions are temporarily unavailable. Retry."),
+    ).toBeNull();
+
+    document.body.removeChild(anchorEl);
+  });
+
   it("auto-advances an empty prompt_slug value checkpoint once", async () => {
     const fetchNextPage = vi.fn();
     dashboardFilterValuesMock.mockReturnValue({
@@ -8723,6 +8829,117 @@ describe("filter-value picker bounded-read UX", () => {
   });
 });
 
+// Tracing's properties carry no rowGroup or blockReplay, so its Query tab
+// keeps repeatable fields and records the input as it always did.
+describe("Query tab without row groups or replay blocks (Tracing)", () => {
+  const statusProperty = {
+    id: "call.status",
+    name: "Status",
+    category: "attribute",
+    type: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+  };
+  const statusRow = (value) => ({
+    field: "call.status",
+    fieldName: "Status",
+    fieldCategory: "attribute",
+    fieldType: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+    operator: "contains",
+    value: [value],
+  });
+  const queryFieldOptions = () =>
+    [...document.querySelectorAll("[data-query-field-options-list] li")].map(
+      (item) => item.textContent,
+    );
+
+  it("still offers a field a token uses, and keeps repeated tokens as repeated rows", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a"), statusRow("b"), statusRow("c")],
+      properties: [statusProperty],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      fireEvent.focus(screen.getByRole("combobox"));
+      await waitFor(() =>
+        expect(queryFieldOptions().length).toBeGreaterThan(0),
+      );
+      expect(
+        queryFieldOptions().some((text) => text.startsWith("Status")),
+      ).toBe(true);
+      // Removing the third token republishes the other two, both kept.
+      const tokens = document.querySelectorAll(
+        ".MuiAutocomplete-root .MuiChip-root",
+      );
+      expect(tokens).toHaveLength(3);
+      fireEvent.click(tokens[2].querySelector(".MuiChip-deleteIcon"));
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      const applied = onApply.mock.calls.at(-1)[0];
+      expect(applied).toEqual([
+        expect.objectContaining({ field: "call.status", value: ["a"] }),
+        expect.objectContaining({ field: "call.status", value: ["b"] }),
+      ]);
+      for (const row of applied) expect(row).not.toHaveProperty("rowGroup");
+      expect(screen.queryByText(/was not added/)).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("leaves the Query input to session replay", () => {
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a")],
+      properties: [statusProperty],
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      expect(
+        screen
+          .getByRole("combobox")
+          .closest("[data-sentry-block], .ph-no-capture"),
+      ).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  // allowCustomValue: false is no fixedValues opt-in: with no options, a
+  // Tracing field's Query value still takes typed text, with no status line.
+  it("still takes typed text for a property that allows no custom value and has no options", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      await selectQueryPhaseOption("Status", "pick operator...");
+      const input = await selectQueryPhaseOption(
+        "contains",
+        "type or pick value...",
+      );
+      expect(document.querySelector("[data-query-value-status]")).toBeNull();
+      fireEvent.change(input, { target: { value: "completed" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(onApply).toHaveBeenLastCalledWith([
+          expect.objectContaining({
+            field: "call.status",
+            value: ["completed"],
+          }),
+        ]),
+      );
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+});
+
 describe("toStaticFilterProperty (spans Span Name)", () => {
   const nameField = { value: "name", label: "Trace Name", type: "string" };
 
@@ -9466,5 +9683,834 @@ describe("annotator annotation filter (TH-4710)", () => {
 
       document.body.removeChild(anchorEl);
     });
+  });
+
+  describe("ValuePicker custom-value Escape dismissal", () => {
+    it("keeps focus in Search values on + Specify click and closes only the value picker on first Escape", async () => {
+      const user = userEvent.setup();
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [],
+      });
+      const customProperty = {
+        id: "custom.text",
+        label: "custom.text",
+        category: "attribute",
+        type: "string",
+        apiColType: "SPAN_ATTRIBUTE",
+        metricType: "custom_attribute",
+        registryId: "custom_attribute:custom.text",
+        allowCustomValue: true,
+      };
+      const { anchorEl, onClose } = renderPanel({
+        projectId: "proj-custom-escape",
+        source: "traces",
+        properties: [customProperty],
+        currentFilters: [
+          {
+            field: "custom.text",
+            operator: "in",
+            value: [],
+            registryId: "custom_attribute:custom.text",
+            apiColType: "SPAN_ATTRIBUTE",
+          },
+        ],
+      });
+
+      try {
+        const trigger = document.querySelector(
+          '[data-filter-value-trigger="custom.text"]',
+        );
+        expect(trigger).toBeInTheDocument();
+        await user.click(trigger);
+        expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+        const search = screen.getByPlaceholderText("Search values...");
+        await user.type(search, "not-seeded");
+
+        const specifyRow = document.querySelector(
+          '[data-filter-value-option="not-seeded"]',
+        );
+        expect(specifyRow).toBeInTheDocument();
+        expect(specifyRow).toHaveTextContent("+ Specify:");
+
+        await user.click(specifyRow);
+        expect(search).toHaveFocus();
+        expect(trigger).toHaveTextContent("not-seeded");
+
+        // First Escape closes only the ValuePicker and restores focus to its
+        // trigger inside the filter panel; the outer Popover stays open.
+        await user.keyboard("{Escape}");
+        await waitFor(() =>
+          expect(trigger).toHaveAttribute("aria-expanded", "false"),
+        );
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Second Escape dismisses the outer TraceFilterPanel Popover.
+        await user.keyboard("{Escape}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
+    });
+
+    it("closes only ValuePicker on Escape even if focus moved outside the Popper paper", async () => {
+      const user = userEvent.setup();
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [{ value: "alpha", label: "alpha" }],
+      });
+      const customProperty = {
+        id: "custom.text",
+        label: "custom.text",
+        category: "attribute",
+        type: "string",
+        apiColType: "SPAN_ATTRIBUTE",
+        metricType: "custom_attribute",
+        registryId: "custom_attribute:custom.text",
+        allowCustomValue: true,
+      };
+      const { anchorEl, onClose } = renderPanel({
+        projectId: "proj-blur-escape",
+        source: "traces",
+        properties: [customProperty],
+        currentFilters: [
+          {
+            field: "custom.text",
+            operator: "in",
+            value: ["alpha"],
+            registryId: "custom_attribute:custom.text",
+            apiColType: "SPAN_ATTRIBUTE",
+          },
+        ],
+      });
+
+      try {
+        const trigger = document.querySelector(
+          '[data-filter-value-trigger="custom.text"]',
+        );
+        await user.click(trigger);
+        expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+        // Clicking Clear unmounts the footer button, dropping focus out of the Popper.
+        await user.click(screen.getByRole("button", { name: "Clear" }));
+        expect(
+          screen.getByPlaceholderText("Search values..."),
+        ).toBeInTheDocument();
+
+        await user.keyboard("{Escape}");
+        await waitFor(() =>
+          expect(trigger).toHaveAttribute("aria-expanded", "false"),
+        );
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+        expect(onClose).not.toHaveBeenCalled();
+
+        await user.keyboard("{Escape}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
+    });
+  });
+});
+
+describe("legacy attribute search fallback", () => {
+  const recoveredAttribute = (name) => ({
+    name,
+    display_name: name,
+    category: "custom_attribute",
+    source: "traces",
+    type: "string",
+  });
+  const legacyPage = (metrics = []) => ({
+    data: { result: { metrics, has_more: false, page: 1 } },
+  });
+  const isLegacyAttributeRead = (url, config, search) =>
+    url === endpoints.dashboard.metrics &&
+    config?.params?.category === "custom_attribute" &&
+    (search === undefined || config?.params?.search === search);
+  const legacyAttributeReadCalls = (get) =>
+    get.mock.calls.filter(([url, config]) =>
+      isLegacyAttributeRead(url, config),
+    );
+  // Only for letting already-rendered state settle before a positive
+  // assertion. Negative "no fallback read" assertions must instead wait on
+  // settled UI state, because a timer flush alone also passes when the
+  // request simply has not fired yet.
+  const flushRequests = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const expectSearchLoadingFinished = () =>
+    expect(
+      screen.queryByText("Searching property catalog…"),
+    ).not.toBeInTheDocument();
+  const searchProperties = (value) => {
+    fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+      target: { value },
+    });
+  };
+  const searchQueryFields = (value) => {
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+  };
+
+  it("shows a loading state while the fallback read is pending", async () => {
+    let resolveLegacyRead;
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) =>
+      isLegacyAttributeRead(url, config, "missing.attribute")
+        ? new Promise((resolve) => {
+            resolveLegacyRead = resolve;
+          })
+        : Promise.resolve(legacyPage()),
+    );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-pending",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      searchProperties("missing.attribute");
+      await waitFor(() =>
+        expect(legacyAttributeReadCalls(get)).toHaveLength(1),
+      );
+
+      expect(
+        screen.getByText("Searching property catalog…"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No properties found")).not.toBeInTheDocument();
+
+      await act(async () => {
+        resolveLegacyRead(
+          legacyPage([recoveredAttribute("missing.attribute")]),
+        );
+      });
+      expect(await screen.findByText("missing.attribute")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Searching property catalog…"),
+      ).not.toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("regression guard: does not start the fallback read from an empty System page while the search has other matches", async () => {
+    const get = vi.spyOn(axios, "get").mockResolvedValue(legacyPage());
+    propertyCatalogMock.mockClear();
+    const catalogAttribute = {
+      property_id: "custom_attribute:checkout.plan",
+      name: "checkout.plan",
+      display_name: "checkout.plan",
+      category: "custom_attribute",
+      source: "traces",
+      sources: ["traces"],
+      type: "string",
+    };
+    propertyCatalogMock.mockImplementation(({ category = "", search = "" }) =>
+      search && !category
+        ? settledPropertyCatalog({
+            metrics: [catalogAttribute],
+            categoryCounts: {
+              all: 1,
+              system_metric: 0,
+              eval_metric: 0,
+              annotation_metric: 0,
+              custom_attribute: 1,
+              custom_column: 0,
+            },
+          })
+        : settledPropertyCatalog(),
+    );
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-system",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.click(screen.getByText("System"));
+      searchProperties("checkout.plan");
+      await waitFor(() =>
+        expect(propertyCatalogMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            category: "system_metric",
+            search: "checkout.plan",
+            enabled: true,
+          }),
+        ),
+      );
+      // The empty result is rendered and the loading indicator is gone, so
+      // the picker has settled before the read count is checked.
+      expect(
+        await screen.findByText("No properties found"),
+      ).toBeInTheDocument();
+      expectSearchLoadingFinished();
+
+      expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("counts recovered attributes in the Attributes and All totals", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockImplementation((url, config) =>
+        Promise.resolve(
+          legacyPage(
+            isLegacyAttributeRead(url, config, "missing")
+              ? [
+                  recoveredAttribute("missing.alpha"),
+                  recoveredAttribute("missing.beta"),
+                ]
+              : [],
+          ),
+        ),
+      );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-counts",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      searchProperties("missing");
+      expect(await screen.findByText("missing.alpha")).toBeInTheDocument();
+      expect(screen.getByText("missing.beta")).toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText("Attributes property count"),
+        ).toHaveTextContent(/^2$/),
+      );
+      expect(screen.getByLabelText("All property count")).toHaveTextContent(
+        /^2$/,
+      );
+      expect(
+        screen.getByLabelText("Property search result count"),
+      ).toHaveTextContent(/^2$/);
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("starts the fallback read from a settled empty Query-tab search", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockImplementation((url, config) =>
+        Promise.resolve(
+          legacyPage(
+            isLegacyAttributeRead(url, config, "missing.attribute")
+              ? [recoveredAttribute("missing.attribute")]
+              : [],
+          ),
+        ),
+      );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-query-fallback",
+      source: "traces",
+      tab: "trace",
+      showQueryTab: true,
+    });
+    try {
+      searchQueryFields("missing.attribute");
+      await waitFor(() =>
+        expect(get).toHaveBeenCalledWith(
+          endpoints.dashboard.metrics,
+          expect.objectContaining({
+            params: expect.objectContaining({
+              category: "custom_attribute",
+              source: "traces",
+              search: "missing.attribute",
+              project_ids: "project-query-fallback",
+            }),
+          }),
+        ),
+      );
+      expect(
+        await screen.findByRole("option", { name: /missing\.attribute/ }),
+      ).toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("shows the Query-tab field list as loading while the fallback read is pending", async () => {
+    let resolveLegacyRead;
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) =>
+      isLegacyAttributeRead(url, config, "missing.attribute")
+        ? new Promise((resolve) => {
+            resolveLegacyRead = resolve;
+          })
+        : Promise.resolve(legacyPage()),
+    );
+    propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+    const { anchorEl } = renderPanel({
+      projectId: "project-query-fallback-pending",
+      source: "traces",
+      tab: "trace",
+      showQueryTab: true,
+    });
+    try {
+      searchQueryFields("missing.attribute");
+      await waitFor(() =>
+        expect(legacyAttributeReadCalls(get).length).toBeGreaterThan(0),
+      );
+
+      expect(screen.getByRole("progressbar")).toBeInTheDocument();
+      expect(screen.queryByText("No options")).not.toBeInTheDocument();
+
+      await act(async () => {
+        resolveLegacyRead(
+          legacyPage([recoveredAttribute("missing.attribute")]),
+        );
+      });
+      expect(
+        await screen.findByRole("option", { name: /missing\.attribute/ }),
+      ).toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  it("keeps Attributes loading, not empty, while the search-wide request is still in flight", async () => {
+    let resolveLegacyRead;
+    const get = vi.spyOn(axios, "get").mockImplementation((url, config) =>
+      isLegacyAttributeRead(url, config, "missing.attribute")
+        ? new Promise((resolve) => {
+            resolveLegacyRead = resolve;
+          })
+        : Promise.resolve(legacyPage()),
+    );
+    // The attribute-scoped page has settled empty; the uncategorised
+    // search-wide request that owns the sidebar counts is still running.
+    propertyCatalogMock.mockImplementation(({ category = "", search = "" }) =>
+      search && !category
+        ? {
+            ...settledPropertyCatalog(),
+            categoryCounts: null,
+            categoryCountsExact: false,
+            isLoading: true,
+            isFetching: true,
+            isRemoteCatalogSearchPending: true,
+            isSuccess: false,
+            data: undefined,
+          }
+        : settledPropertyCatalog(),
+    );
+    const { anchorEl } = renderPanel({
+      projectId: "project-fallback-scoped-settled",
+      source: "traces",
+      tab: "trace",
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.click(screen.getByText("Attributes"));
+      searchProperties("missing.attribute");
+      await waitFor(() =>
+        expect(legacyAttributeReadCalls(get).length).toBeGreaterThan(0),
+      );
+
+      expect(screen.queryByText("No properties found")).not.toBeInTheDocument();
+      expect(
+        screen.getByText("Searching property catalog…"),
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        resolveLegacyRead(
+          legacyPage([recoveredAttribute("missing.attribute")]),
+        );
+      });
+      expect(await screen.findByText("missing.attribute")).toBeInTheDocument();
+      expect(screen.queryByText("No properties found")).not.toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+      get.mockRestore();
+    }
+  });
+
+  describe("when the fallback read is partial", () => {
+    // Two loaded rows from a read that reports more pages. A later page is
+    // left pending so that a stray continuation cannot make it terminal.
+    const renderPartialRead = ({ total, propertyFilter } = {}) => {
+      const get = vi.spyOn(axios, "get").mockImplementation((url, config) => {
+        if (!isLegacyAttributeRead(url, config, "missing"))
+          return Promise.resolve(legacyPage());
+        if (config.params.page !== 1) return new Promise(() => {});
+        return Promise.resolve({
+          data: {
+            result: {
+              metrics: [
+                recoveredAttribute("missing.alpha"),
+                recoveredAttribute("missing.beta"),
+              ],
+              has_more: true,
+              page: 1,
+              total,
+            },
+          },
+        });
+      });
+      propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+      const { anchorEl } = renderPanel({
+        projectId: "project-fallback-partial",
+        source: "traces",
+        tab: "trace",
+        propertyFilter,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      searchProperties("missing");
+      return { anchorEl, get };
+    };
+
+    it("counts the server total when no local filter applies", async () => {
+      const { anchorEl, get } = renderPartialRead({ total: 7 });
+      try {
+        expect(await screen.findByText("missing.alpha")).toBeInTheDocument();
+        await waitFor(() =>
+          expect(
+            screen.getByLabelText("Attributes property count"),
+          ).toHaveTextContent(/^7$/),
+        );
+        expect(screen.getByLabelText("All property count")).toHaveTextContent(
+          /^7$/,
+        );
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+
+    it.each([
+      [
+        "a local property filter",
+        {
+          total: 7,
+          propertyFilter: (property) => property.category === "attribute",
+        },
+      ],
+      ["a server total below the loaded rows", { total: 1 }],
+    ])("shows no Attributes count with %s", async (_, options) => {
+      const { anchorEl, get } = renderPartialRead(options);
+      try {
+        expect(await screen.findByText("missing.alpha")).toBeInTheDocument();
+        await waitFor(() =>
+          expect(
+            screen.getByLabelText("Attributes property count unavailable"),
+          ).toHaveTextContent("—"),
+        );
+        expect(
+          screen.queryByLabelText("Attributes property count"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByLabelText("All property count"),
+        ).not.toBeInTheDocument();
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+  });
+
+  it.each(["users", "sessions"])(
+    "regression guard: keeps %s Query-tab searches off the fallback read",
+    async (namespace) => {
+      const get = vi.spyOn(axios, "get").mockResolvedValue(legacyPage());
+      propertyCatalogMock.mockClear();
+      propertyCatalogMock.mockImplementation(() => settledPropertyCatalog());
+      const { anchorEl } = renderPanel({
+        projectId: `query-fallback-${namespace}`,
+        source: "sessions",
+        propertyNamespace: namespace,
+        attributeSource: "traces",
+        showQueryTab: true,
+      });
+      try {
+        searchQueryFields("missing.attribute");
+        await waitFor(() =>
+          expect(propertyCatalogMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              search: "missing.attribute",
+              enabled: true,
+            }),
+          ),
+        );
+        // Settled Query-tab state: the empty field list is shown and the
+        // loading spinner is gone.
+        expect(await screen.findByText("No options")).toBeInTheDocument();
+        expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+        expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    },
+  );
+
+  describe("when the search matches only other categories", () => {
+    const latencySystemMetric = {
+      property_id: "system_attribute:traces:latency",
+      name: "latency",
+      display_name: "Latency",
+      category: "system_metric",
+      source: "traces",
+      sources: ["traces"],
+      type: "number",
+    };
+    const latencySearchCounts = {
+      all: 1,
+      system_metric: 1,
+      eval_metric: 0,
+      annotation_metric: 0,
+      custom_attribute: 0,
+      custom_column: 0,
+    };
+    const isLatencyAttributeRead = ([url, config]) =>
+      isLegacyAttributeRead(url, config, "latency");
+    // "Latency" is a System match, while app.latency_bucket is missing from
+    // the unified catalog and only the legacy read returns it.
+    const renderLatencySearch = (
+      categoryName,
+      { searchWideHasNextPage = false } = {},
+    ) => {
+      const get = vi
+        .spyOn(axios, "get")
+        .mockImplementation((url, config) =>
+          Promise.resolve(
+            legacyPage(
+              isLegacyAttributeRead(url, config, "latency")
+                ? [recoveredAttribute("app.latency_bucket")]
+                : [],
+            ),
+          ),
+        );
+      // Read on every render, so a test can exhaust the search-wide pages
+      // and re-render by switching category.
+      const searchWide = { hasNextPage: searchWideHasNextPage };
+      propertyCatalogMock.mockClear();
+      propertyCatalogMock.mockImplementation(({ category = "", search = "" }) =>
+        search === "latency"
+          ? {
+              ...settledPropertyCatalog({
+                metrics:
+                  !category || category === "system_metric"
+                    ? [latencySystemMetric]
+                    : [],
+                categoryCounts: latencySearchCounts,
+              }),
+              // Only the search-wide request can have further pages of
+              // non-attribute matches.
+              hasNextPage: searchWide.hasNextPage && !category,
+            }
+          : settledPropertyCatalog(),
+      );
+      const { anchorEl } = renderPanel({
+        projectId: `project-latency-${categoryName}`,
+        source: "traces",
+        tab: "trace",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      if (categoryName !== "All")
+        fireEvent.click(screen.getByText(categoryName));
+      searchProperties("latency");
+      return { anchorEl, get, searchWide };
+    };
+    const systemRows = () =>
+      document.querySelectorAll("[data-filter-property-option]");
+
+    it.each(["Attributes", "All"])(
+      "starts the fallback read with %s selected and shows the recovered attribute",
+      async (categoryName) => {
+        const { anchorEl, get } = renderLatencySearch(categoryName);
+        try {
+          await waitFor(() =>
+            expect(
+              get.mock.calls.filter(isLatencyAttributeRead).length,
+            ).toBeGreaterThan(0),
+          );
+          expect(
+            await screen.findByText("app.latency_bucket"),
+          ).toBeInTheDocument();
+        } finally {
+          document.body.removeChild(anchorEl);
+          get.mockRestore();
+        }
+      },
+    );
+
+    it("starts the fallback read with Attributes selected while the search-wide result has a further page", async () => {
+      const { anchorEl, get } = renderLatencySearch("Attributes", {
+        searchWideHasNextPage: true,
+      });
+      try {
+        await waitFor(() =>
+          expect(
+            get.mock.calls.filter(isLatencyAttributeRead).length,
+          ).toBeGreaterThan(0),
+        );
+        expect(
+          await screen.findByText("app.latency_bucket"),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByText("No properties found"),
+        ).not.toBeInTheDocument();
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+
+    // Passes on the base behaviour too, because a non-empty first page
+    // already suppressed the read. The test below is the discriminating one.
+    it("regression guard: keeps All on the search-wide pages until they are exhausted", async () => {
+      const { anchorEl, get } = renderLatencySearch("All", {
+        searchWideHasNextPage: true,
+      });
+      try {
+        // Settled state: the search-wide System match is listed and the
+        // loading indicator is gone.
+        await waitFor(() => expect(systemRows().length).toBeGreaterThan(0));
+        expectSearchLoadingFinished();
+
+        expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+
+    // Discriminating: the first search-wide page holds only non-attribute
+    // rows and has a further page, so the read must not run. Once the pages
+    // are exhausted with still no attribute rows, the read must run. A guard
+    // that only checks whether the first page is non-empty never starts the
+    // read in the second phase, so this fails on the base behaviour. The
+    // second phase is also the positive control for the first assertion.
+    it("starts the fallback read from All only once non-attribute-only search-wide pages are exhausted", async () => {
+      const { anchorEl, get, searchWide } = renderLatencySearch("All", {
+        searchWideHasNextPage: true,
+      });
+      try {
+        await waitFor(() => expect(systemRows().length).toBeGreaterThan(0));
+        expectSearchLoadingFinished();
+        expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+
+        searchWide.hasNextPage = false;
+        // Switching category re-renders the picker with exhausted pages.
+        fireEvent.click(screen.getByText("System"));
+        fireEvent.click(screen.getByText("All"));
+
+        await waitFor(() =>
+          expect(
+            get.mock.calls.filter(isLatencyAttributeRead).length,
+          ).toBeGreaterThan(0),
+        );
+        expect(
+          await screen.findByText("app.latency_bucket"),
+        ).toBeInTheDocument();
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+
+    it("keeps the recovered Attributes and All totals after switching to System and back", async () => {
+      const { anchorEl, get } = renderLatencySearch("All");
+      try {
+        expect(
+          await screen.findByText("app.latency_bucket"),
+        ).toBeInTheDocument();
+        await waitFor(() =>
+          expect(
+            screen.getByLabelText("Attributes property count"),
+          ).toHaveTextContent(/^1$/),
+        );
+        // All also counts the System match, so compare it with itself
+        // rather than pinning the local supplement arithmetic.
+        const total = screen.getByLabelText("All property count").textContent;
+        expect(total).toMatch(/^\d+$/);
+
+        fireEvent.click(screen.getByText("System"));
+        await flushRequests();
+        expect(
+          screen.getByLabelText("Attributes property count"),
+        ).toHaveTextContent(/^1$/);
+        expect(screen.getByLabelText("All property count").textContent).toBe(
+          total,
+        );
+
+        fireEvent.click(screen.getByText("Attributes"));
+        await flushRequests();
+        expect(
+          screen.getByLabelText("Attributes property count"),
+        ).toHaveTextContent(/^1$/);
+        expect(screen.getByLabelText("All property count").textContent).toBe(
+          total,
+        );
+      } finally {
+        document.body.removeChild(anchorEl);
+        get.mockRestore();
+      }
+    });
+
+    it.each([
+      ["System", "system_metric"],
+      ["Evals", "eval_metric"],
+    ])(
+      "regression guard: does not start an attribute read with %s selected",
+      async (categoryName, catalogCategory) => {
+        const { anchorEl, get } = renderLatencySearch(categoryName);
+        try {
+          await waitFor(() =>
+            expect(propertyCatalogMock).toHaveBeenCalledWith(
+              expect.objectContaining({
+                category: catalogCategory,
+                search: "latency",
+                enabled: true,
+              }),
+            ),
+          );
+          // Settled state: System lists its match, Evals shows the empty
+          // result. The same setup with All selected does start the read
+          // (see the Attributes and All case above), so this can fail.
+          if (catalogCategory === "system_metric") {
+            await waitFor(() =>
+              expect(systemRows().length).toBeGreaterThan(0),
+            );
+          } else {
+            expect(
+              await screen.findByText("No properties found"),
+            ).toBeInTheDocument();
+          }
+          expectSearchLoadingFinished();
+
+          expect(legacyAttributeReadCalls(get)).toHaveLength(0);
+          expect(
+            screen.queryByText("app.latency_bucket"),
+          ).not.toBeInTheDocument();
+        } finally {
+          document.body.removeChild(anchorEl);
+          get.mockRestore();
+        }
+      },
+    );
   });
 });

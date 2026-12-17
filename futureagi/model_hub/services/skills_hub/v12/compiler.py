@@ -59,6 +59,18 @@ def _invalid(message: str, code: str = "invalid_context_definition") -> NoReturn
     raise SkillsHubError(code, message, status=400)
 
 
+def validate_context_purpose(description: object) -> None:
+    if not isinstance(description, str) or len(description) > 1024:
+        _invalid("Use a purpose of at most 1024 characters.")
+    if not description.strip():
+        raise SkillsHubError(
+            "invalid_context_definition",
+            "Enter a nonblank context purpose.",
+            status=400,
+            detail={"field": "description"},
+        )
+
+
 def validate_links(links: list[LinkInput]) -> list[LinkInput]:
     """Normalize identity spelling, never an unsafe path or authored byte."""
     if not isinstance(links, list) or len(links) > MAX_LINKS:
@@ -233,11 +245,9 @@ def compile_context(
         or set(spec) != {"schema", "description", "links"}
         or type(spec["schema"]) is not int
         or spec["schema"] != 1
-        or not isinstance(spec["description"], str)
-        or not spec["description"].strip()
-        or len(spec["description"]) > 1024
     ):
         _invalid("Use schema 1 with a nonempty purpose of at most 1024 characters.")
+    validate_context_purpose(spec["description"])
     links = validate_links(spec["links"])
     if (
         not isinstance(lock, dict)

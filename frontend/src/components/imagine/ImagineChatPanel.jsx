@@ -2,12 +2,15 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
+  useRef,
   forwardRef,
 } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import { createFalconStore } from "src/sections/falcon-ai/store/useFalconStore";
 import { useFalconSocket } from "src/sections/falcon-ai/hooks/useFalconSocket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import MessageList from "src/sections/falcon-ai/components/MessageList";
@@ -19,21 +22,97 @@ import useImagineStore from "./useImagineStore";
  * Creates a dedicated conversation with trace context.
  */
 const ImagineChatPanel = forwardRef(function ImagineChatPanel(
-  { traceId, projectId, entityType = "trace" },
+  {
+    viewKey,
+    requestOwner,
+    conversationKey,
+    traceId,
+    projectId,
+    entityType = "trace",
+    onWidgetRender,
+    store: externalStore,
+  },
   ref,
 ) {
-  const currentConversationId = useFalconStore((s) => s.currentConversationId);
-  const setCurrentConversation = useFalconStore(
-    (s) => s.setCurrentConversation,
+  // Keep this Imagine panel's conversation, messages, and streaming state
+  // isolated from the global Falcon sidebar store.
+  const fallbackStore = useMemo(() => createFalconStore(), []);
+  const panelStore = externalStore || fallbackStore;
+  const currentConversationId = panelStore((s) => s.currentConversationId);
+  const setCurrentConversation = panelStore((s) => s.setCurrentConversation);
+  const addMessage = panelStore((s) => s.addMessage);
+  const updateMessage = panelStore((s) => s.updateMessage);
+  const setStreaming = panelStore((s) => s.setStreaming);
+  const imagineConversationId = useImagineStore((s) =>
+    s.getConversationId(conversationKey),
   );
-  const addMessage = useFalconStore((s) => s.addMessage);
-  const setStreaming = useFalconStore((s) => s.setStreaming);
-  const imagineConversationId = useImagineStore((s) => s.conversationId);
   const setImagineConversationId = useImagineStore((s) => s.setConversationId);
 
-  const { sendChat, sendStop } = useFalconSocket();
+  // Set while a send creates this panel's conversation, before its request
+  // goes out.
+  const creatingRef = useRef(false);
+  // Track stopped runs so late frames from a stopped request are never stamped
+  // onto the next request's trace/project.
+  const stoppedRef = useRef(false);
+  const stoppedMessageIdsRef = useRef(new Set());
+  const { sendChat, sendStop } = useFalconSocket({
+    store: panelStore,
+    onWidgetRender: (data) => {
+      // Drop late frames from a stopped run.
+      if (
+        stoppedRef.current ||
+        (data?.message_id && stoppedMessageIdsRef.current.has(data.message_id))
+      ) {
+        return;
+      }
+      // The conversation, trace and project of the last request this view's
+      // chat sent. Its widgets keep that trace and project even when they
+      // arrive after the drawer has moved to another trace, or are replayed
+      // to the socket of a chat hidden and shown again.
+      const request = useImagineStore.getState().getRequest(viewKey);
+      // Only replies to a request this tab's chat sent: another drawer showing
+      // the same unsaved view hears the same conversation, but not its replies.
+      if (
+        !request ||
+        !requestOwner ||
+        request.owner !== requestOwner ||
+        data?.conversation_id !== request.conversationId
+      )
+        return;
+      // Bind replies to the active request's server message_id once seen so
+      // frames from an earlier run in the same conversation cannot bleed in.
+      if (data?.message_id) {
+        if (request.messageId && request.messageId !== data.message_id) {
+          return;
+        }
+        if (!request.messageId) {
+          useImagineStore.getState().setRequest(viewKey, {
+            ...request,
+            messageId: data.message_id,
+          });
+        }
+      }
+      onWidgetRender?.(data, {
+        traceId: request.traceId,
+        projectId: request.projectId,
+      });
+    },
+  });
 
-  // When the imagine tab opens, switch to its dedicated conversation
+  const handleStop = useCallback(() => {
+    stoppedRef.current = true;
+    const activeMsgId = panelStore.getState().streamingMessageId;
+    if (activeMsgId) {
+      stoppedMessageIdsRef.current.add(activeMsgId);
+    }
+    const request = useImagineStore.getState().getRequest(viewKey);
+    if (request?.messageId) {
+      stoppedMessageIdsRef.current.add(request.messageId);
+    }
+    sendStop();
+  }, [panelStore, sendStop, viewKey]);
+
+  // When the imagine tab opens, switch this panel to its dedicated conversation
   // (or create one on first message)
   useEffect(() => {
     if (
@@ -44,25 +123,72 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
     }
   }, [imagineConversationId, currentConversationId, setCurrentConversation]);
 
+  // A view with no conversation yet opens on an empty panel chat, without
+  // touching the global Falcon sidebar's thread or streaming flag. When the
+  // same view switches projects while a request is still in flight, preserve
+  // streaming so the in-flight lock stays intact.
+  const prevViewKeyRef = useRef(null);
+  useEffect(() => {
+    const viewChanged = prevViewKeyRef.current !== viewKey;
+    prevViewKeyRef.current = viewKey;
+    if (imagineConversationId) return;
+    if (!viewChanged && panelStore.getState().isStreaming) return;
+    const { currentConversationId: shown, messages } = panelStore.getState();
+    if (shown || messages.length) {
+      setCurrentConversation(null);
+      setStreaming(false);
+    }
+  }, [
+    viewKey,
+    imagineConversationId,
+    panelStore,
+    setCurrentConversation,
+    setStreaming,
+  ]);
+
   const handleSend = useCallback(
     async (text) => {
+      // One request at a time in this panel: replies are stamped with the trace
+      // and project of the latest request, so a second one sent while this
+      // panel is still answering would take over the first one's replies.
+      if (creatingRef.current || panelStore.getState().isStreaming) {
+        enqueueSnackbar(
+          "Falcon is still answering. Wait for it to finish or stop it.",
+          { variant: "info" },
+        );
+        return;
+      }
+      // Replies are shown only in their trace's project, so a request sent
+      // before the host has loaded that project could never show its replies.
+      if (!projectId) {
+        enqueueSnackbar("This trace is still loading. Try again in a moment.", {
+          variant: "info",
+        });
+        return;
+      }
+
       let convId = imagineConversationId;
 
       if (!convId) {
+        creatingRef.current = true;
         try {
           const resp = await createConversation(text.slice(0, 50), "imagine");
           convId = resp.result?.id || resp.id;
-          setImagineConversationId(convId);
+          setImagineConversationId(convId, conversationKey);
           setCurrentConversation(convId);
         } catch {
           return;
+        } finally {
+          creatingRef.current = false;
         }
       }
 
-      // Ensure we're on the right conversation
-      if (convId !== useFalconStore.getState().currentConversationId) {
+      // Ensure this panel is on the right conversation
+      if (convId !== panelStore.getState().currentConversationId) {
         setCurrentConversation(convId);
       }
+
+      stoppedRef.current = false;
 
       const userMsg = {
         id: `user-${Date.now()}`,
@@ -153,9 +279,33 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
             entityType === "voice" ? VOICE_INSTRUCTION : TRACE_INSTRUCTION,
         },
       };
-      sendChat(text, convId, context);
+      const { getRequest, setRequest } = useImagineStore.getState();
+      const previousRequest = getRequest(viewKey);
+      setRequest(viewKey, {
+        conversationId: convId,
+        traceId,
+        projectId,
+        owner: requestOwner,
+        messageId: null,
+      });
+      if (sendChat(text, convId, context) === false) {
+        // The socket is not open, so nothing went out and no reply is this
+        // request's: frames the reopened socket replays keep the request that
+        // asked for them, and with nothing answering it resumes no run.
+        setRequest(viewKey, previousRequest);
+        setStreaming(false);
+        updateMessage(assistantMsgId, {
+          error: "Falcon isn't connected. Try again in a moment.",
+        });
+        enqueueSnackbar("Falcon isn't connected. Try again in a moment.", {
+          variant: "warning",
+        });
+      }
     },
     [
+      viewKey,
+      requestOwner,
+      conversationKey,
       imagineConversationId,
       traceId,
       projectId,
@@ -163,13 +313,29 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       setImagineConversationId,
       setCurrentConversation,
       addMessage,
+      updateMessage,
       setStreaming,
       sendChat,
+      panelStore,
     ],
   );
 
-  // Expose send function to parent via ref
-  useImperativeHandle(ref, () => ({ send: handleSend }), [handleSend]);
+  // Expose send and panel state readers to parent via ref
+  useImperativeHandle(
+    ref,
+    () => ({
+      send: handleSend,
+      getMessages: () => {
+        const { currentConversationId: convId, messages } =
+          panelStore.getState();
+        const own = useImagineStore
+          .getState()
+          .getConversationId(conversationKey);
+        return own && own === convId ? messages : [];
+      },
+    }),
+    [handleSend, panelStore, conversationKey],
+  );
 
   return (
     <Box
@@ -212,21 +378,31 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       {/* Messages */}
       <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-        <MessageList onQuickAction={handleSend} />
+        <MessageList onQuickAction={handleSend} store={panelStore} />
       </Box>
 
       {/* Input */}
       <Box sx={{ flexShrink: 0 }}>
-        <ChatInput onSend={handleSend} onStop={sendStop} />
+        <ChatInput
+          onSend={handleSend}
+          onStop={handleStop}
+          store={panelStore}
+        />
       </Box>
     </Box>
   );
 });
 
 ImagineChatPanel.propTypes = {
+  viewKey: PropTypes.string.isRequired,
+  // This tab's token for its view's requests; see useImagineStore.viewOwners.
+  requestOwner: PropTypes.string,
+  conversationKey: PropTypes.string,
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
+  onWidgetRender: PropTypes.func,
+  store: PropTypes.func,
 };
 
 export default ImagineChatPanel;
