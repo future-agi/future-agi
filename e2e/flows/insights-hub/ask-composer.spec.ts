@@ -64,7 +64,7 @@ interface Estimate { result: { population: number; rows_to_read: number; needs_c
 interface Started { result: { task_id: string; rows_requested: number; population: number; is_sample: boolean } }
 interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
 interface EstimateFilter { column_id: string; filter_config: { filter_op: string; filter_value: string[] } }
-interface EstimateBody { date_preset?: string; filters?: EstimateFilter[] }
+interface EstimateBody { date_preset?: string; unit?: string; filters?: EstimateFilter[] }
 
 /** Saves the org's TypeSafe key the way AI Providers does, unless a flow
  * earlier in this worker already saved it (the licensed actor is shared). */
@@ -210,8 +210,11 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
   await test.step('UI + API: the hub\'s Ask tab opens a new question about the project\'s traces', async () => {
     await ui(page.getByRole('navigation', { name: TAB_ROW })
       .getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
+    // The traces composer's own estimate: a read of the page's default unit
+    // (sessions) can land after the click, before the URL names traces.
     const estimated = page.waitForResponse(r => new URL(r.url()).pathname === ESTIMATE
-      && r.request().method() === 'POST', { timeout: UI_READY });
+      && r.request().method() === 'POST'
+      && (r.request().postDataJSON() as EstimateBody | null)?.unit === 'traces', { timeout: UI_READY });
     await page.getByRole('button', { name: ASK_ABOUT_TRACES, exact: true }).click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?new=1&unit=traces(&|$)`));
     const response = await estimated;
