@@ -232,6 +232,32 @@ def test_the_overview_of_a_live_lens(auth_client, observe_project):
     assert result["filters_note"] is None
 
 
+def test_the_overview_draws_the_measure_a_day_only_when_asked(
+    auth_client, observe_project
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    fact(observe_project, refunds)
+    fact(observe_project, refunds, outcome="unresolved")
+
+    response = read(auth_client, OVERVIEW, observe_project, lens="want")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["topics"][0]["measure_daily"] == []
+
+    # Over time's read: each topic's measure a day, beside its sessions.
+    response = read(
+        auth_client, OVERVIEW, observe_project, lens="want", daily_measure="true"
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    row = response.json()["result"]["topics"][0]
+    assert row["name"] == "Refunds"
+    read_days = [p["value"] for p in row["measure_daily"] if p["value"] is not None]
+    assert read_days == [pytest.approx(0.5)]
+    assert [p["date"] for p in row["measure_daily"]] == [
+        p["date"] for p in row["sparkline"]
+    ]
+
+
 def test_filters_narrow_the_overview_and_are_described(
     auth_client, observe_project, monkeypatch
 ):

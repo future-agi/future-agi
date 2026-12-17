@@ -217,7 +217,12 @@ def test_rows_carry_the_description_and_when_first_seen(observe_project):
     assert rows[str(refunds.id)]["description"] == "Where a refund is"
     assert rows[str(refunds.id)]["first_seen_at"].startswith(seen.date().isoformat())
     assert rows[str(login.id)]["description"] == ""
-    # The measure a day beside the sparkline's sessions, on the same days.
+    # The list's trend counts sessions a day alone: no measure a day.
+    assert rows[str(refunds.id)]["measure_daily"] == []
+
+    # Over time asks for the measure a day beside the sparkline's sessions,
+    # on the same days.
+    rows = rows_by_id(observe_project, _context={"daily_measure": True})
     daily = rows[str(refunds.id)]["measure_daily"]
     spark = rows[str(refunds.id)]["sparkline"]
     assert [p["date"] for p in daily] == [p["date"] for p in spark]

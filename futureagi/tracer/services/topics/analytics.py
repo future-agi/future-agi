@@ -653,8 +653,9 @@ def topic_rows(
     # The sparkline spans 14 days: the filters are read over that span, not
     # the window's units alone, so its first days don't read as zero. It
     # counts units a day, which the assignments alone hold; a caller that
-    # draws the measure a day too (the topic page) asks for it through
-    # ``_context["daily_measure"]`` and finds the series in its context.
+    # draws the measure a day too (the topic page, the list's Over time view)
+    # asks for it through ``_context["daily_measure"]`` and finds the series
+    # in its context and each row's ``measure_daily``.
     series_ids = unit_ids
     if unit_ids is not None and filters:
         span = (end - timedelta(days=DAILY_DAYS), end)
@@ -727,11 +728,16 @@ def topic_rows(
                     for point in series.get(tid, [])
                 ],
                 # The measure a day over the same 14 days, from the same read:
-                # the Over time view's line over the sparkline's bars.
-                "measure_daily": [
-                    {"date": point["date"], "value": point.get("measure")}
-                    for point in series.get(tid, [])
-                ],
+                # the Over time view's line over the sparkline's bars. Only a
+                # read that draws it (``daily_measure``) has it.
+                "measure_daily": (
+                    [
+                        {"date": point["date"], "value": point.get("measure")}
+                        for point in series.get(tid, [])
+                    ]
+                    if with_measure
+                    else []
+                ),
                 "chips": _chips(
                     topic,
                     start=start,
@@ -947,10 +953,14 @@ def overview(
     sort: str | None,
     with_why: bool,
     filters: list | None = None,
+    daily_measure: bool = False,
 ) -> dict:
     """E07: the lens's topics with the measure and its change, Other, the
     no-problem share (lens short), the feelings (lens feel), totals, the
-    filters in words and the sorting progress.
+    filters in words and the sorting progress. ``daily_measure`` also draws
+    each topic's measure a day (its ``measure_daily``, the Over time view's
+    line); without it the trend counts units a day alone and never joins
+    the facts.
 
     Cached OVERVIEW_CACHE_S per exact window, keyed by the newest read, the
     taxonomy version and ``topics_stamp`` (so a new batch, a rename, a hide,
@@ -980,6 +990,7 @@ def overview(
             "taxonomy_version": version,
             "topics": topics_stamp(project, lens),
             "filters": filters or [],
+            "daily_measure": bool(daily_measure),
         },
         last_sorted_at,
     )
@@ -999,6 +1010,7 @@ def overview(
             filters=filters,
             version=version,
             last_sorted_at=last_sorted_at,
+            daily_measure=daily_measure,
         )
         cached = {"result": result, "order": order}
         try:
@@ -1029,6 +1041,7 @@ def _overview_body(
     filters: list | None,
     version: int,
     last_sorted_at,
+    daily_measure: bool = False,
 ) -> tuple[dict, list[str]]:
     """The overview's result without its why links (``overview``), and its
     topics' ids in the order they were read."""
@@ -1044,7 +1057,11 @@ def _overview_body(
         if unit_ids is None
         else store.facts(project, unit=unit, window=window).count()
     )
-    context = {"config": config, "matched": matched}
+    context = {
+        "config": config,
+        "matched": matched,
+        "daily_measure": bool(daily_measure),
+    }
     rows = topic_rows(
         project,
         lens,

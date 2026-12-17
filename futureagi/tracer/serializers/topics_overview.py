@@ -102,6 +102,9 @@ class TopicOverviewQuerySerializer(TopicScopeQueryMixin):
     source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False)
     with_why = serializers.BooleanField(required=False, default=False)
+    # Each topic's measure a day too (its measure_daily, the Over time
+    # view's line); without it the trend counts sessions a day alone.
+    daily_measure = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

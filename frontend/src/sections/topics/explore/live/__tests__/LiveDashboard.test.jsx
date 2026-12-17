@@ -757,11 +757,19 @@ describe("the toolbar's menus", () => {
         ),
       ).toBe(true),
     );
+    // The bars count sessions a day alone; only Over time asks for each
+    // topic's measure a day, the line on its small charts.
+    const asked = () =>
+      state.get.mock.calls
+        .filter(([url]) => url.endsWith("/overview/"))
+        .map(([, config]) => config.params.daily_measure);
+    expect(asked().filter(Boolean)).toEqual([]);
     cleanup();
     setup({ entry: "/?view=time" });
     expect(
       await screen.findByRole("button", { name: "Sort: by change" }),
     ).toBeDisabled();
+    await waitFor(() => expect(asked()).toContain(1));
   });
 
   it("finds a topic by name, totals what matches, and says when nothing does", async () => {

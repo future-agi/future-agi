@@ -759,9 +759,17 @@ function ReadyDashboard({
     compare.id,
     cohort ?? "",
   ]);
-  // Over time keeps its own order: the biggest change first.
+  // Over time keeps its own order: the biggest change first. It also draws
+  // each topic's measure a day, which only its read asks for; the other
+  // views' trend counts sessions a day alone.
   const sortId = view === "time" ? "change" : sort.id;
-  const overviewParams = { ...scope, sort: sortId, with_why: why.on ? 1 : 0 };
+  const dailyMeasure = view === "time";
+  const overviewParams = {
+    ...scope,
+    sort: sortId,
+    with_why: why.on ? 1 : 0,
+    ...(dailyMeasure && { daily_measure: 1 }),
+  };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
   // The project's releases in the window, on the Over time chart; read
   // only while that view shows.
@@ -772,7 +780,7 @@ function ReadyDashboard({
   );
   const source = useHeld(
     overview,
-    JSON.stringify([sameScope, sortId, why.on ? 1 : 0]),
+    JSON.stringify([sameScope, sortId, why.on ? 1 : 0, dailyMeasure]),
     () => cachedRead(client, "overview", overviewParams),
   );
   const showHero = view === "bars" && !split && !topicQuery(query);

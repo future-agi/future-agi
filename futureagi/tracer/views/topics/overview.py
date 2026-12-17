@@ -201,6 +201,7 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
                 sort=data.get("sort"),
                 with_why=bool(data.get("with_why")),
                 filters=filters,
+                daily_measure=bool(data.get("daily_measure")),
             )
         except analytics.CompareError as exc:
             return _compare_refused(self._gm, exc)
