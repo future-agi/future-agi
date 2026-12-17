@@ -403,6 +403,10 @@ export const RL_ROW_COPY = {
   // When rl-access says unavailable without a reason.
   unavailable: "RL training isn't available for this environment.",
   loadError: "Couldn't load RL training.",
+  // Why RL stays disabled until the build is ready; short enough for one tooltip line.
+  building: "Environment is still being built…",
+  needsInput: "The build is waiting for input.",
+  buildStopped: "The build stopped before it finished.",
 };
 
 // Opens How grading works, from the Training runs tab bar.
