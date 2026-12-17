@@ -43,9 +43,8 @@ class TestClickHouseSpanRollupTeardown:
             delete_ch_spans(["span-1"])
 
         assert len(client.command.call_args_list) == 1
-        assert "ALTER TABLE spans DELETE WHERE id IN %(ids)s" in (
-            client.command.call_args_list[0].args[0]
-        )
+        command = client.command.call_args_list[0].args[0]
+        assert "ALTER TABLE spans DELETE WHERE id IN %(ids)s" in command
         client.query.assert_not_called()
         client.close.assert_called_once()
 
