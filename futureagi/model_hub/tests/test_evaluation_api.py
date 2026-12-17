@@ -2334,9 +2334,13 @@ class TestPreviewRunEvalView:
         organization,
         workspace,
         settings,
+        monkeypatch,
     ):
         """Preview should pass function params to code eval kwargs."""
+        from agentic_eval.core_evals.fi_utils import sandbox
+
         # No code-executor runs under pytest; let the eval use the local runner.
+        monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _language: True)
         settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
         settings.CLOUD_DEPLOYMENT = ""
         template = EvalTemplate.objects.create(

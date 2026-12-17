@@ -13,6 +13,7 @@ import { NAV } from "../config-layout";
 import {
   useNavDashBoardData,
   useNavData,
+  useNavGatewayData,
   useNavSettingsData,
   useNavUpgradeData,
   useWorkspaceSettingsNav,
@@ -20,9 +21,11 @@ import {
 import { IconButton, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
 import ProductSwitcher from "src/sections/omega/shell/ProductSwitcher";
+import { isGatewayPath } from "src/sections/omega/shell/products";
+import GatewayRail from "src/sections/gateway/shell/GatewayRail";
 import { useSettingsContext } from "src/components/settings";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
-import { useSettingsOpen } from "./states";
+import { useSettingsOpen, syncSettingsOpen } from "./states";
 import { useNavigate } from "react-router";
 
 // ----------------------------------------------------------------------
@@ -36,9 +39,11 @@ export default function NavMini() {
   const navDashboardData = useNavDashBoardData();
 
   const navSettingsData = useNavSettingsData();
+  const navGatewayData = useNavGatewayData();
   const { settingOpen, setSettingOpen } = useSettingsOpen();
   const navigate = useNavigate();
   const pathname = usePathname();
+  const onGateway = isGatewayPath(pathname);
 
   // Detect workspace-specific settings route
   const wsMatch = pathname.match(
@@ -47,9 +52,13 @@ export default function NavMini() {
   const activeWorkspaceId = wsMatch ? wsMatch[1] : null;
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
 
-  // Settings sidebar follows the URL, so a redirect out of settings closes it.
+  // Keep the gateway rail; elsewhere the settings panel follows the URL both ways.
   useEffect(() => {
-    setSettingOpen(pathname.includes("/settings/"));
+    if (isGatewayPath(pathname)) {
+      setSettingOpen(false);
+    } else {
+      syncSettingsOpen(pathname, setSettingOpen);
+    }
   }, [pathname, setSettingOpen]);
 
   return (
@@ -104,22 +113,28 @@ export default function NavMini() {
             />
           </IconButton>
           <WorkspaceSwitcher collapsed />
+          {!onGateway && (
+            <NavSectionMini
+              data={navDashboardData}
+              slotProps={{
+                currentRole: user?.role,
+                gap: 0,
+              }}
+            />
+          )}
+        </Stack>
+
+        {onGateway ? (
+          <GatewayRail groups={navGatewayData} collapsed />
+        ) : (
           <NavSectionMini
-            data={navDashboardData}
+            data={navData}
             slotProps={{
               currentRole: user?.role,
               gap: 0,
             }}
           />
-        </Stack>
-
-        <NavSectionMini
-          data={navData}
-          slotProps={{
-            currentRole: user?.role,
-            gap: 0,
-          }}
-        />
+        )}
         <Box sx={{ flexGrow: 1 }} />
 
         <Stack

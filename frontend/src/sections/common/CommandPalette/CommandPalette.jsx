@@ -119,6 +119,7 @@ const capsOf = (shortcut) => {
 };
 
 /** Open Falcon with an optional prefilled message. */
+// eslint-disable-next-line react-refresh/only-export-components -- shared hook for palette actions.
 export function useAskFalcon() {
   const navigate = useNavigate();
   const { allowed } = useFeatureAllowed("falcon_ai");

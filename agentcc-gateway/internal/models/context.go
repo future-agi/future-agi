@@ -833,6 +833,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.ProviderLocked = rc.ProviderLocked
 	cp.LockedProvider = rc.LockedProvider
 	cp.LogEvidence = rc.logEvidenceCopy()
+	cp.AddLogSecrets(rc.LogSecrets()...)
 	return cp
 }
 

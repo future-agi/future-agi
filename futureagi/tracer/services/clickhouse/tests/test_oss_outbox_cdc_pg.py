@@ -57,6 +57,8 @@ _PG_TYPES = {
     "surface_measurement_status": "varchar(32) NULL",
     "next_attempt_at": "timestamptz NULL",
     "upstream_wait": "jsonb NULL",
+    "folder_id": "uuid NULL",
+    "value_updated_at": "timestamptz NULL",
     "target_speaks_first": "boolean NULL",
     "prompt_tokens": "integer NULL",
     "pass_rate": "numeric(5,2) NULL",
@@ -422,6 +424,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
         "cdc_003_agent_definition_fields.sql",
         "cdc_004_call_execution_fields.sql",
         "cdc_005_eval_logger_retry_fields.sql",
+        "cdc_006_datasets_experiments_v2_fields.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
@@ -431,6 +434,7 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
             "cdc_003_agent_definition_fields.sql",
             "cdc_004_call_execution_fields.sql",
             "cdc_005_eval_logger_retry_fields.sql",
+            "cdc_006_datasets_experiments_v2_fields.sql",
         )
         for table, col in upgrade.MIGRATIONS[name]
     ]

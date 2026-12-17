@@ -12,7 +12,9 @@ Tasks are organized by domain:
 # Dataset Tasks
 from tracer.tasks.dataset import (
     CHUNK_SIZE,
+    SpansUnavailableForExport,
     process_spans_chunk_task,
+    write_spans_to_dataset,
 )
 
 # Derived metric jobs
@@ -57,6 +59,8 @@ __all__ = [
     "process_external_evals",
     # Dataset
     "process_spans_chunk_task",
+    "SpansUnavailableForExport",
+    "write_spans_to_dataset",
     "CHUNK_SIZE",
     "refresh_exact_aggregation_snapshot",
     "capture_derived_metric_snapshot",

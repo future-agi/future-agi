@@ -1845,7 +1845,7 @@ class Updater:
                 roster = runtime.create(dict(backup.b['images']), previous=True)
         else:
             roster = doc.get('previous_roster')
-            require(isinstance(roster, dict) and set(roster) == {'app', 'postgres', 'clickhouse'},
+            require(isinstance(roster, dict) and set(roster) == set(backup.b['images']),
                     ReasonCode.RECOVERY_REQUIRED)
         # Restore I/O and previous-container creation may outlast discovery's
         # short verification window. Reverify the retained signed source under
@@ -1888,7 +1888,7 @@ class Updater:
                 started_at=doc['expectation']['reserved_at'], finished_at=utc(observation.facts.now).strftime('%Y-%m-%dT%H:%M:%SZ'),
                 from_version=expected.source_version, target_version=lifecycle.target.version,
                 manifest_hash=expected.target_manifest_hash, **self._identity(),
-                target_image_ids={'app': doc['previous_roster']['app']['Image']})
+                target_image_ids={s: doc['previous_roster'][s]['Image'] for s in ('app', 'code-executor') if s in doc['previous_roster']})
             ledger.checkpoint(restore_record=saved)
         path = self._automatic_receipt_locked(saved, ledger, 'restore_receipt')
         if self.state.read_journal() is not None:
@@ -2067,7 +2067,7 @@ class Updater:
                 components=self._component_records(plan['components'], None), env_changes=changes,
                 found_values={k: self.installation.env.get(k) for k in changes},
                 previous_values={k: self.installation.env.get(k) for k in changes},
-                previous_images=self._snapshot_images(['app'], containers),
+                previous_images=self._snapshot_images(['app', 'code-executor'], containers),
                 automatic_transaction=True, stage='prepare', status='running')
             self.active_record = record
             self._guard('before_backup')  # reserves attempt + run + ledger BEFORE any stop
