@@ -1,7 +1,6 @@
 # ruff: noqa: E402 -- imports follow the try/except stub blocks that define their fallbacks
 import contextlib
 import contextvars
-import gc
 import json
 import os
 import re
@@ -501,6 +500,9 @@ def _is_uuid(value) -> bool:
     except (ValueError, AttributeError, TypeError):
         return False
     return True
+
+
+PROMPT_CHAT_ACTIVITY_TIMEOUT = 1800
 
 
 def _empty_call_log_summary(reason: str) -> dict:
@@ -1045,6 +1047,9 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
+                from simulate.services.credit_cap_migration import (
+                    RUN_BUDGET_UNIT_USD,
+                )
                 from simulate.services.harness_usage import (
                     NATIVE_RUN_BUDGET_KEY,
                     is_cloud_billing_active,
@@ -1072,6 +1077,7 @@ class TestExecutor:
                     exec_meta[NATIVE_RUN_BUDGET_KEY] = {
                         "max_credits": max_credits,
                         "eval_cost_usd": "0.0000",
+                        "unit": RUN_BUDGET_UNIT_USD,
                     }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
@@ -3782,6 +3788,7 @@ class TestExecutor:
                 return
 
             # Update CallExecution with complete data
+            status_ready_to_save = False
             try:
                 # Store complete Vapi call data
 
@@ -4209,12 +4216,11 @@ class TestExecutor:
                     "ai_interruption_rate",
                     "avg_stop_time_after_interruption_ms",
                     "conversation_metrics_data",
-                    "transcript_available",
-                    "status",
                     "provider_call_data",
                     "call_metadata",  # JSONFields that may be modified in-place
                 ]
                 call_execution.save(update_fields=fields_to_update)
+                status_ready_to_save = True
                 # Calculate call duration and deduct cost if call is completed and has recording
                 if (
                     call_execution.status == CallExecution.CallStatus.COMPLETED
@@ -4244,8 +4250,18 @@ class TestExecutor:
                 logger.error(f"Error storing call data: {str(e)}")
                 traceback.print_exc()
             close_old_connections()
-            # Store transcript data
-            self._fetch_and_store_transcript(call_execution_id)
+            # Persist transcript rows before saving the terminal status and
+            # transcript_available flag so concurrent readers never observe
+            # the completed status while the transcript is still missing or
+            # being rewritten.
+            try:
+                self._fetch_and_store_transcript(call_execution_id)
+            finally:
+                if status_ready_to_save:
+                    close_old_connections()
+                    call_execution.save(
+                        update_fields=["status", "transcript_available"]
+                    )
             # call_execution.refresh_from_db()
             # self._get_call_transcript_data(call_execution,url_save_only=True)
 
@@ -4537,24 +4553,32 @@ class TestExecutor:
                     emit = None
                 from simulate.services.voice_billing import (
                     billable_voice_sim_minutes,
+                    billable_voice_sim_seconds,
                 )
 
-                emit(
-                    UsageEvent(
-                        event_id=voice_call_usage_event_id(call_execution),
-                        org_id=str(organization.id),
-                        event_type=BillingEventType.VOICE_CALL,
-                        amount=float(
-                            billable_voice_sim_minutes(call_execution.duration_seconds)
-                        ),
-                        properties={
-                            "source": "simulate",
-                            "source_id": str(call_execution.id),
-                            "duration_seconds": call_execution.duration_seconds,
-                            "provider": call_execution.service_provider_call_id or "",
-                        },
-                    )
+                billable_secs = billable_voice_sim_seconds(
+                    call_execution.duration_seconds
                 )
+                billable_mins = billable_voice_sim_minutes(
+                    call_execution.duration_seconds
+                )
+                if billable_secs > 0 and billable_mins > 0:
+                    emit(
+                        UsageEvent(
+                            event_id=voice_call_usage_event_id(call_execution),
+                            org_id=str(organization.id),
+                            event_type=BillingEventType.VOICE_CALL,
+                            amount=float(billable_mins),
+                            properties={
+                                "source": "simulate",
+                                "source_id": str(call_execution.id),
+                                "duration_seconds": call_execution.duration_seconds,
+                                "billable_seconds": float(billable_secs),
+                                "provider": call_execution.service_provider_call_id
+                                or "",
+                            },
+                        )
+                    )
             except Exception:
                 pass
 
@@ -6075,14 +6099,9 @@ class TestExecutor:
                     f"Updated call execution {call_execution.id} with S3 URLs. Fields: {fields_to_update}"
                 )
 
-            # Free memory after all conversions are complete
-            gc.collect()
-
         except Exception as e:
             logger.error(f"Error getting transcript data: {str(e)}")
             traceback.print_exc()
-            # Clean up memory on error
-            gc.collect()
 
         return transcript_data
 

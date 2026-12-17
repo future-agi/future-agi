@@ -117,7 +117,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)
@@ -400,6 +401,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value

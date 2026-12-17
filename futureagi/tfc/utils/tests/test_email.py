@@ -9,6 +9,10 @@ the test settings' locmem backend keeps what was sent.
 
 import pytest
 from django.core import mail
+from django.core.mail.backends.base import BaseEmailBackend
+from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
+from django.core.mail.backends.dummy import EmailBackend as DummyEmailBackend
+from django.core.mail.backends.filebased import EmailBackend as FilebasedEmailBackend
 from django.test import override_settings
 
 from tfc.utils.email import (
@@ -144,6 +148,27 @@ class TestLinks:
         assert f'href="http://localhost:3000{path}' in html
 
 
+class _CustomConsoleBackend(ConsoleEmailBackend):
+    pass
+
+
+class _CustomDummyBackend(DummyEmailBackend):
+    pass
+
+
+class _CustomFilebasedBackend(FilebasedEmailBackend):
+    pass
+
+
+class _CustomDeliveringBackend(BaseEmailBackend):
+    def send_messages(self, email_messages):
+        return len(list(email_messages))
+
+
+def _backend_path(cls):
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
 @pytest.mark.unit
 class TestEmailDeliveryConfigured:
     @pytest.mark.parametrize(
@@ -151,10 +176,16 @@ class TestEmailDeliveryConfigured:
         [
             ("django.core.mail.backends.console.EmailBackend", False),
             ("django.core.mail.backends.dummy.EmailBackend", False),
+            ("django.core.mail.backends.filebased.EmailBackend", False),
+            (_backend_path(_CustomConsoleBackend), False),
+            (_backend_path(_CustomDummyBackend), False),
+            (_backend_path(_CustomFilebasedBackend), False),
+            ("nonexistent.custom.EmailBackend", False),
             ("", False),
             ("anymail.backends.mailgun.EmailBackend", True),
             ("django.core.mail.backends.smtp.EmailBackend", True),
             ("django.core.mail.backends.locmem.EmailBackend", True),
+            (_backend_path(_CustomDeliveringBackend), True),
         ],
     )
     def test_backend(self, backend, configured):

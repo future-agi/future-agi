@@ -171,7 +171,7 @@ export default function ReviewLinkView({ token, startItemId }) {
         sx={{ py: 12 }}
         data-testid="review-link-error"
       >
-        <Iconify icon="mdi:link-variant-off" width={40} color="text.disabled" />
+        <Iconify icon="solar:link-broken-linear" width={40} color="text.disabled" />
         <Typography variant="h6">{errorCopy(status, message)}</Typography>
       </Stack>
     );
@@ -203,7 +203,7 @@ export default function ReviewLinkView({ token, startItemId }) {
           data-testid="review-link-done"
         >
           <Iconify
-            icon="eva:checkmark-circle-2-fill"
+            icon="solar:check-circle-bold"
             width={56}
             color="success.main"
           />
