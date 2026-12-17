@@ -82,7 +82,7 @@ def session_token_id(request):
         return None
     try:
         token_id = decrypt_message(request.auth).get("id")
-    except Exception:  # an undecodable bearer is not a session
+    except Exception:  # noqa: BLE001 - undecodable bearer fails closed as no session
         return None
     if not token_id:
         return None
