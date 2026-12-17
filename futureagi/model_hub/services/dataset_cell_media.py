@@ -9,9 +9,9 @@ import json
 import uuid
 
 import structlog
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 
 from model_hub.models.choices import DataTypeChoices
+from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils import storage as storage_module
 from tfc.utils.storage import (
     upload_audio_to_s3_duration,
