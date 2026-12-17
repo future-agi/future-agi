@@ -16,7 +16,7 @@ const DIMENSIONS = {
   model: "Model",
   service_version: "Service version",
 };
-export const PICK_TOPIC =
+const PICK_TOPIC =
   "This number covers every topic. Pick a topic in Topics to open its fix plan.";
 
 export default function TopicEvidence({ explanation }) {
