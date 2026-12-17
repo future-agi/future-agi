@@ -2315,8 +2315,7 @@ class TestAgentDomainAndEgressAttribution:
         assert verdict is not None
         assert verdict.attribution == Attribution.USER_ACTIONABLE
         assert verdict.code == "agent_crashed_on_start"
-        assert verdict.evidence_source == "guest"
-        assert attempt_agent.failure_attribution == Attribution.USER_ACTIONABLE
+        assert verdict.evidence_source == "guest"        assert attempt_agent.failure_attribution == Attribution.USER_ACTIONABLE
         assert attempt_agent.incident_ref is None
         assert attempt_agent.terminal_failure["public_code"] == "agent_crashed_on_start"
 
@@ -2532,7 +2531,7 @@ class TestExit78ValidationErrorAttribution:
             preflight_reason=None,
             message=(
                 "RuntimeValidationError: RuntimeError: submitted command exited 1: "
-                'Error: AGENTCC_API_KEY is set: also set AGENTCC_MODEL, for example gpt-4o-mini.'
+                "Error: AGENTCC_API_KEY is set: also set AGENTCC_MODEL, for example gpt-4o-mini."
             ),
         )
         assert verdict.attribution == Attribution.USER_ACTIONABLE
@@ -2582,4 +2581,3 @@ class TestExit78ValidationErrorAttribution:
         assert verdict.attribution == Attribution.USER_ACTIONABLE
         assert verdict.code == "agent_crashed_on_start"
         assert verdict.evidence_source == "guest"
-
