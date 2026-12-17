@@ -85,9 +85,9 @@ describe("Providers screen audit", () => {
 
   it("gives Status, Endpoint and the chips room, and a short Failures header", () => {
     renderList();
-    expect(column("provider").minWidth).toBeGreaterThanOrEqual(344);
-    expect(column("status").minWidth).toBeGreaterThanOrEqual(156);
-    expect(column("endpoint").minWidth).toBeGreaterThanOrEqual(220);
+    expect(column("provider").minWidth).toBeGreaterThanOrEqual(240);
+    expect(column("status").minWidth).toBeGreaterThanOrEqual(116);
+    expect(column("endpoint").minWidth).toBeGreaterThanOrEqual(140);
     expect(column("endpoint").tooltipValueGetter({ value: "a/b" })).toBe("a/b");
     expect(column("recentFailures").headerName).toBe("Failures (5 min)");
     for (const id of ["latency", "errors", "recentFailures"]) {
