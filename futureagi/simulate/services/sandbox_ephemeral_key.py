@@ -140,11 +140,21 @@ def _org_served_by_managed_route(client, organization_id: object) -> bool:
     otherwise (``providerForKey``). So the key is bound only when managed
     models are on and the org holds no credentials of its own.
     """
+    import httpx
+
     from agentcc.services.console_models import _has_credentials
+    from agentcc.services.gateway_client import GatewayClientError
 
     try:
         config = client.get_org_config(str(organization_id))
-    except Exception as exc:
+    except (
+        GatewayClientError,
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+    ) as exc:
         logger.info(
             "sandbox_ephemeral_key_org_config_unavailable",
             organization_id=str(organization_id),
