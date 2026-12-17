@@ -19,6 +19,7 @@ Covers every store sharing this key set across installed apps:
   - ``simulate.HostedHarnessSecret.encrypted_value``
   - ``simulate.HarnessAgentVersionRuntime.credential_blob``
   - ``simulate.RlSession.sandbox_token``
+  - ``model_hub.ApiKey.key`` and ``model_hub.SecretModel.key``
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
     is installed)
@@ -26,6 +27,8 @@ Covers every store sharing this key set across installed apps:
   and so are read and rewritten at the SQL level:
   - ``simulate.AgentDefinition.api_key``
   - any other installed ``EncryptedTokenField`` column
+- ``enc::``-prefixed secrets stored inside ``JSONField`` trees:
+  - ``model_hub.ApiKey.config_json`` and ``model_hub.CustomAIModel.key_config``
 - ``enc:v1:``-prefixed ``EncryptedDeliverySecretField`` columns (including
   the ``EncryptedDeliveryField`` URL subclass):
   - ``tracer.UserAlertMonitor.slack_webhook_url``, ``webhook_url``,
@@ -64,6 +67,8 @@ from integrations.services.credentials import (
     CredentialManager,
     UnreadableCredentials,
 )
+from model_hub.models.api_key import ApiKey, SecretModel
+from model_hub.models.custom_models import CustomAIModel
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
 from simulate.models.fields import EncryptedTokenField
 from simulate.models.harness_environment_credentials import (
@@ -100,6 +105,8 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),
+    (ApiKey, ("key",)),
+    (SecretModel, ("key",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.
@@ -141,6 +148,13 @@ TOKEN_COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
 # JSONField columns storing ``enc:v1:`` Fernet tokens under specific secret keys.
 JSON_KEY_COLUMNS: tuple[tuple[type[models.Model], str, tuple[str, ...]], ...] = (
     (ExternalEvalConfig, "credentials", ("langfuse_secret_key",)),
+)
+
+# JSONField columns whose string leaves (recursively across dicts and lists)
+# are stored as ``enc::`` Fernet tokens.
+ENC_JSON_COLUMNS: tuple[tuple[type[models.Model], str], ...] = (
+    (ApiKey, "config_json"),
+    (CustomAIModel, "key_config"),
 )
 
 CHUNK = 500
@@ -541,6 +555,125 @@ def _rotate_json_key_columns(
     return migrated, skipped
 
 
+def _count_enc_json_node(node) -> tuple[int, int]:
+    if isinstance(node, dict):
+        rem, undec = 0, 0
+        for value in node.values():
+            r, u = _count_enc_json_node(value)
+            rem += r
+            undec += u
+        return rem, undec
+    if isinstance(node, list):
+        rem, undec = 0, 0
+        for item in node:
+            r, u = _count_enc_json_node(item)
+            rem += r
+            undec += u
+        return rem, undec
+    if not isinstance(node, str):
+        return 0, 0
+    kind, raw = _inspect_prefixed_text(node, ENC_PREFIX, "enc_json")
+    if kind == "skip":
+        return 0, 0
+    if kind == "undecryptable" or raw is None:
+        return 0, 1
+    if CredentialManager.on_newest_key(raw):
+        return 0, 0
+    if CredentialManager.needs_reencryption(raw):
+        return 1, 0
+    return 0, 1
+
+
+def _rotate_enc_json_node(node) -> tuple[object, int, int]:
+    if isinstance(node, dict):
+        updated = {}
+        changed, skipped = 0, 0
+        for k, v in node.items():
+            nv, c, s = _rotate_enc_json_node(v)
+            updated[k] = nv
+            changed += c
+            skipped += s
+        return updated, changed, skipped
+    if isinstance(node, list):
+        updated_list = []
+        changed, skipped = 0, 0
+        for item in node:
+            nv, c, s = _rotate_enc_json_node(item)
+            updated_list.append(nv)
+            changed += c
+            skipped += s
+        return updated_list, changed, skipped
+    if not isinstance(node, str):
+        return node, 0, 0
+    kind, raw = _inspect_prefixed_text(node, ENC_PREFIX, "enc_json")
+    if kind == "skip":
+        return node, 0, 1
+    if kind == "undecryptable" or raw is None:
+        return node, 0, 0
+    if CredentialManager.on_newest_key(raw):
+        return node, 0, 1
+    try:
+        rotated = CredentialManager.rotate_credentials(raw)
+    except UnreadableCredentials:
+        return node, 0, 0
+    return ENC_PREFIX + rotated.decode("ascii"), 1, 0
+
+
+def _count_enc_json_columns(
+    chunk: int,
+    remaining: dict[str, int],
+    undecryptable: dict[str, int],
+    *,
+    using: str | None = None,
+) -> None:
+    for model, col in ENC_JSON_COLUMNS:
+        alias = using or router.db_for_read(model)
+        key_name = f"{model._meta.db_table}.{col}"
+        rem_count = 0
+        undec_count = 0
+        values = (
+            model._base_manager.using(alias)
+            .filter(**{f"{col}__isnull": False})
+            .values_list(col, flat=True)
+            .iterator(chunk_size=chunk)
+        )
+        for doc in values:
+            r, u = _count_enc_json_node(doc)
+            rem_count += r
+            undec_count += u
+        remaining[key_name] = rem_count
+        undecryptable[key_name] = undec_count
+
+
+def _rotate_enc_json_columns(
+    chunk: int, *, using: str | None = None
+) -> tuple[int, int]:
+    migrated = 0
+    skipped = 0
+    for model, col in ENC_JSON_COLUMNS:
+        alias = using or router.db_for_write(model)
+        after = None
+        while True:
+            with transaction.atomic(using=alias):
+                rows = _rows(model, (col,), after, chunk, using=alias)
+                if not rows:
+                    break
+                for row in rows:
+                    doc = getattr(row, col)
+                    if not isinstance(doc, (dict, list)):
+                        skipped += 1
+                        continue
+                    updated_doc, changed, row_skipped = _rotate_enc_json_node(doc)
+                    skipped += row_skipped
+                    if changed:
+                        model._base_manager.using(alias).filter(pk=row.pk).update(
+                            **{col: updated_doc}
+                        )
+                        migrated += changed
+                after = rows[-1].pk
+    return migrated, skipped
+
+
 def count_status(
     chunk: int = CHUNK, columns=None, *, using: str | None = None
 ) -> dict[str, dict[str, int]]:
@@ -590,6 +723,7 @@ def count_status(
             prefix=ENC_PREFIX,
         )
         _count_json_key_columns(chunk, remaining, undecryptable, using=using)
+        _count_enc_json_columns(chunk, remaining, undecryptable, using=using)
     remaining["total"] = sum(remaining.values())
     undecryptable["total"] = sum(undecryptable.values())
     return {"remaining": remaining, "undecryptable": undecryptable}
@@ -678,6 +812,11 @@ def run(
             json_migrated, json_skipped = _rotate_json_key_columns(chunk, using=using)
             migrated += json_migrated
             skipped += json_skipped
+            enc_json_migrated, enc_json_skipped = _rotate_enc_json_columns(
+                chunk, using=using
+            )
+            migrated += enc_json_migrated
+            skipped += enc_json_skipped
     status = count_status(chunk=chunk, columns=columns, using=using)
     remaining = status["remaining"]["total"]
     undecryptable = status["undecryptable"]["total"]

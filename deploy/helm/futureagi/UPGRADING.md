@@ -29,7 +29,7 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
 
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
-Review three chart changes before upgrading an existing release:
+Review four release changes before upgrading an existing release:
 
 1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
    supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
@@ -54,6 +54,32 @@ Review three chart changes before upgrading an existing release:
 3. **Telemetry default changed to `false`.** `config.telemetry` now defaults to
    `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
    to keep anonymous telemetry enabled.
+4. **Model Hub credential Fernet encryption (`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET`, rolling upgrade and rollback).**
+   Model Hub provider API keys (`ApiKey.key`, `ApiKey.config_json`), workspace
+   secrets (`SecretModel.key`), and custom model credentials (`CustomAIModel.key_config`)
+   support a two-phase rolling rollout so **old writers** on earlier releases
+   can keep reading and writing safely during the upgrade:
+   - **Phase 1 (default `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`):** new pods
+     read both `enc::` Fernet ciphertext and legacy salted-base64 values while
+     continuing to write legacy salted-base64 compatible with old pods. The
+     pre-upgrade bootstrap job runs `reconcile_oss_upgrade_data` in `expand`
+     phase and skips Model Hub credential backfill while old writers may still
+     be running.
+   - **Phase 2 (after all old writers have exited):** ensure
+     `INTEGRATION_ENCRYPTION_KEY` is persistent across restarts, set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` in `config.extraEnv`, roll
+     the backend and worker Deployments, and run
+     `python manage.py encrypt_provider_credentials` (or
+     `python manage.py reconcile_oss_upgrade_data --phase post-rollout`) to
+     backfill legacy rows to `enc::`.
+   - **Rollback and repair:** if rolling back to an earlier release after
+     Phase 2 writes or backfill have produced `enc::` rows, first set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
+     `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
+     credentials are converted back to legacy salted-base64 readable by old
+     pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
+     unwrap it transparently on read and `encrypt_provider_credentials --repair`
+     (or normal backfill) normalizes it to a single `enc::` ciphertext.
 
 ### Check the collector admin address
 

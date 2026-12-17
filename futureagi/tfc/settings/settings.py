@@ -2470,6 +2470,15 @@ if (
         _secrets.token_bytes(32)
     ).decode()
     INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+# Two-phase rolling-deploy switch for Model Hub credential Fernet writes:
+# - false (default, Phase 1 rolling deploy): read both enc:: Fernet ciphertext
+#   and legacy salted-base64/plaintext, while writing legacy salted-base64 so
+#   old pods and rollbacks remain compatible.
+# - true (Phase 2, after all pods run this release): write enc:: Fernet
+#   ciphertext and allow post-rollout backfill to upgrade legacy rows.
+FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = os.getenv(
+    "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"

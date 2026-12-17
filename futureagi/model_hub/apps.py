@@ -69,6 +69,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",

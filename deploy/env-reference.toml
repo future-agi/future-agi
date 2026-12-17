@@ -2600,6 +2600,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
+    keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Write Model Hub provider, secret and custom model credentials as `enc::` Fernet ciphertext sealed with `INTEGRATION_ENCRYPTION_KEY` instead of legacy salted base64. Both formats remain readable regardless of this flag. Keep `false` during a rolling upgrade while older pods still run; turn on only after every backend and worker pod runs this release, then run `manage.py encrypt_provider_credentials` or `manage.py reconcile_oss_upgrade_data --phase post-rollout`. Before rolling back to an earlier release, turn it off and run `manage.py encrypt_provider_credentials --reverse`."
+
+    [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]
     default = { S = "`legacy`", "D H" = "`claude_agent_sdk`" }
     setups = ["S", "D", "H"]

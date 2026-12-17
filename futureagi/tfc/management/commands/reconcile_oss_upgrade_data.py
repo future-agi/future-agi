@@ -403,6 +403,66 @@ def reconcile_monitor_delivery_credentials(
     return {"monitor_rows_encrypted": encrypted_rows, "status": "encrypted"}
 
 
+def reconcile_model_hub_credentials(
+    using: str = DEFAULT_DB_ALIAS,
+) -> dict[str, Any]:
+    """Idempotently encrypt any legacy Model Hub provider, secret, and custom model credentials.
+
+    Runs only after rolling deploy completes (or in standalone upgrades) and
+    skips when an ephemeral per-process local key is active.
+    """
+    from model_hub.utils.credential_encryption import (
+        backfill_provider_credentials,
+        count_pending_provider_credentials,
+        has_persistent_encryption_key,
+        should_write_fernet_credentials,
+    )
+
+    pending = count_pending_provider_credentials(using=using)
+    if pending["total"] == 0:
+        return {
+            "status": "clean",
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not should_write_fernet_credentials():
+        return {
+            "status": "skipped_write_fernet_disabled",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if _is_ephemeral_integration_key():
+        return {
+            "status": "skipped_ephemeral_key",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not has_persistent_encryption_key():
+        return {
+            "status": "skipped_no_encryption_key",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    counts = backfill_provider_credentials(using=using)
+    return {
+        "status": "encrypted",
+        "api_keys_encrypted": counts["api_keys_encrypted"],
+        "secrets_encrypted": counts["secrets_encrypted"],
+        "custom_models_encrypted": counts["custom_models_encrypted"],
+    }
+
+
 def reconcile_all(
     *,
     phase: str | None = None,
@@ -420,6 +480,7 @@ def reconcile_all(
 
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
+        summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
 
     return summary
 
