@@ -32,7 +32,7 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, next_run_cycle
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -229,7 +229,7 @@ def _prepare_resume_metadata(
                 "input_request": None,
                 "resume_stage": point,
             }
-    metadata["attempt_cycle_start"] = int(locked.current_attempt_number or 0) + 1
+    metadata.update(next_run_cycle(locked))
     payload["metadata"] = metadata
     return payload, orphan_key
 
@@ -685,7 +685,7 @@ def resume_parked_build(
         previous_stage = locked.current_stage
         point: ResumePoint = resume_point(locked)
         metadata.pop("build_parked", None)
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         metadata["resume_point"] = point
         locked.payload = {**previous_payload, "metadata": metadata}
         locked.state = HostedHarnessJob.State.QUEUED

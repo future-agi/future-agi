@@ -33,6 +33,7 @@ from ee.agenthub.tool_eval_agent.adapters import (
     stored_tool_call_function,
     stored_tool_result_call_id,
 )
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -191,16 +192,20 @@ class ToolEvalAgent:
                     )
                     evaluations.append(evaluation)
                 except Exception as e:
+                    from model_hub.views.utils.evals import failed_evaluation_reason
+
                     logger.error(
-                        f"Error evaluating tool call {tool_call.get('tool_call_id')}: {str(e)}"
+                        "tool_eval_agent_single_call_failed",
+                        tool_call_id=tool_call.get("tool_call_id"),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
                     evaluations.append(
                         {
                             "tool_call_id": tool_call.get("tool_call_id"),
                             "tool_name": tool_call.get("tool_name"),
                             "result": False,
-                            "summary": f"Evaluation error: {str(e)}",
+                            "summary": failed_evaluation_reason(e),
                         }
                     )
 
@@ -840,13 +845,13 @@ class ToolEvalAgent:
                 "summary": summary,
             }
         except Exception as e:
-            logger.error(f"Error parsing evaluation response: {str(e)}")
-            return {
-                "tool_call_id": tool_call.get("tool_call_id"),
-                "tool_name": tool_call.get("tool_name"),
-                "result": False,
-                "summary": f"Failed to evaluate: {str(e)}",
-            }
+            logger.error(
+                "tool_eval_agent_response_parse_failed",
+                tool_call_id=tool_call.get("tool_call_id"),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            raise
 
     def _format_tool_call_for_eval(self, tool_call: dict[str, Any]) -> str:
         """Format tool call data for LLM evaluation."""

@@ -73,7 +73,7 @@ function CallLine({ call, heat, cost }) {
         }}
       >
         <Iconify
-          icon="mdi:phone-outline"
+          icon="solar:phone-linear"
           width={12}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -91,6 +91,7 @@ function CallLine({ call, heat, cost }) {
             alignItems="center"
             spacing={0.25}
             title={`Interruption: kept talking over the caller ${call.kept} of ${call.bargeIns ?? 0} times`}
+            aria-label={`Interruption: kept talking over the caller ${call.kept} of ${call.bargeIns ?? 0} times`}
             sx={{ color: "status.warning.fg" }}
           >
             <Iconify icon="solar:bolt-linear" width={12} sx={{ flexShrink: 0 }} />
@@ -112,7 +113,7 @@ function CallLine({ call, heat, cost }) {
             sx={{ display: "inline-flex" }}
           >
             <Iconify
-              icon="mdi:wrench-outline"
+              icon="solar:toolbox-linear"
               width={12}
               sx={{ color: "error.main", flexShrink: 0 }}
             />
@@ -346,7 +347,7 @@ export function trialTooltip(
   const failed = cell?.failed_evals?.[i];
   const first = Array.isArray(failed) ? failed[0] : failed;
   if ((kind === "fail" || kind === "error") && first)
-    parts.push(`${matrixEvaluatorName(first, metricNames, metricDefs)} ✕`);
+    parts.push(`${matrixEvaluatorName(first, metricNames, metricDefs)} failed`);
   const err = cell?.error?.[i];
   if (kind === "error" && err?.text)
     parts.push(

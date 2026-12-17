@@ -7,7 +7,6 @@ import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import axios from "src/utils/axios";
 import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -124,7 +124,12 @@ export default function ClassificationSetupDialog({
     : null;
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }));
   return (
-    <Dialog open={open} onClose={() => onClose(false)} maxWidth="sm" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={() => onClose(false)}
+      maxWidth="sm"
+      fullWidth
+    >
       <DialogTitle>Classification setup</DialogTitle>
       <DialogContent>
         <Stack gap={2} sx={{ pt: 1 }}>
@@ -260,7 +265,7 @@ export default function ClassificationSetupDialog({
           Save setup
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

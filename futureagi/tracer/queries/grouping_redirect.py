@@ -21,11 +21,21 @@ def resolve_issue_redirect(cluster_id: str, project_ids: list[str]) -> dict | No
     if original is None:
         return None
 
+    current = resolve_issue_row(original)
+    if current is None:
+        return None
+    return {
+        "requested_cluster_id": original.cluster_id,
+        "resolved_cluster_id": current.cluster_id,
+    }
+
+
+def resolve_issue_row(original: TraceErrorGroup) -> TraceErrorGroup | None:
     current = original
     visited = {original.pk}
     for _ in range(MAX_ISSUE_REDIRECT_EDGES):
         if not current.deleted:
-            break
+            return current
         if current.redirect_to_id is None:
             return None
         following = TraceErrorGroup.all_objects.filter(
@@ -40,7 +50,4 @@ def resolve_issue_redirect(cluster_id: str, project_ids: list[str]) -> dict | No
     # Still retired after the last merge it may follow: never read one more.
     if current.deleted:
         return None
-    return {
-        "requested_cluster_id": original.cluster_id,
-        "resolved_cluster_id": current.cluster_id,
-    }
+    return current

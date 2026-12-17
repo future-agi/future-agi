@@ -25,8 +25,9 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
 class AddWorkspaceMemberTool(BaseTool):
     name = "add_workspace_member"
     description = (
-        "Adds an existing organization user to a workspace with a specified role. "
-        "If the user is already a member, their role is updated. Requires admin permissions."
+        "Adds an active organization member to a workspace with the specified role. "
+        "Updates the role if they already belong to the workspace. "
+        "Requires admin permissions."
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
@@ -36,12 +37,9 @@ class AddWorkspaceMemberTool(BaseTool):
     ) -> ToolResult:
         from django.db import transaction
 
-        from accounts.models.user import User
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.member_role_service import (
-            lock_member_role_rows,
-            locked_org_level,
-        )
+        from accounts.services import member_role_service
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -50,12 +48,10 @@ class AddWorkspaceMemberTool(BaseTool):
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
-        from ai_tools.tools.users._membership import (
-            org_member_user_ids,
-            refuse_support_session,
-        )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
+        from tfc.utils.error_codes import get_error_message
 
         refused = refuse_support_session(context)
         if refused is not None:
@@ -92,91 +88,71 @@ class AddWorkspaceMemberTool(BaseTool):
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-        # Serialize with concurrent role changes and removals using the shared
-        # lock order (accounts -> organization memberships -> workspace seats).
-        with transaction.atomic():
-            locked = lock_member_role_rows(
-                organization=org,
-                actor_id=actor.pk,
-                target_user_id=params.user_id,
-                lock_seats=True,
-                include_owner_rows=False,
+        # The target belongs to this organization through its active membership
+        # row here, whichever organization the account itself points at.
+        target_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user_id=params.user_id, organization=org, is_active=True
             )
-            if not locked.active_by_id.get(actor.pk):
-                return ToolResult.error(
-                    "You do not have permission to add workspace members. "
-                    "Only Owner or Admin roles can add members to workspaces.",
-                    error_code="PERMISSION_DENIED",
-                )
-            actor_level = locked_org_level(actor, org, locked.org_memberships)
-            if actor_level < Level.ADMIN:
-                return ToolResult.error(
-                    "You do not have permission to add workspace members. "
-                    "Only Owner or Admin roles can add members to workspaces.",
-                    error_code="PERMISSION_DENIED",
-                )
-            if not can_invite_at_level(actor_level, requested_org_level):
-                return ToolResult.error(
-                    "You can't give someone a role above your own.",
-                    error_code="PERMISSION_DENIED",
-                )
+            .select_related("user")
+            .first()
+        )
+        if target_membership is None:
+            return ToolResult.not_found("User", str(params.user_id))
+        target_user = target_membership.user
 
-            # Validate user: a member of this organization through its membership
-            try:
-                target_user = User.objects.get(
-                    id=params.user_id, id__in=org_member_user_ids(org)
-                )
-            except User.DoesNotExist:
-                return ToolResult.not_found("User", str(params.user_id))
-
-            target_level = locked_org_level(
-                target_user, org, locked.org_memberships, include_inactive=True
+        # As on the Members page: below Owner, only members below your own
+        # level can be managed.
+        actor_level = membership_level(actor, org)
+        if (
+            actor_level < Level.OWNER
+            and target_membership.level_or_legacy >= actor_level
+        ):
+            return ToolResult.error(
+                "You cannot manage a user at or above your own level.",
+                error_code="PERMISSION_DENIED",
             )
-            if actor_level < Level.OWNER and target_level >= actor_level:
-                return ToolResult.error(
-                    "Only Owners can manage workspace membership for another Admin or Owner.",
-                    error_code="PERMISSION_DENIED",
-                )
 
-            # Check for soft-deleted membership. The base manager skips the chat
-            # workspace filter, so the target workspace alone picks the row.
-            existing_deleted = WorkspaceMembership._base_manager.filter(
-                workspace=workspace,
-                user=target_user,
-                deleted=True,
-            ).first()
+        seat = WorkspaceMembership._base_manager.filter(
+            workspace=workspace, user=target_user
+        ).first()
+        if seat is None:
+            action = "added"
+        elif seat.deleted:
+            action = "re-added"
+        else:
+            action = f"updated (role changed from {seat.role})"
 
-            if existing_deleted:
-                existing_deleted.deleted = False
-                existing_deleted.deleted_at = None
-                existing_deleted.is_active = True
-                existing_deleted.role = role
-                existing_deleted.level = level
-                existing_deleted.invited_by = actor
-                existing_deleted.save()
-                action = "re-added"
-            else:
-                membership, created = (
-                    WorkspaceMembership.no_workspace_objects.get_or_create(
-                        workspace=workspace,
-                        user=target_user,
-                        defaults={
-                            "role": role,
-                            "level": level,
-                            "invited_by": actor,
-                            "is_active": True,
-                        },
-                    )
+        # The service the Members page uses: it re-reads the target's current
+        # membership under its locks, moves role and level together and keeps
+        # the organization's last Owner. Under the same locks it reads the
+        # actor's level and the target's again, so an Admin demoted, or a
+        # target promoted, after the checks above is refused.
+        try:
+            with transaction.atomic():
+                member_role_service.update_member_role(
+                    organization=org,
+                    actor=actor,
+                    target_user_id=target_user.id,
+                    ws_level=level,
+                    workspace_id=workspace.id,
+                    require_active_membership=True,
+                    min_actor_level=Level.ADMIN,
                 )
-                if created:
-                    action = "added"
-                else:
-                    old_role = membership.role
-                    membership.role = role
-                    membership.level = level
-                    membership.is_active = True
-                    membership.save()
-                    action = f"updated (role changed from {old_role})"
+                # A seat added or brought back records who added it.
+                if seat is None or seat.deleted:
+                    WorkspaceMembership._base_manager.filter(
+                        workspace=workspace, user=target_user
+                    ).update(invited_by=actor)
+        except member_role_service.MemberRoleUpdateError as error:
+            return ToolResult.error(
+                get_error_message(error.code),
+                error_code=(
+                    "PERMISSION_DENIED"
+                    if error.status_code == 403
+                    else "VALIDATION_ERROR"
+                ),
+            )
 
         info = key_value_block(
             [

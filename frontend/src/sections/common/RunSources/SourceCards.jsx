@@ -146,8 +146,8 @@ function SourceCard({ card, keyNum, recommended, onPick, why, availability }) {
           "& .sc-key": { opacity: 0, transition: "opacity 120ms" },
           ...(!disabled && {
             "&:hover, &:focus-visible": {
-              borderColor: "purple.500",
-              bgcolor: "purple.o5",
+              borderColor: "primary.main",
+              bgcolor: "action.hover",
             },
             "&:hover .sc-key, &:focus-visible .sc-key": { opacity: 1 },
           }),
@@ -489,7 +489,7 @@ export default function SourceCards({
           startAdornment: (
             <InputAdornment position="start">
               <Iconify
-                icon="mdi:magnify"
+                icon="solar:magnifer-linear"
                 width={18}
                 sx={{ color: "text.disabled" }}
               />

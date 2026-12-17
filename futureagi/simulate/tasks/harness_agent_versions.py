@@ -133,8 +133,55 @@ _CRASHED_MESSAGE = (
 )
 
 
+_MAX_SAFE_LOG_LABEL_LEN = 80
+
+
 def _retries_left(info) -> bool:
     return info is not None and info.attempt < DESIGN_READING_ATTEMPTS
+
+
+def _safe_short_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split()).strip()
+    if not cleaned:
+        return None
+    return cleaned[:_MAX_SAFE_LOG_LABEL_LEN]
+
+
+def _safe_outcome_log_fields(
+    outcome: ReadOutcome, *, info: Any, duration_ms: int
+) -> dict[str, Any]:
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    details = outcome.details if isinstance(outcome.details, dict) else {}
+    raw_status = details.get("status")
+    if raw_status is None:
+        raw_status = details.get("status_code")
+    status_code = (
+        raw_status
+        if isinstance(raw_status, int) and not isinstance(raw_status, bool)
+        else None
+    )
+    fields: dict[str, Any] = {
+        "code": outcome.code,
+        "retryable": outcome.retryable,
+        "attempt": int(getattr(info, "attempt", 1) or 1),
+        "max_attempts": DESIGN_READING_ATTEMPTS,
+        "duration_ms": duration_ms,
+    }
+    if status_code is not None:
+        fields["status_code"] = status_code
+        kind = gateway_failure_kind(status_code)
+        if kind is not None:
+            fields["gateway_failure_kind"] = kind
+    error_type = _safe_short_label(details.get("error_type") or details.get("type"))
+    if error_type is not None:
+        fields["error_type"] = error_type
+    reason = _safe_short_label(details.get("reason") or details.get("code"))
+    if reason is not None:
+        fields["reason"] = reason
+    return fields
 
 
 def _read_contract(
@@ -153,6 +200,7 @@ def _read_contract(
     from tfc.logging.temporal.context import try_activity_info
 
     info = try_activity_info()
+    started = time.monotonic()
     try:
         outcome = read_version_contract(
             version_id,
@@ -183,8 +231,25 @@ def _read_contract(
             message=str(getattr(exc, "message", "") or _CRASHED_MESSAGE),
             retryable=retryable,
         )
-    if outcome.status == "failed" and outcome.retryable and _retries_left(info):
-        raise RuntimeError(outcome.code)
+    if outcome.status == "failed":
+        duration_ms = max(0, int((time.monotonic() - started) * 1000))
+        log_fields = _safe_outcome_log_fields(
+            outcome, info=info, duration_ms=duration_ms
+        )
+        if outcome.retryable and _retries_left(info):
+            logger.warning(
+                "design_reading_retryable_failure",
+                agent_version_id=version_id,
+                **context,
+                **log_fields,
+            )
+            raise RuntimeError(outcome.code)
+        logger.error(
+            "design_reading_terminal_failure",
+            agent_version_id=version_id,
+            **context,
+            **log_fields,
+        )
     return outcome
 
 
