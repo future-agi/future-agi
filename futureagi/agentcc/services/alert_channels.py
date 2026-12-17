@@ -134,7 +134,7 @@ def edit_alert_channel(alerting, original_name, changes):
     if isinstance(channels, list):
         updated = {"name": new_name, **updated}
         channels[key] = updated
-    else:
+    elif isinstance(channels, dict):
         if "name" in stored:
             updated = {"name": new_name, **updated}
         section["channels"] = {
