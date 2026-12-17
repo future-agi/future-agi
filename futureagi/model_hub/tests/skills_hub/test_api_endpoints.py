@@ -1099,6 +1099,7 @@ ALL_VIEWS = [
     (views.SkillVersionsView, "post"),
     (views.SkillVersionView, "get"),
     (views.SkillFileView, "get"),
+    (views.SkillFilesByHashView, "get"),
     (views.SkillVersionDownloadView, "get"),
     (views.SkillRestoreView, "post"),
     (views.SkillCompareView, "get"),

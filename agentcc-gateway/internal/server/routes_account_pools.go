@@ -141,6 +141,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("GET", prefix+"/oauth/callback", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
+			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
@@ -161,6 +162,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("GET", prefix+"/oauth/callback", s.accountPoolHandler.OAuthCallback)
 		router.Handle("GET", prefix+"/oauth/client-config", s.accountPoolHandler.ListOAuthClientConfigs)
 		router.Handle("POST", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
+		router.Handle("PUT", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
 		router.Handle("POST", prefix+"/models/refresh", s.accountPoolHandler.RefreshModels)
@@ -370,8 +372,8 @@ func (h *Handlers) SetAccountPoolManager(mgr *accountpool.Manager, resolver acco
 	h.accountPoolCaller = resolver
 }
 
-// mergeAccountPoolModels merges caller-accessible pooled models into a /v1/models list without duplicates.
-func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject) []models.EnrichedModelObject {
+// mergeAccountPoolModels merges caller-accessible pooled models permitted by key into a /v1/models list without duplicates.
+func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject, key *auth.APIKey) []models.EnrichedModelObject {
 	if h.accountPoolMgr == nil || h.accountPoolCaller == nil {
 		return existing
 	}
@@ -389,12 +391,16 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 	}
 	db := h.ModelDB()
 	for _, pm := range pooled {
-		if pm.ID == "" || seen[pm.ID] {
+		if pm.ID == "" || !keyAllowsProvider(key, pm.Provider) {
 			continue
 		}
-		seen[pm.ID] = true
+		displayID, allowed := resolveAllowedModelID(key, pm.Provider, pm.ID)
+		if !allowed || seen[displayID] {
+			continue
+		}
+		seen[displayID] = true
 		em := models.EnrichedModelObject{
-			ID:      pm.ID,
+			ID:      displayID,
 			Object:  "model",
 			OwnedBy: pm.Provider,
 		}

@@ -939,6 +939,17 @@ export const endpoints = {
         dataset_id: datasetId,
       }),
     getDatasetList: () => apiPath("/model-hub/develops/get-datasets-names/"),
+    // Dataset access, the workspace's public-link policy and the audit log
+    // (api/develop/dataset-access.js).
+    datasetAccess: (datasetId) =>
+      apiPath("/model-hub/datasets/{dataset_id}/access/", {
+        dataset_id: datasetId,
+      }),
+    workspaceSharingPolicy: (workspaceId) =>
+      apiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
+        workspace_id: workspaceId,
+      }),
+    auditLog: apiPath("/model-hub/audit/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>
@@ -1455,6 +1466,10 @@ export const endpoints = {
         apiPath("/model-hub/experiments/v2/{experiment_id}/", {
           experiment_id: id,
         }),
+      ciSummary: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/ci-summary/", {
+          experiment_id: experimentId,
+        }),
       experimentListPaginated: apiPath("/model-hub/experiments/v2/list/"),
       experimentList: apiPath("/model-hub/experiment-detail/"),
       experimentDetail: (experimentId) =>
@@ -1473,6 +1488,18 @@ export const endpoints = {
         apiPath("/model-hub/experiments/{experiment_id}/add-eval/", {
           experiment_id: experimentId,
         }),
+      summaryEvaluators: (experimentId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/summary-evaluators/",
+          {
+            experiment_id: experimentId,
+          },
+        ),
+      summaryScores: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/summary-scores/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
       getSummary: (experimentId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/stats/", {
           experiment_id: experimentId,
@@ -1538,6 +1565,94 @@ export const endpoints = {
           ),
       },
     },
+    datasetRows: {
+      // GET N7 runs across experiments for one row
+      runs: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // POST R6 add experiment results to a dataset (the target dataset's
+      // id, or `new`: datasets/new/rows/from-results/ is its own route)
+      fromResults: (targetDatasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/from-results/", {
+          dataset_id: targetDatasetId,
+        }),
+    },
+    datasetRuns: {
+      // GET R1 runs on a dataset (leaderboard, pickers)
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/runs/", {
+          dataset_id: datasetId,
+        }),
+      // PUT · DELETE R2 pinned dataset baseline
+      baseline: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/baseline/", {
+          dataset_id: datasetId,
+        }),
+      // GET R3 results grid (+ summary on page 0)
+      results: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/", {
+          dataset_id: datasetId,
+        }),
+      // GET R5 analysis (Summary tab)
+      analysis: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
+          dataset_id: datasetId,
+        }),
+    },
+    w5: {
+      // GET · PUT a dataset's custom result columns
+      resultColumns: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/", {
+          dataset_id: datasetId,
+        }),
+      // GET the custom columns' values over a results view
+      resultColumnValues: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/values/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's run metrics (formulas); GET ?runs= values
+      derivedMetrics: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/derived-metrics/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's classification setup; GET ?runs= metrics
+      classification: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/classification/", {
+          dataset_id: datasetId,
+        }),
+      // GET options / one result · POST run best of N
+      bestOf: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/best-of/", {
+          dataset_id: datasetId,
+        }),
+      // Analysis workbench paths, read through
+      // sections/common/Analysis/workbench/w5Api.js.
+      // GET two runs' rows matched by a key
+      resultsMatch: apiPath("/model-hub/results/match/"),
+      // GET · POST leaderboards across datasets
+      leaderboards: apiPath("/model-hub/leaderboards/"),
+      // GET · PATCH · DELETE one leaderboard
+      leaderboard: (leaderboardId) =>
+        apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
+          leaderboard_id: leaderboardId,
+        }),
+    },
+    // Side by side task compare and its review state: hooks in
+    // api/develop/r3.js.
+    r3: {
+      // GET side-by-side task compare (?row=&runs=&trials=)
+      taskCompare: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/task-compare/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST per-user review state of one task (?row=&runs=)
+      taskReview: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
+          dataset_id: datasetId,
+        }),
+    },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
       status: apiPath("/model-hub/develops/provider-status/"),
@@ -1556,6 +1671,37 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/star/", {
           dataset_id: datasetId,
         }),
+    },
+    // Dataset versions: list, one version (read / tag / description), the
+    // saved table of a version and its changes against another version.
+    versions: {
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/", {
+          dataset_id: datasetId,
+        }),
+      detail: (datasetId, versionId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/{version_id}/", {
+          dataset_id: datasetId,
+          version_id: versionId,
+        }),
+      table: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+      changes: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+    },
+    // Served runner routes only (src/api/develop/r4.js).
+    r4: {
+      connectMachines: apiPath("/model-hub/r4/connect/machines/"),
+      runActivity: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
+      runControl: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
     },
   },
   stripe: {
