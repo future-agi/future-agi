@@ -42,6 +42,7 @@ from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
+    mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
@@ -85,6 +86,7 @@ from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
     WORDED_ERRORS,
+    SettingsRefused,
     failure_response,
     log_failure,
 )
@@ -345,6 +347,8 @@ class AgentccOrgConfigViewSet(
                 mcp = mcp_with_saved_credentials(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
+                if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and

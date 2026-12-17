@@ -33,6 +33,10 @@ def configured_runner(monkeypatch):
     monkeypatch.setattr(
         "tfc.ee_gates.ee_model_gate_for_template", lambda *a, **kw: None
     )
+    # The views call the Turing gate directly, so bypass it as well.
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_for_template", lambda *a, **kw: None
+    )
     log = SimpleNamespace(
         status=APICallStatusChoices.PROCESSING.value, config="{}", save=MagicMock()
     )

@@ -2,26 +2,31 @@
 Code Executor HTTP API Server.
 
 Provides a simple HTTP endpoint for executing untrusted code in nsjail sandboxes.
-Each nsjail run sees its own script directory only, at /sandbox, never the
-scripts of other runs in the same container. Falls back to subprocess isolation when nsjail is not available: each run is a
-child in its own session and private temp dir, with an empty environment and
-CPU, address-space, process, file-size and open-file limits; the session is
-killed when the run ends or times out. Where the kernel has Landlock network
-rules (Linux 6.7+), a run may open TCP connections only to
-CODE_EXECUTOR_EGRESS_PORTS (80 and 443) and listen on none; elsewhere it
-reaches every port the server can. The fallback does not isolate the
-filesystem beyond what the server's own (unprivileged) user can reach.
-Concurrent runs share that user, and a process that starts a session of its
-own outlives its run (RLIMIT_NPROC caps how many can).
+Falls back to subprocess isolation when nsjail is not available, but only on a
+server with no API token configured, which refuses every execution request with
+503 executor_token_unconfigured (so never in a deployment): the fallback shares
+the server's uid and pid namespace, and init's and gunicorn's
+/proc/<pid>/environ keep the token after this module pops it. Init
+(executor_init.py) refuses to start without nsjail when a token is set. A
+fallback run is a child in its own session and private temp dir, with an empty
+environment and CPU, address-space, process, file-size and open-file limits; the
+session is killed when the run ends or times out. Both modes require the kernel
+egress policy: public destinations on CODE_EXECUTOR_EGRESS_PORTS (80 and 443),
+with internal destinations refused. By default, each nsjail run uses an
+isolated empty network namespace (no outbound network) unless
+CODE_EXECUTOR_ALLOW_NETWORK=true enables container-network sharing under the
+nftables policy. A policy setup failure refuses execution. Fallback evals use a
+dedicated unprivileged uid; the fallback does not isolate the filesystem beyond
+what that uid can reach.
 
-Every POST /execute must carry `Authorization: Bearer <CODE_EXECUTOR_API_TOKEN>`
-(the backend and the workers send it). A missing or wrong token gets 401
-executor_token_invalid. With no token configured the server runs nothing: every
-call gets 503 executor_token_unconfigured. The token is read once at start,
-from CODE_EXECUTOR_API_TOKEN or else from the file CODE_EXECUTOR_API_TOKEN_FILE
-names, and both are removed from the environment, so runs never inherit them.
-GET /health, /healthz and /readyz need no token; /readyz answers 503 while no
-token is configured.
+Every POST /execute must send "Authorization: Bearer <CODE_EXECUTOR_API_TOKEN>", the
+deployment's own non-empty token; anything else answers 401
+(executor_token_invalid). A server without a token answers POST /execute and
+GET /readyz with 503 (executor_token_unconfigured); GET /health and GET /healthz
+still report token_configured: false after verifying the egress policy. Health
+probes from inside the container use the Unix socket /tmp/fa-code-executor.sock
+(executor_health.py): eval code cannot open Unix sockets, and the nftables
+policy gives the shared eval uid no TCP path to this server's port.
 
 POST /execute
 {
@@ -42,7 +47,9 @@ import contextlib
 import ctypes
 import hmac
 import json
+import logging
 import os
+import secrets
 import selectors
 import shutil
 import signal
@@ -50,10 +57,64 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import falcon
+from egress_guard import EVAL_UID
+from egress_guard import verify_egress as prepare_egress
+
+EGRESS_GUARD = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "egress_guard.py"
+)
+
+
+# POST /execute answers only a caller that sends this deployment's API token as
+# "Authorization: Bearer <token>". The token is read once, here, and removed from
+# this process's environment, so no run (nsjail clears a jail's environment; the
+# fallback passes FALLBACK_ENV only) and no process this server starts inherits it.
+# Without a non-empty token, /execute and /readyz answer 503 with
+# executor_token_unconfigured.
+def _load_api_token() -> str:
+    """Load the bearer token once and strip both env vars from child environments."""
+    token = os.environ.pop("CODE_EXECUTOR_API_TOKEN", "") or ""
+    path = os.environ.pop("CODE_EXECUTOR_API_TOKEN_FILE", "") or ""
+    if token.strip():
+        return token.strip()
+    if not path.strip():
+        return ""
+    try:
+        with open(path.strip(), encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+API_TOKEN_ENV = "CODE_EXECUTOR_API_TOKEN"
+API_TOKEN = _load_api_token()
+TOKEN_UNCONFIGURED = "executor_token_unconfigured"
+TOKEN_INVALID = "executor_token_invalid"
+API_TOKEN_UNSET_MESSAGE = (
+    "CODE_EXECUTOR_API_TOKEN is not set on the code executor, so it runs nothing."
+)
+# Logged once per server process at start when there is no usable token, so the
+# executor's own logs say why it refuses everything. Never includes the value.
+API_TOKEN_UNSET_LOG = (
+    "executor_token_unconfigured: CODE_EXECUTOR_API_TOKEN is not set, "
+    "so this code executor refuses every execution request with 503. Set it "
+    "to the same value on the code-executor service and every backend service, "
+    "then restart them. ./bin/install and deploy/setup.sh generate it."
+)
+UNAUTHORIZED_MESSAGE = "Authorization: Bearer <CODE_EXECUTOR_API_TOKEN> is required."
+# The subprocess fallback runs as the server's own uid in its pid namespace, where init's
+# and gunicorn's /proc/<pid>/environ still hold the token (popping it above does not clear
+# them), so it never runs while a token is configured. Init refuses to start without nsjail
+# then; this refuses each fallback run as well.
+FALLBACK_ALLOWED = not API_TOKEN
+FALLBACK_REFUSED_MESSAGE = (
+    "This executor has no code sandbox (nsjail), and it never runs code without one while an "
+    "API token is configured. See INSTALLATION.md, Code evals and the sandbox."
+)
 
 # Check if nsjail is available
 NSJAIL_PATH = shutil.which("nsjail")
@@ -63,23 +124,76 @@ NODE_PATH = shutil.which("node")
 
 CONFIG_DIR = os.path.join(os.path.dirname(__file__), "config")
 
-# Each nsjail run writes its script, which holds the run's code and input rows,
-# into a private directory of its own (random name, mode 0700) under
-# RUN_BASE_DIR, removed when the run ends. The jail sees the container's root
-# read-only, with that one directory mounted over JAIL_SANDBOX_DIR. RUN_BASE_DIR
-# lies under JAIL_SANDBOX_DIR, so the directories of other runs in this
-# container (other gunicorn workers, possibly another organization's run) are
-# not visible inside the jail.
-JAIL_SANDBOX_DIR = "/sandbox"
-RUN_BASE_DIR = os.path.join(JAIL_SANDBOX_DIR, "runs")
-
-# Standalone's built-in sandbox (the standalone image) ships no Node.js; its
-# nsjail executor, the `sandbox` compose profile, does.
+# An executor without Node.js answers a JavaScript eval with this; the
+# code-executor image has Node.js, so this comes from an executor
+# CODE_EXECUTOR_URL points elsewhere.
 NO_NODE_MESSAGE = (
-    "JavaScript evals need Node.js, which this sandbox does not have. In "
-    "Standalone, set COMPOSE_PROFILES=sandbox in .env and run "
-    "docker compose up -d: the nsjail sandbox it adds runs them."
+    "JavaScript evals need Node.js, which this sandbox does not have. The "
+    "code-executor service runs JavaScript as well as Python: point "
+    "CODE_EXECUTOR_URL at it (in Standalone, remove CODE_EXECUTOR_URL from "
+    ".env so the app uses code-executor, then run docker compose up -d)."
 )
+
+# nsjail reports that it could not build a run's jail with these lines.
+NSJAIL_LAUNCH_FAILURES = (
+    "Launching child process failed",
+    "Couldn't launch the child process",
+)
+SANDBOX_UNAVAILABLE_MESSAGE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces). See "
+    "INSTALLATION.md, Code evals and the sandbox."
+)
+
+
+# What the executor can see of the host settings that stop a jail from starting.
+UID_MAP_PATH = "/proc/self/uid_map"
+USERNS_RESTRICT_PATH = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+APPARMOR_LABEL_PATH = "/proc/self/attr/current"
+REMAP_CAUSE = (
+    "Docker on this host runs with userns-remap, which puts every container inside "
+    "a remapped user namespace, and code evaluations do not run there."
+)
+RESTRICT_CAUSE = (
+    "This host restricts unprivileged user namespaces "
+    "(kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu 23.10 "
+    "and later): load the fa-code-executor AppArmor profile on the Docker host and "
+    "set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
+)
+
+
+def _read_first_line(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.readline().strip()
+    except OSError:
+        return ""
+
+
+def _host_blocker() -> str:
+    """The host setting that stops this container's jails, when it is visible from inside:
+    a uid map that is not the host's identity map means Docker's userns-remap; the
+    user-namespace restriction counts only when the container does not run under the
+    fa-code-executor profile, which lifts it. An empty string when neither shows."""
+    uid_map = _read_first_line(UID_MAP_PATH).split()
+    if uid_map and uid_map != ["0", "0", "4294967295"]:
+        return REMAP_CAUSE
+    restricted = _read_first_line(USERNS_RESTRICT_PATH) == "1"
+    if restricted and "fa-code-executor" not in _read_first_line(APPARMOR_LABEL_PATH):
+        return RESTRICT_CAUSE
+    return ""
+
+
+def _sandbox_unavailable() -> str:
+    cause = _host_blocker()
+    if not cause:
+        return SANDBOX_UNAVAILABLE_MESSAGE
+    return (
+        "The code sandbox could not start a run on this host: nsjail could not "
+        f"create the run's isolated environment (its Linux namespaces). {cause} "
+        "See INSTALLATION.md, Code evals and the sandbox."
+    )
+
 
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 60
@@ -112,6 +226,18 @@ class ExecutorResult(dict):
     def __init__(self, payload: dict, *, fault_category: str = "") -> None:
         super().__init__(payload)
         self.fault_category = fault_category
+
+
+def _no_output_error(label: str, returncode: int, stderr: str) -> ExecutorResult:
+    if any(marker in stderr for marker in NSJAIL_LAUNCH_FAILURES):
+        return ExecutorResult(
+            {"status": "error", "data": _sandbox_unavailable()},
+            fault_category=FAULT_CATEGORY_SETUP,
+        )
+    return ExecutorResult(
+        {"status": "error", "data": f"No output. {label}: {returncode}. {stderr}"},
+        fault_category=FAULT_CATEGORY_MALFORMED,
+    )
 
 
 def _read_status_fd(fd: int) -> str:
@@ -285,6 +411,12 @@ def _set_response_header(resp: Any, name: str, value: str) -> None:
         setter(name, value)
 
 
+def _output_limit_mb() -> int:
+    """MAX_OUTPUT_BYTES in the whole MB nsjail's --rlimit_fsize takes, rounded up:
+    0 would stop every write a run makes, its result included."""
+    return (MAX_OUTPUT_BYTES + MB - 1) // MB
+
+
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
 # included), so it bounds what a run can fork rather than being per run.
@@ -292,7 +424,11 @@ FALLBACK_MAX_PROCESSES = int(os.environ.get("CODE_EXECUTOR_MAX_PROCESSES", "64")
 FALLBACK_MAX_FILE_BYTES = 1 * MB
 FALLBACK_MAX_OPEN_FILES = 64
 FALLBACK_PYTHON_AS_MB = 1024  # nltk/numpy/scipy reserve lots of VM
-FALLBACK_NODE_AS_MB = 512
+# node 22 maps about 730 MB before it runs anything and needs about 1088 MB to use its
+# 64 MB heap (--max-old-space-size); under 512 MB it aborts at start. In the
+# jail its environment is empty, so glibc gives each busy thread (libuv pool, V8
+# workers) its own 64 MB malloc arena: measured peak about 1385 MB.
+FALLBACK_NODE_AS_MB = 1536
 # The child's whole environment. Numeric libraries otherwise start one thread
 # per CPU and run into RLIMIT_NPROC.
 FALLBACK_ENV = {
@@ -305,60 +441,6 @@ FALLBACK_ENV = {
     "NUMEXPR_NUM_THREADS": "1",
     "MALLOC_ARENA_MAX": "2",
 }
-
-
-def _load_api_token() -> str:
-    """The bearer token /execute requires, or "" when none is configured.
-
-    Taken out of the environment, so neither nsjail nor a fallback run (which
-    get an environment of their own anyway) can inherit it. The file form is
-    for a server started with a scrubbed environment (the Standalone image's
-    sandbox, deploy/standalone/supervisord.conf).
-    """
-    token = os.environ.pop("CODE_EXECUTOR_API_TOKEN", "") or ""
-    path = os.environ.pop("CODE_EXECUTOR_API_TOKEN_FILE", "") or ""
-    if not token.strip() and path:
-        try:
-            with open(path, encoding="utf-8") as f:
-                token = f.read()
-        except OSError:
-            token = ""
-    return token.strip()
-
-
-API_TOKEN = _load_api_token()
-
-TOKEN_INVALID = "executor_token_invalid"
-TOKEN_UNCONFIGURED = "executor_token_unconfigured"
-_REFUSALS = {
-    TOKEN_INVALID: (
-        "401 Unauthorized",
-        "Missing or wrong bearer token: send Authorization: Bearer "
-        "<CODE_EXECUTOR_API_TOKEN>.",
-    ),
-    TOKEN_UNCONFIGURED: (
-        "503 Service Unavailable",
-        "CODE_EXECUTOR_API_TOKEN is not set on the code executor, so it runs nothing.",
-    ),
-}
-
-
-def _refusal(authorization) -> str | None:
-    """Why a request with this Authorization header may not run, or None.
-
-    The token is compared as bytes in constant time; a header that is not a
-    Bearer token, or whose bytes differ, is refused the same way.
-    """
-    if not API_TOKEN:
-        return TOKEN_UNCONFIGURED
-    scheme, _, presented = (authorization or "").strip().partition(" ")
-    if scheme.lower() != "bearer":
-        return TOKEN_INVALID
-    if not hmac.compare_digest(
-        presented.strip().encode("utf-8", "replace"), API_TOKEN.encode("utf-8")
-    ):
-        return TOKEN_INVALID
-    return None
 
 
 def _egress_ports_setting() -> tuple:
@@ -382,35 +464,36 @@ def _landlock_abi() -> int:
     libc.syscall.restype = ctypes.c_long
     # landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)
     abi = libc.syscall(ctypes.c_long(444), None, ctypes.c_long(0), ctypes.c_long(1))
-    return max(abi, 0)
+    return int(max(abi, 0))
 
 
-# TCP ports a fallback run may connect to. It shares the server's network, so
-# it would otherwise reach the Temporal dev server (7233, no authentication),
-# Postgres, ClickHouse, Redis, object storage, the API and the gateway.
+# One port policy for BOTH modes. Landlock remains defense in depth; it is
+# not the address boundary and its absence never permits unrestricted egress.
 FALLBACK_EGRESS_PORTS = _egress_ports_setting()
-# Landlock's TCP rules came with ABI 4 (Linux 6.7). Without them a fallback
-# run reaches every port.
 LANDLOCK_TCP_RULES = _landlock_abi() >= 4
 
 
-def _egress_ports() -> list | None:
-    """The ports runs may connect to; None when they reach every one."""
-    if NSJAIL_AVAILABLE or not LANDLOCK_TCP_RULES:
-        return None
+def _egress_ports() -> list:
     return list(FALLBACK_EGRESS_PORTS)
 
 
-def _warn_if_egress_is_open() -> None:
-    if not NSJAIL_AVAILABLE and not LANDLOCK_TCP_RULES:
-        print(
-            "code-executor: this kernel has no Landlock network rules (Linux "
-            "6.7+), so code evals can connect to every port this container can",
-            file=sys.stderr,
-        )
+def _prepare_network() -> dict | None:
+    try:
+        prepare_egress(FALLBACK_EGRESS_PORTS)
+    except Exception:  # noqa: BLE001 - egress boundary: fail closed without exposing kernel/config diagnostics
+        # Deliberately omit exception text, config values and child output.
+        logging.getLogger(__name__).error("EGRESS_POLICY_UNAVAILABLE")
+        return {
+            "status": "error",
+            "error_code": "EGRESS_POLICY_UNAVAILABLE",
+            "data": "Cannot apply eval network policy",
+        }
+    return None
 
 
-_warn_if_egress_is_open()
+def _network_command(argv: list) -> list:
+    return [PYTHON_PATH, "-I", EGRESS_GUARD] + argv
+
 
 # Sets the limits (never above an inherited hard limit) and, unless its port
 # list is "-", allows TCP connections to those ports only and no TCP listening
@@ -456,31 +539,31 @@ os.execv(sys.argv[8], sys.argv[8:])
 """
 
 
-@contextlib.contextmanager
-def _private_run_dir() -> Iterator[str]:
-    """A new directory for one nsjail run's files, removed when the run ends
-    (also on timeout or error)."""
-    os.makedirs(RUN_BASE_DIR, mode=0o700, exist_ok=True)
-    run_dir = tempfile.mkdtemp(prefix="run-", dir=RUN_BASE_DIR)  # mode 0700
-    try:
-        yield run_dir
-    finally:
-        shutil.rmtree(run_dir, ignore_errors=True)
+JAIL_SCRIPTS_DIR = "/sandbox/scripts"
 
 
-def _write_script(run_dir: str, name: str, script: str) -> str:
-    """Write the run's script into its directory; return its path in the jail."""
-    with open(os.path.join(run_dir, name), "w") as f:
-        f.write(script)
-    return f"{JAIL_SANDBOX_DIR}/{name}"
+def _write_run_script(script: str, suffix: str) -> str:
+    """Write one run's script to a new file of its own with an unguessable name.
+    _jail_mounts binds only that file into the run's jail, so no other run sees it.
+    It is private to the server's uid when evals share that uid, as they do here."""
+    os.makedirs(JAIL_SCRIPTS_DIR, exist_ok=True)
+    path = os.path.join(JAIL_SCRIPTS_DIR, f"eval_{secrets.token_hex(16)}{suffix}")
+    mode = 0o600 if os.geteuid() == EVAL_UID else 0o644
+
+    def opener(name, flags):
+        # "x" already asks for O_CREAT | O_EXCL; never follow a planted link.
+        return os.open(name, flags | os.O_NOFOLLOW, mode)
+
+    with open(path, "x", opener=opener) as handle:
+        handle.write(script)
+    return path
 
 
 def _allow_network_setting() -> bool:
-    """Whether nsjail runs may share the pod network (-N).
+    """Whether nsjail runs may attach to the container network (-N).
 
-    Disabled by default so user eval code runs inside an isolated network
-    namespace (CLONE_NEWNET, loopback only) and has no network path to
-    internal datastores, DB proxies, or cloud metadata endpoints.
+    Disabled by default (preserving network namespace isolation) unless
+    CODE_EXECUTOR_ALLOW_NETWORK is explicitly enabled.
     """
     raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
     return raw in {"1", "true", "yes", "on"}
@@ -500,95 +583,108 @@ _NSJAIL_SECCOMP_POLICY = (
 )
 
 
-def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
-    """nsjail's command line for one run: `limits` are its rlimit and time
-    flags, `argv` the interpreter command run inside the jail."""
-    network_flags = ["-N"] if _allow_network_setting() else []
+def _nsjail_command(
+    limits: list, command: list, script_path: str, jail_script: str
+) -> list:
+    """Build an nsjail argv with confinement limits, single-script mounts, and command."""
     return [
         NSJAIL_PATH,
-        "-Mo",  # Standalone once mode
-        "-Q",  # Really quiet (only fatal logs)
+        "-Mo",
+        "-Q",
         *limits,
-        *network_flags,
-        "--seccomp_string",
-        _NSJAIL_SECCOMP_POLICY,
+        "--user",
+        str(EVAL_UID),
+        "--group",
+        str(EVAL_UID),
+        *_jail_mounts(script_path, jail_script),
+        "--",
+    ] + command
+
+
+def _jail_mounts(script_path: str, jail_script: str) -> list:
+    """nsjail flags for one run's file system. The root is the container's, read only.
+    The run gets its own empty /tmp and /dev/shm, a scripts directory that holds only
+    its own script (bound read only), and an empty /proc: the kernel refuses a fresh
+    procfs over the container's masked /proc, and the container's /proc, which the
+    root bind would bring in, shows the server and the other runs, which share a uid."""
+    return [
         "-R",
-        "/",  # Bind-mount root read-only
-        # -T takes a destination path only (no :size=...); -m mounts a sized
-        # tmpfs at /tmp so temp files, cwd and HOME stay writable on the
-        # read-only root.
+        "/",
         "-m",
-        "none:/tmp:tmpfs:size=16777216",
-        # After "/" and over it: the jail's /sandbox is this run's directory
-        # alone, read-only, which hides RUN_BASE_DIR and every other run's
-        # directory in it.
+        "none:/tmp:tmpfs:size=16777216",  # -T takes a mount point only
+        "-m",
+        "none:/dev/shm:tmpfs:size=16777216",
+        "-m",
+        f"none:{JAIL_SCRIPTS_DIR}:tmpfs:size=65536",
         "-R",
-        f"{run_dir}:{JAIL_SANDBOX_DIR}",
+        f"{script_path}:{jail_script}",
+        "--disable_proc",
+        "-m",
+        "none:/proc:tmpfs:size=4096",
         "-D",
         "/tmp",
         "-E",
         "TMPDIR=/tmp",
         "-E",
         "HOME=/tmp",
-        "--",
-        *argv,
+        "--seccomp_string",
+        _NSJAIL_SECCOMP_POLICY,
     ]
 
 
-def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> ExecutorResult:
     """Execute Python code inside nsjail sandbox."""
+    refusal = _prepare_network()
+    if refusal is not None:
+        return ExecutorResult(refusal, fault_category=FAULT_CATEGORY_SETUP)
+
+    jail_script = f"{JAIL_SCRIPTS_DIR}/run.py"
+    script_path = None
     status_r, status_w = os.pipe()
     status_w_open = True
+
     try:
         script = _build_python_script(code, input_data, status_fd=status_w)
-        with _private_run_dir() as run_dir:
-            cmd = _nsjail_command(
-                run_dir,
-                [
-                    "--rlimit_as",
-                    "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
-                    "--rlimit_cpu",
-                    str(timeout),  # CPU time limit
-                    "--rlimit_fsize",
-                    "1",  # 1 MB file writes
-                    "--rlimit_nofile",
-                    "64",  # Max open files (needs more for network)
-                    "--rlimit_nproc",
-                    str(FALLBACK_MAX_PROCESSES),  # Process/thread budget
-                    "--time_limit",
-                    str(timeout),  # Wall clock limit
-                    "--pass_fd",
-                    str(status_w),
-                ],
-                [PYTHON_PATH, "-I", _write_script(run_dir, "eval.py", script)],
+        script_path = _write_run_script(script, ".py")
+        cmd = _nsjail_command(
+            [
+                "--rlimit_as",
+                "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
+                "--rlimit_cpu",
+                str(timeout),  # CPU time limit
+                "--rlimit_fsize",
+                str(
+                    _output_limit_mb()
+                ),  # File writes: the limit, rounded up to whole MB
+                "--rlimit_nofile",
+                "64",  # Max open files (needs more for network)
+                "--rlimit_nproc",
+                str(FALLBACK_MAX_PROCESSES),  # Process/thread budget
+                "--time_limit",
+                str(timeout),  # Wall clock limit
+                "--pass_fd",
+                str(status_w),
+                *(
+                    ["-N"] if _allow_network_setting() else []
+                ),  # Share ONLY the network protected by prepare_egress.
+            ],
+            _network_command([PYTHON_PATH, "-I", jail_script]),
+            script_path,
+            jail_script,
+        )
+
+        try:
+            stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
+                cmd,
+                timeout=timeout + 5,  # nsjail has its own timeout
+                pass_fds=(status_w,),
             )
+        finally:
+            os.close(status_w)
+            status_w_open = False
 
-            try:
-                stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
-                    cmd,
-                    timeout=timeout + 5,  # nsjail has its own timeout
-                    pass_fds=(status_w,),
-                )
-            finally:
-                os.close(status_w)
-                status_w_open = False
-
-        if overflowed:
-            return ExecutorResult(
-                {
-                    "status": "error",
-                    "data": f"Output too large (exceeded {MAX_OUTPUT_BYTES} bytes)",
-                },
-                fault_category=FAULT_CATEGORY_RESOURCE,
-            )
-
-        status_raw = _read_status_fd(status_r)
-        return _finalize_child_result(
-            returncode,
-            stdout.strip(),
-            stderr.strip()[:500],
-            status_raw,
-            timeout,
+        return _finalize_jail_output(
+            returncode, stdout, stderr, overflowed, status_r, timeout
         )
 
     except subprocess.TimeoutExpired:
@@ -605,6 +701,13 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
         if status_w_open:
             os.close(status_w)
         os.close(status_r)
+        if script_path is not None:
+            with contextlib.suppress(OSError):
+                os.remove(script_path)
+
+
+def _sandbox_required(message: str) -> dict:
+    return {"status": "error", "error_code": "SANDBOX_REQUIRED", "data": message}
 
 
 def _kill_session(pid: int) -> None:
@@ -702,13 +805,45 @@ def _read_capped(stream, limit: int) -> str:
     return stream.read(limit).decode(errors="replace")
 
 
+def _finalize_jail_output(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    overflowed: bool,
+    status_r: int,
+    timeout: int,
+) -> ExecutorResult:
+    """Classify a completed nsjail run under output-budget, launch, and status gates."""
+    if overflowed or (
+        returncode == 0 and len(stdout.encode("utf-8")) >= MAX_OUTPUT_BYTES
+    ):
+        return ExecutorResult(
+            {"status": "error", "data": "Output too large"},
+            fault_category=FAULT_CATEGORY_RESOURCE,
+        )
+    stripped_stdout = stdout.strip()
+    stripped_stderr = stderr.strip()[:500]
+    if not stripped_stdout and any(
+        marker in stripped_stderr for marker in NSJAIL_LAUNCH_FAILURES
+    ):
+        return _no_output_error("Exit code", returncode, stripped_stderr)
+    status_raw = _read_status_fd(status_r)
+    return _finalize_child_result(
+        returncode,
+        stripped_stdout,
+        stripped_stderr,
+        status_raw,
+        timeout,
+    )
+
+
 def _run_contained(
     argv: list,
     script: str | Callable[[int], str],
     suffix: str,
     timeout: int,
     address_space_mb: int,
-) -> dict:
+) -> ExecutorResult:
     """Run one eval without nsjail and return its parsed JSON result.
 
     The script, the run's cwd, HOME and TMPDIR live in a private temp dir that
@@ -716,6 +851,14 @@ def _run_contained(
     caps it, the server never buffers more than MAX_OUTPUT_BYTES, and the run
     cannot swap them for something else.
     """
+    if not FALLBACK_ALLOWED:
+        return ExecutorResult(
+            _sandbox_required(FALLBACK_REFUSED_MESSAGE),
+            fault_category=FAULT_CATEGORY_SETUP,
+        )
+    refusal = _prepare_network()
+    if refusal is not None:
+        return ExecutorResult(refusal, fault_category=FAULT_CATEGORY_SETUP)
     run_dir = tempfile.mkdtemp(prefix="eval-")
     status_r, status_w = os.pipe()
     status_w_open = True
@@ -724,6 +867,9 @@ def _run_contained(
         script_path = os.path.join(run_dir, f"eval{suffix}")
         with open(script_path, "w") as f:
             f.write(rendered)
+        os.chmod(script_path, 0o444)
+        if os.geteuid() != EVAL_UID:
+            os.chown(run_dir, EVAL_UID, EVAL_UID)
         limits = [
             timeout,  # RLIMIT_CPU, seconds
             address_space_mb * MB,  # RLIMIT_AS
@@ -740,18 +886,24 @@ def _run_contained(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
                 + [
-                    ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+                    # DNS may fall back from UDP to TCP. nftables still limits
+                    # port 53 to the exact resolv.conf resolver destinations.
+                    ",".join(str(port) for port in sorted({53, *FALLBACK_EGRESS_PORTS}))
                     if LANDLOCK_TCP_RULES
                     else "-"
                 ]
-                + argv
-                + [script_path],
+                + _network_command(argv + [script_path]),
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
                 cwd=run_dir,
                 env={**FALLBACK_ENV, "HOME": run_dir, "TMPDIR": run_dir},
                 close_fds=True,
+                # Init already runs the server under EVAL_UID without extra groups;
+                # non-root callers cannot re-assert setuid/setgid when already that uid.
+                user=None if os.geteuid() == EVAL_UID else EVAL_UID,
+                group=None if os.geteuid() == EVAL_UID else EVAL_UID,
+                extra_groups=None if os.geteuid() == EVAL_UID else [],
                 pass_fds=(status_w,),
                 start_new_session=True,
             )
@@ -770,8 +922,14 @@ def _run_contained(
                 proc.wait()
             stdout = _read_capped(out, MAX_OUTPUT_BYTES + 1).strip()
             stderr = _read_capped(err, 4096).strip()[:500]
+            printed_bytes = os.fstat(out.fileno()).st_size
             status_raw = _read_status_fd(status_r)
 
+        if returncode == 0 and printed_bytes >= MAX_OUTPUT_BYTES:
+            return ExecutorResult(
+                {"status": "error", "data": "Output too large"},
+                fault_category=FAULT_CATEGORY_RESOURCE,
+            )
         return _finalize_child_result(returncode, stdout, stderr, status_raw, timeout)
     except Exception as e:
         return ExecutorResult(
@@ -785,7 +943,9 @@ def _run_contained(
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
-def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_python_fallback(
+    code: str, input_data: dict, timeout: int
+) -> ExecutorResult:
     """Fallback: execute Python code in a contained subprocess without nsjail."""
     return _run_contained(
         [PYTHON_PATH, "-I"],
@@ -796,7 +956,7 @@ def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
     )
 
 
-def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
+def _execute_javascript(code: str, input_data: dict, timeout: int) -> ExecutorResult:
     """Execute JavaScript code in nsjail (or fallback subprocess)."""
     if not NODE_PATH:
         # The backend shows users this exact text, which it keeps a copy of
@@ -815,61 +975,58 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             FALLBACK_NODE_AS_MB,
         )
 
+    refusal = _prepare_network()
+    if refusal is not None:
+        return ExecutorResult(refusal, fault_category=FAULT_CATEGORY_SETUP)
+
+    jail_script = f"{JAIL_SCRIPTS_DIR}/run.js"
+    script_path = None
     status_r, status_w = os.pipe()
     status_w_open = True
+
     try:
         script = _build_js_script(code, input_data, status_fd=status_w)
-        with _private_run_dir() as run_dir:
-            cmd = _nsjail_command(
-                run_dir,
-                [
-                    "--rlimit_as",
-                    "512",
-                    "--rlimit_cpu",
-                    str(timeout),
-                    "--rlimit_nofile",
-                    "64",
-                    "--rlimit_nproc",
-                    str(FALLBACK_MAX_PROCESSES),
-                    "--time_limit",
-                    str(timeout),
-                    "--pass_fd",
-                    str(status_w),
-                ],
-                [
-                    NODE_PATH,
-                    "--max-old-space-size=64",
-                    _write_script(run_dir, "eval.js", script),
-                ],
+        script_path = _write_run_script(script, ".js")
+        cmd = _nsjail_command(
+            [
+                "--rlimit_as",
+                str(FALLBACK_NODE_AS_MB),  # node needs it to start and use its heap
+                "--rlimit_cpu",
+                str(timeout),
+                "--rlimit_fsize",
+                str(
+                    _output_limit_mb()
+                ),  # File writes: the limit, rounded up to whole MB
+                "--rlimit_nofile",
+                "64",
+                "--rlimit_nproc",
+                str(FALLBACK_MAX_PROCESSES),
+                "--time_limit",
+                str(timeout),
+                "--pass_fd",
+                str(status_w),
+                *(
+                    ["-N"] if _allow_network_setting() else []
+                ),  # Share ONLY the network protected by prepare_egress.
+            ],
+            _network_command([NODE_PATH, "--max-old-space-size=64", jail_script]),
+            script_path,
+            jail_script,
+        )
+
+        try:
+            stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
+                cmd,
+                timeout=timeout + 5,
+                cwd="/tmp",
+                pass_fds=(status_w,),
             )
+        finally:
+            os.close(status_w)
+            status_w_open = False
 
-            try:
-                stdout, stderr, returncode, overflowed = _run_nsjail_bounded(
-                    cmd,
-                    timeout=timeout + 5,
-                    cwd="/tmp",
-                    pass_fds=(status_w,),
-                )
-            finally:
-                os.close(status_w)
-                status_w_open = False
-
-        if overflowed:
-            return ExecutorResult(
-                {
-                    "status": "error",
-                    "data": f"Output too large (exceeded {MAX_OUTPUT_BYTES} bytes)",
-                },
-                fault_category=FAULT_CATEGORY_RESOURCE,
-            )
-
-        status_raw = _read_status_fd(status_r)
-        return _finalize_child_result(
-            returncode,
-            stdout.strip(),
-            stderr.strip()[:500],
-            status_raw,
-            timeout,
+        return _finalize_jail_output(
+            returncode, stdout, stderr, overflowed, status_r, timeout
         )
 
     except subprocess.TimeoutExpired:
@@ -886,6 +1043,9 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         if status_w_open:
             os.close(status_w)
         os.close(status_r)
+        if script_path is not None:
+            with contextlib.suppress(OSError):
+                os.remove(script_path)
 
 
 def _build_python_script(
@@ -1130,15 +1290,56 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
 # ── Falcon HTTP API ──
 
 
+def _api_token_unset() -> bool:
+    return not API_TOKEN
+
+
+def _token_matches(authorization: str | None) -> bool:
+    if not API_TOKEN:
+        return False
+    scheme, _, presented = (authorization or "").strip().partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(
+        presented.strip().encode("utf-8", "replace"),
+        API_TOKEN.encode("utf-8"),
+    )
+
+
+def _authorized(req) -> bool:
+    """True when the request carries the deployment's bearer token."""
+    return _token_matches(req.get_header("Authorization"))
+
+
+def _refusal(authorization: str | None) -> tuple[str, str, str] | None:
+    """(HTTP status, error code, message) when /execute refuses a caller."""
+    if not API_TOKEN:
+        return (
+            "503 Service Unavailable",
+            TOKEN_UNCONFIGURED,
+            API_TOKEN_UNSET_MESSAGE,
+        )
+    if not _token_matches(authorization):
+        return (
+            "401 Unauthorized",
+            TOKEN_INVALID,
+            UNAUTHORIZED_MESSAGE,
+        )
+    return None
+
+
 class ExecuteResource:
     def on_post(self, req, resp):
-        refusal = _refusal(req.get_header("Authorization"))
-        if refusal:
-            status, message = _REFUSALS[refusal]
+        refused = _refusal(req.get_header("Authorization"))
+        if refused is not None:
+            status, refusal, message = refused
             resp.status = status
             if refusal == TOKEN_INVALID:
                 resp.set_header("WWW-Authenticate", "Bearer")
-            resp.media = {"status": "error", "error": refusal, "data": message}
+            resp.media = {
+                "status": "error",
+                "error": refusal,
+                "error_code": refusal,
+                "data": message,
+            }
             return
         try:
             body = req.bounded_stream.read()
@@ -1219,29 +1420,40 @@ class ExecuteResource:
 
 class HealthResource:
     def on_get(self, req, resp):
+        refusal = _prepare_network()
+        if refusal is not None:
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
+            resp.media = refusal
+            return
         resp.media = {
             "status": "ok",
             "nsjail": NSJAIL_AVAILABLE,
             "python": PYTHON_PATH,
             "node": NODE_PATH,
-            # null: runs can connect to every port.
+            # Configured policy; execution refuses if it cannot be installed.
             "egress_ports": _egress_ports(),
             "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
-            # false: every /execute call is refused (503).
             "token_configured": bool(API_TOKEN),
         }
 
 
 class ReadyResource:
-    """Ready to run code: a token is configured. Says nothing about it."""
+    """Ready to run code: token is configured and egress policy verifies."""
 
     def on_get(self, req, resp):
         if not API_TOKEN:
             resp.status = "503 Service Unavailable"
-        resp.media = {
-            "status": "ok" if API_TOKEN else TOKEN_UNCONFIGURED,
-            "token_configured": bool(API_TOKEN),
-        }
+            resp.media = {
+                "status": TOKEN_UNCONFIGURED,
+                "token_configured": False,
+            }
+            return
+        refusal = _prepare_network()
+        if refusal is not None:
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
+            resp.media = refusal
+            return
+        resp.media = {"status": "ok", "token_configured": True}
 
 
 app = falcon.App()
@@ -1249,3 +1461,8 @@ app.add_route("/execute", ExecuteResource())
 app.add_route("/health", HealthResource())
 app.add_route("/healthz", HealthResource())
 app.add_route("/readyz", ReadyResource())
+
+if _api_token_unset():
+    # gunicorn's error log, so the line sits next to gunicorn's own in
+    # `docker compose logs code-executor`.
+    logging.getLogger("gunicorn.error").error(API_TOKEN_UNSET_LOG)

@@ -2055,6 +2055,10 @@ export function PropertyPicker({
   catalogCategoryCountsExact = false,
   catalogQueryProvenance = null,
   propertyFilter,
+  // Optional `{ label, fromSearch }`: a property the user names by typing it
+  // into the search, for keys no list can hold. `fromSearch` turns the typed
+  // text into a property, or null when the text names none.
+  customProperty,
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -2785,6 +2789,17 @@ export function PropertyPicker({
       search,
     ],
   );
+  // The caller's typed property, offered like Tracing's exact attribute: only
+  // for a search that names one and that no listed property already is.
+  const typedProperty = useMemo(() => {
+    if (!customProperty || manualAttributeProperty || !trimmedSearch)
+      return null;
+    const property = customProperty.fromSearch(trimmedSearch);
+    if (!property) return null;
+    return properties.some((listed) => listed.id === property.id)
+      ? null
+      : property;
+  }, [customProperty, manualAttributeProperty, trimmedSearch, properties]);
 
   const paperWidth = hasCategorySidebar ? 480 : 320;
   const loadNextAttributePage = useSingleFlightPageRequest({
@@ -3093,6 +3108,7 @@ export function PropertyPicker({
             >
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
+                !typedProperty &&
                 !canLoadNextAttributePage &&
                 !effectiveAttributeLoading &&
                 !unifiedCatalogSearchLoading && (
@@ -3266,6 +3282,51 @@ export function PropertyPicker({
                   />
                 </Box>
               )}
+              {typedProperty && (
+                <Box
+                  data-filter-property-option={typedProperty.id}
+                  data-filter-property-typed
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
+                    onSelect(typedProperty);
+                    onClose();
+                    setSearch("");
+                    setCategory("all");
+                  }}
+                  onKeyDown={clickOnActivationKey}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    px: 1.5,
+                    py: 0.75,
+                    cursor: "pointer",
+                    borderTop: filtered.length > 0 ? "1px solid" : "none",
+                    borderColor: "divider",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  <Iconify
+                    icon="solar:add-circle-linear"
+                    width={16}
+                    sx={{ color: "primary.main", flexShrink: 0 }}
+                  />
+                  <Typography noWrap sx={{ fontSize: 12, flex: 1 }}>
+                    {customProperty.label}: <strong>{trimmedSearch}</strong>
+                  </Typography>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={
+                      typedProperty.type === "string" ? "text" : typedProperty.type
+                    }
+                    sx={{ flexShrink: 0 }}
+                  />
+                </Box>
+              )}
               {hasAttributePageError && !isFetchingNextAttributePage && (
                 <Typography
                   role="status"
@@ -3379,6 +3440,13 @@ function ValuePicker({
     propertyCategory === "annotation" &&
     ["categorical", "string"].includes(property?.type);
 
+  // A property that answers its own value search (the screen reads the
+  // options from its own API): the settled search text goes to
+  // `onValueSearch`, and the answer comes back as `choices`, shown as
+  // returned, with `valuesLoading` while it is on its way. When the screen's
+  // read fails (`valuesFailed`) the list shows the same read message as any
+  // other, with Retry through `onValuesRetry`.
+  const searchesOwnValues = typeof property?.onValueSearch === "function";
   // If the property declares its own static choices (e.g. the Project filter
   // on the cross-project user-detail page), use them directly. Skips both
   // the dashboard lookup and the session fallback — useful when the field is
@@ -3386,8 +3454,13 @@ function ValuePicker({
   // client-side.
   const hasStaticChoices =
     propertyCategory !== "annotation" &&
-    Array.isArray(property?.choices) &&
-    property.choices.length > 0;
+    (searchesOwnValues ||
+      (Array.isArray(property?.choices) && property.choices.length > 0));
+  // Words for an empty value list, when the property gives its own. A
+  // property's `choiceLabels` ({ value: label }) name a selected value its
+  // options leave out, such as one a search did not return.
+  const noValuesText =
+    typeof property?.noValuesText === "string" ? property.noValuesText : "";
   // Skills fields (SKILL-TRACES §7.1) read their values from the runtime
   // filter-values read (endpoint 5), never the dashboard catalog.
   const runtimeValuesField =
@@ -3417,6 +3490,13 @@ function ValuePicker({
   const backendValueSearch = debouncedValueSearchTooLong
     ? ""
     : debouncedValueSearch;
+  const onValueSearch = searchesOwnValues ? property.onValueSearch : null;
+  useEffect(() => {
+    onValueSearch?.(backendValueSearch);
+  }, [onValueSearch, backendValueSearch]);
+  // Once this value list is gone (another property, or the panel closed),
+  // nothing is searching any more.
+  useEffect(() => () => onValueSearch?.(""), [onValueSearch]);
 
   const isSessionFreeTextField =
     !hasStaticChoices && SESSION_FREE_TEXT_FIELDS.has(propertyId);
@@ -3522,7 +3602,7 @@ function ValuePicker({
   // Source: static choices or the cursor-backed dashboard API. Message fields
   // intentionally publish no suggestions and accept an exact typed value.
   const rawOptions = hasStaticChoices
-    ? property.choices
+    ? property.choices || []
     : isSkillField
       ? skillValues?.options || []
       : isSessionFreeTextField
@@ -3549,7 +3629,7 @@ function ValuePicker({
   const isLoading = customSearchValueTooLong
     ? false
     : hasStaticChoices
-      ? false
+      ? searchesOwnValues && Boolean(property.valuesLoading)
       : isSkillField
         ? Boolean(skillValues?.loading)
         : isSessionFreeTextField
@@ -3558,7 +3638,10 @@ function ValuePicker({
   const readState = customSearchValueTooLong
     ? "complete"
     : hasStaticChoices
-      ? "complete"
+      ? // The screen's own read of the values failed (`valuesFailed`).
+        searchesOwnValues && property.valuesFailed
+        ? "error"
+        : "complete"
       : isSkillField
         ? skillValues?.error
           ? "error"
@@ -3568,12 +3651,29 @@ function ValuePicker({
           : dashError
             ? "error"
             : dashboardReadState;
-  const readMessage = getFilterValueReadMessage(readState);
-  const refetchOptions = retryDashboardOptions || refetchDashboardOptions;
+  // A property whose values are fixed (`fixedValues`, from a schema field
+  // with allowCustomValue: false) takes no typed value, so its read message
+  // asks for none. Every other property keeps the message as it was.
+  const readMessage = getFilterValueReadMessage(readState, {
+    fixedValues: property?.fixedValues === true,
+  });
+  // A property that searches its own values retries through the screen
+  // (`onValuesRetry`), and offers Retry only when the screen gives one.
+  const refetchOptions = searchesOwnValues
+    ? property.onValuesRetry
+    : retryDashboardOptions || refetchDashboardOptions;
+  const canRetryOptions =
+    !searchesOwnValues || typeof refetchOptions === "function";
 
   const filtered = useMemo(() => {
     if (customSearchValueTooLong) return [];
-    if (!search || isSessionFreeTextField || isIdOnlyField) return options;
+    if (
+      !search ||
+      isSessionFreeTextField ||
+      isIdOnlyField ||
+      searchesOwnValues
+    )
+      return options;
     const q = search.toLowerCase();
     return options.filter((o) =>
       getPickerOptionSearchText(o).toLowerCase().includes(q),
@@ -3583,6 +3683,7 @@ function ValuePicker({
     search,
     isSessionFreeTextField,
     isIdOnlyField,
+    searchesOwnValues,
     customSearchValueTooLong,
   ]);
 
@@ -3655,10 +3756,13 @@ function ValuePicker({
     ],
   );
 
+  // Values that only differ in case are the same value, unless the property
+  // says its values are case-sensitive (the server matches them exactly).
   const searchMatchesExistingOption = options.some((option) =>
-    getPickerOptionExactMatches(option).some(
-      (matchValue) =>
-        matchValue.toLowerCase() === customSearchValue.toLowerCase(),
+    getPickerOptionExactMatches(option).some((matchValue) =>
+      property?.caseSensitive
+        ? matchValue === customSearchValue
+        : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
   const showCustomValueRow = Boolean(
@@ -3740,9 +3844,10 @@ function ValuePicker({
             {isLoading
               ? "Loading..."
               : options.length === 0
-                ? readState === "error" || readState === "degraded"
-                  ? "Enter an exact value or retry"
-                  : "Search or enter an exact value"
+                ? noValuesText ||
+                  (readState === "error" || readState === "degraded"
+                    ? "Enter an exact value or retry"
+                    : "Search or enter an exact value")
                 : singleSelect
                   ? "Select a value..."
                   : "Select values..."}
@@ -3762,7 +3867,9 @@ function ValuePicker({
               );
             });
             const displayLabel =
-              (typeof match === "string" ? match : match?.label) ?? String(v);
+              (typeof match === "string" ? match : match?.label) ??
+              property?.choiceLabels?.[v] ??
+              String(v);
             return (
               <OverflowText
                 key={pickerValueKey(v, selectedValueTypes[0])}
@@ -3788,7 +3895,9 @@ function ValuePicker({
               );
             });
             const displayLabel =
-              (typeof match === "string" ? match : match?.label) ?? String(v);
+              (typeof match === "string" ? match : match?.label) ??
+              property?.choiceLabels?.[v] ??
+              String(v);
             const secondaryLabel = getPickerOptionSecondaryLabel(match);
             const chipLabel =
               metricType === "custom_attribute" && selectedType
@@ -3965,7 +4074,8 @@ function ValuePicker({
               >
                 {readMessage}
               </Typography>
-              {(readState === "error" || readState === "degraded") && (
+              {(readState === "error" || readState === "degraded") &&
+                canRetryOptions && (
                 <Button
                   size="small"
                   disabled={isRetryingDashboardOptions}
@@ -3982,8 +4092,14 @@ function ValuePicker({
           {!isLoading &&
             !isFetchingNextDashboardPage &&
             !readMessage &&
-            !search &&
-            filtered.length === 0 && (
+            // A property that searches its own values also says when a
+            // search found none. Its screen sets `noValuesText` while its
+            // answer is empty, so the words show even above a value it still
+            // lists (the selected one).
+            (searchesOwnValues
+              ? (Boolean(noValuesText) || filtered.length === 0) &&
+                !showCustomValueRow
+              : !search && filtered.length === 0) && (
               <Typography
                 sx={{
                   p: 1.5,
@@ -3992,9 +4108,10 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {hasMoreDashboardValues
-                  ? "No values found yet. Continue searching or enter an exact value."
-                  : FREE_TEXT_NO_OPTIONS_TEXT}
+                {noValuesText ||
+                  (hasMoreDashboardValues
+                    ? "No values found yet. Continue searching or enter an exact value."
+                    : FREE_TEXT_NO_OPTIONS_TEXT)}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow
@@ -4199,6 +4316,11 @@ function ValuePicker({
 // ---------------------------------------------------------------------------
 // FilterRow — property picker + operator + value picker
 // ---------------------------------------------------------------------------
+// No row groups held by other rows.
+const NO_ROW_GROUPS = [];
+// No row carries a row group of its own.
+const NO_ROW_GROUPS_BY_FIELD = {};
+
 function FilterRow({
   filter,
   index,
@@ -4228,9 +4350,36 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  customProperty,
+  takenRowGroups = NO_ROW_GROUPS,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
+  // Properties that share a `rowGroup` go on one row at a time: while another
+  // row holds one of them, this row's picker leaves the whole group out, the
+  // typed property included.
+  const pickerProperties = useMemo(
+    () =>
+      takenRowGroups.length
+        ? properties.filter(
+            (property) =>
+              !property.rowGroup || !takenRowGroups.includes(property.rowGroup),
+          )
+        : properties,
+    [properties, takenRowGroups],
+  );
+  const rowCustomProperty = useMemo(() => {
+    if (!customProperty || !takenRowGroups.length) return customProperty;
+    return {
+      ...customProperty,
+      fromSearch: (text) => {
+        const property = customProperty.fromSearch(text);
+        return property?.rowGroup && takenRowGroups.includes(property.rowGroup)
+          ? null
+          : property;
+      },
+    };
+  }, [customProperty, takenRowGroups]);
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
   const isDate = normalizedType === "date";
@@ -4346,6 +4495,8 @@ function FilterRow({
         operator: defaultOp,
         value: defaultValue,
         valueTypes: [],
+        // A typed property is not in the list, so its row keeps its group.
+        ...(prop.rowGroup ? { rowGroup: prop.rowGroup } : {}),
       });
     },
     [index, filter, onChange, defaultOperatorForType, operatorFilter],
@@ -4668,6 +4819,9 @@ function FilterRow({
           inputProps={{
             style: { fontSize: 12, height: 12, padding: "6px 8px" },
           }}
+          // A property whose value must stay out of session replay (both
+          // recorders) marks its box, and only its box.
+          {...(selectedProp?.blockReplay ? replayBlockProps() : {})}
         />
       );
     }
@@ -4752,7 +4906,8 @@ function FilterRow({
         anchorEl={pickerAnchor}
         open={Boolean(pickerAnchor)}
         onClose={() => setPickerAnchor(null)}
-        properties={properties}
+        properties={pickerProperties}
+        customProperty={rowCustomProperty}
         categories={categories}
         onSelect={handlePropertySelect}
         projectId={projectId}
@@ -4878,6 +5033,8 @@ const TraceFilterPanel = ({
   loadNextCatalogPage: externalLoadNextCatalogPage,
   catalogCategoryCounts: externalCatalogCategoryCounts = null,
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
+  // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
+  customProperty,
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -5013,6 +5170,38 @@ const TraceFilterPanel = ({
     error: aiError,
   } = useAIFilter(aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
+  // The caller's typed property gets the same registry identity as a listed
+  // property with its id, so the row matches that property once it is listed.
+  const typedPropertySource = useMemo(() => {
+    if (typeof customProperty?.fromSearch !== "function") return undefined;
+    return {
+      label: customProperty.label,
+      fromSearch: (text) => {
+        const property = attachPropertyRegistryIdentity(
+          customProperty.fromSearch(text),
+          source,
+          effectivePropertyNamespace,
+        );
+        if (!property) return null;
+        return !propertyFilter || propertyFilter(property) ? property : null;
+      },
+    };
+  }, [customProperty, source, effectivePropertyNamespace, propertyFilter]);
+  // The row group each row holds, from its listed property, or from the row
+  // itself for a typed property the list does not have yet.
+  const rowGroups = useMemo(
+    () =>
+      rows.map((row) => {
+        if (!row?.field) return null;
+        const property = findTraceFilterProperty(properties, row);
+        return (property ? property.rowGroup : row.rowGroup) || null;
+      }),
+    [rows, properties],
+  );
+  const takenRowGroupsFor = (idx) => {
+    const taken = rowGroups.filter((group, i) => group && i !== idx);
+    return taken.length ? taken : NO_ROW_GROUPS;
+  };
   const [queryFieldSearch, setQueryFieldSearch] = useState("");
   const [pinnedQueryAttributeProperties, setPinnedQueryAttributeProperties] =
     useState([]);
@@ -5265,12 +5454,39 @@ const TraceFilterPanel = ({
         apiColType: p.apiColType,
         attributeTypes: p.attributeTypes,
         attributeTypesExact: p.attributeTypesExact,
+        // Opt-ins (see FilterRow): one token per row group, the names a
+        // token shows for values that are ids, and a typed value that
+        // differs from an option only in case kept as typed.
+        ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
+        ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
+        ...(p.caseSensitive ? { caseSensitive: true } : {}),
+        // Fixed values (a schema field with allowCustomValue: false; never
+        // the allowCustomValue above, false for most Tracing fields): the
+        // value is an option, never typed text, and the screen's own read
+        // of the options shows under the input.
+        ...(p.fixedValues
+          ? {
+              fixedValues: true,
+              valuesLoading: Boolean(p.valuesLoading),
+              valuesFailed: Boolean(p.valuesFailed),
+              ...(typeof p.onValuesRetry === "function"
+                ? { onValuesRetry: p.onValuesRetry }
+                : {}),
+              ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
+            }
+          : {}),
       };
     });
   }, [queryPropertyEntries]);
   const queryFieldMap = useMemo(
     () => Object.fromEntries(queryFilterFields.map((f) => [f.value, f])),
     [queryFilterFields],
+  );
+  // A property whose text box is kept out of session replay (see FilterRow)
+  // keeps the whole Query input out too: a token can hold that text.
+  const queryBlocksReplay = useMemo(
+    () => properties.some((property) => property.blockReplay),
+    [properties],
   );
   const queryPropertyById = useMemo(
     () => Object.fromEntries(queryPropertyEntries),
@@ -5515,9 +5731,15 @@ const TraceFilterPanel = ({
       ? "error"
       : queryValuesReadState,
   );
+  // Names the Query token that added no row because its row group was held.
+  const [queryNotice, setQueryNotice] = useState("");
+  // Bumped when a Query token adds no row, so the input drops that token
+  // even when the rows it gets back read the same as before.
+  const [queryTokensReset, setQueryTokensReset] = useState(0);
 
   useEffect(() => {
     if (open) {
+      setQueryNotice("");
       if (currentFilters?.length) {
         // Enrich rows with fieldCategory and fieldType from properties lookup
         const enriched = currentFilters.map((f) => {
@@ -5578,14 +5800,38 @@ const TraceFilterPanel = ({
 
   const queryInputRef = useRef(null);
 
+  // The row group of a row whose property the Query fields do not list (a
+  // typed property): the row keeps the group itself, and so does its token.
+  const rowGroupByQueryField = useMemo(() => {
+    const groups = {};
+    rows.forEach((row) => {
+      if (row?.field && row.rowGroup)
+        groups[queryIdentityForFilter(row)] = row.rowGroup;
+    });
+    return Object.keys(groups).length ? groups : NO_ROW_GROUPS_BY_FIELD;
+  }, [rows, queryIdentityForFilter]);
+
   // Pure converter: query-input tokens → FilterRow shape. Extracted so the
   // query-apply path can run it directly against tokens that were just
   // flushed from QueryInput, without waiting for the setRows state cycle.
-  const queryTokensToRows = useCallback(
-    (tokens) =>
-      tokens.map((t) => {
+  // A token whose row group an earlier token holds adds no row (the first is
+  // kept); `dropped` names those tokens. Without row groups every token is a
+  // row, as before.
+  const convertQueryTokens = useCallback(
+    (tokens) => {
+      const heldGroups = new Set();
+      const dropped = [];
+      const converted = tokens.flatMap((t) => {
         const queryFieldDef = queryFieldMap[t.field];
         const prop = queryPropertyById[t.field];
+        const rowGroup = prop?.rowGroup || rowGroupByQueryField[t.field];
+        if (rowGroup) {
+          if (heldGroups.has(rowGroup)) {
+            dropped.push(queryFieldDef?.label || prop?.name || t.field);
+            return [];
+          }
+          heldGroups.add(rowGroup);
+        }
         const fieldType =
           queryFieldDef?.panelType ||
           prop?.type ||
@@ -5597,34 +5843,59 @@ const TraceFilterPanel = ({
             : Array.isArray(t.value)
               ? t.value
               : [t.value];
-        return {
-          field: prop?.id || t.field,
-          registryId:
-            prop?.registryId ||
-            prop?.property_id ||
-            queryFieldDef?.registryId ||
-            queryFieldDef?.property_id,
-          fieldName: prop?.name || queryFieldDef?.label,
-          fieldCategory: resolveFieldCategory(undefined, prop || queryFieldDef),
-          fieldType,
-          attributeTypes: prop?.attributeTypes || queryFieldDef?.attributeTypes,
-          attributeTypesExact:
-            prop?.attributeTypesExact ?? queryFieldDef?.attributeTypesExact,
-          apiColType: prop?.apiColType || queryFieldDef?.apiColType,
-          operator: QUERY_TO_BASIC_OP[t.operator] || t.operator,
-          valueTypes: t.valueTypes,
-          value,
-        };
-      }),
-    [queryFieldMap, queryPropertyById],
+        return [
+          {
+            field: prop?.id || t.field,
+            registryId:
+              prop?.registryId ||
+              prop?.property_id ||
+              queryFieldDef?.registryId ||
+              queryFieldDef?.property_id,
+            fieldName: prop?.name || queryFieldDef?.label,
+            fieldCategory: resolveFieldCategory(
+              undefined,
+              prop || queryFieldDef,
+            ),
+            fieldType,
+            attributeTypes:
+              prop?.attributeTypes || queryFieldDef?.attributeTypes,
+            attributeTypesExact:
+              prop?.attributeTypesExact ?? queryFieldDef?.attributeTypesExact,
+            apiColType: prop?.apiColType || queryFieldDef?.apiColType,
+            operator: QUERY_TO_BASIC_OP[t.operator] || t.operator,
+            valueTypes: t.valueTypes,
+            value,
+            // The Basic tab reads the group from the row when its property
+            // is not listed, as for a row it made itself.
+            ...(rowGroup ? { rowGroup } : {}),
+          },
+        ];
+      });
+      return { rows: converted, dropped };
+    },
+    [queryFieldMap, queryPropertyById, rowGroupByQueryField],
+  );
+  const queryTokensToRows = useCallback(
+    (tokens) => convertQueryTokens(tokens).rows,
+    [convertQueryTokens],
   );
 
   const handleQueryTokensChange = useCallback(
     (tokens) => {
-      const converted = queryTokensToRows(tokens);
+      const { rows: converted, dropped } = convertQueryTokens(tokens);
+      // The token that added no row is named under the input, where the tab
+      // shows its other messages. The reset bump makes the input take its
+      // tokens from the converted rows, so the dropped token leaves it even
+      // when those rows read the same as before.
+      setQueryNotice(
+        dropped.length
+          ? `${dropped[0]} was not added: it can't be combined with a filter already set.`
+          : "",
+      );
+      if (dropped.length) setQueryTokensReset((count) => count + 1);
       setRows(converted.length ? converted : [{ ...effectiveDefaultRow }]);
     },
-    [effectiveDefaultRow, queryTokensToRows],
+    [effectiveDefaultRow, convertQueryTokens],
   );
 
   const queryGetOperators = useCallback(
@@ -5905,7 +6176,11 @@ const TraceFilterPanel = ({
         {showQueryTab && (
           <Tabs
             value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
+            onChange={(_, v) => {
+              setActiveTab(v);
+              // The notice is about the last Query edit; another tab ends it.
+              setQueryNotice("");
+            }}
             sx={{ boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
@@ -6011,6 +6286,8 @@ const TraceFilterPanel = ({
                       : exactAttributeSource
                   }
                   propertyFilter={propertyFilter}
+                  customProperty={typedPropertySource}
+                  takenRowGroups={takenRowGroupsFor(idx)}
                 />
               ))}
             </Stack>
@@ -6054,6 +6331,11 @@ const TraceFilterPanel = ({
               filterFields={queryFilterFields}
               fieldMap={queryFieldMap}
               getOperators={queryGetOperators}
+              blockReplay={queryBlocksReplay}
+              // The group a row of an unlisted (typed) property holds, so
+              // the field list leaves that group out too.
+              heldRowGroups={rowGroupByQueryField}
+              resetKey={queryTokensReset}
               onApply={handleQueryTokensChange}
               initialTokens={rows
                 .filter((r) => {
@@ -6153,6 +6435,14 @@ const TraceFilterPanel = ({
                 {queryValuesMessage}
               </Typography>
             )}
+            {queryNotice && (
+              <Typography
+                role="status"
+                sx={{ fontSize: 12, color: "warning.main", mt: 0.75, px: 0.5 }}
+              >
+                {queryNotice}
+              </Typography>
+            )}
             <Stack
               direction="row"
               justifyContent="flex-end"
@@ -6220,6 +6510,10 @@ TraceFilterPanel.propTypes = {
   loadNextCatalogPage: PropTypes.func,
   catalogCategoryCounts: PropTypes.object,
   catalogCategoryCountsExact: PropTypes.bool,
+  customProperty: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    fromSearch: PropTypes.func.isRequired,
+  }),
 };
 
 export default React.memo(TraceFilterPanel);
