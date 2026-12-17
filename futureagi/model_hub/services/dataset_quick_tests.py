@@ -79,7 +79,9 @@ def stage_quick_test(dataset, row, target, user, workspace):
         run_metadata={"kind": QUICK_TEST_KIND},
         run_policy={},
     )
-    snapshot_dataset, _, _ = create_dataset_snapshot(dataset, experiment)
+    snapshot_dataset, _, _ = create_dataset_snapshot(
+        dataset, experiment, native_identity=True
+    )
     kind = target["kind"]
     if kind == "prompt":
         _add_prompt(experiment, snapshot_dataset, target["version"], target["model"])

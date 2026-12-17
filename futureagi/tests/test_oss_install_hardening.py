@@ -699,6 +699,7 @@ if [ "$1" = "compose" ]; then
       polls=$(cat "$state/health_polls" 2>/dev/null || echo 0)
       polls=$((polls + 1))
       if [ "$FAGI_STUB_MIGRATIONS" = "climbing" ]; then
+        printf 'backend  | Running migrations:\n'
         line=1
         while [ "$line" -le "$polls" ]; do
           printf 'backend  | Applying accounts.%04d_auto... OK\n' "$line"
@@ -715,6 +716,13 @@ if [ "$1" = "compose" ]; then
       fi
       exit 0 ;;
     exec)
+      # The live progress line reads the pending migration plan.
+      case " $* " in
+        *" python -c "*)
+          printf '%s\n' "$*" > "$state/migration_plan.argv"
+          printf '%s\n' "${FAGI_STUB_PENDING_MIGRATIONS:-30}"
+          exit 0 ;;
+      esac
       printf '%s\n' "$@" > "$state/create_user.argv"
       [ -t 0 ] || cat > "$state/create_user.stdin"
       case "$FAGI_STUB_CREATE_USER" in
@@ -1141,6 +1149,40 @@ def _run_installer(
     return process.returncode, stdout, stderr
 
 
+def _run_installer_on_a_terminal(
+    script: Path, environment: dict[str, str], *args: str, timeout: float = 180.0
+) -> tuple[int, str, str]:
+    """stdout on a terminal, as in an interactive install; stdin stays closed."""
+    controller, terminal = pty.openpty()
+    process = subprocess.Popen(
+        ["bash", str(script), *args],
+        cwd=script.parents[1],
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=terminal,
+        stderr=subprocess.PIPE,
+    )
+    os.close(terminal)
+    chunks = []
+    try:
+        while True:
+            try:
+                chunk = os.read(controller, 65536)
+            except OSError:  # EIO once the installer closes the terminal
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+        stderr = process.communicate(timeout=timeout)[1]
+    finally:
+        os.close(controller)
+    return (
+        process.returncode,
+        b"".join(chunks).decode("utf-8", "replace"),
+        stderr.decode("utf-8", "replace"),
+    )
+
+
 def _readiness_ticks(state: Path) -> int:
     return int((state / "clock").read_text(encoding="utf-8").strip())
 
@@ -1363,6 +1405,47 @@ def test_installer_extends_the_readiness_window_while_migrations_are_applying(
     assert "Backend healthy at http://localhost:8000" in stdout
     assert "did not become fully ready" not in stdout + stderr
     assert _readiness_ticks(state) >= 20
+
+
+def test_installer_draws_a_live_progress_line_on_a_terminal(tmp_path: Path) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_HEALTH="after:20",
+        FAGI_STUB_MIGRATIONS="climbing",
+        FAGI_STUB_PENDING_MIGRATIONS="12",
+    )
+
+    code, stdout, stderr = _run_installer_on_a_terminal(
+        script, environment, "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert "\r\x1b[K" in stdout
+    assert "applying migrations" in stdout
+    assert " elapsed" in stdout
+    assert "confirming stable" in stdout
+    # The live line replaces the plain lines on the terminal; the log keeps them.
+    assert "migrations in progress" not in stdout
+    log = next((tmp_path / "repo").glob("install-*.log")).read_text(encoding="utf-8")
+    assert "migrations in progress (" in log
+    assert "Backend healthy at http://localhost:8000" in stdout
+    # The total comes from the pending plan against the database, not the graph.
+    assert "migration_plan(" in (state / "migration_plan.argv").read_text(
+        encoding="utf-8"
+    )
+    # The total is the pending plan (12) plus the attempts seen when it was read.
+    totals = {
+        int(total)
+        for total in re.findall(
+            r"\d+% +applying migrations \d+/(\d+) · ~\dm\d\ds left", stdout
+        )
+    }
+    assert len(totals) == 1 and totals.pop() > 12
+    # The line is cleared before the success lines, so none is glued to it.
+    final = stdout.split("\r\x1b[K")[-1]
+    assert "elapsed" not in final
+    assert "✓" in final.splitlines()[0]
 
 
 def test_installer_reports_repeated_migration_attempts(tmp_path: Path) -> None:
@@ -7010,7 +7093,7 @@ def _shipped_compose_services() -> list[str]:
     services: set[str] = set()
     for path in files:
         # Compose's merge tags; only the service names matter here.
-        text = _read(path).replace("!reset ", "").replace("!override ", "")
+        text = re.sub(r"!(?:reset|override)\b[ \t]*", "", _read(path))
         services.update(yaml.safe_load(text)["services"])
     return sorted(services)
 
