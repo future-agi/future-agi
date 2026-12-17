@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0134_provider_key_auth_email_claim"),
+        ("model_hub", "0137_merge_20261217_0524"),
     ]
 
     operations = [
