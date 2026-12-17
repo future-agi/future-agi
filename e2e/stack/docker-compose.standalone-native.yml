@@ -1,7 +1,12 @@
 # Native Skills qualification only. Never attach the guest to an external network.
 services:
   app:
-    networks: !override [default, link-public, native-net]
+    # Keep the agentcc-gateway alias from docker-compose.standalone-e2e.yml.
+    networks: !override
+      default:
+        aliases: [agentcc-gateway]
+      link-public: {}
+      native-net: {}
     environment:
       # J2: hosted native verification runs on the internal-only container runtime
       # below. Evidence from it is a synthetic fixture, never E2B qualification.

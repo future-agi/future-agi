@@ -17,8 +17,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -33,15 +33,13 @@ from accounts.authentication import (
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
-    generate_encrypted_message,
     login_service_unavailable_result,
 )
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
-    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
-    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
+    PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     SOS_ORIGIN,
     AuthToken,
     AuthTokenType,
@@ -77,6 +75,14 @@ from accounts.services.auth_security_rate import (
     login_attempt_keys,
 )
 from accounts.services.invite_grants import InviteGrantRefused
+from accounts.services.password_reset import (
+    PasswordResetUnavailable,
+    enqueue_password_reset,
+    issue_password_reset,
+)
+from accounts.services.password_reset import (
+    signs_in_with_sso as _signs_in_with_sso,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -87,18 +93,15 @@ from accounts.utils import (
     build_password_reset_link,
     first_signup,
     invite_resend_skip_event,
+    mark_invite_acceptance_reporting_pending,
     refresh_pending_invite_expiration,
+    schedule_invite_acceptance_reporting,
 )
 from accounts.views.workspace_management import (
     clear_user_redis_cache,
     is_last_active_owner,
 )
-from analytics.utils import (
-    MixpanelEvents,
-    get_mixpanel_properties,
-    track_mixpanel_event,
-)
-from saml2_auth.models import SAMLMetadataModel
+from analytics.utils import track_mixpanel_event as track_mixpanel_event
 from tfc.constants.email import (
     EmailDomainKind,
     classify_email_domain,
@@ -549,11 +552,10 @@ def _login_payload(user):
             currentOrganizationId=str(org.id),
         )
     membership = get_org_membership(user)
+    from accounts.utils import is_owner_membership
+
     new_org = bool(
-        org
-        and org.is_new
-        and membership
-        and membership.role == OrganizationRoles.OWNER.value
+        org and org.is_new and membership and is_owner_membership(membership)
     )
 
     return {**issue_tokens(user), "new_org": new_org}
@@ -609,6 +611,34 @@ def _change_password_attempt_key(user_id) -> str:
     return f"change_password_failures:{user_id}"
 
 
+def _signup_email_domain_kind(email: str) -> str:
+    """Return a non-PII domain category for structured sign-up logging."""
+    if not isinstance(email, str) or "@" not in email:
+        return "invalid"
+    domain = _signup_email_domain(email)
+    if not domain:
+        return "invalid"
+    return classify_email_domain(domain).name.lower()
+
+
+def _signup_error_fields(errors) -> list[str]:
+    """Return sorted field names from a DRF validation error mapping without values."""
+    if isinstance(errors, dict):
+        return sorted(str(key) for key in errors)
+    return ["non_field_errors"]
+
+
+def _signup_serializer_validation_error(errors):
+    """Log request-serializer validation refusals without PII and keep the error shape."""
+    logger.warning(
+        "signup_rejected",
+        reason="serializer_validation",
+        status_code=status.HTTP_400_BAD_REQUEST,
+        error_fields=_signup_error_fields(errors),
+    )
+    return _gm.bad_request(errors)
+
+
 @swagger_auto_schema(
     method="post",
     request_body=SignupRequestSerializer,
@@ -618,39 +648,48 @@ def _change_password_attempt_key(user_id) -> str:
 @validated_api_request(
     request_serializer=SignupRequestSerializer,
     responses={200: SignupResponseSerializer, **_THROTTLED_ERROR_RESPONSES},
+    validation_error_response=_signup_serializer_validation_error,
     document=False,
 )
 def user_signup(request):
+    email = ""
+    domain_kind = "invalid"
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        email = data.get("email", "").lower()
+        domain_kind = _signup_email_domain_kind(email)
+
         logger.info(
             "signup_request",
             host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            email_domain_kind=domain_kind,
+            has_recaptcha=bool(recaptcha_token),
+            has_password=bool(data.get("password")),
+            has_company_name=bool(data.get("company_name")),
         )
 
-        email = data.get("email", "")
         local_part, sep, _domain = email.partition("@")
         if not sep or not local_part or not local_part.isascii():
             return _gm.bad_request("Please enter a valid email address.")
-        email = email.lower()
 
         # Log and reject deprecated account-update parameters (security hardening)
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
                 ip=get_client_ip(request)[0],
-                email=email,
+                email_domain_kind=domain_kind,
                 old_email=bool(request.data.get("old_email")),
             )
 
         if not verify_recaptcha(recaptcha_token, action="signup"):
             logger.warning("signup_recaptcha_failed")
+            logger.warning(
+                "signup_rejected",
+                reason="recaptcha_failed",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                email_domain_kind=domain_kind,
+            )
             return _gm.bad_request("reCAPTCHA verification failed")
         recaptcha_verified = bool(RECAPTCHA_ENABLED)
         if recaptcha_verified:
@@ -667,6 +706,8 @@ def user_signup(request):
         if oss_mode and not oss_open_mode and any_user_exists:
             logger.warning(
                 "oss_signup_closed_after_owner",
+                reason="signup_closed",
+                status_code=status.HTTP_403_FORBIDDEN,
                 ip=get_client_ip(request)[0],
             )
             return _gm.custom_error_response(
@@ -697,10 +738,23 @@ def user_signup(request):
         # An existing account reserves its mailbox, including a legacy spelling.
         # Return a uniform response without confirming account existence.
         if User.objects.using("default").filter(email__iexact=email).exists():
-            _refund_signup_slots(reserved_slots)
-            if oss_open_mode or not oss_mode:
+            uniform_response = oss_open_mode or not oss_mode
+            if not uniform_response:
+                _refund_signup_slots(reserved_slots)
+            logger.info(
+                "signup_rejected",
+                reason="existing_email",
+                status_code=(
+                    status.HTTP_200_OK
+                    if uniform_response
+                    else status.HTTP_400_BAD_REQUEST
+                ),
+                email_domain_kind=domain_kind,
+                oss_mode=oss_mode,
+            )
+            if uniform_response:
                 # Open-mode OSS and Cloud return the exact same response for known
-                # and unknown emails so public sign-up cannot enumerate accounts.
+                # and unknown emails and retain reserved slots consistently.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             return _gm.bad_request(
                 "Unable to complete sign-up with the provided details."
@@ -748,12 +802,18 @@ def user_signup(request):
                     **_cache_unavailable_metadata(exc),
                 )
 
+        logger.info(
+            "signup_succeeded",
+            oss_mode=oss_mode,
+            email_domain_kind=domain_kind,
+        )
+
         if oss_mode:
             if oss_open_mode and any_user_exists:
                 # Open-mode OSS after first owner returns the exact same
                 # uniform envelope for both known and unknown emails.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info("signup_auto_login", user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -775,7 +835,9 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            reason="work_email_required",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
         )
         return _gm.bad_request(
             {
@@ -788,8 +850,10 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
-            errors=exc.detail,
+            reason="model_validation",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+            error_fields=_signup_error_fields(exc.detail),
         )
         return _gm.bad_request(
             {
@@ -800,7 +864,12 @@ def user_signup(request):
         )
 
     except Exception:
-        logger.exception("Error during signup")
+        logger.exception(
+            "Error during signup",
+            reason="unexpected_error",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+        )
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -1104,18 +1173,6 @@ def activate_account(request, uidb64, token):
         )
 
 
-def _signs_in_with_sso(user) -> bool:
-    """Whether any organization the user is a live member of has an enabled IdP."""
-    from accounts.models.organization_membership import OrganizationMembership
-
-    organization_ids = OrganizationMembership.no_workspace_objects.filter(
-        user=user, is_active=True
-    ).values_list("organization_id", flat=True)
-    return SAMLMetadataModel.no_workspace_objects.filter(
-        deleted=False, is_enabled=True, organization_id__in=organization_ids
-    ).exists()
-
-
 PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS = 60
 PASSWORD_RESET_ACCOUNT_DAILY_WINDOW_SECONDS = 86400
 PASSWORD_RESET_ACCOUNT_DAILY_LIMIT = 5
@@ -1188,149 +1245,62 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    raw_email = request.validated_data.get("email", None)
-    if not raw_email:
+    email = request.validated_data.get("email")
+    if not email:
         return _gm.bad_request("Email is required.")
-    email = raw_email.lower()
-    if email:
-        try:
-            # Use select_related to avoid N+1 query when accessing user.organization
-            from accounts.services.invite_identity import resolve_account_by_email
-
-            user = resolve_account_by_email(raw_email)
-            if user:
-                # A deactivated account, or one that signs in through SSO (an
-                # enabled IdP in any organization it is a live member of), has
-                # no password to reset here. It gets the same response as any
-                # other address, and no email is sent.
-                if not user.is_active or _signs_in_with_sso(user):
-                    raise User.DoesNotExist
-
-                properties = get_mixpanel_properties(user=user)
-                track_mixpanel_event(MixpanelEvents.RESET_PASS.value, properties)
-
-                # A self-hosted install mails the link like Cloud does once
-                # email delivery is configured; without it there is no way to
-                # hand the link over short of the opt-in below.
-                if (
-                    is_oss()
-                    and not oss_reset_link_in_response()
-                    and not email_delivery_configured()
-                ):
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-
-                # Enforce an address-independent per-account cooldown and daily
-                # cap before issuing a token or sending mail. When suppressed,
-                # return the identical generic response so account status is
-                # never disclosed.
-                if not (is_oss() and oss_reset_link_in_response()):
-                    limit_reason, email_hash = (
-                        _check_and_record_password_reset_rate_limit(email)
-                    )
-                    if limit_reason is not None:
-                        logger.warning(
-                            "password_reset_account_rate_limited",
-                            reason=limit_reason,
-                            email_hash=email_hash,
-                        )
-                        return _gm.success_response(
-                            {
-                                "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
-                            }
-                        )
-
-                # Revoke any prior active password-reset tokens for this account
-                # so repeated requests do not accumulate live reset tokens.
-                AuthToken.objects.filter(
-                    user=user,
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                    is_active=True,
-                ).update(is_active=False)
-
-                # Send reset password email
-                # Generate a token
-                access_token = AuthToken.objects.create(
-                    user=user,
-                    auth_type=AuthTokenType.ACCESS.value,
-                    is_active=True,
-                    last_used_at=timezone.now(),
-                    auth_origin=PASSWORD_RESET_ORIGIN,
-                )
-                token = generate_encrypted_message(
-                    {
-                        "user_id": str(user.id),
-                        "id": str(access_token.id),
-                        "purpose": PASSWORD_RESET_PURPOSE,
-                    }
-                )
-
-                # Generate uidb64
-                uidb64 = urlsafe_base64_encode(force_bytes(user.id))
-
-                reset_link = build_password_reset_link(str(uidb64), token)
-
-                # The link sets the account's password, so it is never logged;
-                # the row id correlates this event with the confirmation.
-                logger.info(
-                    "password_reset_link_issued",
-                    user_id=str(user.id),
-                    reset_token_id=str(access_token.id),
-                )
-                if is_oss() and oss_reset_link_in_response():
-                    return _gm.success_response(
-                        {
-                            "message": "Use the link below to reset your password.",
-                            "reset_link": reset_link,
-                        }
-                    )
-
-                try:
-                    email_helper(
-                        "Reset Password",
-                        "reset_password.html",
-                        {
-                            "uid": str(uidb64),
-                            "token": token,
-                            "app_url": settings.APP_URL,
-                            "ssl": ssl,
-                        },
-                        [user.email],
-                    )
-                except Exception as exc:  # noqa: BLE001 — keep response uniform across addresses
-                    logger.warning(
-                        "password_reset_email_send_failed",
-                        user_id=str(user.id),
-                        reset_token_id=str(access_token.id),
-                        error_type=type(exc).__name__,
-                    )
-
-                return _gm.success_response(
-                    {
-                        "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
-                    }
-                )
-        except User.DoesNotExist:
-            if is_oss():
-                # Naming the address only helps where the caller can act on the
-                # answer. With the link withheld the response is identical for
-                # every address, so the endpoint tells an anonymous caller
-                # nothing about who has an account here.
-                if oss_reset_link_in_response():
-                    return _gm.bad_request(f"No account found for {email}.")
-                if not email_delivery_configured():
-                    return _gm.success_response(
-                        {"message": oss_reset_unavailable_message()}
-                    )
-            # Don't disclose that the user doesn't exist ,we just send a sucess response
+    email = email.lower()
+    address = "this address"
+    if is_oss():
+        if oss_reset_link_in_response():
+            # The self-hosted opt-in needs the actual link in this response.
+            issued = issue_password_reset(email)
+            if issued is None:
+                return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
                 {
-                    "message": f"If an account matches {email}, you will receive an email with instructions on how to reset your password shortly."
+                    "message": "Use the link below to reset your password.",
+                    "reset_link": build_password_reset_link(issued.uid, issued.token),
                 }
             )
+        if not email_delivery_configured():
+            return _gm.success_response({"message": oss_reset_unavailable_message()})
+        address = email
 
-    return _gm.bad_request("An error occurred, please try again.")
+    # Enforce an address-independent per-account cooldown and daily cap before
+    # enqueueing mail. When suppressed, return the identical generic response so
+    # account status is never disclosed.
+    limit_reason, email_hash = _check_and_record_password_reset_rate_limit(email)
+    if limit_reason is not None:
+        logger.warning(
+            "password_reset_account_rate_limited",
+            reason=limit_reason,
+            email_hash=email_hash,
+        )
+        return _gm.success_response(
+            {
+                "message": (
+                    f"If an account matches {address}, you will receive an email with "
+                    "instructions on how to reset your password shortly."
+                )
+            }
+        )
+
+    # Do not look up the account here. The worker decides whether to send.
+    try:
+        enqueue_password_reset(email)
+    except PasswordResetUnavailable:
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Password reset is temporarily unavailable. Please try again later.",
+        )
+    return _gm.success_response(
+        {
+            "message": (
+                f"If an account matches {address}, you will receive an email with "
+                "instructions on how to reset your password shortly."
+            )
+        }
+    )
 
 
 @swagger_auto_schema(
@@ -1391,18 +1361,19 @@ def reset_password_confirm(request, uidb64, token):
         if auth_token_obj.auth_origin == "saml":
             return _gm.forbidden_response("Invalid token.")
 
-        if new_password != repeat_password:
-            return _gm.bad_request("Passwords do not match.")
+        if str(user_id) != str(user.id):
+            return _gm.forbidden_response("Invalid token.")
 
+        lifetime = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES)
         if (
             not auth_token_obj.is_active
-            or auth_token_obj.last_used_at
-            < timezone.now() - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            or auth_token_obj.last_used_at is None
+            or auth_token_obj.last_used_at <= timezone.now() - lifetime
         ):
             return _gm.forbidden_response("Token has expired.")
 
-        if str(user_id) != str(user.id):
-            return _gm.forbidden_response("Invalid token.")
+        if new_password != repeat_password:
+            return _gm.bad_request("Passwords do not match.")
 
         with transaction.atomic():
             # Recheck the account under the same user-first lock used by pair
@@ -1415,6 +1386,14 @@ def reset_password_confirm(request, uidb64, token):
             if not user.is_active or _signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
+
+            if not AuthToken.objects.filter(
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
+            ).exists():
+                return _gm.forbidden_response("Token has expired.")
 
             try:
                 validate_password(new_password, user=user)
@@ -1429,7 +1408,10 @@ def reset_password_confirm(request, uidb64, token):
             # The link sets a password once. Two uses of it are ordered by the
             # account lock above; only the first still finds its row active.
             consumed: int = AuthToken.objects.filter(
-                id=auth_token_obj.id, is_active=True
+                id=auth_token_obj.id,
+                user=user,
+                is_active=True,
+                last_used_at__gt=timezone.now() - lifetime,
             ).update(is_active=False)
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")
@@ -1789,6 +1771,7 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+            is_new_invitee = not user.is_active and bool(user.invited_by_id)
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
@@ -1830,6 +1813,8 @@ def accept_invitation_mail(request, uidb64, token):
             user.refresh_from_db()
             if not user.is_active:
                 invalidate_challenges(user)
+                if is_new_invitee:
+                    mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token
@@ -1866,6 +1851,15 @@ def accept_invitation_mail(request, uidb64, token):
                 currentOrganizationId=str(org.id),
             )
             tokens = issue_tokens(user, accept_invites=False)
+
+        if is_new_invitee:
+            try:
+                schedule_invite_acceptance_reporting(user)
+            except Exception:
+                logger.exception(
+                    "invite_signup_reporting_schedule_failed",
+                    user_id=str(user.id),
+                )
 
         if activated_password:
             try:
@@ -1936,13 +1930,41 @@ def resend_invitation_emails(request):
 
     # Resolve the actor's current organization for scoping
     organization = getattr(request, "organization", None) or request.user.organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
 
     for user_id in user_ids:
         try:
-            # Org-scoping: only allow resending for users in the actor's organization
-            user = User.objects.select_related("organization").get(
-                pk=user_id, organization=organization
+            # Org-scoping: look up targets by membership or pending invite in
+            # the actor's organization rather than the legacy User.organization FK.
+            membership = (
+                OrganizationMembership.no_workspace_objects.select_related(
+                    "user", "organization"
+                )
+                .filter(
+                    user_id=user_id,
+                    organization=organization,
+                    deleted=False,
+                )
+                .order_by("-is_active", "-updated_at")
+                .first()
             )
+            if membership is not None:
+                user = membership.user
+            else:
+                candidate = (
+                    User.objects.select_related("organization")
+                    .filter(pk=user_id)
+                    .first()
+                )
+                if (
+                    candidate is None
+                    or not OrganizationInvite.pending_for(candidate)
+                    .filter(organization=organization)
+                    .exists()
+                ):
+                    raise User.DoesNotExist
+                user = candidate
 
             # Same rule as the per-member resend: only an account still
             # waiting on a pending invite gets a link. A deactivated or active

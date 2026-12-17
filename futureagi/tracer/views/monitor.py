@@ -16,6 +16,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -77,7 +78,7 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """
     page_number = int(query_params.get("page_number", 0))
     page_size = int(query_params.get("page_size", default_size))
-    return max(page_number, 0), max(page_size, 1)
+    return max(page_number, 0), clamp_page_size(max(page_size, 1), default=default_size)
 
 
 def _apply_monitor_list_filters(
@@ -826,6 +827,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[

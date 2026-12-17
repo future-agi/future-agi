@@ -27,6 +27,7 @@ RETRYABLE_MANAGED_CODES = {
     "SERVICE_ERROR",
     "GATEWAY_TIMEOUT",
     "GATEWAY_UNREACHABLE",
+    "INCOMPLETE_STREAM",
 }
 # Chat keeps its retries and its own ceiling on a 429's Retry-After.
 CHAT_MAX_RETRY_AFTER_SECONDS = 30.0
@@ -429,6 +430,9 @@ class FalconLLMClient:
         # add every usage they see, so each report passes on only its change
         # from what this call has passed on: the yielded usage sums to the
         # latest report, and a call stopped midway keeps what it counted.
+        # A reply is complete once the gateway sends [DONE], with or without a
+        # finish reason; a stream that ends before it is reported as incomplete
+        # by the transport (INCOMPLETE_STREAM).
         reported = None
         async with aclosing(stream_chat_completion(payload)) as stream:
             async for chunk in stream:
@@ -937,6 +941,14 @@ class FalconLLMClient:
                 json=payload,
                 headers=headers,
             ) as response:
+                if response.status_code >= 400:
+                    # Read the error body so a refusal can name the
+                    # provider's reason once the stream is closed. A failed
+                    # read must not turn the 4xx into a retried failure.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
                 response.raise_for_status()
                 last_usage = None
                 async for line in response.aiter_lines():

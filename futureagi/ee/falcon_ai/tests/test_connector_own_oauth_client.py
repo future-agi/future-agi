@@ -449,3 +449,34 @@ def test_sign_in_uses_the_saved_client_and_does_not_register_one(
     sent = post.call_args.kwargs["data"]
     check(sent["client_id"] == CLIENT_ID, "the token step used another client")
     check(sent.get("client_secret") == CLIENT_SECRET, "the saved secret not sent")
+
+
+def test_a_first_sign_in_keeps_the_saved_client(
+    self_hosted, names, connects, user, workspace
+):
+    # Nothing cached yet: the first discovery is not a move to another
+    # authorization server, so the client the owner entered is used.
+    add_hosts(names)
+    give_role(user, workspace.organization, "owner")
+    send(LIST, "post", user, workspace, ADDED)
+    record = added_row(workspace)
+    MCPConnector._base_manager.filter(pk=record.pk).update(oauth_server_metadata={})
+    record = row(record)
+
+    with (
+        patch.object(
+            oauth_client, "discover_oauth_metadata", return_value=dict(METADATA)
+        ),
+        patch.object(oauth_client, "register_client") as register,
+    ):
+        response = send(SIGN_IN, "post", user, workspace, record=record)
+
+    status_code = response.status_code
+    assert status_code == 200
+    check(not register.called, "a client was registered")
+    params = parse_qs(urlparse(response.data["authorization_url"]).query)
+    check(params["client_id"] == [CLIENT_ID], "the saved client ID was not used")
+    stored = row(record)
+    check(stored.oauth_client_id == CLIENT_ID, "the client ID was replaced")
+    check(secret_of(stored) == CLIENT_SECRET, "the saved secret was replaced")
+    check(stored.oauth_server_metadata == METADATA, "the metadata was not cached")

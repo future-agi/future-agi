@@ -19,11 +19,16 @@ const SPAN_ID_COLUMN = 'id';
 // One browser action's first-paint budget; the local stack slows several-fold
 // beside other workers, so not the 10s expect default.
 const UI_READY = 60_000;
+// Background chunk export runs on the shared Temporal tasks_l worker alongside
+// other parallel E2E specs and retries transient ClickHouse visibility lag, so
+// give it headroom beyond the 60s POLL.ASYNC_JOB default.
+const EXPORT_READY = { ...POLL.ASYNC_JOB, timeout: 120_000 };
 const SECOND_NS = 1_000_000_000n;
 const DAY_NS = 86_400n * SECOND_NS;
 
 type CellRow = { value: string };
 type CountRow = { n: number };
+type ColumnRow = { name: string; status: string };
 
 const visibleRowIds = async (grid: Locator) => [...new Set(
   (await grid.locator('.ag-row[row-id]').evaluateAll(
@@ -92,7 +97,7 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
   // SPAN_VISIBLE 15 + ASYNC_JOB 60 + navigation and ~14 UI_READY-bounded steps
   // (most settle in seconds) — 420s keeps a slow run failing on the assertion
   // that ran out rather than on a bare test timeout.
-  test.setTimeout(420_000);
+  test.setTimeout(480_000);
   const req = await request.newContext();
   try {
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -180,21 +185,37 @@ test('OBS-E2E-071: select-all add to a new dataset keeps the grid filter, time w
     });
 
     await test.step('storage: the dataset holds exactly the still-selected traces', async () => {
+      const expectedCount = gridCount - 1;
       const spanIdCells = () => probe.pg<CellRow>(
         `SELECT c.value FROM model_hub_cell c JOIN model_hub_column col ON col.id = c.column_id
           WHERE c.dataset_id = $1 AND NOT c.deleted AND NOT col.deleted AND col.name = $2`,
         [datasetId, SPAN_ID_COLUMN]);
-      // Rows land from a background chunk task in one transaction.
-      await expect.poll(async () => (await spanIdCells()).length, POLL.ASYNC_JOB).toBeGreaterThan(0);
-      const rows = await probe.pg<CountRow>(
-        'SELECT count(*)::int AS n FROM model_hub_row WHERE dataset_id = $1 AND NOT deleted', [datasetId]);
-      const cells = (await spanIdCells()).map((c) => c.value).sort();
-      await testInfo.attach('dataset-span-ids', { body: JSON.stringify({ datasetId, rows, cells }),
-        contentType: 'application/json' });
+      const datasetRowCount = async () => (await probe.pg<CountRow>(
+        'SELECT count(*)::int AS n FROM model_hub_row WHERE dataset_id = $1 AND NOT deleted',
+        [datasetId]))[0].n;
+      let rows = 0;
+      let cells: string[] = [];
+      try {
+        // Wait for the background chunk task to persist both the rows and their
+        // `id` cells before asserting the exact root-span set.
+        await expect.poll(async () => {
+          rows = await datasetRowCount();
+          cells = (await spanIdCells()).map((c) => c.value).sort();
+          return { rows, cellCount: cells.length };
+        }, EXPORT_READY).toEqual({ rows: expectedCount, cellCount: expectedCount });
+      } finally {
+        const columns = await probe.pg<ColumnRow>(
+          'SELECT name, status FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name',
+          [datasetId]);
+        await testInfo.attach('dataset-span-ids', {
+          body: JSON.stringify({ datasetId, rows, cells, columns }),
+          contentType: 'application/json',
+        });
+      }
       // The exact set first: a failure then names the extra (unticked,
       // non-matching or out-of-window) root spans, not just a count.
       expect(cells).toEqual(expectedRootSpans);
-      expect(rows[0].n).toBe(gridCount - 1);
+      expect(rows).toBe(expectedCount);
     });
 
     await test.step('UI: a filter that matches nothing offers no bulk actions', async () => {

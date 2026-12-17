@@ -28,6 +28,7 @@ import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "src/components/show";
 import { rerunResultToast } from "../rerunResult";
 
+
 const getDefaultValue = () => {
   return {
     newColumnName: "",

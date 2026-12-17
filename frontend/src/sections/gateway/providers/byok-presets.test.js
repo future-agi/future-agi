@@ -9,6 +9,7 @@ import {
   REGISTRY_HOSTS,
   claimsEndpoints,
 } from "./byok-presets";
+import { POPULAR_BYOK_PROVIDERS } from "./providerBrands";
 
 // The gateway this console ships with fills a provider's defaults from
 // agentcc-gateway/internal/config/provider_presets.go (KnownProviders), and an
@@ -78,11 +79,13 @@ describe("BYOK presets against the gateway's presets.go", () => {
       "azure",
       "cerebras",
       "deepinfra",
+      "deepseek",
       "fireworks",
       "groq",
       "huggingface",
       "mistral",
       "openrouter",
+      "perplexity",
       "telnyx",
       "together",
       "vercel-ai-gateway",
@@ -90,12 +93,48 @@ describe("BYOK presets against the gateway's presets.go", () => {
     ]) {
       expect(PROVIDER_PRESETS[id], id).toBeDefined();
     }
-    // No route their vendors document: the gateway never sends a key there.
-    for (const id of ["anyscale", "perplexity", "replicate"]) {
+    // Perplexity Sonar chat completions live at /chat/completions with no /v1 segment.
+    expect(PROVIDER_PRESETS.perplexity).toMatchObject({
+      baseUrl: "https://api.perplexity.ai",
+      apiPathPrefix: "",
+      apiFormat: "openai",
+      keyPlaceholder: "pplx-...",
+    });
+    expect(PROVIDER_PRESETS.deepseek).toMatchObject({
+      baseUrl: "https://api.deepseek.com",
+      apiPathPrefix: "/v1",
+      apiFormat: "openai",
+    });
+    expect(PROVIDER_PRESETS.deepgram).toMatchObject({
+      baseUrl: "https://api.deepgram.com",
+      apiFormat: "deepgram",
+      supportedFormats: ["deepgram"],
+      source: "native",
+    });
+    expect(PROVIDER_PRESETS["api-route"]).toMatchObject({
+      baseUrl: "https://global.api-route.com",
+      apiPathPrefix: "/v1",
+      apiFormat: "openai",
+    });
+    expect(PROVIDER_PRESETS.telnyx).toMatchObject({
+      baseUrl: "https://api.telnyx.com/v2/ai",
+      apiPathPrefix: "/openai",
+      apiFormat: "openai",
+    });
+    // Sunset / non-chat hosts stay excluded: Anyscale Endpoints was retired and
+    // Replicate uses /v1/predictions rather than OpenAI chat completions.
+    for (const id of ["anyscale", "replicate"]) {
       expect(claimsEndpoints(REGISTRY_HOSTS.find((h) => h.id === id))).toBe(
         false,
       );
       expect(PROVIDER_PRESETS[id], id).toBeUndefined();
+    }
+  });
+
+  it("maps every quick-connect BYOK card to a defined preset", () => {
+    expect(POPULAR_BYOK_PROVIDERS.length).toBeGreaterThan(0);
+    for (const card of POPULAR_BYOK_PROVIDERS) {
+      expect(PROVIDER_PRESETS[card.id], `card ${card.id}`).toBeDefined();
     }
   });
 
