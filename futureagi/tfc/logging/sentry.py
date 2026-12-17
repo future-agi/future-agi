@@ -37,12 +37,23 @@ from .checkout import (
     scrub_checkout_event,
     scrub_checkout_payload,
 )
+from .credential_scrub import (
+    _scrub_text_excluding as _mask_credentials_excluding,
+)
+from .credential_scrub import (
+    scrub_text as _mask_credentials,
+)
 from .share_paths import redact_share_payload
 from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
 
 
 def _sanitize_text(value: str) -> str:
-    return redact_token_path(sanitize_websocket_text(value))
+    # Kept text still masks credential-shaped values while preserving ordinary
+    # English uses of "bearer" checked by ``_has_bearer_value``.
+    sanitized = redact_token_path(sanitize_websocket_text(value))
+    if _has_bearer_value(sanitized.lower()):
+        return cast(str, _mask_credentials(sanitized))
+    return cast(str, _mask_credentials_excluding(sanitized, ("bearer-token",)))
 
 
 if TYPE_CHECKING:

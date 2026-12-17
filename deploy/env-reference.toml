@@ -2342,6 +2342,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Dedicated host names for the RL API, comma-separated bare hostnames (e.g. `rl.example.com`; wildcards, leading dots, and ports are rejected at startup). Requests on these hosts route only to the root RL endpoints (`/health`, `/list_environments`, `/create_session`, etc.), with the rest of the platform returning 404. Generated `base_url` values take their scheme from `BASE_URL` and preserve any non-default port from the incoming `Host` header (so behind a reverse proxy on standard ports the URL has no port, while local stacks preserve `:8000`). Non-empty entries are appended to `ALLOWED_HOSTS` (when not `*`) and `CSRF_TRUSTED_ORIGINS`. Helm: `config.extraEnv`. Empty (the default) keeps all RL endpoints under `/simulate/api/rl/v1/` only."
 
     [[part.section.row]]
+    keys = ["API_MAX_PAGE_SIZE"]
+    default = "`200`"
+    setups = ["S", "D", "H"]
+    text = "Maximum page size returned by API list endpoints (`common.utils.page_limits`). Larger requested `page_size` or `limit` values are clamped to this cap, except endpoints whose published contract sets a higher explicit cap. Non-positive or non-numeric values fall back to `200`."
+
+    [[part.section.row]]
     keys = ["CORS_ALLOWED_ORIGINS"]
     default = "empty: any origin"
     setups = ["S", "D", "H"]
