@@ -3284,6 +3284,8 @@ export interface GatewaySummaryResultApi {
   last_health_check: string;
   provider_count?: number;
   model_count?: number;
+  /** Whether this console can submit a batch job through the gateway. */
+  delegated_batch_available?: boolean;
 }
 
 export interface GatewayListResponseApi {
