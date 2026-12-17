@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -40,7 +41,20 @@ func requestFallbackErr(rc *models.RequestContext, orgCfg *tenant.OrgConfig, err
 		return false
 	}
 	var apiErr *models.APIError
-	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusTooManyRequests || (apiErr.Status == http.StatusForbidden && apiErr.Code != "content_blocked") || apiErr.Status >= 500)
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.Status == http.StatusTooManyRequests ||
+		(apiErr.Status == http.StatusForbidden && apiErr.Code != "content_blocked") ||
+		apiErr.Status >= 500 {
+		return true
+	}
+	if apiErr.Status == http.StatusNotFound {
+		if apiErr.Code == "model_not_found" || strings.Contains(strings.ToLower(apiErr.Message), "no endpoints") {
+			return true
+		}
+	}
+	return false
 }
 
 // requestFallbackDecision evaluates a per-request fallback policy from
