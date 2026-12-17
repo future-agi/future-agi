@@ -1849,6 +1849,14 @@ RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
 # When False, /health still refuses missing or "unavailable" isolation while allowing
 # "fixed_user" on templates that report it; True requires "per_user" isolation.
 RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+# RL episode metering (OME-2660): each session's simulator calls go through its own gateway key
+# in the platform's organization and are charged what the gateway logged. The organization is
+# this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
+# charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
+RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
+    "RL_METERING_SETTLE_DELAY_SECONDS", 120
+)
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]

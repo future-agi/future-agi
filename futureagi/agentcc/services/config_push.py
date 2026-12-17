@@ -1693,12 +1693,23 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _normalize_config_log_storage_mode(raw_mode: Any) -> str:
+    normalized = str(raw_mode).strip().lower()
+    if normalized == "zdr":
+        return "off"
+    if normalized in _VALID_LOG_STORAGE_MODES:
+        return normalized
+    return "off"
+
+
 def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
     """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
 
     Checks ``OrganizationRetentionPolicy`` (when installed), then
-    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
-    Fails closed to ``"off"`` on lookup error.
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``
+    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None),
+    then the ingestion default (``log_ingestion._default_log_storage_mode``).
+    Fails closed to ``"off"`` on unknown values or lookup error.
     """
     try:
         retention_policy_cls: Any = None
@@ -1720,8 +1731,7 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
                 .first()
             )
             if mode is not None:
-                normalized = str(mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(mode)
 
         entitlement_model: Any = None
         try:
@@ -1735,30 +1745,56 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             ent = (
                 entitlement_model.objects.filter(
                     organization_id=org_id,
-                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    feature="gateway_log_storage_mode",
                     deleted=False,
                 )
                 .only("value_int", "value_bool")
                 .first()
             )
+            if ent is None:
+                ent = (
+                    entitlement_model.objects.filter(
+                        organization_id=org_id,
+                        feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                        deleted=False,
+                    )
+                    .only("value_int", "value_bool")
+                    .first()
+                )
             if ent is not None:
                 if ent.value_bool is False or ent.value_int == 0:
                     return "off"
                 if ent.value_int == 2:
                     return "observe_100"
-                if ent.value_bool is True or ent.value_int == 1:
+                if ent.value_int == 1 or (
+                    ent.value_int is None and ent.value_bool is True
+                ):
                     return "raw_050"
+                return "off"
 
-        if isinstance(privacy, dict):
-            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
-                "gatewayLogStorageMode"
+        effective_privacy = privacy
+        if effective_privacy is None:
+            effective_privacy = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .values_list("privacy", flat=True)
+                .first()
             )
+        if isinstance(effective_privacy, dict):
+            raw_mode = effective_privacy.get(
+                "gateway_log_storage_mode"
+            ) or effective_privacy.get("gatewayLogStorageMode")
             if raw_mode is not None:
-                normalized = str(raw_mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(raw_mode)
 
-        return "raw_050"
-    except Exception:
+        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        from agentcc.services.log_ingestion import _default_log_storage_mode
+
+        return _default_log_storage_mode()
+    except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",
             org_id=str(org_id),

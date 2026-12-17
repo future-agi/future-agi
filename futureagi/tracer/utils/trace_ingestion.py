@@ -1675,6 +1675,20 @@ def bulk_create_observation_span_task(
             if not otel_data_list:
                 return
 
+            from tracer.utils.gateway_zdr import filter_gateway_otel_spans
+
+            otel_data_list, dropped_zdr = filter_gateway_otel_spans(
+                otel_data_list, organization_id
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+            if not otel_data_list:
+                return
+
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
