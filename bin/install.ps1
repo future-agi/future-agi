@@ -232,7 +232,7 @@ if (-not (Test-Path '.env')) {
 
 # ---- telemetry and unsafe settings ----
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if ($NoTelemetry) {
   try {
     Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
@@ -327,7 +327,15 @@ function Show-TelemetryNotice {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
-    Say "  sends usage counts every $hours h; never traces, prompts or other content."
+    Say "  sends usage counts every $hours h and content-free journey events, such as"
+    Say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    Say "  key, or an agent or MCP client header (including route template, method,"
+    Say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    Say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    Say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if ($env:DO_NOT_TRACK -or $env:FUTURE_AGI_ANALYTICS) {
+      Say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    }
     Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     Say "  With telemetry off, this install sends nothing, no registration included."
   }

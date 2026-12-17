@@ -1310,9 +1310,9 @@ Distributed's `backend` read them too.
   heading = "Deployment telemetry"
   body = '''
 Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
-When enabled, it sends only version and usage counts, never traces, prompts,
-completions, datasets or any other content, and org/workspace identifiers are
-pseudonymized. What it sends and how to control it:
+When enabled, it never sends traces, prompts, completions, datasets or any
+other content, and organization and workspace ids are pseudonymized. What it
+sends and when (nothing when it is off), and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 
@@ -1320,7 +1320,7 @@ pseudonymized. What it sends and how to control it:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a minimal registration ping. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`.'
+    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
     tag = "telemetry"
 
     [[part.section.row]]
