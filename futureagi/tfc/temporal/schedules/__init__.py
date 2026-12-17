@@ -24,6 +24,9 @@ from tfc.temporal.schedules.enterprise_heartbeat import (
     ENTERPRISE_HEARTBEAT_SCHEDULES,
 )
 from tfc.temporal.schedules.integrations import INTEGRATION_SCHEDULES
+from tfc.temporal.schedules.managed_tool_pricing import (
+    MANAGED_TOOL_PRICING_SCHEDULES,
+)
 from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
 from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
@@ -48,6 +51,7 @@ ALL_SCHEDULES = [
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
+    *MANAGED_TOOL_PRICING_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
@@ -135,6 +139,7 @@ __all__ = [
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
+    "MANAGED_TOOL_PRICING_SCHEDULES",
     "AGENTCC_MANAGED_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",

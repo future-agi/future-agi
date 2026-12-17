@@ -34,6 +34,7 @@ from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
@@ -8287,7 +8288,13 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(_CHAT_POLICY, _CHAT_POLICY_PATH)
             from simulate.services.harness_usage import record_sandbox_runtime
 
-            record_sandbox_runtime(attempt, started=True)
+            record_sandbox_runtime(
+                attempt,
+                started=True,
+                vcpus=capacity.cpu_units,
+                ram_gib=Decimal(capacity.memory_mb) / Decimal(1024),
+                ttl_seconds=ttl_seconds,
+            )
             if reviewed:
                 reviewed.stage(sandbox, dispatch_payload)
             if controller_design is not None and controller_design.receipt is not None:
