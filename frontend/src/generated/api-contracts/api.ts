@@ -242,6 +242,7 @@ import type {
   AgentccListResultResponseApi,
   AgentccMcpAnalyticsListParams,
   AgentccMcpRegistryListParams,
+  AgentccMcpRevisionsListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
@@ -1229,6 +1230,10 @@ import type {
   MCPRegistryResponseApi,
   MCPRunGuardStateApi,
   MCPRunStopRequestApi,
+  MCPRevisionApproveBaselineRequestApi,
+  MCPRevisionBaselineResponseApi,
+  MCPRevisionDecisionResponseApi,
+  MCPRevisionListResponseApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -19886,16 +19891,24 @@ export type agentccMcpRunsGuardListResponse200 = {
 };
 
 export type agentccMcpRunsGuardListResponse400 = {
+export type agentccMcpRevisionsListResponse200 = {
+  data: MCPRevisionListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRevisionsListResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
 export type agentccMcpRunsGuardListResponse403 = {
+export type agentccMcpRevisionsListResponse403 = {
   data: AgentccErrorResponseApi;
   status: 403;
 };
 
 export type agentccMcpRunsGuardListResponse404 = {
+export type agentccMcpRevisionsListResponse404 = {
   data: AgentccErrorResponseApi;
   status: 404;
 };
@@ -19920,6 +19933,26 @@ export type agentccMcpRunsGuardListResponseError = (
   | agentccMcpRunsGuardListResponse404
   | agentccMcpRunsGuardListResponse502
   | agentccMcpRunsGuardListResponseDefault
+export type agentccMcpRevisionsListResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRevisionsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRevisionsListResponseSuccess =
+  agentccMcpRevisionsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRevisionsListResponseError = (
+  | agentccMcpRevisionsListResponse400
+  | agentccMcpRevisionsListResponse403
+  | agentccMcpRevisionsListResponse404
+  | agentccMcpRevisionsListResponse409
+  | agentccMcpRevisionsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
@@ -20025,16 +20058,63 @@ export type agentccMcpRunsStopCreateResponse200 = {
 };
 
 export type agentccMcpRunsStopCreateResponse400 = {
+export type agentccMcpRevisionsListResponse =
+  | agentccMcpRevisionsListResponseSuccess
+  | agentccMcpRevisionsListResponseError;
+
+export const getAgentccMcpRevisionsListUrl = (
+  params?: AgentccMcpRevisionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/revisions/?${stringifiedParams}`
+    : `/agentcc/mcp/revisions/`;
+};
+
+export const agentccMcpRevisionsList = async (
+  params?: AgentccMcpRevisionsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpRevisionsListResponse> => {
+  return apiMutator<agentccMcpRevisionsListResponse>(
+    getAgentccMcpRevisionsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRevisionsApproveBaselineCreateResponse200 = {
+  data: MCPRevisionBaselineResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRevisionsApproveBaselineCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
 export type agentccMcpRunsStopCreateResponse403 = {
+export type agentccMcpRevisionsApproveBaselineCreateResponse403 = {
   data: AgentccErrorResponseApi;
   status: 403;
 };
 
 export type agentccMcpRunsStopCreateResponse404 = {
+export type agentccMcpRevisionsApproveBaselineCreateResponse404 = {
   data: AgentccErrorResponseApi;
   status: 404;
 };
@@ -20065,6 +20145,26 @@ export type agentccMcpRunsStopCreateResponseError = (
   | agentccMcpRunsStopCreateResponse502
   | agentccMcpRunsStopCreateResponse503
   | agentccMcpRunsStopCreateResponseDefault
+export type agentccMcpRevisionsApproveBaselineCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRevisionsApproveBaselineCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRevisionsApproveBaselineCreateResponseSuccess =
+  agentccMcpRevisionsApproveBaselineCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRevisionsApproveBaselineCreateResponseError = (
+  | agentccMcpRevisionsApproveBaselineCreateResponse400
+  | agentccMcpRevisionsApproveBaselineCreateResponse403
+  | agentccMcpRevisionsApproveBaselineCreateResponse404
+  | agentccMcpRevisionsApproveBaselineCreateResponse409
+  | agentccMcpRevisionsApproveBaselineCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
@@ -20084,6 +20184,20 @@ export const agentccMcpRunsStopCreate = async (
 ): Promise<agentccMcpRunsStopCreateResponse> => {
   return apiMutator<agentccMcpRunsStopCreateResponse>(
     getAgentccMcpRunsStopCreateUrl(runId),
+export type agentccMcpRevisionsApproveBaselineCreateResponse =
+  | agentccMcpRevisionsApproveBaselineCreateResponseSuccess
+  | agentccMcpRevisionsApproveBaselineCreateResponseError;
+
+export const getAgentccMcpRevisionsApproveBaselineCreateUrl = () => {
+  return `/agentcc/mcp/revisions/approve-baseline/`;
+};
+
+export const agentccMcpRevisionsApproveBaselineCreate = async (
+  mCPRevisionApproveBaselineRequestApi: MCPRevisionApproveBaselineRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRevisionsApproveBaselineCreateResponse> => {
+  return apiMutator<agentccMcpRevisionsApproveBaselineCreateResponse>(
+    getAgentccMcpRevisionsApproveBaselineCreateUrl(),
     {
       ...options,
       method: "POST",
@@ -20163,16 +20277,29 @@ export type agentccMcpToolCallsExportListResponse200 = {
 };
 
 export type agentccMcpToolCallsExportListResponse400 = {
+      body: JSON.stringify(mCPRevisionApproveBaselineRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRevisionsApproveCreateResponse200 = {
+  data: MCPRevisionDecisionResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRevisionsApproveCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
 export type agentccMcpToolCallsExportListResponse403 = {
+export type agentccMcpRevisionsApproveCreateResponse403 = {
   data: AgentccErrorResponseApi;
   status: 403;
 };
 
 export type agentccMcpToolCallsExportListResponse404 = {
+export type agentccMcpRevisionsApproveCreateResponse404 = {
   data: AgentccErrorResponseApi;
   status: 404;
 };
@@ -20197,6 +20324,26 @@ export type agentccMcpToolCallsExportListResponseError = (
   | agentccMcpToolCallsExportListResponse404
   | agentccMcpToolCallsExportListResponse503
   | agentccMcpToolCallsExportListResponseDefault
+export type agentccMcpRevisionsApproveCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRevisionsApproveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRevisionsApproveCreateResponseSuccess =
+  agentccMcpRevisionsApproveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRevisionsApproveCreateResponseError = (
+  | agentccMcpRevisionsApproveCreateResponse400
+  | agentccMcpRevisionsApproveCreateResponse403
+  | agentccMcpRevisionsApproveCreateResponse404
+  | agentccMcpRevisionsApproveCreateResponse409
+  | agentccMcpRevisionsApproveCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
@@ -20234,16 +20381,48 @@ export type agentccMcpToolCallsReadResponse200 = {
 };
 
 export type agentccMcpToolCallsReadResponse400 = {
+export type agentccMcpRevisionsApproveCreateResponse =
+  | agentccMcpRevisionsApproveCreateResponseSuccess
+  | agentccMcpRevisionsApproveCreateResponseError;
+
+export const getAgentccMcpRevisionsApproveCreateUrl = (revisionId: string) => {
+  return `/agentcc/mcp/revisions/${revisionId}/approve/`;
+};
+
+export const agentccMcpRevisionsApproveCreate = async (
+  revisionId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRevisionsApproveCreateResponse> => {
+  return apiMutator<agentccMcpRevisionsApproveCreateResponse>(
+    getAgentccMcpRevisionsApproveCreateUrl(revisionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRevisionsRejectCreateResponse200 = {
+  data: MCPRevisionDecisionResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRevisionsRejectCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
 export type agentccMcpToolCallsReadResponse403 = {
+export type agentccMcpRevisionsRejectCreateResponse403 = {
   data: AgentccErrorResponseApi;
   status: 403;
 };
 
 export type agentccMcpToolCallsReadResponse404 = {
+export type agentccMcpRevisionsRejectCreateResponse404 = {
   data: AgentccErrorResponseApi;
   status: 404;
 };
@@ -20268,6 +20447,26 @@ export type agentccMcpToolCallsReadResponseError = (
   | agentccMcpToolCallsReadResponse404
   | agentccMcpToolCallsReadResponse503
   | agentccMcpToolCallsReadResponseDefault
+export type agentccMcpRevisionsRejectCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRevisionsRejectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRevisionsRejectCreateResponseSuccess =
+  agentccMcpRevisionsRejectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRevisionsRejectCreateResponseError = (
+  | agentccMcpRevisionsRejectCreateResponse400
+  | agentccMcpRevisionsRejectCreateResponse403
+  | agentccMcpRevisionsRejectCreateResponse404
+  | agentccMcpRevisionsRejectCreateResponse409
+  | agentccMcpRevisionsRejectCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
@@ -20289,6 +20488,26 @@ export const agentccMcpToolCallsRead = async (
     {
       ...options,
       method: "GET",
+export type agentccMcpRevisionsRejectCreateResponse =
+  | agentccMcpRevisionsRejectCreateResponseSuccess
+  | agentccMcpRevisionsRejectCreateResponseError;
+
+export const getAgentccMcpRevisionsRejectCreateUrl = (revisionId: string) => {
+  return `/agentcc/mcp/revisions/${revisionId}/reject/`;
+};
+
+export const agentccMcpRevisionsRejectCreate = async (
+  revisionId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRevisionsRejectCreateResponse> => {
+  return apiMutator<agentccMcpRevisionsRejectCreateResponse>(
+    getAgentccMcpRevisionsRejectCreateUrl(revisionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
     },
   );
 };
