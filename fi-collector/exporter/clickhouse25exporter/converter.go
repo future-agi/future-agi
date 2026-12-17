@@ -1090,6 +1090,26 @@ func flattenAttrs(m pcommon.Map) map[string]any {
 		if adapter.IsFileReadKey(k) {
 			return true
 		}
+		// A container that holds file-read evidence nested inside it is
+		// stored without it; an unchanged value is stored as below.
+		if adapter.IsFileReadContainer(k) {
+			if text, keep, changed := adapter.FileReadContainerText(k, v); changed {
+				if keep {
+					out[k] = text
+				}
+				return true
+			}
+		} else if text, keep, changed := adapter.NestedFileReadText(k, v); changed {
+			// Any other map or list is stored without the keys nested in
+			// it that name the namespace or a container. Text that names
+			// the namespace is stored cleaned when it reads as a JSON
+			// object or list, dropped when it only looks like JSON, and
+			// kept as sent when it is prose that mentions it.
+			if keep {
+				out[k] = text
+			}
+			return true
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
 			out[k] = v.Str()
@@ -1367,9 +1387,29 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
 		attrs := ev.Attributes().AsRaw()
-		for key := range attrs {
+		for key, value := range attrs {
 			if adapter.IsFileReadKey(key) {
 				delete(attrs, key)
+				continue
+			}
+			// A container is stored without the evidence nested inside it.
+			if adapter.IsFileReadContainer(key) {
+				if cleaned, keep, changed := adapter.CheckFileReadContainerValue(key, value); changed {
+					if keep {
+						attrs[key] = cleaned
+					} else {
+						delete(attrs, key)
+					}
+				}
+			} else if cleaned, keep, changed := adapter.CheckNestedFileReadValue(key, value); changed {
+				// So is any other map or list, of the keys nested in it that
+				// name the namespace or a container, and so is JSON text that
+				// names the namespace.
+				if keep {
+					attrs[key] = cleaned
+				} else {
+					delete(attrs, key)
+				}
 			}
 		}
 		values = append(values, map[string]any{

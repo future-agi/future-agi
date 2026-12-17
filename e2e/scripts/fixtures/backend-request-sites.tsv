@@ -171,6 +171,7 @@ flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${envLogEndpo
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${runLogEndpoint}`	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	binding browser,request,scopeActors	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	send request.fetch `${E2E.apiUrl}${SKILLS}${path}`	1	backendRequestContext
+flows/skills/file-read-evidence-nested-values.spec.ts	binding actor,request,probe	1	collector
 flows/skills/file-read-evidence-read-paths.spec.ts	binding actor,probe,request	1	collector
 flows/skills/files-read.spec.ts	binding actor,request,probe,page	1	backendRequestContext
 flows/skills/install-turn.spec.ts	binding actor,request,page,probe	1	backendRequestContext
