@@ -120,6 +120,7 @@ describe("api surface contract", () => {
       "/accounts/step-up/password/",
       "/model-hub/datasets/{dataset_id}/classification/",
       "/model-hub/datasets/{dataset_id}/result-reviews/",
+      "/model-hub/datasets/{dataset_id}/rows/{row_id}/",
       "/model-hub/datasets/{dataset_id}/schema/",
       "/model-hub/datasets/{dataset_id}/trace-runs/",
       "/model-hub/datasets/{dataset_id}/transfer/",
