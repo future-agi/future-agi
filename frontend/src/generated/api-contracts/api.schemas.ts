@@ -23325,6 +23325,13 @@ export interface SkillsGuestObservationAcceptedResponseApi {
   result: SkillsContextGuestObservationAcceptedApi;
 }
 
+export interface SkillsHubPushFileInputApi {
+  path: string;
+  content?: string;
+  /** Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it. */
+  sha256?: string;
+}
+
 export interface SkillsHubPushRequestApi {
   /**
    * @minLength 1
@@ -23334,7 +23341,7 @@ export interface SkillsHubPushRequestApi {
   /** @minimum 0 */
   expected_release_revision?: number;
   evidence_run_id?: string;
-  files: SkillsHubFileInputApi[];
+  files: SkillsHubPushFileInputApi[];
   /** @maxLength 2000 */
   note?: string;
   /** @maxItems 20 */
@@ -23460,8 +23467,17 @@ export const SkillsUnprocessableErrorApiType = {
 
 export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
 
+export interface SkillsHubMissingFileRefApi {
+  path: string;
+  /** @minLength 1 */
+  sha256: string;
+}
+
 export type SkillsHubUnprocessableDetailApi =
   | SkillsHubChecksResultApi
+  | {
+      missing: SkillsHubMissingFileRefApi[];
+    }
   | { [key: string]: unknown };
 
 export interface SkillsUnprocessableErrorApi {
@@ -25984,6 +26000,30 @@ export interface SkillsHubFileChunkApi {
 export interface SkillsFileChunkResponseApi {
   status: boolean;
   result: SkillsHubFileChunkApi;
+}
+
+export interface SkillsHubFileByHashApi {
+  /** @minLength 1 */
+  sha256: string;
+  size_bytes: number;
+  /** Every path in this version that holds these bytes. */
+  paths: string[];
+  content: string;
+}
+
+export interface SkillsHubFilesByHashResultApi {
+  skill_id: string;
+  version: number;
+  /** @minLength 1 */
+  digest: string;
+  files: SkillsHubFileByHashApi[];
+  /** Requested hashes that no file of this version holds. */
+  missing: string[];
+}
+
+export interface SkillsFilesByHashResultResponseApi {
+  status: boolean;
+  result: SkillsHubFilesByHashResultApi;
 }
 
 export interface SkillsHubRestoreRequestApi {
@@ -73154,6 +73194,14 @@ export type ModelHubSkillsVersionsFilesListParams = {
    * @maximum 49152
    */
   max_bytes?: number;
+};
+
+export type ModelHubSkillsVersionsFilesByHashListParams = {
+  /**
+   * Comma-separated SHA-256 hashes of files in this version: 1 to 25, each 64 lowercase hex characters, as a manifest lists them. Repeated hashes count once.
+   * @minLength 1
+   */
+  hashes: string;
 };
 
 export type ModelHubToolsListParams = {
