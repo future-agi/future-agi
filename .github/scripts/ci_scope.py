@@ -183,6 +183,7 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/**/migrations/*.py",
     # Product files the update tests read from the checkout.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/develop_dataset.py",
     "futureagi/tfc/host_updates/status.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",

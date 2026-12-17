@@ -154669,6 +154669,35 @@
                 }
             }
         },
+        "GatewayMCPFeatures": {
+            "required": [
+                "virtual_servers"
+            ],
+            "type": "object",
+            "properties": {
+                "approvals": {
+                    "title": "Approvals",
+                    "type": "boolean"
+                },
+                "virtual_servers": {
+                    "title": "Virtual servers",
+                    "description": "Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks).",
+                    "type": "boolean"
+                },
+                "catalog": {
+                    "title": "Catalog",
+                    "type": "boolean"
+                },
+                "credential_vault": {
+                    "title": "Credential vault",
+                    "type": "boolean"
+                },
+                "client_oauth": {
+                    "title": "Client oauth",
+                    "type": "boolean"
+                }
+            }
+        },
         "GatewayMCPStatusResult": {
             "required": [
                 "enabled",
@@ -154732,6 +154761,9 @@
                 "gateway_triggers_enabled": {
                     "title": "Gateway triggers enabled",
                     "type": "boolean"
+                },
+                "features": {
+                    "$ref": "#/definitions/GatewayMCPFeatures"
                 }
             }
         },
