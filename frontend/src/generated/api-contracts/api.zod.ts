@@ -164438,10 +164438,7 @@ export const tracerTraceUpdateTagsBodyTagsMax = 50;
 export const TracerTraceUpdateTagsBody = zod.object({
   tags: zod
     .array(
-      zod
-        .object({})
-        .passthrough()
-        .describe("A tag name, or a {name, color} object."),
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
     )
     .max(tracerTraceUpdateTagsBodyTagsMax),
 });
@@ -164451,10 +164448,7 @@ export const tracerTraceUpdateTagsResponseTagsMax = 50;
 export const TracerTraceUpdateTagsResponse = zod.object({
   tags: zod
     .array(
-      zod
-        .object({})
-        .passthrough()
-        .describe("A tag name, or a {name, color} object."),
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
     )
     .max(tracerTraceUpdateTagsResponseTagsMax),
 });
