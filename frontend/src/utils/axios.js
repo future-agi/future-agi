@@ -2519,6 +2519,10 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    readMcpResource: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-resources/read/", { id: id }),
+    getMcpPrompt: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-prompts/get/", { id: id }),
     mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
       uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {

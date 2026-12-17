@@ -538,6 +538,27 @@ class GatewayMCPToolTestRequestSerializer(serializers.Serializer):
     )
 
 
+class GatewayMCPResourceReadRequestSerializer(serializers.Serializer):
+    uri = serializers.CharField(max_length=2048)
+
+
+class GatewayMCPResourceReadResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = serializers.DictField(child=JsonValueField())
+
+
+class GatewayMCPPromptGetRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=512)
+    arguments = serializers.DictField(
+        child=serializers.CharField(allow_blank=True), required=False, default=dict
+    )
+
+
+class GatewayMCPPromptGetResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = serializers.DictField(child=JsonValueField())
+
+
 class PIIEntitySerializer(serializers.Serializer):
     id = serializers.CharField()
     label = serializers.CharField()
