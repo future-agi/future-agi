@@ -792,7 +792,19 @@ def upload_version(
     existing = _same_upload_version(definition, archive_artifact_id, runtime)
     if existing is not None:
         return existing
-    source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
+    source: dict[str, Any] = {
+        "kind": "archive",
+        "archive_artifact_id": str(archive_artifact_id),
+    }
+    subfolder = _upload_subfolder(
+        definition.organization_id,
+        archive_artifact_id,
+        parent_subfolder=str((runtime.source or {}).get("subfolder") or "").strip("/")
+        if runtime is not None
+        else "",
+    )
+    if subfolder:
+        source["subfolder"] = subfolder
     version = create_agent_version(
         definition,
         parent=parent,
@@ -803,6 +815,33 @@ def upload_version(
         source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
+
+
+def _upload_subfolder(
+    organization_id: Any,
+    archive_artifact_id: Any,
+    *,
+    parent_subfolder: str = "",
+) -> str | None:
+    """Resolve the agent root subfolder for a newly uploaded archive version.
+
+    Preserves ``parent_subfolder`` when present in the archive, falls back to a
+    sole top-level wrapper folder when every member lives beneath it, and returns
+    ``None`` for flat root-level archives.
+    """
+    digests = _upload_digests(organization_id, archive_artifact_id)
+    if not digests:
+        return parent_subfolder or None
+    paths = [p for p in digests if p]
+    if parent_subfolder:
+        prefix = f"{parent_subfolder}/"
+        if any(p.startswith(prefix) for p in paths):
+            return parent_subfolder
+    top_dirs = {p.split("/", 1)[0] for p in paths if "/" in p}
+    has_root_file = any("/" not in p for p in paths)
+    if not has_root_file and len(top_dirs) == 1:
+        return next(iter(top_dirs))
+    return None
 
 
 _UPLOAD_COMPARE_LIMIT = 5

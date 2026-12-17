@@ -219,6 +219,11 @@ COPY: Mapping[str, str] = {
         "Installing your agent's dependencies failed. Check the package versions "
         "your project pins, then try again."
     ),
+    "provider_endpoint_invalid": (
+        "Your agent's LLM base URL or model returned 404 (not found). "
+        "Check your *_BASE_URL (for OpenAI-compatible gateways, include /v1) "
+        "and model name, then try again."
+    ),
     "design_waiting": (
         "The design is waiting for your answer. Continue it to answer and carry on."
     ),
@@ -325,6 +330,10 @@ _PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
     "dependency_install_failed": (
         Attribution.USER_ACTIONABLE,
         "dependency_install_failed",
+    ),
+    "provider_endpoint_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "provider_endpoint_invalid",
     ),
 }
 
@@ -437,7 +446,23 @@ _REJECTED_STATUS_RE = re.compile(
 # Provider API-key rejection wording in LLM SDK errors (matched on text, not "401",
 # because short-value redaction can turn "401" into "40<redacted>").
 _LLM_KEY_REJECTED_RE = re.compile(
-    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key", re.IGNORECASE
+    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key|"
+    r"model\s+[\"']?[^\s\"']+[\"']?\s+is not available for this API key|"
+    r"does not have access to model",
+    re.IGNORECASE,
+)
+_LLM_ENDPOINT_NOT_FOUND_RE = re.compile(
+    r"Unknown endpoint:\s*/(?:chat/completions|completions|responses|messages)\b|"
+    r"OpenAIModelNotFoundError:\s*Error code:\s*404\b",
+    re.IGNORECASE,
+)
+_RUNTIME_MISSING_ENV_RE = re.compile(
+    r"(?:also set\s+|missing required environment variable[:\s]+|environment variable not set[:\s]+)"
+    r"[\"']?([A-Z][A-Z0-9_]{2,})[\"']?\b"
+)
+_AGENT_IMPORT_ERROR_RE = re.compile(
+    r"submitted command exited 1:.*?\b(?:ImportError|ModuleNotFoundError):\s+",
+    re.DOTALL,
 )
 
 # Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
@@ -524,22 +549,34 @@ def agent_build_failure(message: str, log_tail: str | None = None) -> bool:
     return _SANDBOX_NETWORK_ERROR_RE.search(combined) is None
 
 
-def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
+def provider_config_failure(
+    message: str, log_tail: str | None = None
+) -> tuple[str, dict[str, Any]] | None:
     """The public code and fields of an ALK provider configuration error in
-    ``message``, or None."""
+    ``message`` (or ``log_tail``), or None."""
+    combined = f"{message}\n{log_tail}" if log_tail else message
+    if not combined:
+        return None
     for alk_code, public_code in _PROVIDER_CONFIG_CODES.items():
-        if f"{alk_code}:" not in message:
+        if f"{alk_code}:" not in combined:
             continue
         fields: dict[str, Any] = {}
-        found = _CAPABILITY_CANDIDATES_RE.search(message)
+        found = _CAPABILITY_CANDIDATES_RE.search(combined)
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
         return public_code, validate_public_fields(fields)
-    if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
+    if _PROVIDER_REQUEST_RE.search(combined) and _REJECTED_STATUS_RE.search(combined):
         return "credentials_rejected", {}
-    if _LLM_KEY_REJECTED_RE.search(message):
+    if _LLM_KEY_REJECTED_RE.search(combined):
         return "credentials_rejected", {}
+    if _LLM_ENDPOINT_NOT_FOUND_RE.search(combined):
+        return "provider_endpoint_invalid", {}
+    env_match = _RUNTIME_MISSING_ENV_RE.search(combined)
+    if env_match and _is_valid_env_name(env_match.group(1)):
+        return "env_var_missing", validate_public_fields({"name": env_match.group(1)})
+    if _AGENT_IMPORT_ERROR_RE.search(combined):
+        return "agent_crashed_on_start", {}
     return None
 
 
@@ -1058,6 +1095,25 @@ def attribute(
             signature=signature,
         )
 
+    # Pre-check customer-fixable authoring validation errors (provider config or
+    # customer dependency install failures) so Step 1b's bare nonzero-exit guard
+    # does not swallow them when ALK exits 78 without a structured guest record.
+    authoring_config = (
+        (
+            provider_config_failure(message or "", log_tail)
+            or (
+                ("dependency_install_failed", {})
+                if agent_build_failure(message or "", log_tail)
+                else None
+            )
+        )
+        if exit_code != 2
+        and not harness_owned
+        and (message or log_tail)
+        and (guest is None or guest.reason_code in (None, "repair_exhausted"))
+        else None
+    )
+
     # 1b. Bare guest nonzero exit (including exit 2 or crash with no failure record and
     # no platform-observed infra cause): still PI (D1: never misblame user, log incident
     # + Sentry), but evidence_source="guest" so a user process cannot kill the harness
@@ -1069,6 +1125,7 @@ def attribute(
         and platform_cause is None
         and preflight_reason is None
         and not agent_domain
+        and authoring_config is None
     ):
         return FailureVerdict(
             attribution=Attribution.PLATFORM_INTERNAL,
@@ -1123,20 +1180,14 @@ def attribute(
     # 3b. A provider configuration error or customer dependency install failure is
     # the user's to fix. Never waived, so a guest-written message cannot earn a
     # free build (D3).
-    if message and (guest is None or guest.reason_code in (None, "repair_exhausted")):
-        config = provider_config_failure(message) or (
-            ("dependency_install_failed", {})
-            if agent_build_failure(message, log_tail)
-            else None
+    if authoring_config is not None:
+        return FailureVerdict(
+            attribution=Attribution.USER_ACTIONABLE,
+            code=authoring_config[0],
+            fields=authoring_config[1],
+            evidence_source="guest",
+            signature=signature,
         )
-        if config is not None:
-            return FailureVerdict(
-                attribution=Attribution.USER_ACTIONABLE,
-                code=config[0],
-                fields=config[1],
-                evidence_source="guest",
-                signature=signature,
-            )
 
     # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
     if guest is not None:

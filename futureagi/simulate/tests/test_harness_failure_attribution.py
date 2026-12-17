@@ -2466,3 +2466,120 @@ class TestAgentDomainAndEgressAttribution:
         assert pub["attribution"] == expected_attr
         assert pub["code"] == expected_code
         assert pub["charge_waived"] is False
+
+
+class TestExit78ValidationErrorAttribution:
+    """Regression tests for exit_code=78 authoring validation failures with guest=None."""
+
+    def test_pip_install_failure_with_guest_none_is_dependency_install_failed(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: ProcessRuntimeError: build/build_failed (agent): "
+                "build step exited 1: command ['.venv/bin/python', '-m', 'pip', 'install', "
+                "'--requirement', 'requirements.txt']"
+            ),
+            log_tail="ERROR: No matching distribution found for fi-instrumentation>=0.1.0",
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "dependency_install_failed"
+        assert verdict.evidence_source == "guest"
+
+    def test_unknown_chat_completions_404_with_guest_none_is_provider_endpoint_invalid(
+        self,
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: OpenAIModelNotFoundError: "
+                "Error code: 404 - Unknown endpoint: /chat/completions"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "provider_endpoint_invalid"
+        assert verdict.evidence_source == "guest"
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        rendered = render_code_sentence(verdict.code, verdict.fields)
+        assert "/v1" in rendered
+
+    def test_model_not_available_403_with_guest_none_is_credentials_rejected(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                'PermissionDeniedError: Error code: 403 - model "gpt-4o-mini" '
+                "is not available for this API key"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "credentials_rejected"
+        assert verdict.evidence_source == "guest"
+
+    def test_runtime_missing_env_var_with_guest_none_is_env_var_missing(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                'Error: AGENTCC_API_KEY is set: also set AGENTCC_MODEL, for example gpt-4o-mini.'
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "env_var_missing"
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        assert verdict.fields == {"name": "AGENTCC_MODEL"}
+        assert "AGENTCC_MODEL" in render_code_sentence(verdict.code, verdict.fields)
+
+    def test_exit_code_2_still_stays_platform_internal_even_with_matching_message(self):
+        verdict = attribute(
+            exit_code=2,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message="OpenAIModelNotFoundError: Error code: 404 - Unknown endpoint: /chat/completions",
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_harness_owned_still_stays_platform_internal_even_with_matching_message(
+        self,
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message="OpenAIModelNotFoundError: Error code: 404 - Unknown endpoint: /chat/completions",
+            harness_owned=True,
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_agent_import_error_with_guest_none_is_agent_crashed_on_start(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=(
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: ImportError: `pydantic_ai.models.openai.OpenAIModel` was removed "
+                "in Pydantic AI V2: use `OpenAIChatModel`"
+            ),
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+        assert verdict.evidence_source == "guest"
+

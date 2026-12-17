@@ -861,3 +861,76 @@ class TestWhoReadsIt:
         # It has just stored the upload: the value is in memory.
         assert uploads.asked == []
         assert _on(version) == _fingerprint_of(OTHER)
+
+
+class TestUploadSubfolderResolution:
+    """Verify upload_version preserves or detects a single wrapper subfolder."""
+
+    def test_preserves_parent_subfolder_when_present_in_new_archive(self, monkeypatch):
+        from simulate.services import agent_versions
+
+        monkeypatch.setattr(
+            agent_versions,
+            "_upload_digests",
+            lambda _org, _art: {
+                "my-agent/agent.py": ("a", 10),
+                "my-agent/requirements.txt": ("b", 20),
+            },
+        )
+        assert (
+            agent_versions._upload_subfolder(
+                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
+            )
+            == "my-agent"
+        )
+
+    def test_detects_sole_wrapper_directory_when_parent_had_no_subfolder(
+        self, monkeypatch
+    ):
+        from simulate.services import agent_versions
+
+        monkeypatch.setattr(
+            agent_versions,
+            "_upload_digests",
+            lambda _org, _art: {
+                "my-agent-v2/agent.py": ("a", 10),
+                "my-agent-v2/tools.py": ("b", 20),
+            },
+        )
+        assert (
+            agent_versions._upload_subfolder(
+                uuid.uuid4(), uuid.uuid4(), parent_subfolder=""
+            )
+            == "my-agent-v2"
+        )
+
+    def test_returns_none_for_flat_archive_even_if_parent_had_subfolder(
+        self, monkeypatch
+    ):
+        from simulate.services import agent_versions
+
+        monkeypatch.setattr(
+            agent_versions,
+            "_upload_digests",
+            lambda _org, _art: {
+                "agent.py": ("a", 10),
+                "requirements.txt": ("b", 20),
+            },
+        )
+        assert (
+            agent_versions._upload_subfolder(
+                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
+            )
+            is None
+        )
+
+    def test_falls_back_to_parent_subfolder_when_archive_unreadable(self, monkeypatch):
+        from simulate.services import agent_versions
+
+        monkeypatch.setattr(agent_versions, "_upload_digests", lambda _org, _art: None)
+        assert (
+            agent_versions._upload_subfolder(
+                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
+            )
+            == "my-agent"
+        )
