@@ -179,6 +179,16 @@ for case in "${refused[@]}"; do
 done
 rm -f "$out/refused.txt"
 
+echo "== config.corsAllowedOrigins=* reaches the backend as \"*\""
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set-string 'config.corsAllowedOrigins=*' >"$out/cors-any.txt" 2>&1 || {
+  cat "$out/cors-any.txt" >&2
+  fail "config.corsAllowedOrigins=* did not render"
+}
+grep -A1 -- '- name: CORS_ALLOWED_ORIGINS$' "$out/cors-any.txt" | grep -qF 'value: "*"' ||
+  fail "config.corsAllowedOrigins=* is not CORS_ALLOWED_ORIGINS=*: unset, the backend allows only the UI's origins"
+rm -f "$out/cors-any.txt"
+echo "ok   config.corsAllowedOrigins=*"
+
 echo "== gateway reload intervals the gateway accepts render"
 for interval in 30s 1.5s 0.5s 500ms 500us 1m 1m0s 0.5m 59.999s 1m0ms; do
   "$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set agentccGateway.tls.enabled=true \

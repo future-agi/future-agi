@@ -194,8 +194,9 @@ wildcard "*" by default). */ -}}
       "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
-{{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty derives the UI's origin (public URL or default local UI origin)
+{{- /* CORS_ALLOWED_ORIGINS: explicit origins, or "*" for every origin, passed
+on as "*" since the backend allows every origin only when asked to; empty
+derives the UI's origin (public URL or default local UI origin)
 plus extraCsrfOrigins rather than allowing all origins (security-hardening / security-hardening). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
 {{- if not $cors -}}
@@ -204,7 +205,7 @@ plus extraCsrfOrigins rather than allowing all origins (security-hardening / sec
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}
-{{- if and $cors (ne $cors "*") }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
+{{- if $cors }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
 {{- if $csrf }}{{ $_ := set $plain "EXTRA_CSRF_ORIGINS" (join "," $csrf) }}{{ end -}}
 {{- with $v.urls.gateway }}{{ $_ := set $plain "AGENTCC_GATEWAY_PUBLIC_URL" . }}{{ end -}}
 {{- /* Django's pooled connection (PGBOUNCER_*) and read replica. PG_HOST stays

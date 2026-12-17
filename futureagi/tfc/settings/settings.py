@@ -226,18 +226,8 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Default: permissive — any browser origin can hit the API. Production
-# self-hosters should set CORS_ALLOWED_ORIGINS (comma-separated) to flip
-# CORS_ALLOW_ALL_ORIGINS off when explicit origins are configured.
-_cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
-if _cors_origins:
-    CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOWED_ORIGINS = _cors_origins
-else:
-    CORS_ALLOW_ALL_ORIGINS = True
-# Legacy alias (django-cors-headers pre-4.0)
-CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
-
+# CORS_ALLOW_ALL_ORIGINS and CORS_ALLOWED_ORIGINS are set further down, once
+# the UI's origins (APP_BASE_URL, FRONTEND_BASE_URL) are known.
 CORS_ALLOWED_ORIGIN_REGEXES = _split_env("CORS_ALLOWED_ORIGIN_REGEXES")
 CORS_ORIGIN_REGEX_WHITELIST = CORS_ALLOWED_ORIGIN_REGEXES  # legacy alias
 
@@ -2270,11 +2260,13 @@ sentry_sdk_enabled = (
 )
 
 # ── CSRF trusted origins (built dynamically from BASE_URL / APP_URL) ──
-CSRF_TRUSTED_ORIGINS = [
+# The local UIs: the Compose stack's (:3000) and Vite's (:3031, its default :5173).
+_LOCAL_UI_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:5173",
     "http://localhost:3031",
 ]
+CSRF_TRUSTED_ORIGINS = list(_LOCAL_UI_ORIGINS)
 if APP_URL:
     CSRF_TRUSTED_ORIGINS += [f"https://{APP_URL}", f"http://{APP_URL}"]
 if BASE_URL:
@@ -2317,6 +2309,78 @@ APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
+
+
+def _browser_origin(url: str) -> str:
+    """``url`` as the Origin header a browser sends from it: ``scheme://host[:port]``,
+    lowercase, without the scheme's default port. Empty unless ``url`` is http(s)."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return ""
+    scheme, host = parts.scheme, parts.hostname
+    if scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"
+    if port is None or port == {"http": 80, "https": 443}[scheme]:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _cors_policy(
+    configured: list[str], ui_origins: list[str]
+) -> tuple[bool, list[str]]:
+    """(CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS) for CORS_ALLOWED_ORIGINS as set.
+
+    Every origin only for "*" alone. Named origins are kept as given, and each must
+    be a browser origin or "null": anything else never matches a request, so it
+    stops startup instead. Unset, the allowlist is ``ui_origins`` as browser origins.
+    """
+    if configured == ["*"]:
+        return True, []
+    if not configured:
+        origins = (_browser_origin(url) for url in ui_origins)
+        return False, list(dict.fromkeys(o for o in origins if o))
+    wrong = [o for o in configured if o != "null" and _browser_origin(o) != o]
+    if wrong:
+        from django.core.exceptions import ImproperlyConfigured
+
+        hints = (
+            f"{o!r} (use {_browser_origin(o)!r})" if _browser_origin(o) else repr(o)
+            for o in wrong
+        )
+        raise ImproperlyConfigured(
+            "CORS_ALLOWED_ORIGINS takes '*' alone, or browser origins "
+            f"(scheme://host[:port], e.g. https://app.example.com): {', '.join(hints)}"
+        )
+    return False, configured
+
+
+# Requests carry credentials (CORS_ALLOW_CREDENTIALS), so every origin is
+# allowed only when CORS_ALLOWED_ORIGINS is "*". Unset, the allowlist is the
+# UI's origins and EXTRA_CSRF_ORIGINS, plus the local UIs in local and test.
+CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = _cors_policy(
+    _split_env("CORS_ALLOWED_ORIGINS"),
+    [APP_BASE_URL, FRONTEND_BASE_URL, *_split_env("EXTRA_CSRF_ORIGINS")]
+    + (_LOCAL_UI_ORIGINS if _IS_LOCAL else []),
+)
+# Legacy alias (django-cors-headers pre-4.0)
+CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
+if not _IS_LOCAL and (CORS_ALLOW_ALL_ORIGINS or not CORS_ALLOWED_ORIGINS):
+    import sys as _sys
+
+    if CORS_ALLOW_ALL_ORIGINS:
+        _sys.stderr.write(
+            "[WARN] CORS_ALLOWED_ORIGINS=* lets every website send credentialed "
+            "requests to the API: list the UI's origins instead.\n"
+        )
+    else:
+        _sys.stderr.write(
+            "[WARN] CORS allows no cross-origin browser requests: set APP_URL, "
+            "FRONTEND_URL or CORS_ALLOWED_ORIGINS.\n"
+        )
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
