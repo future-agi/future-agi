@@ -23,6 +23,7 @@ from uuid import UUID
 
 from accounts.models import OrgApiKey
 from accounts.models.workspace import Workspace
+from accounts.services.org_api_key_secret import get_org_api_key_for_secret
 from tracer.models.attachment import AttachmentScope
 from tracer.models.project import Project
 from tracer.services.attachments.bootstrap import Writer, is_capability
@@ -99,12 +100,21 @@ def identity(request):
     secret_key = _header(request, "X-Secret-Key")
     if not api_key or not secret_key:
         raise AttachmentError("unauthenticated", 401)
-    key = (
-        OrgApiKey.no_workspace_objects.select_related("organization")
-        .filter(api_key=api_key, secret_key=secret_key, enabled=True, deleted=False)
-        .first()
-    )
-    if key is None or key.is_expired or key.organization_id is None:
+    # PostgreSQL refuses NUL in a text value; such a pair can never match.
+    if "\x00" in api_key or "\x00" in secret_key:
+        raise AttachmentError("unauthenticated", 401)
+    # The stored secret is sealed (a keyed hash and Fernet ciphertext), so it is
+    # looked up by its public api_key and the presented secret is verified the
+    # same way APIKeyAuthentication does; a plaintext filter never matches.
+    try:
+        key = get_org_api_key_for_secret(
+            OrgApiKey.no_workspace_objects.select_related("organization"),
+            api_key,
+            secret_key,
+        )
+    except OrgApiKey.DoesNotExist:
+        raise AttachmentError("unauthenticated", 401) from None
+    if not key.enabled or key.is_expired or key.organization_id is None:
         raise AttachmentError("unauthenticated", 401)
     return Principal(
         kind="api_key", id=key.pk, organization_id=key.organization_id, api_key=key

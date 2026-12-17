@@ -18,6 +18,7 @@ https://localhost:23443 {
 		reverse_proxy backend:80
 	}
 	handle {
-		reverse_proxy frontend:80
+		# The frontend image runs nginx as non-root on :8080 (frontend/Dockerfile).
+		reverse_proxy frontend:8080
 	}
 }

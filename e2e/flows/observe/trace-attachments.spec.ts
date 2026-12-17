@@ -82,7 +82,10 @@ const PIPECAT_ROOT = 'conversation', PIPECAT_KIND = 'CONVERSATION';
 const CONVERSATION = 'conversation';
 // Validated by the sandbox probe in tracer/tests/test_attachment_media_types.py
 // (48 kHz mono Opus, 0.2 s); the only committed Ogg/Opus the probe is known to accept.
-const RECORDING_OGG = readFileSync(new URL('../../../futureagi/tracer/tests/fixtures/attachments/tone.ogg', import.meta.url));
+// Read on first use: the E2E report job lists every spec from a checkout of e2e/ only.
+let recordingOgg: Buffer | undefined;
+const recordingOggBytes = () => (recordingOgg ??=
+  readFileSync(new URL('../../../futureagi/tracer/tests/fixtures/attachments/tone.ogg', import.meta.url)));
 // The LiveKit call's recording: synthetic tones, not speech. 48 kHz mono Ogg/Opus from
 // ffmpeg/libopus (as tone.ogg), 7 s: amplitude-modulated bursts at 0.5–1.7, 2.5–4.2 and
 // 4.5–6.2 s with digital silence between; decodes to 336,000 frames (media_worker
@@ -347,7 +350,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
         { name: 'livekit-recording', ...recordingMedia(LIVEKIT_OGG), parentSpanId: livekitSession },
       ]);
       const pipecat = await upload(api, actor, voiceName, voiceProject, pipecatTrace, [
-        { name: 'pipecat-recording', ...recordingMedia(RECORDING_OGG), parentSpanId: pipecatRoot },
+        { name: 'pipecat-recording', ...recordingMedia(recordingOggBytes()), parentSpanId: pipecatRoot },
       ]);
       const traced = await upload(api, actor, traceName, traceProject, trace, [
         { name: 'image', bytes: png(colour), mime: 'image/png', modality: 'image', direction: 'input',
@@ -919,7 +922,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
         .toStrictEqual([voiceHeaders.pipecat[MEDIA_SESSION_HEADER], pipecatRecording.occurrenceId]);
       const survivorBytes = await viewer.get(gateway(remaining.gateway_path!));
       expect(survivorBytes.status()).toBe(200);
-      expect(sha256(Buffer.from(await survivorBytes.body()))).toBe(sha256(RECORDING_OGG));
+      expect(sha256(Buffer.from(await survivorBytes.body()))).toBe(sha256(recordingOggBytes()));
       expect(survivorBytes.headers()['content-length']).toBe(pipecatRecording.facts.verified_byte_length);
     }, { timeout: 40_000 + POLL.ASYNC_JOB.timeout });
 
