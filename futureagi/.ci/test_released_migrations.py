@@ -77,9 +77,13 @@ class GitRepo:
         else:
             self.git("tag", name)
 
-    def release(self, name, files=None, annotated=False):
+    def release(self, name, files=None, annotated=False, move_on=True):
+        """Commit, tag it, and by default move on with another commit, so HEAD
+        is not the tag. A release gate runs with HEAD at the tag: move_on=False."""
         self.commit(files or {}, f"release {name}")
         self.tag(name, annotated)
+        if move_on:
+            self.commit({}, f"after {name}")
 
     def pull_request(self, files, number=1):
         """Merge a branch that started at the current commit into it, the way
@@ -127,13 +131,11 @@ class Incident:
 
     def __init__(self, case):
         self.repo = GitRepo(case)
-        self.repo.release(
-            "v1.67.0",
-            {WAITLIST: "x\n"},
-        )
+        before = self.repo.git("rev-parse", "HEAD")
+        self.repo.release("v1.67.0", {WAITLIST: "x\n"})
         self.repo.release("v1.68.0", {WAITLIST_MERGE: "x\n"})
         # dev, before the fix: it never had either file
-        self.repo.git("checkout", "-q", "-b", "dev-before", "dev~2")
+        self.repo.git("checkout", "-q", "-b", "dev-before", before)
         self.repo.commit({"futureagi/accounts/models.py": "x\n"}, "dev moved on")
 
 
@@ -363,7 +365,11 @@ class TagTest(unittest.TestCase):
         repo.release("v1.68.0", {WAITLIST: "x\n"})
         # v1.67.1 is cut from v1.67.0's line, after v1.68.0 exists
         repo.git("checkout", "-q", "-b", "hotfix", "v1.67.0")
-        repo.release("v1.67.1", {"futureagi/accounts/migrations/0045_fix.py": "x\n"})
+        repo.release(
+            "v1.67.1",
+            {"futureagi/accounts/migrations/0045_fix.py": "x\n"},
+            move_on=False,
+        )
         code, out = strict(repo.path)
         self.assertEqual(code, 0, out)  # not compared with v1.68.0's 0039
         self.assertIn("v1.67.0", out)
@@ -371,7 +377,7 @@ class TagTest(unittest.TestCase):
     def test_a_release_is_never_compared_with_itself(self):
         repo = GitRepo(self)
         repo.release("v1.67.0", {WAITLIST: "x\n"})
-        repo.release("v1.68.0", {WAITLIST: None})
+        repo.release("v1.68.0", {WAITLIST: None}, move_on=False)
         # Against itself the release gate would always pass; against the
         # release before it, the name this one dropped is found.
         code, out = strict(repo.path)
@@ -386,7 +392,7 @@ class TagTest(unittest.TestCase):
     def test_two_release_tags_at_head_use_the_one_below_the_higher(self):
         repo = GitRepo(self)
         repo.release("v1.66.0", {WAITLIST: "x\n"})
-        repo.release("v1.67.0", {})
+        repo.release("v1.67.0", {}, move_on=False)
         repo.tag("v1.67.1")
         code, out = strict(repo.path)
         self.assertEqual(code, 0, out)

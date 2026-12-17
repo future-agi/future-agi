@@ -372,6 +372,44 @@ jobs:
             echo "executor_base=$pin"
             echo "scope=$(jq -cn --arg sha "$GITHUB_SHA" --arg base "$policy" '{version:0,mode:"full",reason:"legacy policy base",tested_commit:$sha,policy_base:$base}')"
           } >> "$GITHUB_OUTPUT"
+      - name: Released migrations stay in the tree
+        # A database updated from a release keeps every migration that release
+        # shipped; a tree that lacks one cannot be updated to. Compares the
+        # migration file names at the newest release tag with this tree
+        # (futureagi/.ci/released_migrations.py; names only, no network, tags
+        # and trees come from this full-depth checkout). A pull request and a
+        # merge group fail only for a name they remove; a push, the release
+        # gate and every other event fail for any name missing. A failure here
+        # skips every job that needs this one: a push to dev tests nothing
+        # until the release is merged back.
+        # Run the base commit's copy, never the candidate's, so a pull request
+        # cannot switch the guard off. The pull request that adds the file has
+        # no base copy and runs its own.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) read -r policy _ <<< "$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)" ;;
+            merge_group) policy=$MERGE_GROUP_BASE ;;
+            *) policy=$GITHUB_SHA ;;
+          esac
+          [[ $policy =~ ^[0-9a-f]{40}$ && ! $policy =~ ^0+$ ]]
+          file=futureagi/.ci/released_migrations.py
+          copy=$RUNNER_TEMP/released_migrations.py
+          if [[ -n $(git ls-tree "$policy" -- "$file") ]]; then
+            git show "$policy:$file" > "$copy"
+          else
+            echo "::notice title=Released migrations::The base commit has no copy of the guard; running this commit's own."
+            git show "$GITHUB_SHA:$file" > "$copy"
+          fi
+          args=(--event "$GITHUB_EVENT_NAME" --target "${BASE_REF:-}")
+          [[ -z ${MERGE_GROUP_BASE:-} ]] || args+=(--merge-group-base "$MERGE_GROUP_BASE")
+          [[ -z ${PR_HEAD:-} ]] || args+=(--head-sha "$PR_HEAD")
+          python3 -I "$copy" "${args[@]}"
       - id: overlay
         env:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
