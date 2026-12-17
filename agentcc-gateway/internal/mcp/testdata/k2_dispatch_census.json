@@ -927,6 +927,10 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/mcp_billing.go|mcpBillingRedisDo|Do": {
+    "count": 1,
+    "reason": "Redis circuit-breaker Do wrapper for durable MCP pending settlements and per-key in-flight billing holds on the gateway's own Redis; sends no caller, provider, or platform credential. Exact function/count only."
+  },
   "internal/redisstate/mcpapprovals.go|*MCPApprovalStore.do|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."

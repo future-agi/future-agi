@@ -80,7 +80,7 @@ def workspace(db, organization, user):
         user=user,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,

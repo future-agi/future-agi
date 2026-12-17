@@ -188,6 +188,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 _metadata_matches_any("account_pool_id", account_pool_ids)
             )
 
+        billing_modes = _parse_csv(params.get("billing_mode"))
+        if billing_modes:
+            queryset = queryset.filter(
+                _metadata_matches_any("billing_mode", billing_modes)
+            )
+
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
 
