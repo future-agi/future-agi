@@ -79,7 +79,13 @@ vi.mock(
 );
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 
-vi.mock("../../guardrails/hooks/useGuardrailPolicies", async (importOriginal) => ({ ...(await importOriginal()), useGuardrailPolicies: () => ({ data: [] }) }));
+vi.mock(
+  "../../guardrails/hooks/useGuardrailPolicies",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useGuardrailPolicies: () => ({ data: [] }),
+  }),
+);
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({
     data: state.error ? undefined : state.keys,
@@ -349,7 +355,7 @@ describe("API keys page", () => {
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(3);
     const checkout = rowFor("checkout-service");
-    expect(within(checkout).getByText("sk-agentcc-5...")).toBeInTheDocument();
+    expect(within(checkout).getByText("sk-agentcc-5…")).toBeInTheDocument();
     expect(within(checkout).getByText("Active")).toBeInTheDocument();
     // Models read as a count; the names are on hover.
     expect(
@@ -509,7 +515,9 @@ describe("API keys page", () => {
         name: "Copy your new key",
       });
       // The key is masked until shown (key-masking change): show it first.
-      await user.click(within(reveal).getByRole("button", { name: "Show key" }));
+      await user.click(
+        within(reveal).getByRole("button", { name: "Show key" }),
+      );
       expect(
         within(reveal).getByText("sk-agentcc-SECRET-ONCE"),
       ).toBeInTheDocument();

@@ -457,7 +457,7 @@ export default function ProviderList({
         headerName: "Provider",
         field: "displayName",
         cellRenderer: ProviderCell,
-        minWidth: 344,
+        minWidth: 240,
         flex: 2,
       },
       {
@@ -465,7 +465,7 @@ export default function ProviderList({
         headerName: "Status (24 h)",
         field: "status",
         cellRenderer: StatusCell,
-        minWidth: 156,
+        minWidth: 116,
         flex: 0.8,
       },
       {
@@ -473,7 +473,7 @@ export default function ProviderList({
         headerName: "Endpoint",
         valueGetter: ({ data }) => endpointLabel(data?.baseUrl),
         tooltipValueGetter: ({ value }) => value,
-        minWidth: 220,
+        minWidth: 140,
         flex: 1.6,
         ...text(MONO_CELL),
       },

@@ -183,19 +183,19 @@ describe("API keys time cells", () => {
     return row.querySelectorAll("td")[idx];
   };
 
-  it("renders Created, Last used and Expires in <time> as the date with its year", () => {
+  it("renders Created, Last used and Expires in <time> with the ruled format", () => {
     render(<KeyManagementSection />);
     const created = cell("Timed key", "Created").querySelector("time");
-    expect(created).toHaveTextContent("Nov 20, 2026");
+    expect(created).toHaveTextContent("Nov 20, 10:00 AM");
     expect(created).toHaveAttribute("dateTime", state.keys[0].created_at);
     expect(created.getAttribute("title")).toMatch(/Nov 20, 2026, 10:00:12 AM/);
     const used = cell("Timed key", "Last used").querySelector("time");
-    expect(used).toHaveTextContent(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    expect(used).toHaveTextContent("06:41 AM");
     const expires = cell("Timed key", "Expires").querySelector("time");
-    expect(expires).toHaveTextContent("Dec 31, 2025");
+    expect(expires).toHaveTextContent("Dec 31, 2025, 11:59 PM");
     expect(
       cell("Never key", "Created").querySelector("time"),
-    ).toHaveTextContent(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+    ).toHaveTextContent("06:41 AM");
   });
 
   it("keeps Never for a key never used or without expiry, and no raw ISO or relative age", () => {

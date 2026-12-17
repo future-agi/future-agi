@@ -51,7 +51,6 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import EventTime from "../components/EventTime";
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import { eventTimeIso, eventTimeTitle } from "../utils/eventTime";
 import SegmentedFilter from "../components/SegmentedFilter";
 import CreditBalanceChip from "../providers/ui/CreditBalanceChip";
 import { fromControl } from "../providers/grid-events";
@@ -122,28 +121,6 @@ const BADGE_ROLE = {
 
 // A value every row shares ("All", "—", "Never") reads quiet.
 const QUIET = "text.tertiary";
-
-// "Jun 11, 2026": the date with its year; the full time is on hover.
-function KeyDate({ value, empty }) {
-  const iso = eventTimeIso(value);
-  if (!iso) {
-    return (
-      <Box component="span" sx={{ color: QUIET }}>
-        {empty}
-      </Box>
-    );
-  }
-  return (
-    <time dateTime={iso} title={eventTimeTitle(value)}>
-      {new Date(iso).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      })}
-    </time>
-  );
-}
-KeyDate.propTypes = { value: PropTypes.string, empty: PropTypes.string };
 
 // A name or owner longer than its column wraps onto a second line inside the
 // 40px row; past two lines it ends in an ellipsis, and the whole value is on
@@ -476,7 +453,7 @@ function readError(error) {
 // hover. The column still sorts by the stored time.
 function timeCell(empty) {
   function TimeCell({ value }) {
-    return <KeyDate value={value} empty={empty} />;
+    return <EventTime value={value} fallback={empty} />;
   }
   TimeCell.propTypes = { value: PropTypes.string };
   return TimeCell;
@@ -852,8 +829,8 @@ export default function KeyManagementSection() {
         // Room goes to the Key column first; a longer name wraps onto a
         // second line and has its title.
         // Pinned columns do not flex, so the width is set outright.
-        width: 168,
-        minWidth: 120,
+        width: 118,
+        minWidth: 100,
         // Below 1440 the columns scroll sideways; the name stays in view.
         pinned: isPhone ? undefined : "left",
       },

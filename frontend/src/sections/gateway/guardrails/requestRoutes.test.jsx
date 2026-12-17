@@ -34,10 +34,10 @@ describe("the routes Before LLM checks read match the gateway's", () => {
 
   it("the card lists every route, with what is read and what is refused unread", () => {
     render(<RequestRoutesCard />);
+    // One line: the title and the route count; what holds on every route
+    // is in its info tip.
     expect(
-      screen.getByText(
-        new RegExp(`read the request on ${contract.read.length} routes`),
-      ),
+      screen.getByText(`${contract.read.length} routes`),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("table", { name: "Routes Before LLM checks read" }),

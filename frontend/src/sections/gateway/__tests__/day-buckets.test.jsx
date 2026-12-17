@@ -196,7 +196,7 @@ describe("gateway day charts for a viewer in Los Angeles", () => {
       expect(props.options.tooltip.x.formatter(Date.parse(UTC_OCT_21))).toBe(
         "Oct 21",
       );
-      expect(within(area).getByText(/Daily bars are UTC days\./)).toBeTruthy();
+      expect(within(area).getByText(/Each day is a UTC day\./)).toBeTruthy();
     });
 
     it("labels the viewer's own day as its date, on a local axis", async () => {
@@ -205,7 +205,7 @@ describe("gateway day charts for a viewer in Los Angeles", () => {
       expect(props.options.tooltip.x.formatter(Date.parse(LA_OCT_21))).toBe(
         "Oct 21",
       );
-      expect(within(area).queryByText(/UTC days/)).toBeNull();
+      expect(within(area).queryByText(/UTC day\./)).toBeNull();
     });
   });
 });

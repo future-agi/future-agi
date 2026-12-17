@@ -5,7 +5,7 @@ import { alpha } from "@mui/material/styles";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 
-import { useAgTheme } from "src/hooks/use-ag-theme";
+import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
@@ -124,19 +124,18 @@ export default function GatewayGrid({
   // instead of at its top.
   const rowHeight = gridProps.rowHeight ?? ROW_HEIGHT.default;
   const headerHeight = gridProps.headerHeight ?? TABLE_HEADER_HEIGHT.default;
-  const baseTheme = useAgTheme();
-  const theme = useMemo(
-    () =>
-      baseTheme.withParams({
-        ...AG_THEME_OVERRIDES.noHeaderBorder,
-        // No column borders in the design system's table, a pinned
-        // column's edge included.
-        pinnedColumnBorder: false,
-        rowHeight,
-        headerHeight,
-      }),
-    [baseTheme, rowHeight, headerHeight],
+  const themeParams = useMemo(
+    () => ({
+      ...AG_THEME_OVERRIDES.noHeaderBorder,
+      // No column borders in the design system's table, a pinned
+      // column's edge included.
+      pinnedColumnBorder: false,
+      rowHeight,
+      headerHeight,
+    }),
+    [rowHeight, headerHeight],
   );
+  const theme = useAgThemeWith(themeParams);
   const [moreRight, setMoreRight] = useState(false);
   const [pinnedRight, setPinnedRight] = useState(0);
   const colDef = useMemo(
