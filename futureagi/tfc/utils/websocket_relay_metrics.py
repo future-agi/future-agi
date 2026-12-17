@@ -22,9 +22,16 @@ _VALID_OUTCOMES = frozenset(
     }
 )
 
+class _CounterCache:
+    __slots__ = ("provider_id", "counter")
+
+    def __init__(self) -> None:
+        self.provider_id: int | None = None
+        self.counter: Any = None
+
+
 _lock = threading.Lock()
-_cached_provider_id: int | None = None
-_cached_counter: Any = None
+_cache = _CounterCache()
 
 
 def _status_class(status_code: int | None) -> str:
@@ -34,7 +41,6 @@ def _status_class(status_code: int | None) -> str:
 
 
 def _get_counter() -> Any:
-    global _cached_provider_id, _cached_counter
     try:
         from opentelemetry import metrics
     except ImportError:
@@ -43,25 +49,24 @@ def _get_counter() -> Any:
     provider = metrics.get_meter_provider()
     provider_id = id(provider)
     with _lock:
-        if _cached_counter is not None and _cached_provider_id == provider_id:
-            return _cached_counter
+        if _cache.counter is not None and _cache.provider_id == provider_id:
+            return _cache.counter
         meter = metrics.get_meter(_METER_NAME)
         counter = meter.create_counter(
             name=RELAY_OUTCOMES_METRIC,
             unit="1",
             description="Outcomes of internal live-update websocket relay calls.",
         )
-        _cached_provider_id = provider_id
-        _cached_counter = counter
+        _cache.provider_id = provider_id
+        _cache.counter = counter
         return counter
 
 
 def reset_relay_metrics_cache() -> None:
     """Clear the cached counter so tests can swap the active MeterProvider."""
-    global _cached_provider_id, _cached_counter
     with _lock:
-        _cached_provider_id = None
-        _cached_counter = None
+        _cache.provider_id = None
+        _cache.counter = None
 
 
 def record_relay_outcome(
