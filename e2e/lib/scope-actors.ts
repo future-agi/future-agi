@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { request as pwRequest } from '@playwright/test';
 import { test as base, expect } from './backend-request';
-import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
+import type { APIRequestContext, Browser, BrowserContext, TestInfo } from '@playwright/test';
 import { firstHopOptions } from './backend-transport';
 import { ApiClient, Tokens } from './api-client';
 import { authInitScript } from './auth';
@@ -83,19 +84,18 @@ export class ScopeActors {
     return req;
   }
 
-  private async owner(label: string): Promise<ScopeActor> {
+  private async owner(label: string): Promise<{ actor: ScopeActor; owner: TestActor }> {
     const req = await this.newRequest(label);
     const owner = await this.provisionOwner(req, label);
     this.requests.delete(label);
     this.requests.set(owner.email, req);
-    this.owners.push(owner);
     const actor: ScopeActor = { userId: '', email: owner.email, tokens: owner.tokens,
       organizationId: owner.organizationId, workspaceId: owner.workspaceId, api: owner.api };
     const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
     expect(info.status).toBe(200);
     expect(info.body.organization.id).toBe(actor.organizationId);
     actor.userId = info.body.id;
-    return actor;
+    return { actor, owner };
   }
 
   private async invite(label: string, level: 1 | 3, workspaceIds: string[]): Promise<ScopeActor> {
@@ -127,7 +127,9 @@ export class ScopeActors {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ valid: true, email });
     // accounts/serializers/contracts.py:414; views/signup.py:724,806.
-    const password = `H1-${this.prefix}-${label}!`;
+    // Accepting checks the password against the invited account and refuses
+    // one that resembles its email, so it is random, not built from the email.
+    const password = `H1!${randomUUID()}`;
     const accepted = await this.sendOn<Tokens>(req, 'POST', path,
       { new_password: password, repeat_password: password });
     expect(accepted.status).toBe(200);
@@ -145,8 +147,20 @@ export class ScopeActors {
   }
 
   async provision(): Promise<void> {
-    this.ownerA = await this.owner(`${this.prefix}-a`);
-    this.ownerB = await this.owner(`${this.prefix}-b`);
+    const settlePair = async <A, B>(pair: [Promise<A>, Promise<B>]): Promise<[A, B]> => {
+      const [first, second] = await Promise.allSettled(pair);
+      if (first.status === 'rejected') throw first.reason;
+      if (second.status === 'rejected') throw second.reason;
+      return [first.value, second.value];
+    };
+    const [firstOwner, secondOwner] = await settlePair([
+      this.owner(`${this.prefix}-a`),
+      this.owner(`${this.prefix}-b`),
+    ]);
+    // Keep deterministic [ownerA, ownerB] order for specs indexing scopeActors.owners[0|1].
+    this.owners.push(firstOwner.owner, secondOwner.owner);
+    this.ownerA = firstOwner.actor;
+    this.ownerB = secondOwner.actor;
     expect(this.ownerA.organizationId).not.toBe(this.ownerB.organizationId);
     // accounts/serializers/contracts.py:423; views/workspace.py:428.
     const created = await this.send<{ result: { workspace: ScopeWorkspace;
@@ -156,8 +170,10 @@ export class ScopeActors {
     expect(created.body.result.failed_users).toEqual([]);
     expect(created.body.result.other_org_users).toEqual([]);
     this.emptyWorkspace = created.body.result.workspace;
-    this.member = await this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]);
-    this.viewer = await this.invite('viewer', 1, [this.ownerA.workspaceId]);
+    [this.member, this.viewer] = await settlePair([
+      this.invite('member', 3, [this.ownerA.workspaceId, this.emptyWorkspace.id]),
+      this.invite('viewer', 1, [this.ownerA.workspaceId]),
+    ]);
   }
 
   /** Additional non-admin members in owner A's default workspace. */
@@ -191,19 +207,28 @@ export class ScopeActors {
   }
 }
 
+/** One test's scope-actors prefix. */
+export const scopePrefix = (testInfo: TestInfo) => `e2e-h1-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+
+/** The scopeActors fixture for `scopes`: provisions them, attaches their receipts and disposes
+ * them. lib/licensed-customer.ts gives it scopes whose owners are licensed customers. */
+export async function provideScopeActors(scopes: ScopeActors, use: (value: ScopeActors) => Promise<void>,
+  testInfo: TestInfo): Promise<void> {
+  try {
+    await scopes.provision();
+    await testInfo.attach('seeded-scopes', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+    await use(scopes);
+  } finally {
+    await testInfo.attach('scope-api-receipt', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
+    await scopes.dispose();
+  }
+}
+
 // Separate, test-scoped fixture: no mutation of lib/fixtures.ts or its worker actor.
 // Browser is deliberately NOT a dependency; API-only selection launches none.
 export const test = base.extend<{ scopeActors: ScopeActors; scopeProbe: StateProbe }>({
   scopeActors: async ({}, use, testInfo) => {
-    const scopes = new ScopeActors(`e2e-h1-${testInfo.workerIndex}-${Date.now().toString(36)}`);
-    try {
-      await scopes.provision();
-      await testInfo.attach('seeded-scopes', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
-      await use(scopes);
-    } finally {
-      await testInfo.attach('scope-api-receipt', { contentType: 'application/json', body: JSON.stringify(scopes.evidence()) });
-      await scopes.dispose();
-    }
+    await provideScopeActors(new ScopeActors(scopePrefix(testInfo)), use, testInfo);
   },
   scopeProbe: async ({ scopeActors }, use) => {
     const probe = new StateProbe({ api: scopeActors.ownerA.api,

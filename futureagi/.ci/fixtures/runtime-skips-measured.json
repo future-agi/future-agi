@@ -1,7 +1,102 @@
 {
-  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026; plus the platform and ALK source lifecycle suites from Backend CI run 46662569573 (#4421), artifact backend-runtime-skips 15499088421, 1 Dec 2026; plus 2 live change-discovery tests added to tracer/tests/test_derived_metric_changes_clickhouse.py, counted from that file (its store fixture skips them), not re-measured",
-  "total": 286,
+  "source": "Backend CI run 45072697969 (#4296 at 0c1420c1), artifact backend-runtime-skips 14775911291, 22 Nov 2026; plus the platform and ALK source lifecycle suites from Backend CI run 46662569573 (#4421), artifact backend-runtime-skips 15499088421, 1 Dec 2026; plus 2 live change-discovery tests added to tracer/tests/test_derived_metric_changes_clickhouse.py, counted from that file (its store fixture skips them), not re-measured; plus 4 TH-14217 ready-copy cases in test_design_source_lifecycle.py measured by Backend CI run 48301901040, artifact backend-runtime-skips 16284863969, 9 Dec 2026; plus 458 release/2026-12-11 deferred-slice and opt-in skips measured by Backend CI job 150775349404, 12 Dec 2026; plus 1 hosted sandbox job limit cloud-overlay skip measured by Backend CI job 152029093979, 14 Dec 2026; less the 24 TH-13800 deferred-slice skips of agentcc.models.auto_reload_consent, agentcc.services.auto_reload_consent and agentcc.services.managed_tool_pricing, whose modules Billing V2 (#10222) ships, so those tests run (listed under retired); plus 2 managed-tool loader tests that skip by design on a build serving price cards from code, measured by Backend CI run 49616529395 (terminal inventory job 152810362579), artifact backend-runtime-skips 16918505240, 15 Dec 2026",
+  "total": 727,
   "pairs": [
+    {
+      "file": "ee/licensing/tests/test_gateway_redirect_egress.py",
+      "reason": "Skipped: requires agentic_eval.core.llm.llm.LLM._is_license_denial",
+      "tests": 27
+    },
+    {
+      "file": "ee/licensing/tests/test_retained_gateway_egress.py",
+      "reason": "Skipped: requires agentic_eval.core.llm.llm.LLM._is_license_denial",
+      "tests": 57
+    },
+    {
+      "file": "ee/usage/tests/test_billing_and_managed_tool_fixes.py",
+      "reason": "Skipped: could not import 'agentcc.models.managed_tool_price_rate': No module named 'agentcc.models.managed_tool_price_rate'",
+      "tests": 3
+    },
+    {
+      "file": "ee/usage/tests/test_billing_and_managed_tool_fixes.py",
+      "reason": "Skipped: could not import 'agentcc.models.mcp_tool_call': No module named 'agentcc.models.mcp_tool_call'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_billing_and_managed_tool_fixes.py",
+      "reason": "Skipped: this build serves price cards from code; no URL or file loader",
+      "tests": 2
+    },
+    {
+      "file": "ee/usage/tests/test_billing_yaml_product_keys.py",
+      "reason": "Skipped: billing.yaml leaves this optional gateway call type out",
+      "tests": 2
+    },
+    {
+      "file": "ee/usage/tests/test_billing_yaml_product_keys.py",
+      "reason": "Skipped: the cloud overlay checked out predates the hosted sandbox job limit",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_cloud_managed_routing.py",
+      "reason": "Skipped: could not import 'model_hub.services.credit_ledger_port': No module named 'model_hub.services.credit_ledger_port'",
+      "tests": 55
+    },
+    {
+      "file": "ee/usage/tests/test_ledger_openapi_contract.py",
+      "reason": "Skipped: could not import 'agentcc.serializers.managed_credits': No module named 'agentcc.serializers.managed_credits'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_credit_freeze.py",
+      "reason": "Skipped: could not import 'agentcc.serializers.managed_credits': No module named 'agentcc.serializers.managed_credits'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_credit_models.py",
+      "reason": "Skipped: could not import 'accounts.services.hard_erase': No module named 'accounts.services.hard_erase'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_credit_push_diagnostics.py",
+      "reason": "Skipped: could not import 'agentcc.tests.test_managed_credits_api': No module named 'agentcc.tests.test_managed_credits_api'",
+      "tests": 2
+    },
+    {
+      "file": "ee/usage/tests/test_managed_credits_diagnostics.py",
+      "reason": "Skipped: could not import 'agentcc.tests.test_managed_credits_diagnostics': No module named 'agentcc.tests.test_managed_credits_diagnostics'",
+      "tests": 7
+    },
+    {
+      "file": "ee/usage/tests/test_managed_routing_default_on.py",
+      "reason": "Skipped: FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_routing_default_on.py",
+      "reason": "Skipped: could not import 'model_hub.services.credit_ledger_port': No module named 'model_hub.services.credit_ledger_port'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_routing_hosted_marker.py",
+      "reason": "Skipped: FI_MANAGED_ROUTING_ENABLED not yet added to deploy/env-reference.toml",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_routing_hosted_marker.py",
+      "reason": "Skipped: could not import 'model_hub.services.credit_ledger_port': No module named 'model_hub.services.credit_ledger_port'",
+      "tests": 1
+    },
+    {
+      "file": "ee/usage/tests/test_managed_routing_org_claim.py",
+      "reason": "Skipped: could not import 'model_hub.services.model_route': No module named 'model_hub.services.model_route'",
+      "tests": 45
+    },
+    {
+      "file": "ee/usage/tests/test_managed_transport_lifecycle.py",
+      "reason": "Skipped: could not import 'model_hub.services.credit_ledger_port': No module named 'model_hub.services.credit_ledger_port'",
+      "tests": 216
+    },
     {
       "file": "model_hub/tests/test_annotation_e2e_gaps.py",
       "reason": "Skipped: NLTK punkt_tab tokenizer not available in this env",
@@ -18,6 +113,21 @@
       "tests": 1
     },
     {
+      "file": "omega_hub/tests/test_checker_config_isolated.py",
+      "reason": "Skipped: docker-compose checker wiring deferred to checker slice",
+      "tests": 1
+    },
+    {
+      "file": "omega_hub/tests/test_dev_teardown.py",
+      "reason": "Skipped: scripts/omega-hub/teardown_bucket.py not present in this slice",
+      "tests": 5
+    },
+    {
+      "file": "omega_hub/tests/test_erasure.py",
+      "reason": "Skipped: fresh 0001_initial migration already includes pseudonym labels",
+      "tests": 1
+    },
+    {
       "file": "simulate/tests/test_connected_source_lifecycle.py",
       "reason": "Skipped: Set TEST_ALK_PYTHON to run the platform and ALK integration.",
       "tests": 7
@@ -25,7 +135,7 @@
     {
       "file": "simulate/tests/test_design_source_lifecycle.py",
       "reason": "Skipped: Set TEST_ALK_PYTHON to run the platform and ALK integration.",
-      "tests": 9
+      "tests": 13
     },
     {
       "file": "simulate/tests/test_scenario_fault_rules.py",
@@ -171,6 +281,56 @@
       "file": "tracer/tests/test_span_long_text_population_equality_ch25.py",
       "reason": "Skipped: live ClickHouse tests are opt-in: set FI_LIVE_CH_TESTS=1",
       "tests": 2
+    },
+    {
+      "file": "webhooks/core/tests/test_core_seam.py",
+      "reason": "Skipped: Django already imported in this process (the FA test run); the AST checks still apply",
+      "tests": 1
+    },
+    {
+      "file": "webhooks/tests/test_live_dns.py",
+      "reason": "Skipped: WT-06 runs where the test DNS server is the system resolver (see the module docstring)",
+      "tests": 3
+    },
+    {
+      "file": "webhooks/tests/test_live_rows.py",
+      "reason": "Skipped: WT-02 needs the standardwebhooks library: set WEBHOOKS_SW_PYTHON (the integration gate does)",
+      "tests": 1
     }
-  ]
+  ],
+  "retired": {
+    "source": "Billing V2 (#10222) ships the modules these TH-13800 rules waited for; their tests run and no rule may cover them again",
+    "pairs": [
+      {
+        "file": "ee/usage/tests/test_auto_topup_consent_lock.py",
+        "reason": "Skipped: could not import 'agentcc.services.auto_reload_consent': No module named 'agentcc.services.auto_reload_consent'",
+        "tests": 1
+      },
+      {
+        "file": "ee/usage/tests/test_billing_and_managed_tool_fixes.py",
+        "reason": "Skipped: could not import 'agentcc.services.managed_tool_pricing': No module named 'agentcc.services.managed_tool_pricing'",
+        "tests": 3
+      },
+      {
+        "file": "ee/usage/tests/test_ledger_concurrency.py",
+        "reason": "Skipped: could not import 'agentcc.services.auto_reload_consent': No module named 'agentcc.services.auto_reload_consent'",
+        "tests": 1
+      },
+      {
+        "file": "ee/usage/tests/test_ledger_replayed_day.py",
+        "reason": "Skipped: could not import 'agentcc.services.auto_reload_consent': No module named 'agentcc.services.auto_reload_consent'",
+        "tests": 1
+      },
+      {
+        "file": "ee/usage/tests/test_ledger_wallet.py",
+        "reason": "Skipped: could not import 'agentcc.models.auto_reload_consent': No module named 'agentcc.models.auto_reload_consent'",
+        "tests": 10
+      },
+      {
+        "file": "ee/usage/tests/test_managed_credit_freeze.py",
+        "reason": "Skipped: could not import 'agentcc.services.auto_reload_consent': No module named 'agentcc.services.auto_reload_consent'",
+        "tests": 8
+      }
+    ]
+  }
 }

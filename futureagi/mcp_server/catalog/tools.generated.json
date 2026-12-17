@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "810e3afd02a5f7c8fa5a45f7a43924cab8bd8e81a2244a39da4920555b975263",
-  "tool_count": 243,
+  "tool_names_sha256": "6f0e2200a4b11b47e3db9ee7ad7bbb96165066cbc7d0efd95e4e0e99750bd9c8",
+  "tool_count": 249,
   "tools": [
     {
       "name": "whoami",
@@ -419,7 +419,7 @@
     },
     {
       "name": "run_dataset_evals",
-      "description": "Start the configured evaluations for a dataset.",
+      "description": "Start the configured evaluations for a dataset. To retry only failed cells, set failed_only to true and supply the required experiment_id.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -441,6 +441,7 @@
           },
           "failed_only": {
             "title": "Failed only",
+            "description": "Retry only failed cells. Requires experiment_id when true.",
             "type": "boolean",
             "default": false
           }
@@ -2848,7 +2849,7 @@
     },
     {
       "name": "update_eval_template",
-      "description": "Update an existing evaluation template.",
+      "description": "Update an existing single evaluation template. Composite evaluators are refused with 400; use the composite evaluator update endpoint instead.",
       "group": "evaluations",
       "inputSchema": {
         "type": "object",
@@ -2911,8 +2912,7 @@
             "anyOf": [
               {
                 "title": "Instructions",
-                "type": "string",
-                "minLength": 1
+                "type": "string"
               },
               {
                 "type": "null"
@@ -3155,6 +3155,11 @@
               }
             ]
           },
+          "is_draft": {
+            "title": "Is draft",
+            "type": "boolean",
+            "default": false
+          },
           "template_format": {
             "anyOf": [
               {
@@ -3215,6 +3220,7 @@
             "summary",
             "error_localizer_enabled",
             "publish",
+            "is_draft",
             "template_format"
           ]
         }
@@ -3859,6 +3865,18 @@
             "type": "string",
             "format": "uuid",
             "description": "Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read."
+          },
+          "cluster_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3882,7 +3900,8 @@
           "query": [
             "test_execution_id",
             "call_execution_id",
-            "project_id"
+            "project_id",
+            "cluster_id"
           ],
           "body": []
         }
@@ -4390,7 +4409,7 @@
     {
       "name": "create_eval_task",
       "description": "Create an online evaluation task.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5065,7 +5084,7 @@
     {
       "name": "update_eval_task",
       "description": "Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5747,7 +5766,7 @@
     {
       "name": "create_eval_config",
       "description": "Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6208,7 +6227,7 @@
     {
       "name": "pause_eval_task",
       "description": "Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6249,7 +6268,7 @@
     {
       "name": "resume_eval_task",
       "description": "Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6296,7 +6315,7 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "Optional project UUID or comma-separated list of project UUIDs."
           },
           "search": {
             "type": "string"
@@ -6403,7 +6422,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster",
@@ -6452,7 +6472,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_read"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster_overview",
@@ -6500,7 +6521,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_overview_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_error_cluster_traces",
@@ -6554,7 +6576,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_traces_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_annotation_queues",
@@ -6734,6 +6757,11 @@
               "created_at",
               "-created_at"
             ]
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "additionalProperties": false,
@@ -6761,7 +6789,8 @@
             "source_type",
             "assigned_to",
             "review_status",
-            "ordering"
+            "ordering",
+            "page_size"
           ],
           "body": []
         }
@@ -7576,7 +7605,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_list"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "get_optimization_run",
@@ -7618,7 +7648,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_read"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "create_optimization_run",
@@ -7667,6 +7698,7 @@
             ]
           },
           "user_eval_template_ids": {
+            "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
             "type": "array",
             "items": {
               "type": "string",
@@ -7709,7 +7741,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_create"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "list_agents",
@@ -7981,7 +8014,7 @@
     },
     {
       "name": "create_agent",
-      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body.",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build's agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead. Changing the production project of an agent an environment manages, or taking the project of such an agent, is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8294,6 +8327,18 @@
                 "type": "null"
               }
             ]
+          },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8307,7 +8352,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -8346,7 +8391,8 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency"
+            "livekit_max_concurrency",
+            "vapi_public_key"
           ]
         }
       },
@@ -8359,7 +8405,7 @@
     },
     {
       "name": "update_agent",
-      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.",
+      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version. An agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8426,15 +8472,8 @@
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "title": "Description",
+            "type": "string"
           },
           "provider": {
             "anyOf": [
@@ -8660,6 +8699,18 @@
               }
             ]
           },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "epoch_constraints": {
             "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
@@ -8701,7 +8752,7 @@
                   "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
-                    "maximum": 50000,
+                    "maximum": 500,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -8804,6 +8855,7 @@
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
             "epoch_constraints"
           ]
         }
@@ -8813,6 +8865,219 @@
       },
       "source": {
         "operationId": "simulate_agent-definitions_edit_update"
+      }
+    },
+    {
+      "name": "archive_agent",
+      "description": "Archive an agent and all its versions. They stay stored but leave every list. Refused with agent_in_use while an environment still tests the agent.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/agent-definitions/{agent_id}/delete/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_delete_delete"
+      }
+    },
+    {
+      "name": "list_integration_connections",
+      "description": "List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that list_source_repositories and list_source_branches take, and its external_project_name is the installation_id that scan_agent_source and connect_agent need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "A page number within the paginated result set."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Number of results to return per page.",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "page_number": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 20,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "langfuse",
+              "datadog",
+              "posthog",
+              "pagerduty",
+              "mixpanel",
+              "cloud_storage",
+              "message_queue",
+              "linear",
+              "slack",
+              "github"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "page",
+            "limit",
+            "page_number",
+            "page_size",
+            "platform"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_list"
+      }
+    },
+    {
+      "name": "list_source_repositories",
+      "description": "List the repositories a GitHub connection can read (connection_id from list_integration_connections), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to scan_agent_source or connect_agent, and for a private one also visibility private and the connection's installation_id. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "q": {
+            "type": "string",
+            "default": "",
+            "maxLength": 100
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/",
+        "parameters": {
+          "path": [
+            "connection_id"
+          ],
+          "query": [
+            "q",
+            "page"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_list"
+      }
+    },
+    {
+      "name": "list_source_branches",
+      "description": "List the branches of a repository a GitHub connection can read (repository_id is the id from list_source_repositories), with is_default on the default branch. Pass a branch name as ref to scan_agent_source or connect_agent. Reads GitHub.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "repository_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection_id",
+          "repository_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "GET",
+        "path": "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/",
+        "parameters": {
+          "path": [
+            "connection_id",
+            "repository_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "integrations_connections_repositories_branches_list"
       }
     },
     {
@@ -8945,7 +9210,7 @@
     },
     {
       "name": "connect_agent",
-      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.",
+      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building. Taking the production project of an agent an environment manages is refused with managed_by_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9062,13 +9327,95 @@
               "maxLength": 65536,
               "minLength": 1
             }
+          },
+          "required_env_names": {
+            "description": "Names the scan found the agent requires; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
+          },
+          "files": {
+            "description": "Credential files staged through secret-files/, by their refs.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/SecretReference"
+            },
+            "maxItems": 10
           }
         },
         "additionalProperties": false,
         "required": [
           "kind",
           "name"
-        ]
+        ],
+        "definitions": {
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
+                ]
+              }
+            }
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -9098,7 +9445,10 @@
             "commit_sha",
             "subfolder",
             "entry",
-            "env_values"
+            "env_values",
+            "required_env_names",
+            "required_env_choices",
+            "files"
           ]
         }
       },
@@ -9390,7 +9740,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -9655,7 +10007,7 @@
     },
     {
       "name": "set_production_version",
-      "description": "Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.",
+      "description": "Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. A follower whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges. Returns the version and the environments moved to it; followers still validating move once their check passes.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9677,7 +10029,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -9748,7 +10100,7 @@
     },
     {
       "name": "get_build_preflight",
-      "description": "Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.",
+      "description": "Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning, pending, in_progress or blocked. ok is false when a check is pending, in_progress or blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -10246,7 +10598,12 @@
             "type": "string",
             "enum": [
               "reading",
+              "reading_sources",
+              "applying_sources",
+              "source_failed",
+              "needs_review",
               "awaiting_approval",
+              "needs_input",
               "building",
               "running",
               "completed",
@@ -10257,7 +10614,9 @@
             "type": "string",
             "enum": [
               "voice",
-              "chat"
+              "chat",
+              "browser",
+              "computer"
             ]
           }
         },
@@ -10352,6 +10711,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -10387,6 +10749,30 @@
               "type": "string",
               "maxLength": 65536
             }
+          },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
           }
         },
         "additionalProperties": false,
@@ -10410,10 +10796,13 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -10494,10 +10883,81 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
+              }
+            }
+          },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "HarnessDesignSourceSelection": {
             "type": "object",
@@ -10699,8 +11159,10 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -10773,10 +11235,35 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
@@ -10798,6 +11285,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -10815,6 +11305,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -10893,10 +11386,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -10923,11 +11513,14 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ]
         }
       },
@@ -10940,7 +11533,7 @@
     },
     {
       "name": "create_environment_build",
-      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent's version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
+      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a version of an agent connected with connect_agent (a code agent) or with create_agent (a Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent), its later versions from change_agent_version included, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -10953,6 +11546,11 @@
           },
           "source_selection": {
             "$ref": "#/definitions/HarnessDesignSourceSelection"
+          },
+          "hold_until_checked": {
+            "title": "Hold until checked",
+            "description": "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+            "type": "boolean"
           },
           "schema_version": {
             "title": "Schema version",
@@ -10997,6 +11595,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -11034,6 +11635,30 @@
               "minLength": 1
             }
           },
+          "required_env_names": {
+            "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          "required_env_choices": {
+            "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "maxItems": 20
+            },
+            "maxItems": 8
+          },
           "Idempotency-Key": {
             "type": "string",
             "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
@@ -11062,10 +11687,13 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11146,10 +11774,81 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
+              }
+            }
+          },
+          "HarnessBuildOptions": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "python_version": {
+                    "anyOf": [
+                      {
+                        "title": "Python version",
+                        "type": "string",
+                        "enum": [
+                          "3.12",
+                          "3.13",
+                          "3.11",
+                          "3.14"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "node_lockfile": {
+                    "anyOf": [
+                      {
+                        "title": "Node lockfile",
+                        "type": "string",
+                        "enum": [
+                          "use_committed",
+                          "ignore_and_resolve"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "python_extras": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                      "maxLength": 40,
+                      "minLength": 1
+                    },
+                    "maxItems": 8
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "HarnessDesignSourceSelection": {
             "type": "object",
@@ -11351,8 +12050,10 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
-                  "provider"
+                  "provider",
+                  "website"
                 ]
               },
               "repository": {
@@ -11425,10 +12126,35 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
@@ -11450,6 +12176,9 @@
                   }
                 ]
               },
+              "website": {
+                "$ref": "#/definitions/WebsiteSource"
+              },
               "visibility": {
                 "title": "Visibility",
                 "type": "string",
@@ -11467,6 +12196,9 @@
                   "maxLength": 65536,
                   "minLength": 1
                 }
+              },
+              "build_options": {
+                "$ref": "#/definitions/HarnessBuildOptions"
               }
             }
           },
@@ -11545,10 +12277,107 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
+          },
+          "WebsiteSource": {
+            "anyOf": [
+              {
+                "required": [
+                  "url",
+                  "authorization_attested"
+                ],
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "minLength": 1
+                  },
+                  "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "replay",
+                      "hybrid",
+                      "clone"
+                    ],
+                    "default": "auto"
+                  },
+                  "auth_secret_alias": {
+                    "anyOf": [
+                      {
+                        "title": "Auth secret alias",
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "openapi_spec": {
+                    "anyOf": [
+                      {
+                        "title": "Openapi spec",
+                        "type": "string",
+                        "maxLength": 1048576,
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "extra_origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 10
+                  },
+                  "max_states": {
+                    "title": "Max states",
+                    "type": "integer",
+                    "default": 50,
+                    "maximum": 50,
+                    "minimum": 5
+                  },
+                  "capture_write_policy": {
+                    "title": "Capture write policy",
+                    "type": "string",
+                    "enum": [
+                      "block",
+                      "sandbox_tenant"
+                    ],
+                    "default": "block"
+                  },
+                  "authorization_attested": {
+                    "title": "Authorization attested",
+                    "type": "boolean"
+                  },
+                  "target_is_test_tenant": {
+                    "title": "Target is test tenant",
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -11567,6 +12396,7 @@
           "body": [
             "test_focus",
             "source_selection",
+            "hold_until_checked",
             "schema_version",
             "run_id",
             "source",
@@ -11575,11 +12405,14 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
             "metadata",
-            "credential_values"
+            "credential_values",
+            "required_env_names",
+            "required_env_choices"
           ],
           "header": [
             "Idempotency-Key"
@@ -13643,7 +14476,8 @@
             "type": "integer",
             "default": 1,
             "minimum": 1,
-            "maximum": 20
+            "maximum": 20,
+            "description": "Trials per scenario."
           }
         },
         "additionalProperties": false,
@@ -13685,7 +14519,7 @@
     },
     {
       "name": "run_environment",
-      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.",
+      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id, or pass persona_id to run with a saved persona matching the environment's channel. Check get_environment_run_plan first; read each trial with get_call_execution.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -13790,9 +14624,38 @@
               {
                 "title": "Max credits",
                 "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_run_id": {
+            "title": "Source run id",
+            "description": "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "only": {
+            "title": "Only",
+            "description": "The source run's scenarios to re-run, by their result over all trials.",
+            "type": "string",
+            "enum": [
+              "failed",
+              "flaky"
+            ]
+          },
+          "persona_id": {
+            "anyOf": [
+              {
+                "title": "Persona id",
+                "description": "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
@@ -13835,7 +14698,10 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
-            "max_credits"
+            "max_credits",
+            "source_run_id",
+            "only",
+            "persona_id"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -15884,7 +16750,7 @@
     },
     {
       "name": "set_environment_default_version",
-      "description": "Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.",
+      "description": "Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes; that check runs in a build sandbox and makes model calls, which may incur usage charges. Returns every version.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -15924,7 +16790,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -16051,7 +16917,7 @@
     },
     {
       "name": "set_environment_agent_policy",
-      "description": "Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).",
+      "description": "Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). Moving to another agent version whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the environment moves once the check passes.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -16083,7 +16949,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -17537,6 +18403,11 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "start_over": {
+            "title": "Start over",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17558,7 +18429,9 @@
             "id"
           ],
           "query": [],
-          "body": []
+          "body": [
+            "start_over"
+          ]
         }
       },
       "response": {
@@ -17816,9 +18689,14 @@
               "goal",
               "-goal",
               "outcome",
-              "-outcome"
+              "-outcome",
+              "result",
+              "-result",
+              "trials_passed",
+              "-trials_passed"
             ],
-            "default": "-started_at"
+            "default": "-started_at",
+            "description": "result and trials_passed need rows=scenarios."
           },
           "page": {
             "type": "integer",
@@ -17829,7 +18707,17 @@
             "type": "integer",
             "default": 50,
             "minimum": 1,
-            "maximum": 100
+            "maximum": 100,
+            "description": "With rows=scenarios, at most 50 scenarios."
+          },
+          "rows": {
+            "type": "string",
+            "enum": [
+              "calls",
+              "scenarios"
+            ],
+            "default": "calls",
+            "description": "calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches."
           },
           "group_by": {
             "type": "string",
@@ -17841,9 +18729,11 @@
               "age",
               "attack",
               "task",
-              "status"
+              "status",
+              "actor"
             ],
-            "default": ""
+            "default": "",
+            "description": "actor needs rows=scenarios."
           },
           "group_key": {
             "anyOf": [
@@ -17880,6 +18770,7 @@
             "ordering",
             "page",
             "page_size",
+            "rows",
             "group_by",
             "group_key"
           ],
@@ -17942,6 +18833,18 @@
         "properties": {
           "test_execution_id": {
             "type": "string"
+          },
+          "failing_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "include": {
+            "type": "string",
+            "enum": [
+              "",
+              "failure_context"
+            ],
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -17962,7 +18865,10 @@
           "path": [
             "test_execution_id"
           ],
-          "query": [],
+          "query": [
+            "failing_only",
+            "include"
+          ],
           "body": []
         }
       },
@@ -18310,6 +19216,271 @@
       }
     },
     {
+      "name": "create_rl_run",
+      "description": "Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_name": {
+            "title": "Env name",
+            "type": "string"
+          },
+          "task_specs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trials": {
+            "title": "Trials",
+            "type": "integer",
+            "default": 1,
+            "maximum": 20,
+            "minimum": 1
+          },
+          "lock_id": {
+            "anyOf": [
+              {
+                "title": "Lock id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_digest": {
+            "anyOf": [
+              {
+                "title": "Release digest",
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "title": "Parallelism",
+                "type": "integer",
+                "maximum": 8,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policy": {
+            "$ref": "#/definitions/RlPolicy"
+          },
+          "training_run": {
+            "anyOf": [
+              {
+                "title": "Training run",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "round": {
+            "anyOf": [
+              {
+                "title": "Round",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkpoint": {
+            "anyOf": [
+              {
+                "title": "Checkpoint",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Any unique value; reuse it to repeat this call safely."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "env_name",
+          "idempotency_key"
+        ],
+        "definitions": {
+          "RlPolicy": {
+            "required": [
+              "base_url",
+              "api_key"
+            ],
+            "type": "object",
+            "properties": {
+              "base_url": {
+                "title": "Base url",
+                "type": "string",
+                "minLength": 1
+              },
+              "api_key": {
+                "title": "Api key",
+                "type": "string",
+                "minLength": 1
+              },
+              "url_mode": {
+                "title": "Url mode",
+                "type": "string",
+                "enum": [
+                  "header",
+                  "path"
+                ],
+                "default": "header"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/rl/v1/runs/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "env_name",
+            "task_specs",
+            "trials",
+            "lock_id",
+            "release_digest",
+            "parallelism",
+            "policy",
+            "training_run",
+            "round",
+            "checkpoint"
+          ],
+          "headers": {
+            "idempotency_key": "Idempotency-Key"
+          }
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_create"
+      },
+      "requires_api_key": true
+    },
+    {
+      "name": "list_rl_run_episodes",
+      "description": "Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "include_tool_calls": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/rl/v1/runs/{run_id}/episodes/",
+        "parameters": {
+          "path": [
+            "run_id"
+          ],
+          "query": [
+            "finished",
+            "limit",
+            "offset",
+            "include_tool_calls"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": null,
+        "omit": [
+          "episodes.transcript"
+        ]
+      },
+      "source": {
+        "operationId": "simulate_api_rl_v1_runs_episodes_list"
+      },
+      "requires_api_key": true
+    },
+    {
       "name": "get_debug_failures",
       "description": "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.",
       "group": "epoch",
@@ -18447,7 +19618,9 @@
               "call",
               "trace",
               "transcript",
-              "dataset"
+              "dataset",
+              "error_feed",
+              "failing_case"
             ]
           },
           "project_id": {
@@ -18496,6 +19669,39 @@
             "title": "Production",
             "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
             "type": "boolean"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvidenceErrorFeedPick"
+            }
+          },
+          "run_id": {
+            "title": "Run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "scenario_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 2000,
+            "minItems": 1
+          },
+          "variations_per_case": {
+            "title": "Variations per case",
+            "type": "integer",
+            "default": 3,
+            "maximum": 5,
+            "minimum": 1
+          },
+          "reproduce": {
+            "title": "Reproduce",
+            "type": "boolean",
+            "default": true
           },
           "goal": {
             "title": "Goal",
@@ -18591,6 +19797,37 @@
                     "type": "null"
                   }
                 ]
+              }
+            }
+          },
+          "EvidenceErrorFeedPick": {
+            "required": [
+              "cluster_id",
+              "source_id"
+            ],
+            "type": "object",
+            "properties": {
+              "cluster_id": {
+                "title": "Cluster id",
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "source_id": {
+                "title": "Source id",
+                "type": "string",
+                "maxLength": 320,
+                "minLength": 1
+              },
+              "unit": {
+                "title": "Unit",
+                "type": "string",
+                "enum": [
+                  "session",
+                  "call",
+                  "trace"
+                ],
+                "default": "trace"
               }
             }
           },
@@ -18796,6 +20033,11 @@
             "columns",
             "transcripts",
             "production",
+            "picks",
+            "run_id",
+            "scenario_keys",
+            "variations_per_case",
+            "reproduce",
             "goal",
             "starting_data",
             "suite",
@@ -19170,7 +20412,7 @@
           "state": {
             "type": "string",
             "minLength": 1,
-            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases."
+            "description": "Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases."
           }
         },
         "additionalProperties": false
@@ -19248,7 +20490,7 @@
     },
     {
       "name": "launch_epoch",
-      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.",
+      "description": "Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -19303,7 +20545,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -19338,6 +20580,19 @@
               {
                 "title": "Cost limit usd",
                 "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
               },
               {
                 "type": "null"
@@ -19382,6 +20637,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me"
           ]
         }
@@ -19553,9 +20809,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "files": {
@@ -19724,7 +20980,7 @@
     },
     {
       "name": "make_epoch_candidate_default",
-      "description": "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.",
+      "description": "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -19752,7 +21008,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -20092,7 +21348,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -20127,6 +21383,19 @@
               {
                 "title": "Cost limit usd",
                 "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposer_model": {
+            "anyOf": [
+              {
+                "title": "Proposer model",
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
               },
               {
                 "type": "null"
@@ -20192,6 +21461,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "proposer_model",
             "notify_me",
             "case_ids",
             "diagnosis_override"
@@ -20325,6 +21595,15 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "status_code": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated HTTP status codes from 100 to 599."
+          },
+          "metadata_error": {
+            "type": "boolean",
+            "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection."
+          },
           "page": {
             "type": "integer",
             "minimum": 1
@@ -20345,6 +21624,14 @@
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
           },
+          "account_pool_id": {
+            "type": "string",
+            "description": "Comma-separated connected account pool IDs."
+          },
+          "billing_mode": {
+            "type": "string",
+            "description": "Comma-separated billing modes (managed, byok)."
+          },
           "request_id": {
             "type": "string"
           },
@@ -20357,11 +21644,6 @@
             "type": "string",
             "minLength": 1,
             "description": "Comma-separated provider names."
-          },
-          "status_code": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Comma-separated HTTP status codes."
           },
           "min_status_code": {
             "type": "integer"
@@ -20435,15 +21717,18 @@
         "parameters": {
           "path": [],
           "query": [
+            "status_code",
+            "metadata_error",
             "page",
             "limit",
             "user_id",
             "session_id",
             "api_key_id",
+            "account_pool_id",
+            "billing_mode",
             "request_id",
             "model",
             "provider",
-            "status_code",
             "min_status_code",
             "max_status_code",
             "is_error",
@@ -21066,7 +22351,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21155,7 +22440,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -21336,6 +22621,15 @@
               "month"
             ],
             "default": "day"
+          },
+          "query_mode": {
+            "title": "Query mode",
+            "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+            "type": "string",
+            "enum": [
+              "time_series",
+              "distribution"
+            ]
           },
           "metrics": {
             "type": "array",
@@ -21830,6 +23124,7 @@
             "project_ids",
             "time_range",
             "granularity",
+            "query_mode",
             "metrics",
             "filters",
             "breakdowns",
@@ -22162,6 +23457,28 @@
             ],
             "default": "desc"
           },
+          "content_search": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128,
+            "description": "Literal text in eligible latest-version files. Narrow large searches with other filters."
+          },
+          "latest_test_failed": {
+            "type": "boolean"
+          },
+          "no_runtime_load_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Recording-capable published skills with no verified load in the preceding N days."
+          },
+          "regressed_after_last_label_move": {
+            "type": "boolean"
+          },
+          "used_by_agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "frontmatter_key": {
             "type": "string",
             "maxLength": 128,
@@ -22173,17 +23490,19 @@
             "enum": [
               "equals",
               "contains",
+              "starts_with",
+              "ends_with",
               "is_set",
               "not_equals",
               "not_contains",
               "is_not_set"
             ],
-            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
+            "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
           },
           "frontmatter_value": {
             "type": "string",
             "maxLength": 200,
-            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
+            "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
           }
         },
         "additionalProperties": false
@@ -22207,6 +23526,11 @@
             "label",
             "sort",
             "order",
+            "content_search",
+            "latest_test_failed",
+            "no_runtime_load_days",
+            "regressed_after_last_label_move",
+            "used_by_agent_id",
             "frontmatter_key",
             "frontmatter_op",
             "frontmatter_value"
@@ -22361,7 +23685,7 @@
     },
     {
       "name": "publish_skill",
-      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence.",
+      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -22417,6 +23741,36 @@
             "title": "Acknowledge warnings",
             "type": "boolean",
             "default": false
+          },
+          "expected_head_version": {
+            "anyOf": [
+              {
+                "title": "Expected head version",
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_head_digest": {
+            "anyOf": [
+              {
+                "title": "Expected head digest",
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dry_run": {
+            "title": "Dry run",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -22463,7 +23817,10 @@
             "note",
             "labels",
             "tags",
-            "acknowledge_warnings"
+            "acknowledge_warnings",
+            "expected_head_version",
+            "expected_head_digest",
+            "dry_run"
           ]
         }
       },
@@ -23141,10 +24498,6 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^\\d{4}-\\d{2}$"
-          },
-          "workspace_id": {
-            "type": "string",
-            "format": "uuid"
           }
         },
         "additionalProperties": false
@@ -23162,8 +24515,7 @@
           "path": [],
           "query": [
             "period",
-            "period_end",
-            "workspace_id"
+            "period_end"
           ],
           "body": []
         }

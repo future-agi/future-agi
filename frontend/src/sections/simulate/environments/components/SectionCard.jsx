@@ -35,8 +35,11 @@ export default function SectionCard({
             px: roomy ? 2.5 : 1.5,
             py: roomy ? 1.75 : dense ? 0.5 : 0.75,
             minHeight: roomy ? 0 : 36,
-            borderBottom: "1px solid",
-            borderColor: "divider",
+            // With nothing rendered under it, the line would sit on the card's own border.
+            "&:not(:last-child)": {
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            },
           }}
         >
           <Box minWidth={wrap ? "auto" : 0}>

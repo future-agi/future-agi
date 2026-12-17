@@ -1,5 +1,6 @@
 eval_id: 94
 name: is_good_summary
+display_name: "Is Good Summary"
 description: Evaluates if a summary is clear, well-structured, and includes the most important points from the source material.
 criteria: "You are evaluating whether the output is a well-structured summary that captures the key points of the source material.\n\
   \n## Criteria\n\n1. Key point coverage: All essential themes, arguments, and conclusions from the source should be present.\n\

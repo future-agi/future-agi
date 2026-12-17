@@ -5,6 +5,12 @@ from contextlib import asynccontextmanager
 
 import structlog
 
+from app.utils.auth import (
+    configured_api_token,
+    is_authorized_bearer,
+    is_public_health_request,
+)
+
 logger = structlog.get_logger(__name__)
 
 # OpenTelemetry initialization state
@@ -20,6 +26,11 @@ def _init_opentelemetry():
 
     otel_enabled = os.getenv("OTEL_ENABLED", "true").lower() in ("true", "1", "yes")
     if not otel_enabled:
+        return
+
+    otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+    if not otlp_endpoint:
+        logger.warning("otel_disabled_no_endpoint")
         return
 
     try:
@@ -53,9 +64,6 @@ def _init_opentelemetry():
         set_global_textmap(propagator)
 
         service_name = os.getenv("OTEL_SERVICE_NAME", "model-serving")
-        otlp_endpoint = os.getenv(
-            "OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"
-        )
         otlp_protocol = os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
         sample_rate = float(os.getenv("OTEL_TRACES_SAMPLER_ARG", "1.0"))
 
@@ -224,6 +232,32 @@ app.add_middleware(
 )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.middleware("http")
+async def enforce_api_token(request, call_next):
+    """Require a matching bearer token on non-health routes when configured."""
+    if is_public_health_request(request.method, request.url.path):
+        return await call_next(request)
+
+    expected_token = configured_api_token()
+    if expected_token is None:
+        return await call_next(request)
+
+    if not expected_token:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Service authentication is unavailable"},
+        )
+
+    if not is_authorized_bearer(request.headers.get("authorization"), expected_token):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return await call_next(request)
 
 
 @app.middleware("http")

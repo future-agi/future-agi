@@ -74,12 +74,26 @@ async def snapshot_agent_version(input: AgentVersionInput) -> AgentVersionStep:
 @activity.defn(name="read_agent_version")
 async def read_agent_version(input: AgentVersionInput) -> AgentVersionStep:
     from simulate.services.agent_version_steps import read
+    from simulate.services.sandbox_admission import SandboxCapacityDeferred
 
     # The workflow run names the check: the same on every retry of this step, new
     # when Try again starts the workflow over. Read here, before the step's thread.
     check_id = activity.info().workflow_run_id
+
+    def _run_read():
+        from simulate.services.agent_reading_sandbox import capacity_wait_mode
+
+        with capacity_wait_mode(yield_on_capacity=input.supports_capacity_wait):
+            return read(input.version_id, check_id=check_id)
+
     async with Heartbeater():
-        return _step(await _run_db(read, input.version_id, check_id=check_id))
+        try:
+            return _step(await _run_db(_run_read))
+        except SandboxCapacityDeferred as deferred:
+            return AgentVersionStep(
+                status="waiting_for_capacity",
+                retry_after_seconds=deferred.retry_after_seconds,
+            )
 
 
 @activity.defn(name="check_agent_version")

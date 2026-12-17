@@ -1,17 +1,27 @@
 /* eslint-disable react/prop-types */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, render } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import GraphView from "../GraphView";
 import { useAgentPlaygroundStore } from "../../store";
 
-// Since GraphView uses ReactFlow internally (which requires a DOM provider),
-// we test the callback logic extracted from GraphViewInner via the store
-// and isolated callback tests.
+// ReactFlow needs a DOM provider, so most tests here check callback logic
+// through the store and isolated callbacks. The node drag tests render
+// GraphView with ReactFlow stubbed and call the handlers it was given.
 
 // ---------------------------------------------------------------------------
 // Mocks
 // ---------------------------------------------------------------------------
+// The props GraphView last handed ReactFlow.
+const reactFlowProps = vi.hoisted(() => ({ last: null }));
+
 const mockScreenToFlowPosition = vi.fn((pos) => pos);
 vi.mock("@xyflow/react", () => ({
-  ReactFlow: ({ children }) => <div data-testid="react-flow">{children}</div>,
+  ReactFlow: (props) => {
+    reactFlowProps.last = props;
+    return <div data-testid="react-flow">{props.children}</div>;
+  },
   Controls: () => <div data-testid="controls" />,
   ConnectionLineType: { SmoothStep: "smoothstep" },
   useReactFlow: () => ({
@@ -21,8 +31,36 @@ vi.mock("@xyflow/react", () => ({
 }));
 
 const mockSaveDraft = vi.fn();
+const mockEnsureDraft = vi.fn();
 vi.mock("../saveDraftContext", () => ({
-  useSaveDraftContext: () => ({ saveDraft: mockSaveDraft }),
+  useSaveDraftContext: () => ({
+    saveDraft: mockSaveDraft,
+    ensureDraft: mockEnsureDraft,
+  }),
+}));
+
+const mockUpdateNodeApi = vi.fn();
+vi.mock("src/api/agent-playground/agent-playground", () => ({
+  updateNodeApi: (...args) => mockUpdateNodeApi(...args),
+  createConnectionApi: vi.fn(),
+  deleteConnectionApi: vi.fn(),
+  deleteNodeApi: vi.fn(),
+}));
+
+vi.mock("../hooks/useAddNodeOptimistic", () => ({
+  default: () => ({ addNode: vi.fn() }),
+}));
+
+vi.mock("../../hooks/useCanEditAgent", () => ({
+  default: () => ({ canEditAgent: true, isReadOnly: false }),
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
+
+vi.mock("src/utils/logger", () => ({
+  default: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("../nodes", () => ({
@@ -212,11 +250,184 @@ describe("GraphView – callback logic", () => {
   });
 
   // ---- onNodeDragStop ----
-  describe("onNodeDragStop logic", () => {
-    it("calls saveDraft on node drag stop", () => {
-      mockSaveDraft();
-      expect(mockSaveDraft).toHaveBeenCalled();
+  describe("onNodeDragStop", () => {
+    const SAVED_AGENT = { id: "g1", version_id: "v-saved", is_draft: false };
+    const DRAFT_AGENT = { id: "g1", version_id: "v-draft", is_draft: true };
+    const mockOnNodesChange = vi.fn();
+
+    const renderGraphView = () =>
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <GraphView />
+        </QueryClientProvider>,
+      );
+
+    // Drags n1 from (0, 0) to (10, 20) and lets the 500 ms save delay pass.
+    const dragNode = async () => {
+      const { onNodeDragStart, onNodeDragStop } = reactFlowProps.last;
+      const start = { id: "n1", position: { x: 0, y: 0 } };
+      const end = { id: "n1", position: { x: 10, y: 20 } };
+      onNodeDragStart({}, start, [start]);
+      onNodeDragStop({}, end, [end]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      useAgentPlaygroundStore.setState({
+        nodes: [{ id: "n1", position: { x: 10, y: 20 }, data: {} }],
+        onNodesChange: mockOnNodesChange,
+      });
+      mockUpdateNodeApi.mockResolvedValue({});
     });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("a saved agent is promoted as connecting does, and the new draft carries the positions", async () => {
+      useAgentPlaygroundStore.setState({ currentAgent: SAVED_AGENT });
+      mockEnsureDraft.mockResolvedValue("created");
+      renderGraphView();
+
+      await dragNode();
+
+      expect(mockEnsureDraft).toHaveBeenCalledTimes(1);
+      // Same call as connecting two nodes: no options, so unsaved node
+      // drawer edits get the discard dialog instead of being dropped.
+      expect(mockEnsureDraft).toHaveBeenCalledWith();
+      expect(mockUpdateNodeApi).not.toHaveBeenCalled();
+      expect(mockOnNodesChange).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
+
+    it("an agent whose draft is still being created waits for it, then saves positions to the new draft version", async () => {
+      useAgentPlaygroundStore.setState({
+        currentAgent: { ...SAVED_AGENT, is_draft: true },
+        _isDraftCreating: true,
+      });
+      // The draft POST is already in flight: ensureDraft waits for it and
+      // resolves true once the version has switched.
+      mockEnsureDraft.mockImplementation(async () => {
+        useAgentPlaygroundStore.setState({
+          currentAgent: DRAFT_AGENT,
+          _isDraftCreating: false,
+        });
+        return true;
+      });
+      renderGraphView();
+
+      await dragNode();
+
+      expect(mockEnsureDraft).toHaveBeenCalledTimes(1);
+      expect(mockEnsureDraft).toHaveBeenCalledWith();
+      expect(mockUpdateNodeApi).toHaveBeenCalledTimes(1);
+      expect(mockUpdateNodeApi).toHaveBeenCalledWith({
+        graphId: "g1",
+        versionId: "v-draft",
+        nodeId: "n1",
+        data: { position: { x: 10, y: 20 } },
+      });
+      expect(mockOnNodesChange).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing more and shows no error when the draft gave the nodes new ids", async () => {
+      useAgentPlaygroundStore.setState({
+        currentAgent: { ...SAVED_AGENT, is_draft: true },
+        _isDraftCreating: true,
+      });
+      // The draft POST carries the dropped position and gives n1 a new id.
+      mockEnsureDraft.mockImplementation(async () => {
+        useAgentPlaygroundStore.setState({
+          currentAgent: DRAFT_AGENT,
+          _isDraftCreating: false,
+          nodes: [{ id: "n1-draft", position: { x: 10, y: 20 }, data: {} }],
+        });
+        return true;
+      });
+      renderGraphView();
+
+      await dragNode();
+
+      expect(mockEnsureDraft).toHaveBeenCalledTimes(1);
+      expect(mockUpdateNodeApi).not.toHaveBeenCalled();
+      expect(mockOnNodesChange).not.toHaveBeenCalled();
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    });
+
+    it("saves a draft's positions without calling ensureDraft", async () => {
+      useAgentPlaygroundStore.setState({ currentAgent: DRAFT_AGENT });
+      renderGraphView();
+
+      await dragNode();
+
+      expect(mockEnsureDraft).not.toHaveBeenCalled();
+      expect(mockUpdateNodeApi).toHaveBeenCalledTimes(1);
+      expect(mockUpdateNodeApi).toHaveBeenCalledWith({
+        graphId: "g1",
+        versionId: "v-draft",
+        nodeId: "n1",
+        data: { position: { x: 10, y: 20 } },
+      });
+    });
+
+    it("puts the nodes back and saves nothing when the discard dialog is cancelled or no draft is created", async () => {
+      useAgentPlaygroundStore.setState({ currentAgent: SAVED_AGENT });
+      mockEnsureDraft.mockResolvedValue(false);
+      renderGraphView();
+
+      await dragNode();
+
+      expect(mockEnsureDraft).toHaveBeenCalledTimes(1);
+      expect(mockOnNodesChange).toHaveBeenCalledWith([
+        { type: "position", id: "n1", position: { x: 0, y: 0 } },
+      ]);
+      expect(mockUpdateNodeApi).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      {
+        name: "an existing draft",
+        state: { currentAgent: DRAFT_AGENT },
+        ensureDraftCalls: 0,
+      },
+      {
+        name: "an agent whose draft is still being created",
+        state: {
+          currentAgent: { ...SAVED_AGENT, is_draft: true },
+          _isDraftCreating: true,
+        },
+        ensureDraftCalls: 1,
+      },
+    ])(
+      "$name: a failed position save puts the nodes back and shows an error",
+      async ({ state, ensureDraftCalls }) => {
+        useAgentPlaygroundStore.setState(state);
+        mockEnsureDraft.mockImplementation(async () => {
+          useAgentPlaygroundStore.setState({
+            currentAgent: DRAFT_AGENT,
+            _isDraftCreating: false,
+          });
+          return true;
+        });
+        mockUpdateNodeApi.mockRejectedValue(new Error("save failed"));
+        renderGraphView();
+
+        await dragNode();
+
+        expect(mockEnsureDraft).toHaveBeenCalledTimes(ensureDraftCalls);
+        expect(mockUpdateNodeApi).toHaveBeenCalledTimes(1);
+        expect(mockOnNodesChange).toHaveBeenCalledWith([
+          { type: "position", id: "n1", position: { x: 0, y: 0 } },
+        ]);
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Failed to save positions",
+          { variant: "error" },
+        );
+      },
+    );
   });
 
   // ---- onConnectStart / onConnectEnd ----

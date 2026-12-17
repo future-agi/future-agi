@@ -105,8 +105,11 @@ class PerformanceView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        user_organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        user_organization = getattr(request, "organization", None)
+        if user_organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:
@@ -220,8 +223,11 @@ class PerformanceDetailsView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:
@@ -446,8 +452,11 @@ class PerformanceDetailsExport(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:

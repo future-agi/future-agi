@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 import types
 from typing import Any
+from unittest.mock import patch
+from urllib.parse import quote
 
 try:
     from channels.testing import WebsocketCommunicator
@@ -27,21 +29,50 @@ except ModuleNotFoundError as exc:
     from channels.testing import WebsocketCommunicator
 
 
-async def graph_socket(token: str) -> WebsocketCommunicator:
-    """Connect to the real graph route through ``tfc.asgi.application``."""
+def _load_asgi_application() -> Any:
+    """Import ``tfc.asgi.application`` without turning on process-global OTel.
 
-    from tfc.asgi import application
+    ``tfc/asgi.py`` runs ``init_telemetry`` and ``instrument_for_django()``
+    at import time when OTel is enabled, which inserts OpenTelemetry's
+    ``SqlCommenter`` middleware (appending raw ``str`` SQL entries to
+    ``connection.queries_log`` on debug cursors) and instruments psycopg and
+    HTTP clients for the remainder of the pytest worker. Stub
+    ``init_telemetry`` during the import, matching the other ASGI tests.
+    """
+    if "tfc.asgi" in sys.modules:
+        return sys.modules["tfc.asgi"].application
+    with patch("tfc.telemetry.init_telemetry", return_value=None):
+        from tfc.asgi import application
 
-    communicator = WebsocketCommunicator(application, f"/ws/graphs/?token={token}")
+        return application
+
+
+async def connect_socket(token: str) -> WebsocketCommunicator:
+    """Connect to the real ``/ws/connect/`` route through ``tfc.asgi.application``."""
+
+    application = _load_asgi_application()
+    communicator = WebsocketCommunicator(
+        application,
+        "/ws/connect/",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
+    )
     connected, detail = await communicator.connect()
-    assert connected, f"graph websocket was rejected: {detail!r}"
+    assert connected, f"connect websocket was rejected: {detail!r}"
     return communicator
 
 
+graph_socket = connect_socket
+
+
 async def receive_close_code(
-    communicator: WebsocketCommunicator, *, timeout: float = 0.2
+    communicator: WebsocketCommunicator, *, timeout: float = 2.0
 ) -> int | None:
-    """Return a close code, or ``None`` when the socket remains open."""
+    """Return a close code, or ``None`` when the socket remains open.
+
+    Callers expect the socket to close, and the consumer reads the database
+    before it closes, so the wait allows for a busy test run. A test that
+    expects no frame at all uses ``no_outbound_frame``, which stays short.
+    """
 
     try:
         message: dict[str, Any] = await communicator.receive_output(timeout=timeout)

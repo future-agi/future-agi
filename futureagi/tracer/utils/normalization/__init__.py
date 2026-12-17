@@ -111,6 +111,16 @@ def normalize_attributes(
         ) in (None, "none"):
             result["fi.usage.contribution"] = "none"
             result["fi.usage.scope"] = "turn"
+    else:
+        # Honor OTel GenAI gen_ai.conversation.id as a generic session fallback
+        # when no named profile matches and session.id is absent or empty.
+        session = result.get("gen_ai.conversation.id")
+        if (
+            not result.get("session.id")
+            and isinstance(session, str)
+            and 0 < len(session.encode("utf-8")) <= 4096
+        ):
+            result["session.id"] = session
 
     if result.get("fi.usage.contribution") == "none":
         for key in list(result):

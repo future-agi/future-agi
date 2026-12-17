@@ -7,9 +7,10 @@ remain intact. Work is bounded by runs/tasks; source data is never scanned.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from functools import partial
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
@@ -21,7 +22,10 @@ from django.utils import timezone
 from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
+
+if TYPE_CHECKING:
+    from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
 BATCH_SIZE = 200
@@ -284,7 +288,9 @@ def _retire_insight(run_id, organization_id) -> bool:
         if run is None:
             return False
         now = timezone.now()
-        InsightUnit.objects.filter(run_id=run_id).delete()
+        # Soft delete only (cos-1202-ee-retention-soft-delete): the run is
+        # marked deleted and its units stay; every unit read goes through a
+        # live (deleted=False) run.
         InsightRun._base_manager.using("default").filter(id=run_id).update(
             deleted=True,
             deleted_at=now,
@@ -351,9 +357,9 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             return 0
         now = timezone.now()
         if run is not None:
-            InstantEvalRun.objects.filter(pk=run.pk).update(
-                cancelled_at=now, answers_version=F("answers_version") + 1
-            )
+            ended = InstantEvalRun.objects.filter(pk=run.pk)
+            ended.filter(cancelled_at__isnull=True).update(cancelled_at=now)
+            ended.update(answers_version=F("answers_version") + 1)
         # Reads resolve the task before consulting a cache. Keeping a tombstone
         # also prevents a retry/resume from materializing the removed data again.
         EvalTask._base_manager.filter(pk=task_id).update(
@@ -362,12 +368,82 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             updated_at=now,
             status=EvalTaskStatus.DELETED,
         )
-        InstantEvalAnswer.objects.filter(task_id=task_id).delete()
-        InstantEvalRow.objects.filter(task_id=task_id).delete()
+        # Soft delete only: rows and answers stay; every read resolves the
+        # task (deleted=False) first.
         from tracer.services.project_deletion import _pause_eval_task_workflows
 
         transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
     return 1
+
+
+@primary_required
+def retire_instant_tasks_for_spans(
+    project: Project, sources: list[tuple[str, UUID]]
+) -> None:
+    """Match a span copy by its row ID and, when recorded, its source trace."""
+    spans_by_trace: dict[UUID, list[str]] = defaultdict(list)
+    for span_id, trace_id in sources:
+        spans_by_trace[trace_id].append(span_id)
+
+    copied = Q(
+        Q(trace_id__isnull=True) | Q(trace_id=""),
+        row_id__in=[span_id for span_id, _ in sources],
+    )
+    for trace_id, span_ids in spans_by_trace.items():
+        copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
+
+    task_ids = (
+        InstantEvalRow.objects.filter(
+            copied, task__project_id=project.pk, task__deleted=False, unit="spans"
+        )
+        .order_by("task_id")
+        .values_list("task_id", flat=True)
+        .distinct()
+    )
+    for task_id in task_ids.iterator(chunk_size=BATCH_SIZE):
+        _retire_instant_task(task_id, organization_id=project.organization_id)
+
+
+@primary_required
+def end_instant_runs(task_ids) -> list[str]:
+    """End the Instant eval runs of eval tasks a user is deleting.
+
+    ``task_ids`` are tasks the caller has already scoped to the request; call
+    this in the transaction that deletes them, before the task rows change.
+    As in retirement, each run is marked cancelled (an earlier cancel keeps
+    its time) and its cached answers go stale, so no read serves them again.
+    A run still pending or running has its workflow told to pause once the
+    deletion commits; a finished or cancelled run has none left reading. Rows
+    and answers stay, reachable only through the deleted task.
+
+    Returns the ids of the tasks whose workflows are told to pause."""
+    ids = _uuids(task_ids)
+    if not ids:
+        return []
+    with transaction.atomic():
+        # Lock the runs before the tasks change, as retirement does.
+        runs = list(
+            InstantEvalRun.objects.select_for_update(of=("self",))
+            .filter(eval_task_id__in=ids)
+            .order_by("pk")
+            .values_list("pk", "eval_task_id", "cancelled_at")
+        )
+        if not runs:
+            return []
+        ended = InstantEvalRun.objects.filter(pk__in=[run[0] for run in runs])
+        ended.filter(cancelled_at__isnull=True).update(cancelled_at=timezone.now())
+        ended.update(answers_version=F("answers_version") + 1)
+        live = [task_id for _, task_id, cancelled_at in runs if cancelled_at is None]
+        active = EvalTask._base_manager.filter(
+            pk__in=live,
+            status__in=(EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING),
+        )
+        paused = [str(task_id) for task_id in active.values_list("pk", flat=True)]
+        if paused:
+            from tracer.services.project_deletion import _pause_eval_task_workflows
+
+            transaction.on_commit(partial(_pause_eval_task_workflows, paused))
+    return paused
 
 
 @primary_required
@@ -379,9 +455,13 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
     cutoff = source_time(cutoff)
     if cutoff is None:
         raise ValueError("A retention cutoff must be a datetime")
-    rows = InstantEvalRow.objects.filter(
-        task__project__organization_id=organization_id
-    ).filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+    # Rows stay after their task is marked deleted, so only live tasks are
+    # candidates; that is also what ends the loop.
+    rows = (
+        InstantEvalRow.objects.filter(task__project__organization_id=organization_id)
+        .filter(task__deleted=False)
+        .filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+    )
     while True:
         tasks = list(
             rows.order_by("task_id")
@@ -392,10 +472,8 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             break
         for task_id in tasks:
             if not _retire_instant_task(task_id, organization_id=organization_id):
-                # Legacy rows can precede their InstantEvalRun record. They are
-                # still copied source data and must not survive its cutoff.
-                InstantEvalAnswer.objects.filter(row__task_id=task_id).delete()
-                InstantEvalRow.objects.filter(task_id=task_id).delete()
+                # Legacy rows can precede their InstantEvalRun record. Their
+                # task is marked deleted like any other; the rows stay.
                 EvalTask._base_manager.filter(
                     pk=task_id, project__organization_id=organization_id
                 ).update(deleted=True, deleted_at=timezone.now())
@@ -420,8 +498,10 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
                     )
                 )
             )
+            # Units stay after a run is marked deleted, so they select only a
+            # live run; a deleted run is still picked up by its payload.
             .filter(
-                Q(has_units=True)
+                Q(has_units=True, deleted=False)
                 | ~Q(result={})
                 | Q(settings__has_key="taxonomy")
                 | Q(progress__has_key="recent")
@@ -455,21 +535,11 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         expired = (
             InsightRun._base_manager.using("default")
             .filter(organization_id=organization_id, source_created_at__lt=cutoff)
-            .annotate(
-                has_units=Exists(
-                    InsightUnit.objects.filter(run_id=OuterRef("pk")).exclude(
-                        content="",
-                        excerpt="",
-                        summary="",
-                        lens_answer="",
-                        label="",
-                        facets={},
-                    )
-                )
-            )
+            # Units stay after a run is marked deleted, so they no longer select
+            # it. A live run, or a deleted one still carrying a copied payload,
+            # is retired; retirement clears that payload, which ends the loop.
             .filter(
                 Q(deleted=False)
-                | Q(has_units=True)
                 | ~Q(result={})
                 | Q(settings__has_key="taxonomy")
                 | Q(progress__has_key="recent")
@@ -486,6 +556,42 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             ids, organization_id=organization_id
         )
     return counts
+
+
+@primary_required
+def fence_analysis_sources(project: Project) -> int:
+    """Advance the project's source epoch and retire its in-flight Instant runs.
+
+    Source deletion calls this once per project before its copy sweeps. A run
+    still reading source data has no copy to match yet, so every pending or
+    running Instant run of the project is retired here.
+    """
+    from tracer.models.project import Project
+
+    # Writers lock project before run and compare the epoch captured before
+    # reading. This also fences the first write, when no copied rows exist.
+    # Under an outer transaction this lock deliberately remains held until its
+    # commit; no Insights path takes a project lock after config/run locks.
+    Project._base_manager.using("default").filter(pk=project.pk).update(
+        analysis_source_generation=F("analysis_source_generation") + 1
+    )
+    active = InstantEvalRun.objects.filter(
+        project_id=project.pk,
+        cancelled_at__isnull=True,
+        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
+    )
+    instant_count = 0
+    while True:
+        task_ids = list(
+            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
+        )
+        if not task_ids:
+            break
+        for task_id in task_ids:
+            instant_count += _retire_instant_task(
+                task_id, organization_id=project.organization_id
+            )
+    return instant_count
 
 
 @primary_required
@@ -543,29 +649,7 @@ def retire_analysis_sources(
                 project_id=str(project_id),
                 exc_info=True,
             )
-    # Writers lock project before run and compare the epoch captured before
-    # reading. This also fences the first write, when no copied rows exist.
-    # Under an outer transaction this lock deliberately remains held until its
-    # commit; no Insights path takes a project lock after config/run locks.
-    Project._base_manager.using("default").filter(pk=project_id).update(
-        analysis_source_generation=F("analysis_source_generation") + 1
-    )
-    active = InstantEvalRun.objects.filter(
-        project_id=project_id,
-        cancelled_at__isnull=True,
-        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
-    )
-    instant_count = 0
-    while True:
-        task_ids = list(
-            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
-        )
-        if not task_ids:
-            break
-        for task_id in task_ids:
-            instant_count += _retire_instant_task(
-                task_id, organization_id=project.organization_id
-            )
+    instant_count = fence_analysis_sources(project)
     copied_sources = (
         Q(unit="traces", row_id__in=trace_ids)
         | Q(trace_id__in=trace_ids)
@@ -580,7 +664,7 @@ def retire_analysis_sources(
     if unproven_sessions:
         copied_sources = Q()
     rows = (
-        InstantEvalRow.objects.filter(task__project_id=project_id)
+        InstantEvalRow.objects.filter(task__project_id=project_id, task__deleted=False)
         .alias(
             source_session_deleted=RawSQL(
                 "source_session_ids ?| %s", [session_ids], output_field=BooleanField()
@@ -610,7 +694,7 @@ def retire_analysis_sources(
     if unproven_sessions:
         predicate = Q()
     units = (
-        InsightUnit.objects.filter(run__project_id=project_id)
+        InsightUnit.objects.filter(run__project_id=project_id, run__deleted=False)
         .alias(
             source_deleted=RawSQL(
                 "(metrics -> 'source_trace_ids') ?| %s OR (metrics -> 'source_session_ids') ?| %s",

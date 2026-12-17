@@ -1,5 +1,6 @@
 eval_id: 125
 name: fid_score
+display_name: "Fid Score"
 description: Computes the Frechet Inception Distance (FID) between two sets of images. FID measures the similarity between
   two distributions of images - lower scores indicate more similar distributions.
 criteria: Check if the generated images are similar to the reference images based on FID score. Lower FID scores indicate

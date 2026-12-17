@@ -1,3 +1,7 @@
+import re
+from http import HTTPStatus
+from typing import Any
+
 import requests as http_requests
 import structlog
 from django.db import DataError, transaction
@@ -5,11 +9,16 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
+from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.provider_credential import (
     REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
@@ -28,6 +37,7 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_org_config,
@@ -37,6 +47,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
     without_secret_keys,
 )
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -45,7 +57,13 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+    record_discovery_result,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -59,13 +77,64 @@ _DEFAULT_API_PATH_PREFIX = "/v1"
 # Decider, a custom System One endpoint), and the gateway's alias for it.
 _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
+_DEEPGRAM_API_FORMAT = "deepgram"
+_DEEPGRAM_BASE_URL = "https://api.deepgram.com"
+
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
-# The listing errors whose text is shown: the URL checks' fixed messages,
-# which carry no part of the URL or key.
+_RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
+
+_INVALID_CREDENTIAL_FORMAT_ERROR = "Invalid credential format."
+_HEADER_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# The listing errors whose text is shown: fixed messages that carry no part of
+# the URL or credential value.
 _LISTING_URL_ERRORS = frozenset(
-    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+    {
+        PROVIDER_URL_ERROR,
+        PROVIDER_PRIVATE_URL_ERROR,
+        _BLOCKED_CONNECTION_ERROR,
+        _INVALID_CREDENTIAL_FORMAT_ERROR,
+    }
 )
+
+
+def _validate_header_api_key(api_key: object) -> None:
+    """Reject keys unsafe to send in an HTTP header before any network call."""
+    if (
+        not isinstance(api_key, str)
+        or not api_key
+        or api_key != api_key.strip()
+        or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
+    ):
+        raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
+
+
+# Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
+# with 401 or 403.
+_GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
+
+
+def _google_key_rejected(response):
+    """Whether a Google error body gives the key itself as the reason.
+
+    Only each detail's ``reason`` is read; the body is neither logged nor
+    returned.
+    """
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        # A malformed or deeply nested body is not a key rejection, and this
+        # runs inside the caller's error handler, so it must not raise.
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    reasons = {
+        str(item["reason"])
+        for item in (details if isinstance(details, list) else [])
+        if isinstance(item, dict) and item.get("reason")
+    }
+    return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -147,19 +216,136 @@ def _resolve_saved_secrets(instance, data, moves):
     return data, {**decrypted, **migrated}
 
 
-class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+def _keep_server_discovery(instance, data, moves):
+    """``data`` with the server's model-discovery keys in ``extra_config``:
+    what the client sent under those names is dropped, the stored listing is
+    kept, and a credential moved to a new destination loses it, since its
+    old catalog no longer describes it."""
+    if "extra_config" not in data and not moves:
+        return data
+    stored = instance.extra_config if isinstance(instance.extra_config, dict) else {}
+    kept = (
+        {}
+        if moves
+        else {k: v for k, v in stored.items() if k in DISCOVERY_EXTRA_CONFIG_KEYS}
+    )
+    base = data["extra_config"] if "extra_config" in data else stored
+    data = dict(data)
+    data["extra_config"] = {**clear_discovery_result(base or {}), **kept}
+    return data
+
+
+# How many pages of one provider model listing are read. A listing with
+# more pages than this is shown, but is never stored as the catalog.
+_MAX_LISTING_PAGES = 20
+
+
+class ModelListing(list):
+    """Sorted model ids from a provider listing. ``complete`` is False when
+    the provider said there were more pages than could be read."""
+
+    complete = True
+
+
+def _read_listing(http, url, headers, timeout, page_ids, next_page):
+    """Every page of a provider model listing. ``page_ids(body)`` gives one
+    page's ids; ``next_page(body)`` gives ``(more, query)``: whether the
+    provider has more, and the query that asks for the next page."""
+    ids: list = []
+    query: dict = {}
+    for _ in range(_MAX_LISTING_PAGES):
+        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout}
+        if query:
+            kwargs["params"] = query
+        resp = http.get(url, **kwargs)
+        resp.raise_for_status()
+        body = resp.json()
+        ids.extend(page_ids(body))
+        more, next_query = next_page(body)
+        if not more:
+            return ModelListing(sorted(set(ids)))
+        if not next_query or next_query == query:
+            break
+        query = next_query
+    listing = ModelListing(sorted(set(ids)))
+    listing.complete = False
+    return listing
+
+
+def _cursor_page(body, cursor_field, param):
+    # Anthropic and OpenAI-style lists: has_more plus the last id as cursor.
+    if not isinstance(body, dict) or body.get("has_more") is not True:
+        return False, {}
+    cursor = body.get(cursor_field)
+    return True, ({param: cursor} if isinstance(cursor, str) and cursor else {})
+
+
+def _token_page(body, token_field, param):
+    # Gemini and Cohere lists: a next-page token, absent on the last page.
+    token = body.get(token_field) if isinstance(body, dict) else None
+    if isinstance(token, str) and token:
+        return True, {param: token}
+    return False, {}
+
+
+def models_complete(models):
+    """Whether a listing read every page the provider has."""
+    return getattr(models, "complete", True) is True
+
+
+class AgentccProviderCredentialViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccProviderCredentialSerializer
     queryset = AgentccProviderCredential.no_workspace_objects.all()
     _gm = GeneralMethods()
 
-    def get_queryset(self):
-        organization = getattr(self.request, "organization", None)
-        queryset = AgentccProviderCredential.no_workspace_objects.filter(deleted=False)
-        if organization is None:
-            return queryset.none()
+    # Model discovery (fetch_models) stays with the role
+    # GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {"create", "update", "partial_update", "destroy", "rotate"}
+    )
 
-        queryset = queryset.filter(organization=organization)
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; these
+        # writes also need an organization Owner or Admin. Support sessions
+        # may not perform writes.
+        permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+    def get_queryset(self):
+        """The organization's provider credentials this request's workspace reads.
+
+        A credential with no workspace is an organization-level setting that
+        every member of the organization reads from any workspace. One tagged
+        with a workspace is read only from that workspace. A request with no
+        workspace follows the shared no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every credential of the organization, anyone else reads none.
+
+        Retrieve, update, rotate, destroy and fetch_models look the
+        credential up through this queryset, so they reach the same rows.
+        """
+        if getattr(self.request, "organization", None) is None:
+            return AgentccProviderCredential.no_workspace_objects.none()
+
+        # The same scope the Gateway Providers page lists and edits by name
+        # (gateway.py ``_providers_in_scope``): organization-level rows plus
+        # the request workspace's, or every row for an organization Admin or
+        # Owner with no workspace.
+        queryset = _providers_in_scope(
+            self.request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=self.request.organization, deleted=False
+            ),
+        )
         provider = self.request.query_params.get("provider_name")
         if provider:
             queryset = queryset.filter(provider_name=provider)
@@ -203,9 +389,17 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 deleted=False,
             ).first()
             if existing:
+                name = data["provider_name"]
+                # Provider names are unique within the organization. The update
+                # hint is only for a credential this request reads; one in
+                # another workspace is reported as a name already in use.
+                if self.get_queryset().filter(pk=existing.pk).exists():
+                    return self._gm.bad_request(
+                        f"Provider '{name}' already has a credential. "
+                        "Use PATCH to update or rotate."
+                    )
                 return self._gm.bad_request(
-                    f"Provider '{data['provider_name']}' already has a credential. "
-                    f"Use PATCH to update or rotate."
+                    f"Provider name '{name}' is already in use in this organization."
                 )
             try:
                 ensure_provider_base_url_allowed(data.get("base_url", ""))
@@ -215,9 +409,11 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             encrypted = CredentialManager.encrypt(data["credentials"])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
+                    workspace=getattr(request, "workspace", None),
                     provider_name=data["provider_name"],
                     display_name=data.get("display_name", ""),
                     encrypted_credentials=encrypted,
@@ -227,7 +423,8 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                     default_timeout_seconds=data.get("default_timeout_seconds", 60),
                     max_concurrent=data.get("max_concurrent", 100),
                     conn_pool_size=data.get("conn_pool_size", 100),
-                    extra_config=data.get("extra_config", {}),
+                    # The model-discovery keys are written by the server only.
+                    extra_config=clear_discovery_result(data.get("extra_config", {})),
                 )
                 # Measured as the gateway would receive it: a row it would
                 # leave out, or one that takes the organization over its
@@ -261,7 +458,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         re-key that landed after the first read is what gets compared.
         """
         try:
-            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+            return self.get_queryset().select_for_update(of=("self",)).get(pk=scoped.pk)
         except AgentccProviderCredential.DoesNotExist:
             raise NotFound() from None
 
@@ -286,6 +483,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 return self._gm.bad_request(str(e))
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 instance = self._lock_scoped(scoped)
                 serializer = AgentccProviderCredentialUpdateSerializer(
                     instance, data=request.data
@@ -319,6 +517,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 data, migrated_credentials = _resolve_saved_secrets(
                     instance, data, moves
                 )
+                data = _keep_server_discovery(instance, data, moves)
                 before = measure_org_payload(instance.organization_id)
 
                 safe_fields = {
@@ -379,10 +578,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
     def destroy(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            instance.deleted = True
-            instance.deleted_at = timezone.now()
-            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            scoped = self.get_object()
+            with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
+                instance = self._lock_scoped(scoped)
+                instance.deleted = True
+                instance.deleted_at = timezone.now()
+                instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             # Never refused: removing a provider only shrinks the config. The
             # push reports it not synced while the organization is still over
             # its size limit, or the last bulk sync left it out.
@@ -408,6 +610,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 # Checked on the row as it is now, not as first read, and on
                 # the values as sent: an older mask can end in a space or
                 # line break that trimming would take away.
@@ -483,11 +686,10 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if organization is None:
                 return self._gm.bad_request("Organization context is required")
 
-            cred = AgentccProviderCredential.no_workspace_objects.filter(
-                provider_name=provider_name,
-                organization=organization,
-                deleted=False,
-            ).first()
+            # Looked up through get_queryset: a credential this request does
+            # not read (one tagged with another workspace, say) answers as if
+            # none were saved.
+            cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
@@ -512,6 +714,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 api_format = cred.api_format
                 api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
+
+        if request.data.get("saved_models_only"):
+            if cred is None:
+                msg = (
+                    f"No saved credential found for provider '{provider_name}'."
+                    if provider_name
+                    else "provider_name is required"
+                )
+                return self._gm.bad_request(msg)
+            return self._gm.success_response({"models": saved_models})
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
@@ -558,17 +770,38 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         if api_format in _SYSTEM_ONE_API_FORMATS:
             return self._gm.success_response({"models": saved_models})
 
+        # A key of the caller's own is only listed where the request, or the
+        # saved row, says. With no base URL the listing would fall back to a
+        # vendor's default host (OpenAI's for the openai format), whatever
+        # provider the key is for.
+        if not uses_saved_key and not base_url:
+            return self._gm.bad_request(_RAW_KEY_NEEDS_BASE_URL)
+
         try:
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
-            return self._gm.success_response({"models": models})
+            # A listing made with the saved credential, at its saved
+            # destination, is that credential's catalog: store it.
+            # A key sent with the request lists for someone else's key or a
+            # create in progress, and stores nothing.
+            # A partial listing (more pages than were read) is shown but not
+            # stored, so the bundled ids it would hide stay choosable.
+            if uses_saved_key and cred is not None and models_complete(models):
+                try:
+                    record_discovery_result(cred, models)
+                except DataError as e:
+                    logger.warning(
+                        "provider_model_discovery_not_saved", **error_log_fields(e)
+                    )
+            return self._gm.success_response({"models": list(models)})
         except (ValueError, ConnectionError) as e:
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
             # the Gemini listing sends it in the URL), so its class stands in.
-            if str(e) in _LISTING_URL_ERRORS:
-                return self._gm.bad_request(str(e))
+            for message in _LISTING_URL_ERRORS:
+                if e.args == (message,):
+                    return self._gm.bad_request(message)
             logger.warning(
                 "fetch_models_refused",
                 provider_name=provider_name,
@@ -579,21 +812,48 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 f"Failed to fetch models from provider ({type(e).__name__})."
             )
         except Exception as e:
+            # Requests wraps a read timeout during response body consumption
+            # in ConnectionError rather than raising its Timeout subclass.
+            if isinstance(e, http_requests.Timeout) or (
+                isinstance(e, http_requests.ConnectionError)
+                and isinstance(e.__context__, ReadTimeoutError)
+            ):
+                logger.warning("fetch_models_timeout")
+                return self._gm.custom_error_response(
+                    504,
+                    "Model lookup timed out. Check the provider's base URL and try "
+                    "again, or enter model IDs manually.",
+                    code="provider_timeout",
+                )
             # The class and status only: an HTTP error's text carries the
             # request URL, and the Gemini listing sends the key in its query.
             response = getattr(e, "response", None)
+            status = getattr(response, "status_code", None)
             logger.warning(
-                "fetch_models_error",
-                provider_name=provider_name,
-                api_format=api_format,
-                base_url=base_url,
-                error_type=type(e).__name__,
-                status_code=getattr(response, "status_code", None),
+                "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
-            # Never expose raw exception message — may contain credentials/URLs
-            return self._gm.success_response(
-                {"models": [], "error": "Failed to fetch models from provider"}
+            # Deepgram answers a key that is not valid with 401 (a 403 on its
+            # projects check is a valid usage-only key and lists models). That
+            # key gets an empty list with the listing's error, not a 502.
+            if api_format == _DEEPGRAM_API_FORMAT and status == HTTPStatus.UNAUTHORIZED:
+                return self._gm.success_response(
+                    {"models": [], "error": "Failed to fetch models from provider"}
+                )
+            if status in (401, 403) or (
+                status == 400 and _google_key_rejected(response)
+            ):
+                return self._gm.custom_error_response(
+                    502,
+                    "Provider denied model lookup. Check the API key and permissions.",
+                    code="provider_auth_rejected",
+                )
+            message = (
+                "Model list not found. Check the provider's base URL and API path."
+                if status == 404
+                else "Could not load the provider's models. Check the base URL or "
+                "enter model IDs manually."
             )
+            return self._gm.custom_error_response(502, message)
 
     def _fetch_models_from_provider(
         self, provider_name, base_url, api_key, api_format, api_path_prefix=None
@@ -613,7 +873,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         if api_format == "azure":
             return []
 
-        timeout = 15
+        _validate_header_api_key(api_key)
+
+        timeout = (3.05, 15)  # Connect, then read (seconds).
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
         # (including DNS rebinding).
@@ -631,6 +893,32 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         else:
             http = http_requests
 
+        if api_format == _DEEPGRAM_API_FORMAT:
+            # Deepgram's /v1/models is public, so /v1/projects validates the key.
+            # 403 proves the key authenticated without project:read scope.
+            # Empty prefix mirrors the gateway joining /v1/listen and /v1/speak.
+            deepgram_base_url = base_url or _DEEPGRAM_BASE_URL
+            headers = {"Authorization": f"Token {api_key}"}
+            projects_response = http.get(
+                _join_api_endpoint(deepgram_base_url, "", "/v1/projects"),
+                headers=headers,
+                timeout=timeout,
+            )
+            if projects_response.status_code != HTTPStatus.FORBIDDEN:
+                projects_response.raise_for_status()
+            response = http.get(
+                _join_api_endpoint(deepgram_base_url, "", "/v1/models"),
+                headers=headers,
+                timeout=timeout,
+            )
+            response.raise_for_status()
+            catalogue = response.json()
+            transcription_models = {
+                entry["canonical_name"] for entry in catalogue["stt"] if entry["batch"]
+            }
+            speech_models = {entry["architecture"] for entry in catalogue["tts"]}
+            return sorted(transcription_models | speech_models)
+
         name = (provider_name or "").lower()
 
         if name == "anthropic" or api_format == "anthropic":
@@ -644,17 +932,14 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
+            return _read_listing(
+                http,
                 url,
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                },
-                timeout=timeout,
+                {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                timeout,
+                lambda data: [m["id"] for m in data.get("data", [])],
+                lambda data: _cursor_page(data, "last_id", "after_id"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            return sorted(m["id"] for m in data.get("data", []))
 
         if name in ("google", "gemini", "google_gemini") or api_format in (
             "gemini",
@@ -673,22 +958,26 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 "",
                 "/v1beta/models",
             )
-            resp = http.get(
+
+            def gemini_ids(data):
+                models = []
+                for m in data.get("models", []):
+                    mname = m.get("name", "")
+                    # Strip "models/" prefix
+                    if mname.startswith("models/"):
+                        mname = mname[len("models/") :]
+                    if mname:
+                        models.append(mname)
+                return models
+
+            return _read_listing(
+                http,
                 url,
-                params={"key": api_key},
-                timeout=timeout,
+                {"x-goog-api-key": api_key},
+                timeout,
+                gemini_ids,
+                lambda data: _token_page(data, "nextPageToken", "pageToken"),
             )
-            resp.raise_for_status()
-            data = resp.json()
-            models = []
-            for m in data.get("models", []):
-                mname = m.get("name", "")
-                # Strip "models/" prefix
-                if mname.startswith("models/"):
-                    mname = mname[len("models/") :]
-                if mname:
-                    models.append(mname)
-            return sorted(models)
 
         if name == "cohere":
             # Cohere native: /v1/models with Bearer auth. Stating "/v1" as the
@@ -700,23 +989,25 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 _DEFAULT_API_PATH_PREFIX,
                 "/models",
             )
-            resp = http.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            data = resp.json()
             # Cohere returns {"models": [{"name": "..."}]}; compat returns OpenAI shape.
-            if "data" in data:
-                return sorted(m["id"] for m in data["data"])
-            return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
+            return _read_listing(
+                http,
+                url,
+                {"Authorization": f"Bearer {api_key}"},
+                timeout,
+                lambda data: (
+                    [m["id"] for m in data["data"]]
+                    if "data" in data
+                    else [m["name"] for m in data.get("models", []) if m.get("name")]
+                ),
+                lambda data: _token_page(data, "next_page_token", "page_token"),
+            )
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
         # custom/self-hosted). For the openai format the version segment is the
         # provider's own, so discovery probes the URL the proxy will really use.
         # Every other format reaching here (a custom cohere row, bedrock with an
-        # api_key, deepgram, cartesia) is called without the stated prefix, so
+        # api_key, cartesia) is called without the stated prefix, so
         # it is listed at the default "/v1" whatever prefix the row states: a
         # change to that prefix needs no new key, and must not move the key.
         prefix = (
@@ -727,26 +1018,21 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         url = _join_api_endpoint(
             base_url or "https://api.openai.com/v1", prefix, "/models"
         )
-        resp = http.get(
+        return _read_listing(
+            http,
             url,
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
+            {"Authorization": f"Bearer {api_key}"},
+            timeout,
+            lambda data: [m["id"] for m in data.get("data", [])],
+            lambda data: _cursor_page(data, "last_id", "after"),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        return sorted(m["id"] for m in data.get("data", []))
 
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

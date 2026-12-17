@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 // temporal:7233 and agentcc-gateway:8080). evalBackground therefore adds only
 // the environment pins Distributed's backend and worker carry (requiredMockValues).
 import { E2E } from './env';
-import { containerEnvironment, gatewayFile, mockFile, requiredMockValues, requireSafe, validateEnvironmentEntries, validateGoogleFixtureMounts,
+import { containerEnvironment, gatewayFile, mockFile, mockWireFile, requiredMockValues, requireSafe, validateEnvironmentEntries, validateGoogleFixtureMounts,
   type MockStack, type MockTopology } from './managed-mock';
 
 // docker-compose.yml app: the gateway, the API it syncs from and Temporal share the container.
@@ -41,7 +41,7 @@ export function standaloneMockStack(evalBackground: boolean): MockStack {
     services: ['app', 'mock-llm', 'mock-google', 'postgres', 'clickhouse'],
     // docker-compose.yml maps code-executor to the in-app sandbox; the overlay adds
     // the agentcc-gateway alias for flows that register the Distributed gateway URL.
-    extraHosts: { app: ['agentcc-gateway:127.0.0.1', 'code-executor:127.0.0.1'] },
+    extraHosts: { app: ['agentcc-gateway:127.0.0.1'] },
     endpoints: [
       ['mock-google', '28443/tcp', E2E.googleMockUrl],
       ['app', '3000/tcp', E2E.appUrl], ['app', '8000/tcp', E2E.apiUrl], ['app', '8080/tcp', E2E.gatewayUrl],
@@ -59,6 +59,7 @@ export function standaloneMockStack(evalBackground: boolean): MockStack {
         ['app', destination, fileURLToPath(new URL(`../stack/backend/${source}`, import.meta.url))]),
       ['app', '/etc/futureagi/secrets/agentcc.yaml', gatewayFile],
       ['mock-llm', '/srv/server.mjs', mockFile, ['node', '/srv/server.mjs']],
+      ['mock-llm', '/srv/wire.mjs', mockWireFile],
     ],
     check: ({ selected }) => {
       validateGoogleFixtureMounts(selected.app, selected['mock-google']);

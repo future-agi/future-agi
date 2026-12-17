@@ -52,8 +52,8 @@ const DEFAULTS = {
     { id: "prompt", label: "Instructions", allowed: true, reason: null },
     { id: "code", label: "Code", allowed: false, reason: "Not in the repo" },
   ],
-  budget_credits: 1500,
-  budget_credits_max: 50000,
+  budget_credits: 15,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
@@ -719,9 +719,10 @@ describe("RunEpochDrawer: the review", () => {
       case_ids: [CASE_A],
       surfaces: ["prompt"],
       locked_paths: [],
-      budget_credits: 1500,
+      budget_credits: 15,
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
+      notify_me: true,
     });
     expect(() => SimulateApiAgentFixIssuesRunBody.parse(body)).not.toThrow();
   });

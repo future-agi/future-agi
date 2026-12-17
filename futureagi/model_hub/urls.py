@@ -101,6 +101,7 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -131,6 +132,7 @@ from model_hub.views.experiments import (
     GetRowDiffView,
     RunAdditionalEvaluationsView,
 )
+from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.metric import (
     AllMetricApiView,
@@ -231,6 +233,7 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
 
@@ -906,6 +909,11 @@ urlpatterns = [
         name="get-eval-structure",
     ),
     path(
+        "develops/<uuid:dataset_id>/column-runs/status/",
+        DatasetColumnRunsStatusView.as_view(),  # noqa: F405
+        name="dataset-column-runs-status",
+    ),
+    path(
         "develops/<uuid:dataset_id>/get_evals_list/",
         GetEvalsListView.as_view(),  # noqa: F405
         name="get-evals-list",
@@ -1041,6 +1049,16 @@ urlpatterns = [
         ExistingKnowledgeBaseView.as_view(),  # noqa: F405
         name="knowledge-base-files",
     ),
+    path(
+        "knowledge-base/readiness/",
+        KnowledgeBaseReadinessView.as_view(),  # noqa: F405
+        name="knowledge-base-readiness",
+    ),
+    path(
+        "knowledge-base/files/retry/",
+        KnowledgeBaseRetryIndexingView.as_view(),  # noqa: F405
+        name="knowledge-base-files-retry",
+    ),
     path("eval-playground/", EvalPlayGroundAPIView.as_view(), name="eval-playground"),
     path("eval-sdk-code/", EvalCodeSnippetAPIView.as_view(), name="eval-playground"),
     path(
@@ -1145,6 +1163,11 @@ urlpatterns = [
         "eval-templates/<uuid:template_id>/feedback-list/",
         EvalFeedbackListView.as_view(),
         name="eval-template-feedback-list",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/judge-agreement/",
+        JudgeAgreementView.as_view(),
+        name="eval-template-judge-agreement",
     ),
     path(
         "eval-templates/<uuid:template_id>/composite/",
@@ -1329,6 +1352,11 @@ urlpatterns = [
         ExperimentDerivedVariablesView.as_view(),
         name="experiments-v2-derived-variables",
     ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/schedule/",
+        ExperimentScheduleView.as_view(),
+        name="experiment-schedule",
+    ),
     # Experiment V2 Feedback
     path(
         "experiments/v2/<uuid:experiment_id>/feedback/get-template/",
@@ -1350,4 +1378,36 @@ urlpatterns = [
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
     ),
+    path(
+        "experiment-runs/compare/",
+        RunComparisonView.as_view(),
+        name="experiment-run-compare",
+    ),
+]
+from model_hub.views.dataset_folders import (  # noqa: E402
+    DatasetFoldersView,
+    DatasetFolderView,
+    MoveDatasetsToFolderView,
+)
+from model_hub.views.dataset_query import DatasetQueryView  # noqa: E402
+from model_hub.views.dataset_stars import DatasetStarView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/star/",
+        DatasetStarView.as_view(),
+        name="dataset-star",
+    ),
+    path("dataset-folders/", DatasetFoldersView.as_view(), name="dataset-folders"),
+    path(
+        "dataset-folders/move-datasets/",
+        MoveDatasetsToFolderView.as_view(),
+        name="dataset-folders-move",
+    ),
+    path(
+        "dataset-folders/<uuid:folder_id>/",
+        DatasetFolderView.as_view(),
+        name="dataset-folder",
+    ),
+    path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
 ]

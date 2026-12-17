@@ -10,7 +10,8 @@ This ensures OTel context (trace/span info) is propagated to the sync thread.
 
 from uuid import UUID
 
-from django.db import close_old_connections
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
@@ -87,23 +88,173 @@ def _analyze_graph_sync(graph_version_id: str) -> dict:
         close_old_connections()
 
 
+def _live_related(instance, field_name: str):
+    """Return the row ``instance`` points to through ``field_name``, or None
+    when ``instance`` is None or that row is missing or deleted."""
+    if instance is None:
+        return None
+    try:
+        related = getattr(instance, field_name)
+    except ObjectDoesNotExist:
+        return None
+    if related is None or related.deleted:
+        return None
+    return related
+
+
+def _run_links_allowed(graph_execution) -> bool:
+    """
+    Return whether a run may start, judged by the subgraph links it uses.
+
+    A top-level run needs every link of its version to be usable, with every
+    link nested inside, as activation requires (see ``version_links_usable``).
+    A child run needs its module node run and parent run to still exist, and
+    the parent run's graph to be allowed to run the child's version and every
+    link nested inside it (see ``can_reference_graph_version``). A missing or
+    deleted linked version is never usable.
+    """
+    from agent_playground.utils.graph_validation import can_reference_graph_version
+    from agent_playground.utils.reference_locks import version_links_usable
+
+    version = graph_execution.graph_version
+    if graph_execution.parent_node_execution_id is None:
+        return version_links_usable(version.id)
+    parent_node_execution = _live_related(graph_execution, "parent_node_execution")
+    parent_execution = _live_related(parent_node_execution, "graph_execution")
+    if parent_execution is None:
+        return False
+    owner_graph = parent_execution.graph_version.graph
+    return can_reference_graph_version(owner_graph, version)
+
+
+def _refuse_run(graph_execution) -> dict:
+    """
+    Mark a run refused at its input step, and the module node run that
+    started it, as FAILED with the fixed message. This step stores no input
+    and marks nothing as started, so no node runs from it. A run refused on
+    a later attempt keeps what an earlier attempt already recorded, such as
+    its start time and inputs. Returns the result of the input step.
+    """
+    from agent_playground.models import GraphExecution, NodeExecution
+    from agent_playground.models.choices import (
+        GraphExecutionStatus,
+        NodeExecutionStatus,
+    )
+    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+
+    now = timezone.now()
+    GraphExecution.no_workspace_objects.filter(id=graph_execution.id).update(
+        status=GraphExecutionStatus.FAILED,
+        completed_at=now,
+        error_message=REFERENCE_NOT_FOUND_MESSAGE,
+    )
+    parent_node_execution_id = graph_execution.parent_node_execution_id
+    if parent_node_execution_id is not None:
+        NodeExecution.no_workspace_objects.filter(id=parent_node_execution_id).update(
+            status=NodeExecutionStatus.FAILED,
+            completed_at=now,
+            error_message=REFERENCE_NOT_FOUND_MESSAGE,
+        )
+    activity.logger.warning(
+        f"Run refused before start: graph_execution={graph_execution.id}"
+    )
+    return _run_refusal(str(graph_execution.id))
+
+
+def _run_refusal(graph_execution_id: str) -> dict:
+    """The result of an input step that refused its run before start."""
+    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+
+    return {
+        "graph_execution_id": graph_execution_id,
+        "all_valid": False,
+        "injected_count": 0,
+        "status": "FAILED",
+        "error": REFERENCE_NOT_FOUND_MESSAGE,
+    }
+
+
+def _load_run(graph_execution_id: str):
+    """Return a live run row read from the primary, with the rows its link
+    check uses, or None when it is missing or deleted."""
+    from agent_playground.models import GraphExecution
+
+    return (
+        GraphExecution.no_workspace_objects.using("default")
+        .select_related(
+            "graph_version__graph",
+            "parent_node_execution__graph_execution__graph_version__graph",
+        )
+        .filter(id=UUID(graph_execution_id))
+        .first()
+    )
+
+
 def _inject_inputs_sync(
     graph_execution_id: str,
     graph_version_id: str,
     input_payload: dict,
     topology_data: dict | None = None,
 ) -> dict:
-    """Synchronous implementation of inject_inputs."""
+    """Synchronous implementation of inject_inputs.
+
+    Before any input is stored, the run's subgraph links are checked again
+    on the primary (see ``_run_links_allowed``); a run they refuse fails
+    with the fixed message. A run refused that way is never started later,
+    by a retry or a new attempt, even when its links can be used again by
+    then. A run whose row cannot be read gets the same refusal, and nothing
+    is written.
+
+    This covers runs refused when they start. When a linked version is
+    deleted after its module node set up the inner run, this check is not
+    reached: the inner run fails at its analysis step, or is cancelled by
+    the delete, and its module node run does not record the fixed message.
+    """
     close_old_connections()
 
     try:
         from agent_playground.models import GraphExecution
+        from agent_playground.models.choices import GraphExecutionStatus
         from agent_playground.services.engine import GraphTopology, inject_graph_inputs
+        from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+        from tfc.routers import force_primary
 
-        # Mark execution as started
-        GraphExecution.no_workspace_objects.filter(id=UUID(graph_execution_id)).update(
-            started_at=timezone.now()
+        run = _load_run(graph_execution_id)
+        if run is None:
+            # The row is gone; it was read from the primary, so this is not a
+            # lagging copy. Nothing may start, and no row is updated.
+            from tfc.temporal.agent_playground.client import cancel_graph_execution
+
+            cancel_graph_execution(graph_execution_id)
+            return _run_refusal(graph_execution_id)
+        # Only _refuse_run writes the fixed message onto a run, so a run that
+        # carries it stays refused, also after an attempt that had started it.
+        refused = (
+            run.status == GraphExecutionStatus.FAILED
+            and run.error_message == REFERENCE_NOT_FOUND_MESSAGE
         )
+        if refused:
+            return _run_refusal(graph_execution_id)
+        same_version = run.graph_version_id == UUID(graph_version_id)
+        with force_primary():
+            allowed = same_version and _run_links_allowed(run)
+        if not allowed:
+            return _refuse_run(run)
+
+        # Child workflows are started by Temporal, not by the client starter.
+        # If cancellation preceded that start, stop here before executing nodes.
+        live = GraphExecution.no_workspace_objects.filter(id=UUID(graph_execution_id))
+        if not live.update(started_at=timezone.now()):
+            from tfc.temporal.agent_playground.client import cancel_graph_execution
+
+            cancel_graph_execution(graph_execution_id)
+            return {
+                "graph_execution_id": graph_execution_id,
+                "all_valid": False,
+                "injected_count": 0,
+                "status": "FAILED",
+                "error": "Graph execution no longer exists",
+            }
 
         topology = GraphTopology.from_dict(topology_data)
 
@@ -136,7 +287,6 @@ def _resolve_sinks(
     output_sink_configs: list | None,
     node_sink_overrides: dict | None,
     node_id: str,
-    config: dict,
 ) -> list:
     """Merge all sink sources into one flat list for a given node.
 
@@ -147,16 +297,31 @@ def _resolve_sinks(
             Passed from ExecuteGraphInput.node_sink_overrides. We pick out
             only the sinks for *this* node_id.
         node_id: The current node's ID — used to look up its overrides.
-        config: The node's Node.config from the database. May contain a
-            "_output_sinks" key with statically-configured sinks.
 
     Returns:
         Flat list of sink config dicts (each has "name" and "config" keys).
     """
     resolved = list(output_sink_configs or [])
     resolved += (node_sink_overrides or {}).get(node_id, [])
-    resolved += config.get("_output_sinks", [])
     return resolved
+
+
+def _resolve_graph_execution_id(
+    graph_execution_id: UUID | str | None,
+    metadata: dict | None,
+) -> UUID | None:
+    """Resolve graph_execution_id from explicit kwarg or metadata fallback."""
+    candidate = graph_execution_id
+    if candidate is None and isinstance(metadata, dict):
+        candidate = metadata.get("graph_execution_id")
+    if candidate is None:
+        return None
+    if isinstance(candidate, UUID):
+        return candidate
+    try:
+        return UUID(str(candidate))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def _call_sinks_safe(
@@ -167,12 +332,22 @@ def _call_sinks_safe(
     inputs: dict,
     outputs: dict,
     status: str,
-    metadata: dict,
+    graph_execution_id: UUID | str | None = None,
+    metadata: dict | None = None,
 ) -> None:
-    """Call output sinks if any are configured. Failures are logged, never raised."""
+    """Call output sinks if any are configured. Failures are logged, never raised.
+
+    Sinks get the run id as a typed field and as metadata["graph_execution_id"].
+    Callers may pass graph_execution_id as a keyword argument or inside metadata.
+    """
     if not resolved_sinks:
         return
     from agent_playground.services.engine.output_sink import call_sinks
+
+    resolved_exec_id = _resolve_graph_execution_id(graph_execution_id, metadata)
+    sink_metadata = dict(metadata or {})
+    if resolved_exec_id is not None:
+        sink_metadata["graph_execution_id"] = str(resolved_exec_id)
 
     call_sinks(
         sink_configs=resolved_sinks,
@@ -183,7 +358,8 @@ def _call_sinks_safe(
             "inputs": inputs,
             "outputs": outputs,
             "status": status,
-            "metadata": metadata,
+            "metadata": sink_metadata,
+            "graph_execution_id": resolved_exec_id,
         },
     )
 
@@ -244,7 +420,6 @@ def _execute_node_sync(
             output_sink_configs,
             node_sink_overrides,
             node_id,
-            config,
         )
 
         try:
@@ -285,7 +460,7 @@ def _execute_node_sync(
                 inputs=inputs,
                 outputs=outputs,
                 status="SUCCESS",
-                metadata={"graph_execution_id": graph_execution_id},
+                graph_execution_id=UUID(graph_execution_id),
             )
 
             # Mark as SUCCESS
@@ -314,7 +489,8 @@ def _execute_node_sync(
                 inputs=locals().get("inputs", {}),
                 outputs={},
                 status="FAILED",
-                metadata={"graph_execution_id": graph_execution_id, "error": str(e)},
+                graph_execution_id=UUID(graph_execution_id),
+                metadata={"error": str(e)},
             )
 
             # Mark as FAILED
@@ -406,7 +582,7 @@ def _mark_node_skipped_sync(
 
         # Call sinks with SKIPPED status so cells get error state
         resolved_sinks = _resolve_sinks(
-            output_sink_configs, node_sink_overrides, node_id, {}
+            output_sink_configs, node_sink_overrides, node_id
         )
         _call_sinks_safe(
             resolved_sinks,
@@ -416,10 +592,8 @@ def _mark_node_skipped_sync(
             inputs={},
             outputs={},
             status="SKIPPED",
-            metadata={
-                "graph_execution_id": graph_execution_id,
-                "error": reason,
-            },
+            graph_execution_id=UUID(graph_execution_id),
+            metadata={"error": reason},
         )
 
         return {
@@ -631,6 +805,112 @@ async def finalize_graph_execution_activity(
 # =============================================================================
 
 
+def _module_link_allowed(
+    parent_graph_execution_id: str, parent_graph_version_id: str, module_node
+) -> bool:
+    """
+    Return whether a parent run may start the version ``module_node`` links.
+
+    The parent run must still exist and run the version holding
+    ``module_node``, and its graph must be allowed to run the linked version
+    and every link nested inside it (see ``can_reference_graph_version``). A
+    missing or deleted linked version is never allowed. Everything is read
+    from the primary.
+    """
+    from agent_playground.models import GraphExecution
+    from agent_playground.utils.graph_validation import can_reference_graph_version
+    from tfc.routers import force_primary
+
+    with force_primary():
+        parent = (
+            GraphExecution.no_workspace_objects.using("default")
+            .select_related("graph_version__graph")
+            .filter(id=UUID(parent_graph_execution_id))
+            .first()
+        )
+        if parent is None:
+            return False
+        if parent.graph_version_id != UUID(parent_graph_version_id):
+            return False
+        if module_node.graph_version_id != parent.graph_version_id:
+            return False
+        owner_graph = parent.graph_version.graph
+        ref_version = module_node.ref_graph_version
+        return can_reference_graph_version(owner_graph, ref_version)
+
+
+def _module_refusal(module_node_id: str) -> dict:
+    """The result of a module setup step whose link was refused."""
+    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+
+    return {
+        "child_graph_execution_id": "",
+        "child_graph_version_id": "",
+        "module_node_id": module_node_id,
+        "status": "FAILED",
+        "error": REFERENCE_NOT_FOUND_MESSAGE,
+    }
+
+
+def _refuse_module_node(parent_graph_execution_id: str, module_node_id: str) -> dict:
+    """
+    Mark a module node run whose link may not be used as FAILED with the
+    fixed message. No child run is created and no input is stored. Returns
+    the result of the module setup step.
+    """
+    from agent_playground.models import Graph, GraphExecution, NodeExecution
+    from agent_playground.models.choices import NodeExecutionStatus
+    from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+
+    with transaction.atomic():
+        parent_graph_id = (
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(id=UUID(parent_graph_execution_id))
+            .values_list("graph_version__graph_id", flat=True)
+            .first()
+        )
+        if parent_graph_id is not None:
+            Graph.no_workspace_objects.using("default").select_for_update(
+                of=("self",)
+            ).filter(pk=parent_graph_id).exists()
+        parent_live = (
+            GraphExecution.no_workspace_objects.using("default")
+            .filter(
+                id=UUID(parent_graph_execution_id),
+                deleted=False,
+                graph_version__deleted=False,
+                graph_version__graph__deleted=False,
+            )
+            .exists()
+        )
+        now = timezone.now()
+        if parent_live:
+            NodeExecution.no_workspace_objects.update_or_create(
+                graph_execution_id=UUID(parent_graph_execution_id),
+                node_id=UUID(module_node_id),
+                defaults={
+                    "status": NodeExecutionStatus.FAILED,
+                    "completed_at": now,
+                    "error_message": REFERENCE_NOT_FOUND_MESSAGE,
+                },
+            )
+        else:
+            # Mark any pre-existing NodeExecution FAILED and soft-deleted without
+            # creating a new live row on an already-deleted parent execution.
+            NodeExecution.all_objects.using("default").filter(
+                graph_execution_id=UUID(parent_graph_execution_id),
+                node_id=UUID(module_node_id),
+            ).update(
+                status=NodeExecutionStatus.FAILED,
+                completed_at=now,
+                error_message=REFERENCE_NOT_FOUND_MESSAGE,
+                deleted=True,
+                deleted_at=now,
+            )
+    activity.logger.warning(f"Module link refused: module_node={module_node_id}")
+    return _module_refusal(module_node_id)
+
+
 def _setup_module_execution_sync(
     parent_graph_execution_id: str,
     parent_graph_version_id: str,
@@ -639,23 +919,40 @@ def _setup_module_execution_sync(
 ) -> dict:
     """
     Set up a module node execution by creating child GraphExecution and injecting inputs.
+
+    The module node's link is checked again first (see
+    ``_module_link_allowed``); a link that may not be used fails the module
+    node run with the fixed message, before any child run or input exists.
+    A module node refused that way is never started later, by a retry, even
+    when its link can be used again by then.
     """
     close_old_connections()
 
     try:
-        from agent_playground.models import GraphExecution, NodeExecution
-        from agent_playground.models.choices import (
-            GraphExecutionStatus,
-            NodeExecutionStatus,
-        )
+        from agent_playground.models import Graph, GraphVersion, NodeExecution
+        from agent_playground.models.choices import NodeExecutionStatus
         from agent_playground.services.engine import (
             GraphTopology,
             collect_node_inputs,
             store_node_inputs,
         )
+        from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+        from tfc.routers import force_primary
+        from tfc.temporal.agent_playground.client import _create_graph_execution
 
-        # Get parent topology and module node
-        parent_topology = GraphTopology.from_dict(topology_data)
+        refused = NodeExecution.no_workspace_objects.using("default").filter(
+            graph_execution_id=UUID(parent_graph_execution_id),
+            node_id=UUID(module_node_id),
+            status=NodeExecutionStatus.FAILED,
+            error_message=REFERENCE_NOT_FOUND_MESSAGE,
+        )
+        if refused.exists():
+            return _module_refusal(module_node_id)
+
+        # Get parent topology and module node; the module node's link is read
+        # from the primary, as it is checked below.
+        with force_primary():
+            parent_topology = GraphTopology.from_dict(topology_data)
         module_node = parent_topology.get_node(UUID(module_node_id))
 
         # Get child graph version ID
@@ -663,17 +960,14 @@ def _setup_module_execution_sync(
             UUID(module_node_id)
         )
 
-        # Get or create parent node execution and mark as RUNNING
-        parent_node_execution, _ = NodeExecution.no_workspace_objects.update_or_create(
-            graph_execution_id=UUID(parent_graph_execution_id),
-            node_id=UUID(module_node_id),
-            defaults={
-                "status": NodeExecutionStatus.RUNNING,
-                "started_at": timezone.now(),
-            },
-        )
+        # Links may change after the parent run started.
+        if not _module_link_allowed(
+            parent_graph_execution_id, parent_graph_version_id, module_node
+        ):
+            return _refuse_module_node(parent_graph_execution_id, module_node_id)
 
-        # Collect module node inputs from the parent graph.
+        # Collect module node inputs from the parent graph before opening the
+        # write transaction so reads never hold graph locks.
         module_inputs = collect_node_inputs(
             node_id=UUID(module_node_id),
             graph_execution_id=UUID(parent_graph_execution_id),
@@ -707,30 +1001,90 @@ def _setup_module_execution_sync(
                 # No ref_port — fall back to same key (backward compatibility)
                 child_input_payload[port.routing_key] = module_inputs[port.routing_key]
 
-        # Create child GraphExecution with remapped input_payload
-        child_graph_execution = GraphExecution.no_workspace_objects.create(
-            graph_version_id=child_graph_version_id,
-            parent_node_execution=parent_node_execution,
-            status=GraphExecutionStatus.PENDING,
-            input_payload=child_input_payload,
-        )
+        # Lock the parent and child graphs in canonical PK order, verify the parent
+        # execution is still live, and persist RUNNING NodeExecution + child
+        # GraphExecution + input data atomically so concurrent deletion or link
+        # refusal rolls back cleanly without leaving stray rows.
+        from agent_playground.models import GraphExecution
+        from agent_playground.utils.reference_locks import lock_reference_graphs
 
-        # Store connected input data for observability & input-side validation
-        store_node_inputs(
-            node_id=UUID(module_node_id),
-            node_execution=parent_node_execution,
-            topology=parent_topology,
-            inputs=module_inputs,
-        )
+        try:
+            with transaction.atomic():
+                parent_execution = (
+                    GraphExecution.no_workspace_objects.using("default")
+                    .select_related("graph_version__graph")
+                    .filter(
+                        id=UUID(parent_graph_execution_id),
+                        deleted=False,
+                        graph_version__deleted=False,
+                        graph_version__graph__deleted=False,
+                    )
+                    .first()
+                )
+                if parent_execution is None:
+                    return _module_refusal(module_node_id)
+
+                lock_reference_graphs(
+                    parent_execution.graph_version.graph,
+                    [parent_execution.graph_version_id, child_graph_version_id],
+                )
+                parent_live = (
+                    GraphExecution.no_workspace_objects.using("default")
+                    .filter(
+                        id=UUID(parent_graph_execution_id),
+                        deleted=False,
+                        graph_version__deleted=False,
+                        graph_version__graph__deleted=False,
+                    )
+                    .exists()
+                )
+                if not parent_live:
+                    return _module_refusal(module_node_id)
+
+                if not _module_link_allowed(
+                    parent_graph_execution_id, parent_graph_version_id, module_node
+                ):
+                    raise ValueError(REFERENCE_NOT_FOUND_MESSAGE)
+
+                parent_node_execution, _ = (
+                    NodeExecution.no_workspace_objects.update_or_create(
+                        graph_execution_id=UUID(parent_graph_execution_id),
+                        node_id=UUID(module_node_id),
+                        defaults={
+                            "status": NodeExecutionStatus.RUNNING,
+                            "started_at": timezone.now(),
+                        },
+                    )
+                )
+                child_execution_id = _create_graph_execution(
+                    child_graph_version_id,
+                    child_input_payload,
+                    parent_node_execution=parent_node_execution,
+                )
+                store_node_inputs(
+                    node_id=UUID(module_node_id),
+                    node_execution=parent_node_execution,
+                    topology=parent_topology,
+                    inputs=module_inputs,
+                )
+        except (
+            ValueError,
+            ValidationError,
+            Graph.DoesNotExist,
+            GraphVersion.DoesNotExist,
+            NodeExecution.DoesNotExist,
+        ):
+            # The link or parent execution changed while the child run was being created.
+            return _refuse_module_node(parent_graph_execution_id, module_node_id)
 
         activity.logger.info(
             f"Setup module execution: module_node={module_node_id}, "
-            f"child_graph_execution={child_graph_execution.id}, "
+            f"child_graph_execution={child_execution_id}, "
             f"input_keys={list(module_inputs.keys())}"
         )
 
         return {
-            "child_graph_execution_id": str(child_graph_execution.id),
+            "child_graph_execution_id": child_execution_id,
             "child_graph_version_id": str(child_graph_version_id),
             "module_node_id": module_node_id,
             "input_payload": module_inputs,
@@ -777,6 +1131,7 @@ def _finalize_module_execution_sync(
             GraphTopology,
             route_module_outputs,
         )
+        from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 
         # Get node execution
         node_execution = NodeExecution.no_workspace_objects.get(
@@ -785,19 +1140,22 @@ def _finalize_module_execution_sync(
         )
 
         if child_status != "SUCCESS":
+            child_error = f"Child graph execution failed: {child_status}"
+            if node_execution.error_message == REFERENCE_NOT_FOUND_MESSAGE:
+                # The child run was refused before start and left the fixed
+                # message on this node run; keep it.
+                child_error = REFERENCE_NOT_FOUND_MESSAGE
             # Child workflow failed - mark module node as failed
             node_execution.status = NodeExecutionStatus.FAILED
             node_execution.completed_at = timezone.now()
-            node_execution.error_message = (
-                f"Child graph execution failed: {child_status}"
-            )
+            node_execution.error_message = child_error
             node_execution.save(
                 update_fields=["status", "completed_at", "error_message"]
             )
 
             # Call sinks so cell shows error state
             resolved_sinks = _resolve_sinks(
-                output_sink_configs, node_sink_overrides, module_node_id, {}
+                output_sink_configs, node_sink_overrides, module_node_id
             )
             _call_sinks_safe(
                 resolved_sinks,
@@ -807,16 +1165,14 @@ def _finalize_module_execution_sync(
                 inputs={},
                 outputs={},
                 status="FAILED",
-                metadata={
-                    "graph_execution_id": parent_graph_execution_id,
-                    "error": f"Child graph execution failed: {child_status}",
-                },
+                graph_execution_id=UUID(parent_graph_execution_id),
+                metadata={"error": child_error},
             )
 
             return {
                 "module_node_id": module_node_id,
                 "status": "FAILED",
-                "error": f"Child graph execution failed: {child_status}",
+                "error": child_error,
             }
 
         # Route child outputs to module node
@@ -849,7 +1205,7 @@ def _finalize_module_execution_sync(
 
         # Call sinks so cell shows the module output
         resolved_sinks = _resolve_sinks(
-            output_sink_configs, node_sink_overrides, module_node_id, {}
+            output_sink_configs, node_sink_overrides, module_node_id
         )
         _call_sinks_safe(
             resolved_sinks,
@@ -859,7 +1215,7 @@ def _finalize_module_execution_sync(
             inputs={},
             outputs=module_outputs,
             status="SUCCESS",
-            metadata={"graph_execution_id": parent_graph_execution_id},
+            graph_execution_id=UUID(parent_graph_execution_id),
         )
 
         activity.logger.info(
@@ -896,7 +1252,7 @@ def _finalize_module_execution_sync(
         # Best-effort sink call for error state
         try:
             resolved_sinks = _resolve_sinks(
-                output_sink_configs, node_sink_overrides, module_node_id, {}
+                output_sink_configs, node_sink_overrides, module_node_id
             )
             _call_sinks_safe(
                 resolved_sinks,
@@ -906,10 +1262,8 @@ def _finalize_module_execution_sync(
                 inputs={},
                 outputs={},
                 status="FAILED",
-                metadata={
-                    "graph_execution_id": parent_graph_execution_id,
-                    "error": str(e),
-                },
+                graph_execution_id=UUID(parent_graph_execution_id),
+                metadata={"error": str(e)},
             )
         except Exception:
             pass

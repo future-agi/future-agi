@@ -1,9 +1,17 @@
+from agentcc.models.account_pool import (
+    AgentccAccountPoolOAuthConfig,
+    AgentccAccountPoolPolicy,
+    AgentccAccountPoolRecord,
+)
 from agentcc.models.api_key import AgentccAPIKey
+from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
 from agentcc.models.blocklist import AgentccBlocklist
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
+from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -15,11 +23,16 @@ from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
+    "AgentccAccountPoolOAuthConfig",
+    "AgentccAccountPoolPolicy",
+    "AgentccAccountPoolRecord",
     "AgentccProject",
     "AgentccAPIKey",
     "AgentccRequestLog",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccMCPRegistryEntry",
+    "AgentccToolCall",
     "AgentccBlocklist",
     "AgentccGuardrailFeedback",
     "AgentccSession",
@@ -31,4 +44,5 @@ __all__ = [
     "AgentccShadowExperiment",
     "AgentccShadowResult",
     "AgentccProviderCredential",
+    "AgentccAutoReloadConsent",
 ]

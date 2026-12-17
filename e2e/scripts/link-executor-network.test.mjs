@@ -243,6 +243,34 @@ test("both CI legs build and select the executor from the checked-out source", (
     target,
     /tags\s*=\s*\["futureagi\/code-executor:\$\{IMAGE_TAG\}"\]/,
   );
+  // The executor builds FROM this checkout's Dockerfile.base, never the
+  // pinned futureagi/code-executor-base tag: a base change pins a tag no
+  // release has published yet, so pulling it would fail the merge group.
+  assert.match(
+    target,
+    /args\s*=\s*\{\s*CODE_EXECUTOR_BASE\s*=\s*"code-executor-base"\s*\}/,
+  );
+  assert.match(
+    target,
+    /contexts\s*=\s*\{\s*"code-executor-base"\s*=\s*"target:code-executor-base"\s*\}/,
+  );
+  const base = hcl.slice(
+    hcl.indexOf('target "code-executor-base" {'),
+    hcl.indexOf("\n}", hcl.indexOf('target "code-executor-base" {')),
+  );
+  assert.match(base, /context\s*=\s*"futureagi\/code-executor"/);
+  assert.match(base, /dockerfile\s*=\s*"Dockerfile\.base"/);
+  assert.match(base, /output\s*=\s*\["type=cacheonly"\]/);
+  assert.doesNotMatch(base, /tags\s*=/);
+  const dockerfile = readFileSync(
+    new URL("../../futureagi/code-executor/Dockerfile", import.meta.url),
+    "utf8",
+  );
+  assert.deepEqual(
+    [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]),
+    ["${CODE_EXECUTOR_BASE}", "${CODE_EXECUTOR_BASE}"],
+  );
+  assert.match(dockerfile, /^ARG CODE_EXECUTOR_BASE=/m);
   const selection = steps.find(
     (step) => step.name === "Select the source-built executor in both stacks",
   );

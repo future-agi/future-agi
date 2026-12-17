@@ -162,10 +162,18 @@ def _tiers(
 
 @pytest.fixture
 def cloud_billing(monkeypatch):
-    """Enable cloud list-rate pricing backed by BillingConfig (no hardcoded bypass)."""
+    """Enable cloud list-rate pricing backed by BillingConfig (no hardcoded bypass).
+
+    With the Cloud V2 billing package, dimension_unit_usd prices from the V2
+    catalog before BillingConfig. These tests set their own rates, so the
+    catalog lookup is left out and the stubbed tiers below are the price.
+    """
     from ee.usage.services.config import BillingConfig
 
     tiers = _tiers()
+    monkeypatch.setattr(
+        harness_usage, "_v2_dimension_unit_usd", lambda dimension, org_id=None: None
+    )
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
     monkeypatch.setattr(
@@ -413,14 +421,14 @@ class TestUsageGateAndOptionAHold:
         finished_run.max_credits = 50
         finished_run.save(update_fields=["max_credits"])
 
-        # 100k tokens = $0.20 = 20 credits < 50 -> allowed
-        attempt.usage_report = _usage_report([_usage_record(amount=100_000)])
+        # 10M tokens = $20.00 = 20 credits < 50 (1 credit = $1, OME-1975) -> allowed
+        attempt.usage_report = _usage_report([_usage_record(amount=10_000_000)])
         attempt.save(update_fields=["usage_report"])
         res = harness_usage.check_harness_usage(attempt, "text_call")
         assert res["allowed"] is True
 
-        # 250k tokens = $0.50 = 50 credits >= 50 -> refused with RUN_CREDIT_LIMIT
-        attempt.usage_report = _usage_report([_usage_record(amount=250_000)])
+        # 25M tokens = $50.00 = 50 credits >= 50 -> refused with RUN_CREDIT_LIMIT
+        attempt.usage_report = _usage_report([_usage_record(amount=25_000_000)])
         attempt.save(update_fields=["usage_report"])
         denied = harness_usage.check_harness_usage(attempt, "text_call")
         assert denied["allowed"] is False
@@ -438,7 +446,9 @@ class TestUsageGateAndOptionAHold:
         self, finished_run, calls, cloud_billing, monkeypatch, settings
     ):
         _set_org_check_allowed(monkeypatch, allowed=True)
-        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = "0.50"  # 50 credits/eval
+        settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL = (
+            "50.00"  # 50 credits/eval (1 credit = $1, OME-1975)
+        )
         # Mock 1 runnable eval config on this run_test.
         monkeypatch.setattr(
             "simulate.services.harness_evals.runnable_eval_config_ids",
@@ -823,7 +833,7 @@ class TestLimitStopLifecycleAndResume:
             test_execution_id=run.test_execution_id
         ).order_by("call_metadata__harness_scenario_key")
 
-        # Call A completes & reports 250,000 text tokens ($0.50 = 50 credits).
+        # Call A completes & reports 25,000,000 text tokens ($50.00 = 50 credits, OME-1975).
         call_a.status = CallExecution.CallStatus.COMPLETED
         call_a.completed_at = timezone.now()
         call_a.call_metadata = {**(call_a.call_metadata or {}), "eval_completed": True}
@@ -832,7 +842,7 @@ class TestLimitStopLifecycleAndResume:
         exec_a_key = receipt_a.execution.execution_key
         harness_usage.record_harness_usage(
             attempt1,
-            _usage_report([_usage_record(scenario_key=exec_a_key, amount=250_000)]),
+            _usage_report([_usage_record(scenario_key=exec_a_key, amount=25_000_000)]),
         )
 
         # Call B asks gate -> refused 402 RUN_CREDIT_LIMIT.
@@ -886,7 +896,7 @@ class TestLimitStopLifecycleAndResume:
             assert settle_run(run.test_execution_id) is True
         run.refresh_from_db()
         assert run.cost_final_at is not None
-        assert run.final_usd == Decimal("0.5000")
+        assert run.final_usd == Decimal("50.0000")
 
         # Read v3 calls endpoint & harness job detail: verify header + drawer cost.
         v3_resp = auth_client.get(
@@ -1040,6 +1050,50 @@ class TestLimitStopLifecycleAndResume:
         resumed = resume_run(finished_run.test_execution, user=user)
         assert resumed == [call_b.id]
 
+    def test_a_resume_records_that_the_hosted_harness_records_the_run(
+        self, finished_run, calls, user, workflow
+    ):
+        # A run started before runs recorded who records their results, so the
+        # resume's own write is what records it.
+        call_a, call_b = calls
+        _result(finished_run, call_a)
+        _result(
+            finished_run,
+            call_b,
+            status="errored",
+            body={
+                "call": None,
+                "failure": _failure("platform_sync", "usage_exhausted"),
+            },
+        )
+        payload = dict(finished_run.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "usage_limit": {
+                "allowed": False,
+                "error_code": "FREE_TIER_LIMIT",
+                "message": "Free tier limit reached",
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            limit_reached_at=None,
+            payload=payload,
+        )
+        finished_run.refresh_from_db()
+        execution = finished_run.test_execution
+        metadata = dict(execution.execution_metadata or {})
+        metadata.pop("result_sink", None)
+        TestExecution.no_workspace_objects.filter(id=execution.id).update(
+            execution_metadata=metadata
+        )
+
+        resumed = resume_run(finished_run.test_execution, user=user)
+
+        assert resumed == [call_b.id]
+        execution.refresh_from_db()
+        assert execution.execution_metadata["result_sink"] == "hosted_harness"
+
     def test_chosen_call_rerun_below_limit_succeeds_and_resets_finalization(
         self, finished_run, calls, cloud_billing, workflow
     ):
@@ -1127,9 +1181,9 @@ class TestFinalizeIdempotencyAndLateUsage:
         detail = run_cost_detail(finished_run)
         assert detail is not None
         assert detail["state"] == "final"
-        assert detail["credits"] == 40.0
-        assert detail["final_credits"] == 30.0
-        assert detail["late_usage_credits"] == 10.0
+        assert detail["credits"] == 0.4
+        assert detail["final_credits"] == 0.3
+        assert detail["late_usage_credits"] == 0.1
         assert detail["cost_adjusted_at"] is not None
 
     def test_finalize_order_2_settle_before_seal(
@@ -1262,13 +1316,13 @@ class TestNativeVoiceRunBudgets:
                 "run_budget": {"max_credits": 16, "eval_cost_usd": "0.0000"}
             },
         )
-        # Call A used 120 seconds (2.0 voice minutes @ $0.08/min = $0.16 = 16 credits).
+        # Call A used 12,000 seconds (200 voice minutes @ $0.08/min = $16.00 = 16 credits, OME-1975).
         call_a = CallExecution.no_workspace_objects.create(
             test_execution=execution,
             scenario=s_a,
             phone_number="+15550001234",
             status=CallExecution.CallStatus.COMPLETED,
-            duration_seconds=120,
+            duration_seconds=12000,
             call_metadata={"eval_completed": True},
         )
         call_b = CallExecution.no_workspace_objects.create(
@@ -1312,8 +1366,8 @@ class TestNativeVoiceRunBudgets:
         assert summary["stopped_by"] == "run_limit"
         assert summary["not_started"] == 1
 
-        # Late eval accrual on native run updates eval_cost_usd & stamps cost_adjusted_at.
-        accrue_run_eval_cost(execution.id, 4)
+        # Late eval accrual on native run updates eval_cost_usd & stamps cost_adjusted_at ($4.00 = 4 credits).
+        accrue_run_eval_cost(execution.id, 400)
         execution.refresh_from_db()
         summary_adj = run_cost_summary(execution, None)
         assert summary_adj["credits"] == 20.0
@@ -1467,8 +1521,8 @@ class TestRunCostEstimator:
         est_1 = estimate_run(env, calls=6, voice=False)
         assert est_1["available"] is True
         assert est_1["basis_runs"] == 1
-        assert est_1["low"] == 60.0
-        assert est_1["high"] == 60.0
+        assert est_1["low"] == 0.6
+        assert est_1["high"] == 0.6
         assert est_1["max_allowed"] == 300
         assert "Evaluations may have changed since." in est_1["assumptions"]
 
@@ -1485,7 +1539,7 @@ class TestRunCostEstimator:
         )
         est_still_1 = estimate_run(env, calls=6, voice=False)
         assert est_still_1["basis_runs"] == 1
-        assert est_still_1["high"] == 60.0
+        assert est_still_1["high"] == 0.6
 
         # Case 4: 5+ matching runs -> caps at 5 newest (dropping the oldest 10 cr/call run!)
         matching_snapshot = {"eval_hashes": {}, "enable_tool_evaluation": False}
@@ -1509,10 +1563,10 @@ class TestRunCostEstimator:
         est_5 = estimate_run(env, calls=10, voice=False)
         assert est_5["available"] is True
         assert est_5["basis_runs"] == 5
-        assert est_5["per_call_low"] == 2.0
-        assert est_5["per_call_high"] == 8.0
-        assert est_5["low"] == 20.0
-        assert est_5["high"] == 80.0
+        assert est_5["per_call_low"] == 0.02
+        assert est_5["per_call_high"] == 0.08
+        assert est_5["low"] == 0.2
+        assert est_5["high"] == 0.8
         assert "Evaluations may have changed since." not in est_5["assumptions"]
 
         # run-plan endpoint multiplies by trials (6 scenarios * 3 trials = 18 calls)
@@ -1522,8 +1576,8 @@ class TestRunCostEstimator:
         assert plan_resp.status_code == 200, plan_resp.content
         plan_cost = plan_resp.json()["cost"]
         assert plan_cost["available"] is True
-        assert plan_cost["low"] == 36.0
-        assert plan_cost["high"] == 144.0
+        assert plan_cost["low"] == 0.36
+        assert plan_cost["high"] == 1.44
         assert plan_cost["max_allowed"] == 300
 
         # Case 5: no_price
@@ -1808,9 +1862,9 @@ class TestAuditRegressionsB1ToB10:
 
         detail = run_cost_detail(finished_run)
         assert detail is not None
-        assert detail["credits"] == 30.0
-        assert detail["final_credits"] == 20.0
-        assert detail["late_usage_credits"] == 10.0
+        assert detail["credits"] == 0.3
+        assert detail["final_credits"] == 0.2
+        assert detail["late_usage_credits"] == 0.1
 
     @pytest.mark.django_db(transaction=True)
     def test_b2_finalize_computes_spend_under_lock(
@@ -2208,7 +2262,7 @@ class TestAuditRegressionsB1ToB10:
             scenario=s_a,
             phone_number="+15550001234",
             status=CallExecution.CallStatus.COMPLETED,
-            duration_seconds=120,
+            duration_seconds=12000,
             call_metadata={"eval_completed": True},
         )
 

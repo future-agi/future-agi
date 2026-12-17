@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Q, QuerySet
 
+from model_hub.models.choices import CellStatus, StatusType
+
 _RUN_CONFIG_DEFAULTS: dict = {
     "agent_mode": "agent",
     "check_internet": False,
@@ -300,6 +302,7 @@ def build_user_eval_list_items(
     user_evals: Iterable, *, is_experiment_scope: bool = False
 ) -> list[dict]:
     """Build the canonical user-eval item shape used by get_evals_list."""
+    from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
     from model_hub.utils.evals import NOT_UI_EVALS
 
@@ -319,7 +322,9 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or template.name in NOT_UI_EVALS:
+        if not template or (
+            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
+        ):
             continue
 
         run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}
@@ -341,7 +346,12 @@ def build_user_eval_list_items(
             "status": (
                 column_status_map.get(str(user_eval.id)) or user_eval.status
                 if is_experiment_scope
-                else user_eval.status
+                else (
+                    column_status_map.get(str(user_eval.id))
+                    if column_status_map.get(str(user_eval.id))
+                    in (StatusType.FAILED.value, StatusType.PARTIAL_COMPLETED.value)
+                    else user_eval.status
+                )
             ),
             "eval_type": template.eval_type or "agent",
             "template_type": template.template_type or "single",
@@ -395,6 +405,7 @@ def build_eval_list_queryset(
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -411,14 +422,14 @@ def build_eval_list_queryset(
     elif owner_filter == "user":
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(user_q)
     else:
         # "all" - system evals (no workspace filter) + user evals (workspace filtered)
         system_q = Q(owner=OwnerChoices.SYSTEM.value)
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(system_q | user_q)
 
     # Search by name (normalize spaces/underscores/hyphens)
@@ -677,3 +688,49 @@ def compute_thirty_day_data(
         current += timedelta(days=1)
 
     return chart_data, error_data, run_count
+
+
+# Column statuses an evaluation run ends with when some or all of its cells
+# errored.
+ERRORED_EVAL_COLUMN_STATUSES = (
+    StatusType.FAILED.value,
+    StatusType.PARTIAL_COMPLETED.value,
+)
+
+
+def grid_eval_column_status(metric_status, column_status):
+    """Return the grid header status for an evaluation column.
+
+    Evaluations record cell errors per row and finish the metric COMPLETED (or
+    remain ExperimentEvaluation for experiment-scoped metrics), while the column
+    itself ends FAILED when every cell errored and PARTIAL_COMPLETED when some
+    did. Once not actively running/queued/failed on the metric, surface the
+    column error state; active reruns keep showing the metric status.
+    """
+    if (
+        metric_status
+        in (
+            StatusType.COMPLETED.value,
+            StatusType.EXPERIMENT_EVALUATION.value,
+        )
+        and column_status in ERRORED_EVAL_COLUMN_STATUSES
+    ):
+        return column_status
+    return metric_status
+
+
+def get_errored_eval_cell_counts(column_ids):
+    """Return {column_id: {"total": N, "error": M}} for errored eval columns."""
+    from model_hub.models.develop_dataset import Cell
+
+    if not column_ids:
+        return {}
+    return {
+        row["column_id"]: row
+        for row in Cell.objects.filter(column_id__in=column_ids, deleted=False)
+        .values("column_id")
+        .annotate(
+            total=Count("id"),
+            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+        )
+    }

@@ -81,11 +81,13 @@ def source_items(job: HostedHarnessJob) -> list[dict[str, str]]:
     )
     named = _file_names(job, document_ids, entries)
     kbs = {str(key): value for key, value in collections.items()}
+    purposes = selection.get("document_purposes") or {}
     items = [
         {
             "key": f"document:{one}",
             "kind": "document",
             "name": named.get(("document", one)) or "A file that was removed",
+            **({"purpose": purpose} if (purpose := purposes.get(one)) else {}),
         }
         for one in document_ids
     ]
@@ -173,7 +175,13 @@ def _current_review(job: HostedHarnessJob) -> HarnessSourceReview | None:
     ).first()
 
 
-def _create(request: Any, job: HostedHarnessJob, idempotency_key: str | None) -> str:
+def _create(
+    request: Any,
+    job: HostedHarnessJob,
+    idempotency_key: str | None,
+    *,
+    retry_failed: bool = False,
+) -> str:
     from simulate.services.harness_source_reviews import create_review
 
     selection = _selection(job) or {}
@@ -184,12 +192,13 @@ def _create(request: Any, job: HostedHarnessJob, idempotency_key: str | None) ->
         document_ids=selection.get("document_ids") or [],
         document_purposes=selection.get("document_purposes") or {},
         knowledge_base=selection.get("knowledge_base") or [],
+        retry_failed=retry_failed,
     )
     return str(review["id"])
 
 
 def retry_sources(request: Any, job: HostedHarnessJob) -> str:
-    """Read the sources again after a read that left nothing to review."""
+    """Read the sources again after a failed read."""
     from simulate.services.harness_source_reviews import require_source_scope
 
     require_source_scope(request, write=True)
@@ -202,7 +211,7 @@ def retry_sources(request: Any, job: HostedHarnessJob) -> str:
                 "This build has no sources left to read; it is built from the agent alone",
                 status_code=409,
             )
-        review_id = _create(request, locked, row.idempotency_key)
+        review_id = _create(request, locked, row.idempotency_key, retry_failed=True)
     logger.info("design_review_sources_retried", environment_id=str(job.id))
     return review_id
 

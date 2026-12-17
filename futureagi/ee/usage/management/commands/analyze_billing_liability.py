@@ -9,6 +9,8 @@ from datetime import datetime
 
 from django.core.management.base import BaseCommand
 
+from ee.usage.management.cloud_only import import_stripe_service
+
 
 class Command(BaseCommand):
     help = (
@@ -31,7 +33,7 @@ class Command(BaseCommand):
         parser.add_argument("--csv", default="", help="Write results to a CSV file")
 
     def handle(self, *args, **options):
-        from ee.cloud.billing.stripe_service import StripeService
+        StripeService = import_stripe_service("analyze_billing_liability")
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine
 

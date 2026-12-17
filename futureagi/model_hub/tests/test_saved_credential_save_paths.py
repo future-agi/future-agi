@@ -7,16 +7,21 @@
 * A custom model's name may not point to another provider than its saved
   credentials, on create and on every rename. An OpenAI-compatible model id
   is opaque and always sent to OpenAI, so it may read like another vendor's.
-* Vertex AI speech and transcription refuse saved credentials, since those
-  calls would otherwise use the environment's credentials.
+* ``audio_api_key`` (single-string helper) refuses saved Vertex AI credentials,
+  while ``SpeechAPIHandler`` passes a saved Vertex AI service account via
+  ``audio_credential_kwargs`` and refuses non-service-account credentials.
 """
 
+import json
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
+from accounts.models.organization import Organization
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts import (
     speech_api_handler,
@@ -31,16 +36,19 @@ from model_hub.utils.custom_model_credentials import (
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
     VERTEX_AUDIO_NOT_SUPPORTED,
+    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     audio_api_key,
     custom_model_credential_error,
     normalize_saved_key_config,
+    service_account_info,
 )
 
 CREATE_URL = "/model-hub/custom_models/create/"
 EDIT_URL = "/model-hub/custom_models/edit/"
 API_KEYS_URL = "/model-hub/api-keys/"
 SYNTHETIC_KEY = "synthetic-key"
+SECOND_KEY = "synthetic-second-key"
 USER_KEY = "synthetic-user-key"
 REGION = "us-east-1"
 BEDROCK_MODEL = "anthropic.claude-3-haiku-20240307-v1:0"
@@ -201,6 +209,59 @@ def test_plain_key_provider_config_json_without_key_is_refused(
     assert not ApiKey.no_workspace_objects.filter(
         organization=organization, provider="openai"
     ).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_saves_for_one_provider_and_scope_keep_a_single_key(
+    auth_client, organization
+):
+    for key in (SYNTHETIC_KEY, SECOND_KEY):
+        response = auth_client.post(
+            API_KEYS_URL, {"provider": "openai", "key": key}, format="json"
+        )
+        assert response.status_code == 200, response.data
+
+    rows = list(
+        ApiKey.no_workspace_objects.filter(organization=organization, provider="openai")
+    )
+    assert len(rows) == 1
+    assert rows[0].actual_key == SECOND_KEY
+
+
+@pytest.mark.django_db
+def test_key_save_locks_the_organization_row_before_looking_up_the_key(
+    auth_client, organization
+):
+    key_table = ApiKey._meta.db_table
+    organization_table = Organization._meta.db_table
+
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": SYNTHETIC_KEY},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    statements = [query["sql"] for query in queries.captured_queries]
+    locks = [
+        index
+        for index, sql in enumerate(statements)
+        if "FOR UPDATE" in sql and organization_table in sql
+    ]
+    assert locks, "the save did not lock the organization row"
+    writes = [
+        index
+        for index, sql in enumerate(statements)
+        if sql.startswith((f'INSERT INTO "{key_table}"', f'UPDATE "{key_table}"'))
+    ]
+    assert writes
+    lookups = [
+        index
+        for index, sql in enumerate(statements)
+        if sql.startswith("SELECT") and f'FROM "{key_table}"' in sql
+    ]
+    assert any(locks[0] < index < writes[0] for index in lookups)
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +511,7 @@ def test_audio_key_for_vertex_without_saved_credential_is_unchanged(api_key):
     assert audio_api_key(api_key, "vertex_ai", VERTEX_AUDIO_MODEL) == api_key
 
 
-def test_speech_params_for_vertex_with_saved_credentials_are_refused():
+def test_speech_params_for_vertex_carry_saved_service_account():
     context = ModelHandlerContext(
         model=VERTEX_AUDIO_MODEL,
         messages=[{"role": "user", "content": "Hello"}],
@@ -461,7 +522,28 @@ def test_speech_params_for_vertex_with_saved_credentials_are_refused():
     )
     handler = speech_api_handler.SpeechAPIHandler(context)
 
+    params = handler._build_speech_params("Hello")
+
+    assert params["custom_llm_provider"] == "vertex_ai"
+    assert json.loads(params["vertex_credentials"]) == service_account_info(
+        SERVICE_ACCOUNT
+    )
+    assert params["vertex_project"] == SERVICE_ACCOUNT["project_id"]
+    assert "api_key" not in params
+
+
+def test_speech_params_for_vertex_refuse_a_plain_key():
+    context = ModelHandlerContext(
+        model=VERTEX_AUDIO_MODEL,
+        messages=[{"role": "user", "content": "Hello"}],
+        organization_id="synthetic-org",
+        output_format="audio",
+        api_key="k",
+        provider="vertex_ai",
+    )
+    handler = speech_api_handler.SpeechAPIHandler(context)
+
     with pytest.raises(
-        CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        CustomModelCredentialError, match=_matches(VERTEX_CREDENTIALS_REQUIRED)
     ):
         handler._build_speech_params("Hello")

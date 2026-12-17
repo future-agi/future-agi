@@ -1,12 +1,6 @@
 import React, { useMemo } from "react";
-import {
-  Box,
-  Dialog,
-  DialogTitle,
-  IconButton,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
+import { Box, DialogTitle, Typography } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import EditImageZoom from "./EditImageZoom";
 import EditImages from "./EditImages";
 import AudioWaveformModal from "src/components/custom-audio/AudioPlayerModal";
@@ -24,7 +18,8 @@ const DoubleClickEditCell = ({ dataset }) => {
   };
   const open = Boolean(params);
   const [, setImageZoomModal] = React.useState(false);
-  const dataType = params?.colDef?.dataType;
+  const dataType =
+    params?.colDef?.context?.dataType ?? params?.colDef?.dataType;
   const queryClient = useQueryClient();
 
   const onCellValueChanged = onCellValueChangedWrapper(queryClient, dataset);
@@ -57,16 +52,6 @@ const DoubleClickEditCell = ({ dataset }) => {
             Edit {capitalized}
           </Typography>
         </Box>
-        <IconButton
-          aria-label="close-image"
-          onClick={onClose}
-          sx={{
-            color: "text.primary",
-            p: 0,
-          }}
-        >
-          <Iconify width="24px" icon="solar:close-linear" />
-        </IconButton>
       </Box>
     ) : (
       <DialogTitle
@@ -88,13 +73,6 @@ const DoubleClickEditCell = ({ dataset }) => {
           <Typography fontWeight={600} color={"text.primary"} fontSize="16px">
             Edit {capitalized}
           </Typography>
-          <IconButton
-            aria-label="close-image"
-            onClick={onClose}
-            sx={{ color: "text.primary" }}
-          >
-            <Iconify width="24px" icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
     );
@@ -102,7 +80,7 @@ const DoubleClickEditCell = ({ dataset }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open && dataType !== "persona"}
         onClose={onClose}
         maxWidth={false}
@@ -141,7 +119,7 @@ const DoubleClickEditCell = ({ dataset }) => {
             onCellValueChanged={onCellValueChanged}
           />
         ) : null}
-      </Dialog>
+      </ClosableDialog>
       <EditPersona
         editPersona={formattedValue}
         open={open && dataType === "persona"}

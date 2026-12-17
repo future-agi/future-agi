@@ -5,17 +5,38 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+type lockedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureDebugLog routes slog's default logger into a buffer at debug level
 // for the duration of the test.
-func captureDebugLog(t *testing.T) *bytes.Buffer {
+func captureDebugLog(t *testing.T) *lockedLogBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedLogBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
@@ -24,20 +45,22 @@ func captureDebugLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-func runFailingJob(t *testing.T, id string, jobErr error) {
+func runFailingLogJob(t *testing.T, id string, jobErr error) *Job {
 	t.Helper()
 	s := NewStore()
-	s.Put(&Job{
-		ID: id, Status: StatusQueued,
-		Request: &models.ChatCompletionRequest{Model: "test"},
-	})
-	w := NewWorker(s, func(context.Context, *models.ChatCompletionRequest, map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
-		return nil, nil, jobErr
-	}, 1)
-	w.processJob(id)
-	if got := s.Get(id); got == nil || got.Status != StatusFailed {
+	w := NewWorker(s, WorkerConfig{MaxWorkers: 1})
+	w.Start()
+	t.Cleanup(w.Stop)
+	if apiErr := w.Submit(newTestJob(id, "org-a", func(context.Context) (*Execution, error) {
+		return &Execution{Provider: "fixture"}, jobErr
+	})); apiErr != nil {
+		t.Fatalf("submit %s: %v", id, apiErr)
+	}
+	got := waitDone(t, s, id)
+	if got == nil || got.Status != StatusFailed {
 		t.Fatalf("job %s did not fail: %+v", id, got)
 	}
+	return got
 }
 
 func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
@@ -47,7 +70,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 
 	t.Run("api error", func(t *testing.T) {
 		buf := captureDebugLog(t)
-		runFailingJob(t, "api-error-job", &models.APIError{
+		runFailingLogJob(t, "api-error-job", &models.APIError{
 			Status:  401,
 			Type:    "authentication_error",
 			Code:    "invalid_api_key",
@@ -69,7 +92,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 
 	t.Run("plain error", func(t *testing.T) {
 		buf := captureDebugLog(t)
-		runFailingJob(t, "plain-error-job",
+		runFailingLogJob(t, "plain-error-job",
 			errors.New("upstream rejected key "+shaped))
 		out := buf.String()
 		if !strings.Contains(out, "async job failed") {
@@ -89,19 +112,12 @@ func TestJobResponseErrorOmitsProviderCredential(t *testing.T) {
 	shaped := "sk-" + strings.Repeat("c3D4", 8)
 	models.AddConfigSecrets(configKey)
 
-	s := NewStore()
-	s.Put(&Job{ID: "served-error-job", Status: StatusQueued, Request: &models.ChatCompletionRequest{Model: "test"}})
-	w := NewWorker(s, func(context.Context, *models.ChatCompletionRequest, map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
-		return nil, nil, &models.APIError{
-			Status:  401,
-			Type:    "authentication_error",
-			Code:    "invalid_api_key",
-			Message: "invalid key " + configKey + " or " + shaped + " at https://provider.invalid/v1?key=" + shaped,
-		}
-	}, 1)
-	w.processJob("served-error-job")
-
-	job := s.Get("served-error-job")
+	job := runFailingLogJob(t, "served-error-job", &models.APIError{
+		Status:  401,
+		Type:    "authentication_error",
+		Code:    "invalid_api_key",
+		Message: "invalid key " + configKey + " or " + shaped + " at https://provider.invalid/v1?key=" + shaped,
+	})
 	if job == nil || job.Error == nil {
 		t.Fatal("the job recorded no error")
 	}
@@ -117,5 +133,99 @@ func TestJobResponseErrorOmitsProviderCredential(t *testing.T) {
 	}
 	if !strings.Contains(served.Message, "invalid key") || served.Code != "invalid_api_key" || served.Status != 401 {
 		t.Errorf("the served error lost its detail: code=%q status=%d", served.Code, served.Status)
+	}
+}
+
+func TestWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
+	orgKey := "async-org-unshaped-secret-" + strings.Repeat("7", 16)
+	buf := captureDebugLog(t)
+
+	s := NewStore()
+	s.Put(&Job{
+		ID:      "org-secret-job",
+		Status:  StatusQueued,
+		Request: &models.ChatCompletionRequest{Model: "test"},
+		Exec: func(ctx context.Context) (*Execution, error) {
+			models.AddContextLogSecrets(ctx, orgKey)
+			return &Execution{Provider: "fixture"}, errors.New("upstream rejected org key " + orgKey)
+		},
+	})
+	w := NewWorker(s, WorkerConfig{MaxWorkers: 1})
+	w.processJob("org-secret-job")
+
+	out := buf.String()
+	if !strings.Contains(out, "async job failed") {
+		t.Fatal("failure line missing from log output")
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached async worker log")
+	}
+	job := s.Get("org-secret-job")
+	if job == nil || job.Error == nil {
+		t.Fatal("job recorded no error")
+	}
+	if strings.Contains(job.Error.Message, orgKey) {
+		t.Error("request org secret reached stored async job error")
+	}
+	if !strings.Contains(job.Error.Message, "upstream rejected org key") {
+		t.Errorf("stored async job error lost diagnosis: %q", job.Error.Message)
+	}
+}
+
+func TestSharedRedisWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	orgKey := "async-shared-unshaped-secret-" + strings.Repeat("8", 16)
+	buf := captureDebugLog(t)
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"async:v1:")
+	w := NewWorker(store, WorkerConfig{
+		MaxWorkers: 1,
+		ProviderFn: func(ctx context.Context, _ *models.ChatCompletionRequest, _ map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+			rc := models.AcquireRequestContext()
+			rc.AddLogSecrets(orgKey)
+			models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
+			rc.Release()
+			return nil, nil, errors.New("upstream rejected org key " + orgKey)
+		},
+	})
+	w.SetLeaseTiming(5*time.Second, 10*time.Millisecond, time.Second)
+	w.Start()
+	defer w.Stop()
+
+	now := time.Now()
+	job := &Job{
+		ID:        GenerateJobID(),
+		Status:    StatusQueued,
+		OrgID:     "org-shared-log",
+		Principal: "org:org-shared-log",
+		Request:   &models.ChatCompletionRequest{Model: "test"},
+		CreatedAt: now,
+		TTL:       time.Minute,
+		ExpiresAt: now.Add(time.Hour),
+	}
+	if apiErr := w.Submit(job); apiErr != nil {
+		t.Fatalf("submit %s: %v", job.ID, apiErr)
+	}
+	got := waitDone(t, store, job.ID)
+	if got == nil || got.Status != StatusFailed {
+		t.Fatalf("shared job %s did not fail: %+v", job.ID, got)
+	}
+	if got.Error == nil || strings.Contains(got.Error.Message, orgKey) {
+		t.Fatalf("request org secret reached shared async job error: %+v", got.Error)
+	}
+	if !strings.Contains(got.Error.Message, "upstream rejected org key") {
+		t.Errorf("shared async job error lost diagnosis: %q", got.Error.Message)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "async job failed") {
+		t.Fatalf("failure line missing from log output: %q", out)
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached shared async worker log")
 	}
 }

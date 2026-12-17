@@ -17,6 +17,8 @@ const versionsResponse = { current: undefined };
 // What a move of the default answers: "pending", { error } or { versions } (the
 // list the server returns, which the stubbed versions query then serves).
 const moveAnswer = { current: undefined };
+// The unsaved changes (drafts) query, stubbed the same way.
+const draftsResponse = { current: undefined };
 const moveCalls = [];
 const refreshCalls = [];
 vi.mock("src/api/simulate-environments/versions", async () => {
@@ -46,6 +48,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
         },
       };
     }),
+    useDrafts: vi.fn(() => ({ data: draftsResponse.current })),
     useRefreshWhenChecked: vi.fn((envId, versions) =>
       refreshCalls.push({ envId, versions }),
     ),
@@ -77,6 +80,10 @@ vi.mock("src/api/simulate-environments/versions", async () => {
     }),
   };
 });
+
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: undefined }),
+}));
 
 const ENV = {
   id: "env-1",
@@ -157,11 +164,64 @@ describe("LivePill", () => {
     [{ buildStatus: "building", status: "cancelling" }, "Cancelling"],
     [{ buildStatus: "failed", status: "cancelled" }, "Build stopped"],
     [{ buildStatus: "building", status: "reading" }, "Reading the agent"],
+    [{ buildStatus: "building", status: "reading_sources" }, "Reading sources"],
+    [
+      { buildStatus: "building", status: "applying_sources" },
+      "Applying changes",
+    ],
+    [{ buildStatus: "building", status: "adding_sources" }, "Adding sources"],
+    [{ buildStatus: "building", status: "source_failed" }, "Source failed"],
+    [{ buildStatus: "building", status: "needs_review" }, "Needs review"],
+    [{ buildStatus: "building", status: "parked" }, "Paused"],
+    [{ buildStatus: "building", status: "expired" }, "Expired"],
+    [{ buildStatus: "building", status: "needs_changes" }, "Can't approve"],
+    [
+      { buildStatus: "building", status: "cancelled", statusLabel: "Cancelled" },
+      "Cancelled",
+    ],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
     render(<LivePill env={env} />);
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText("Building")).toBeNull();
     expect(screen.queryByText("Failed")).toBeNull();
+  });
+
+  it("never shows Awaiting approval when status is reading_sources or source_failed even if awaitingApproval is true", () => {
+    const { rerender } = render(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "reading_sources",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Reading sources")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+
+    rerender(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "applying_sources",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+
+    rerender(
+      <LivePill
+        env={{
+          buildStatus: "building",
+          status: "source_failed",
+          awaitingApproval: true,
+        }}
+      />,
+    );
+    expect(screen.getByText("Source failed")).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
   });
 });
 
@@ -681,6 +741,19 @@ describe("WorkspaceHeader", () => {
     expect(screen.queryByText(/^Repeats:/)).toBeNull();
   });
 
+  it("shows RL training behind the RL gate, yielding to the selection bar", () => {
+    const rlButton = () =>
+      screen.queryByRole("button", { name: "RL training" });
+    const { rerender } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(rlButton()).toBeNull();
+    rerender(withRouter(<WorkspaceHeader {...baseProps} rlTraining />));
+    expect(rlButton()).toBeInTheDocument();
+    rerender(
+      withRouter(<WorkspaceHeader {...baseProps} rlTraining selectionActive />),
+    );
+    expect(rlButton()).toBeNull();
+  });
+
   it("disables Run simulation with a reason tooltip when the env cannot run", async () => {
     const user = userEvent.setup();
     const reason = "Add scenarios on the Scenarios tab";
@@ -739,6 +812,20 @@ describe("VersionBar", () => {
     expect(screen.queryByText("×")).toBeNull();
   });
 
+  it("says a design has no agent yet instead of its scenario count", () => {
+    render(
+      <VersionBar
+        env={{ ...ENV, versioning: { enabled: false, untilAgent: true } }}
+        envState={{ scenarios: [1, 2] }}
+      />,
+    );
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Versions start once you connect an agent."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("2 scenarios")).not.toBeInTheDocument();
+  });
+
   it("follows agent checks while mounted, the drawer open or not", () => {
     versionsResponse.current = VERSIONS;
     refreshCalls.length = 0;
@@ -761,6 +848,14 @@ describe("VersionBar", () => {
     expect(screen.getByText("v3")).toBeInTheDocument();
     // The count is the default suite's, not the client store's.
     expect(screen.getByText("12 scenarios")).toBeInTheDocument();
+  });
+
+  it("says how many scenarios wait unsaved next to the saved count", () => {
+    versionsResponse.current = VERSIONS;
+    draftsResponse.current = { suite: { scenarioCount: 17 } };
+    render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
+    expect(screen.getByText("12 scenarios · 5 unsaved")).toBeInTheDocument();
+    draftsResponse.current = undefined;
   });
 
   it("opens the history of each version it names", async () => {
@@ -798,6 +893,18 @@ describe("VersionBar", () => {
     );
     expect(screen.getByText("being built")).toBeInTheDocument();
     expect(screen.queryByText("before versioning")).toBeNull();
+  });
+
+  it("shows the target building scenario count from env.counts while building", () => {
+    versionsResponse.current = { agent: [], environment: [], suite: [] };
+    render(
+      <VersionBar
+        env={{ ...VERSIONED_ENV, counts: { scenarios: 30 } }}
+        envState={{ scenarios: [] }}
+        building
+      />,
+    );
+    expect(screen.getByText("Building 30 scenarios")).toBeInTheDocument();
   });
 
   it("says none, not before versioning, when there is no default agent", () => {

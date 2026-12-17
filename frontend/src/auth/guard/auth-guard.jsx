@@ -16,14 +16,55 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
-import { usePostLoginPath } from "src/hooks/useDeploymentMode";
-import { safeInAppPath } from "src/utils/safeInAppPath";
+import {
+  useDeploymentMode,
+  usePostLoginPath,
+} from "src/hooks/useDeploymentMode";
+import {
+  consumeStoredReturnTo,
+  isFalconRoute,
+  resolvePostLoginTarget,
+} from "src/utils/postLoginTarget";
+import { useSnackbar } from "src/components/snackbar";
+import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
+import { clearRefreshCredential } from "../context/jwt/refresh-credential";
 
 // ----------------------------------------------------------------------
 
 const loginPaths = {
   jwt: paths.auth.jwt.login,
 };
+
+const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
+const SSO_URL_PARAMS = ["sso_token", "is_new_user"];
+
+function stripSsoParamsFromUrl(queryParams, hashParams) {
+  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
+  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
+  if (!hasQueryParam && !hasHashParam) return;
+
+  let nextSearch = window.location.search || "";
+  if (hasQueryParam) {
+    const cleanQuery = new URLSearchParams(queryParams);
+    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
+    const serialized = cleanQuery.toString();
+    nextSearch = serialized ? `?${serialized}` : "";
+  }
+
+  let nextHash = window.location.hash || "";
+  if (hasHashParam) {
+    const cleanHash = new URLSearchParams(hashParams);
+    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
+    const serialized = cleanHash.toString();
+    nextHash = serialized ? `#${serialized}` : "";
+  }
+
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${nextSearch}${nextHash}`,
+  );
+}
 
 // ----------------------------------------------------------------------
 
@@ -43,7 +84,9 @@ function Container({ children }) {
   const router = useRouter();
 
   const { authenticated, method, user, initialize } = useAuthContext();
+  const { isOSS } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  const { enqueueSnackbar } = useSnackbar();
 
   const [checked, setChecked] = useState(false);
   const hydrateAttempted = useRef(false);
@@ -55,34 +98,39 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(
+      (window.location.hash || "").replace(/^#/, ""),
+    );
+    const queryParams = new URLSearchParams(window.location.search);
+    // AWS Marketplace launches no longer put access/refresh tokens in the
+    // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
     const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
+      hashParams.get("sso_token") || queryParams.get("sso_token");
+    const isNewOAuthUser =
+      (hashParams.get("is_new_user") ?? queryParams.get("is_new_user")) ===
+      "true";
 
     if (!authenticated) {
       if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
         localStorage.setItem("accessToken", sso_token);
+        // An SSO session has no refresh token: a cookie left by an earlier
+        // sign-in must not renew it.
+        clearRefreshCredential();
 
         if (isNewOAuthUser) {
           localStorage.setItem("isNewOAuthSignup", "1");
           localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
         }
+        stripSsoParamsFromUrl(queryParams, hashParams);
         // if (newOrg) {
         //   // redirect to onboarding page
         //   window.location.href = "/auth/jwt/setup-org";
         // } else {
+        const returnTo = consumeStoredReturnTo({ isOSS });
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
           window.location.href = returnTo;
         } else {
-          localStorage.removeItem("redirectUrl");
           window.location.href = window.location.pathname;
         }
         // }
@@ -96,21 +144,34 @@ function Container({ children }) {
         return;
       }
 
-      const parameters = window.location.search;
+      // An old marketplace link can still carry access/refresh tokens; they
+      // are never copied into the return path that sign-in stores.
+      const returnParams = new URLSearchParams(window.location.search);
+      let parameters = window.location.search;
+      if (LEGACY_TOKEN_PARAMS.some((name) => returnParams.has(name))) {
+        LEGACY_TOKEN_PARAMS.forEach((name) => returnParams.delete(name));
+        const rest = returnParams.toString();
+        parameters = rest ? `?${rest}` : "";
+      }
       const searchParams = new URLSearchParams({
         returnTo: window.location.pathname + parameters,
       }).toString();
 
       const loginPath = loginPaths[method];
 
-      const href = `${loginPath}?${searchParams}`;
+      // Self-hosted builds have no Falcon AI page to come back to.
+      const skipReturnTo = isOSS && isFalconRoute(window.location.pathname);
+      const href = skipReturnTo ? loginPath : `${loginPath}?${searchParams}`;
 
       router.replace(href);
     } else {
+      if (sso_token) {
+        stripSsoParamsFromUrl(queryParams, hashParams);
+      }
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
-        const samlNext = safeInAppPath(storedSamlNext);
+        const samlNext = resolvePostLoginTarget(storedSamlNext, { isOSS });
         if (samlNext) {
           router.replace(samlNext);
           return;
@@ -118,18 +179,45 @@ function Container({ children }) {
       }
       setChecked(true);
     }
-  }, [authenticated, method, router, initialize]);
+  }, [authenticated, method, router, initialize, isOSS]);
 
   useEffect(() => {
     check();
   }, [check]);
 
+  // Once signed in, link an AWS Marketplace subscription the user launched
+  // before signing in. The server accepts the code once, and only from an
+  // Owner of the organization.
+  useEffect(() => {
+    if (!authenticated || !user) return;
+    claimPendingAwsMarketplaceLink().then((outcome) => {
+      if (outcome === "linked") {
+        enqueueSnackbar("AWS Marketplace subscription linked.", {
+          variant: "success",
+        });
+      } else if (outcome === "refused") {
+        enqueueSnackbar(
+          "Could not link the AWS Marketplace subscription. Sign in as an Owner of the organization and launch it again from AWS Marketplace.",
+          { variant: "error" },
+        );
+      }
+    });
+  }, [authenticated, user, enqueueSnackbar]);
+
   // Handle initial-render redirect (get-started vs develop) — runs once
   // when user data first becomes available. The ad-platform signup
   // conversions for new OAuth/SSO users are disabled (see the imports above).
   useEffect(() => {
-    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
-    if (window.location.pathname.startsWith("/mcp/")) return;
+    // Skip redirect logic for standalone pages (e.g. MCP OAuth consent) and
+    // the org-setup onboarding wizard so reloading on the org-name step does
+    // not bounce owners to the dashboard before they submit their org name.
+    const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
+    if (
+      window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === setupOrgPath
+    ) {
+      return;
+    }
     if (!user) return;
     const isNewOAuthSignup = localStorage.getItem("isNewOAuthSignup") === "1";
     if (isNewOAuthSignup) {
@@ -200,12 +288,20 @@ function Container({ children }) {
     const initial = localStorage.getItem("initial-render");
 
     if (initial !== "done") {
-      // If user has an organization_role, they're already part of an org (invited or owner)
-      // Skip onboarding and go straight to dashboard
-      if (user?.organization_role) {
-        router.replace(postLoginPath);
-      } else {
-        router.replace("/dashboard/get-started");
+      const currentPathname = window.location.pathname;
+      const isLandingRoute =
+        currentPathname === "/" ||
+        currentPathname === "/dashboard" ||
+        currentPathname === "/dashboard/" ||
+        currentPathname === "/dashboard/get-started";
+      if (isLandingRoute) {
+        // If user has an organization_role, they're already part of an org (invited or owner)
+        // Skip onboarding and go straight to dashboard
+        if (user?.organization_role) {
+          router.replace(postLoginPath);
+        } else {
+          router.replace("/dashboard/get-started");
+        }
       }
       localStorage.setItem("initial-render", "done");
       localStorage.removeItem("redirectUrl");

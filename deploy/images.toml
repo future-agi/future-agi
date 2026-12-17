@@ -24,7 +24,7 @@ release checks it on every architecture before it moves a tag.
 
 [[image]]
 name = "futureagi/standalone"
-runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, code-evals sandbox, UI, Redis and object storage under supervisord. Built on the `-slim` backend"
+runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, UI, Redis and object storage under supervisord (`code-executor` runs in its own container). Built on the `-slim` backend"
 setups = "Standalone"
 ports = "3000 UI, 8000 API, 4317/4318 OTLP, 8080 gateway, 9005 object storage"
 user = "root"
@@ -98,10 +98,10 @@ architectures = ["amd64"]
 
 [[image]]
 name = "futureagi/code-executor"
-runs = "nsjail sandbox for untrusted code evals"
-setups = "Standalone (`COMPOSE_PROFILES=sandbox`), Distributed, Helm; needs `privileged`"
+runs = "nsjail sandbox for untrusted Python and JavaScript code evals"
+setups = "Standalone, Distributed, Helm; not privileged: needs `NET_ADMIN`, unprivileged user namespaces and the named `fa-code-executor` seccomp and AppArmor profiles (`deploy/seccomp`, `deploy/apparmor`; opt-outs: `CODE_EXECUTOR_SECCOMP_PROFILE=unconfined`, `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` or `unconfined`, Helm `codeExecutor.confinement=relaxed`)"
 ports = "8060"
-user = "root"
+user = "65534:65534"
 health_check = "`GET /health` on :8060"
 architectures = ["amd64", "arm64"]
 
