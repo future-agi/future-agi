@@ -21,6 +21,7 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
 from agentcc.models.mcp_connect_generation import (
     AgentccMCPConnectGeneration,
@@ -65,6 +66,7 @@ __all__ = [
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
     "AgentccMCPCleanupReceipt",
+    "AgentccMCPApproval",
     "AgentccMCPConnectGeneration",
     "AgentccMCPSharedConnectGeneration",
     "AgentccMCPCredential",

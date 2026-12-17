@@ -7,6 +7,7 @@ from agentcc.urls_connector_oauth_clients import (
     urlpatterns as connector_oauth_clients_urlpatterns,
 )
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
+from agentcc.urls_mcp_approvals import urlpatterns as mcp_approvals_urlpatterns
 from agentcc.urls_mcp_connect import urlpatterns as mcp_connect_urlpatterns
 from agentcc.urls_mcp_credentials import urlpatterns as mcp_credentials_urlpatterns
 from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
@@ -136,6 +137,7 @@ urlpatterns = [
         name="agentcc-internal-mcp-tool-price-cards",
     ),
     *mcp_analytics_urlpatterns,
+    *mcp_approvals_urlpatterns,
     *mcp_connect_urlpatterns,
     *mcp_credentials_urlpatterns,
     path("", include("agentcc.urls_mcp_oauth")),

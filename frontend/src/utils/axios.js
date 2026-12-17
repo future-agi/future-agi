@@ -2936,17 +2936,17 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/read/", { id: id }),
     getMcpPrompt: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/get/", { id: id }),
-    mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
+    mcpApprovals: apiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
         approval_id: approvalId,
       }),
     mcpApprovalDetail: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
         approval_id: approvalId,
       }),
     mcpApprovalDecision: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
         approval_id: approvalId,
       }),
     mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
@@ -2962,8 +2962,7 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
     siemDiscardDelivery: (id) =>
       uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
-    mcpToolCall: (pk) =>
-      apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
+    mcpToolCall: (pk) => apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
     mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
       apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
