@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -13,13 +13,18 @@ import {
 import Iconify from "src/components/iconify";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "src/sections/projects/Insights/PreviewExamples";
-import { insightsErrorMessage } from "src/sections/projects/Insights/insightsApi";
+import {
+  insightsErrorMessage,
+  isAbort,
+} from "src/sections/projects/Insights/insightsApi";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useCancellable } from "src/sections/projects/Insights/insightsHooks";
 import { ErrorText } from "src/sections/projects/Insights/parts";
 
 import {
+  fetchRunConfigs,
   previewRunReport,
+  runConfigBody,
   runInsightsKeys,
   startRunReport,
   useRunReportCost,
@@ -171,12 +176,46 @@ export default function NewRunReport({
     previewing.run((signal) =>
       previewRunReport({ executionId, draft }, signal),
     );
+  // Set when a start's answer never came back (no response at all): the server may have made
+  // the report. Holds the reports known before that start.
+  const lost = useRef(null);
   const run = () =>
     starting.run(async (signal) => {
-      const created = await startRunReport(
-        { executionId, draft, configId: rerunOf },
-        signal,
-      );
+      const body = runConfigBody(draft);
+      let created;
+      if (lost.current && !rerunOf) {
+        // A second start would make, and charge, a second report: read the list first and
+        // open the one the lost start made.
+        const known = lost.current;
+        const now = await fetchRunConfigs(executionId, signal);
+        const made = now.find(
+          (one) =>
+            !known.has(one.id) &&
+            one.lens === body.lens &&
+            one.question === body.question,
+        );
+        if (made) created = { config_id: made.id, run_id: made.latest_run?.id };
+      }
+      if (!created) {
+        const known = new Set(
+          (
+            queryClient.getQueryData(runInsightsKeys.configs(executionId)) || []
+          ).map((one) => one.id),
+        );
+        try {
+          created = await startRunReport(
+            { executionId, draft, configId: rerunOf },
+            signal,
+          );
+        } catch (error) {
+          // No response: the outcome is unknown. A refusal has one, and made nothing.
+          if (!error?.response && !isAbort(error))
+            lost.current = lost.current || known;
+          else lost.current = null;
+          throw error;
+        }
+      }
+      lost.current = null;
       // The list and each report under it: a rerun's report must show its
       // new run (Reading), not the last one. The price read before is stale.
       queryClient.invalidateQueries({
