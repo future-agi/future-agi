@@ -2372,7 +2372,8 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "remote"
                       ]
                     }
                   },
@@ -2383,7 +2384,8 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "remote"
                       ]
                     }
                   },

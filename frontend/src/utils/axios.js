@@ -1765,6 +1765,24 @@ export const endpoints = {
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
     },
+    w7: {
+      // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
+      // the job's progress
+      createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
+      remote: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/", {
+          template_id: templateId,
+        }),
+      remoteTest: apiPath("/model-hub/eval-templates/remote/test/"),
+      remoteScoreRun: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/score-run/", {
+          template_id: templateId,
+        }),
+      remoteJob: (jobId) =>
+        apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),
