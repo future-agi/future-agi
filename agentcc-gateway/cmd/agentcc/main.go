@@ -667,6 +667,11 @@ func main() {
 		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	// Channel tests send through the alerting plugin's own egress dialer, so
+	// a test is refused or delivered exactly as a real alert would be.
+	if alertingPlugin != nil {
+		srv.SetAlertEgress(alertingPlugin.Dialer())
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}

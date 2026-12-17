@@ -113,6 +113,50 @@ describe("CreateChannelDialog edit mode", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
+  it("asks for the value again when a header with a saved value is renamed", async () => {
+    const user = userEvent.setup();
+    open();
+    const names = screen.getAllByLabelText("Header name");
+    await user.clear(names[0]);
+    await user.type(names[0], "Authorization");
+
+    // The saved value is not sent under the new name and the row is not
+    // dropped either: save waits until the value is typed again.
+    expect(
+      screen.getByText(/A renamed header needs its value entered again/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getAllByLabelText("Value")[0]).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+
+    await user.type(screen.getAllByLabelText("Value")[0], "Bearer k-789");
+    expect(
+      screen.queryByText(/A renamed header needs its value entered again/),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(sent().channel.headers).toEqual({
+      Authorization: "Bearer k-789",
+      "X-Env": "prod",
+    });
+  });
+
+  it("keeps a saved header value when its name is changed back", async () => {
+    const user = userEvent.setup();
+    open();
+    const names = screen.getAllByLabelText("Header name");
+    await user.clear(names[0]);
+    await user.type(names[0], "X-Api-Keys");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await user.type(names[0], "{Backspace}");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(sent().channel.headers).toEqual({
+      "X-Api-Key": "__encrypted__",
+      "X-Env": "prod",
+    });
+  });
+
   it("adds and removes headers", async () => {
     const user = userEvent.setup();
     open();

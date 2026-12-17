@@ -130,10 +130,8 @@ from agentcc.serializers.provider_credential import (
     validated_service_account_json,
 )
 from agentcc.services.alert_channels import (
-    CHANNEL_OFF,
-    channel_test_result,
     edit_alert_channel,
-    find_alert_channel,
+    send_stored_channel_test,
 )
 from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
@@ -2675,40 +2673,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         """
         try:
             org = self._current_org(request)
-            name = request.validated_data["name"]
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            channel = find_alert_channel(
-                org_config.alerting if org_config else None, name
+            result = send_stored_channel_test(
+                org, request.validated_data["name"], get_gateway_client()
             )
-            if channel.get("enabled") is False:
-                raise SettingsRefused(CHANNEL_OFF.format(name=name))
-            kind = channel.get("type") or "webhook"
-            try:
-                answer = get_gateway_client().test_alert_channel(str(org.id), name)
-            except GatewayClientError as e:
-                log_failure(
-                    logger,
-                    "test_alert_channel_gateway_error",
-                    e,
-                    status_code=e.status_code,
-                )
-                if e.status_code == 404 and e.code == "channel_not_found":
-                    message = (
-                        "The gateway does not hold this channel yet: the last "
-                        "config push did not reach it. Reload the gateway "
-                        "config, then test again."
-                    )
-                elif e.status_code in (404, 405):
-                    message = (
-                        "This gateway cannot send test notifications. Upgrade "
-                        "the gateway, then test again."
-                    )
-                else:
-                    message = "The gateway could not be reached, so no test was sent."
-                answer = {"delivered": False, "error": message}
-            return self._gm.success_response(channel_test_result(name, kind, answer))
+            return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("test_alert_channel_error", e, GATEWAY_FAILED)
 

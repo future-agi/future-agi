@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -176,5 +177,44 @@ func TestAlertChannelTestRefusals(t *testing.T) {
 		if code != tc.want || !strings.Contains(raw, tc.wantInBody) {
 			t.Errorf("%s: %d %s; want %d with %s", tc.name, code, raw, tc.want, tc.wantInBody)
 		}
+	}
+}
+
+// A channel test sends through the dialer the alerting plugin was built with,
+// not one rebuilt from the server's current config: after a reload changes
+// mcp.egress.private_allow, a test still answers what a real alert would.
+func TestAlertChannelTestUsesAlertingPluginDialer(t *testing.T) {
+	ts, rec := newReceiver(t, http.StatusOK, "ok")
+	channels := []*tenant.AlertChannelConfig{{
+		Name: "internal", Type: "webhook", URL: ts.URL + "/hook",
+	}}
+
+	// The plugin's dialer refuses loopback; the server's config allows it.
+	strict, err := egress.New(egress.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := alertTestServer(t, channels, "127.0.0.1/32")
+	srv.SetAlertEgress(strict)
+	code, result, raw := postChannelTest(t, srv, "alert-admin", `{"channel":"internal"}`)
+	if code != http.StatusOK || result.Delivered || !result.Refused {
+		t.Fatalf("test send = %d %s; want refused by the plugin's dialer", code, raw)
+	}
+
+	// The plugin's dialer allows loopback; the server's config does not.
+	allowing, err := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.1/32"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv = alertTestServer(t, channels)
+	srv.SetAlertEgress(allowing)
+	code, result, raw = postChannelTest(t, srv, "alert-admin", `{"channel":"internal"}`)
+	if code != http.StatusOK || !result.Delivered || result.StatusCode != http.StatusOK {
+		t.Fatalf("test send = %d %s; want delivered through the plugin's dialer", code, raw)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.bodies) != 1 {
+		t.Fatalf("destination got %d requests, want 1", len(rec.bodies))
 	}
 }

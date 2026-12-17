@@ -20,27 +20,20 @@ import {
   useUpdateConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { maskUrl, reportAlertingSaved } from "./alertingModel";
+import {
+  holdsStoredSecret,
+  maskUrl,
+  reportAlertingSaved,
+  requestErrorMessage,
+} from "./alertingModel";
 import { ALERT_CHANNEL_TYPE_OPTIONS } from "../constants/alerting";
-
-// A value a config read shows in place of a stored credential. Sent back
-// unchanged, it keeps the stored value (agentcc org_config_secrets).
-const MASK = "__encrypted__";
-const holdsMask = (value) => typeof value === "string" && value.includes(MASK);
-
-// The message of a refused request: the API's own, else the request's.
-function requestErrorMessage(error, fallback) {
-  if (typeof error?.result === "string" && error.result) return error.result;
-  if (typeof error?.message === "string" && error.message) return error.message;
-  return fallback;
-}
 
 // Header rows as the form edits them. A stored value reads back masked: its
 // row starts blank and keeps the stored value unless the user types one.
 function headerRows(headers) {
   if (!headers || typeof headers !== "object") return [];
   return Object.entries(headers).map(([key, value]) =>
-    holdsMask(value)
+    holdsStoredSecret(value)
       ? { key, value: "", saved: value, originalKey: key }
       : { key, value: String(value ?? ""), saved: null, originalKey: key },
   );
@@ -61,7 +54,8 @@ const CreateChannelDialog = ({
   usedBy = 0,
 }) => {
   const editing = Boolean(channel);
-  const savedUrl = editing && holdsMask(channel.url) ? channel.url : null;
+  const savedUrl =
+    editing && holdsStoredSecret(channel.url) ? channel.url : null;
   const [name, setName] = useState(editing ? channel.name || "" : "");
   const [type, setType] = useState(
     editing ? channel.type || "webhook" : "webhook",
@@ -89,6 +83,16 @@ const CreateChannelDialog = ({
     type === "webhook" &&
     urlChanged &&
     headers.some((h) => h.saved && !h.value && h.key.trim());
+  // A saved header value is kept only under the name it was saved with: the
+  // backend refuses it under a new name (OrgConfigSecretMissing), so a
+  // renamed row needs its value typed again rather than being dropped.
+  const renamedHeaderNeedsValue = (h) =>
+    Boolean(h.saved) &&
+    !h.value &&
+    Boolean(h.key.trim()) &&
+    h.key.trim() !== h.originalKey;
+  const headersRenamedWithoutValue =
+    type === "webhook" && headers.some(renamedHeaderNeedsValue);
   const blankNewHeader =
     type === "webhook" &&
     headers.some((h) => h.key.trim() && !h.saved && !h.value);
@@ -99,6 +103,7 @@ const CreateChannelDialog = ({
     !duplicateName &&
     (type === "log" || hasUrl) &&
     !headersNeedReentry &&
+    !headersRenamedWithoutValue &&
     !blankNewHeader &&
     !typeChangedWithSavedUrl &&
     !pending;
@@ -305,7 +310,10 @@ const CreateChannelDialog = ({
                       setHeader(index, { value: e.target.value })
                     }
                     placeholder={header.saved ? "Saved value kept" : ""}
-                    error={Boolean(header.saved) && urlChanged && !header.value}
+                    error={
+                      (Boolean(header.saved) && urlChanged && !header.value) ||
+                      renamedHeaderNeedsValue(header)
+                    }
                     sx={{ flex: 1.4 }}
                   />
                   <Tooltip title="Remove header">
@@ -326,6 +334,12 @@ const CreateChannelDialog = ({
                 <Typography typography="s3" color="error.main">
                   A new URL needs its header values entered again: saved values
                   are sent only to the URL they were saved for.
+                </Typography>
+              )}
+              {headersRenamedWithoutValue && !headersNeedReentry && (
+                <Typography typography="s3" color="error.main">
+                  A renamed header needs its value entered again: a saved value
+                  is kept only under the name it was saved with.
                 </Typography>
               )}
               <Button

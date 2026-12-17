@@ -51,6 +51,7 @@ import {
   isOn,
   maskUrl,
   reportAlertingSaved,
+  requestErrorMessage,
 } from "./alertingModel";
 import { EMPTY } from "../utils/formatters";
 import { GATEWAY_MONO } from "../utils/fonts";
@@ -180,17 +181,12 @@ CardActions.propTypes = {
   canEdit: PropTypes.bool.isRequired,
 };
 
-// The message of a refused request: the API's own, else the request's.
-function requestErrorMessage(error, fallback) {
-  if (typeof error?.result === "string" && error.result) return error.result;
-  if (typeof error?.message === "string" && error.message) return error.message;
-  return fallback;
-}
-
 // What a channel test found, as the gateway reported it: delivered (with the
 // destination's HTTP status), refused by the gateway's egress guard, or failed
 // with the destination's status and the start of its answer.
-function ChannelTestResult({ outcome, onClose }) {
+// A test is sent whether or not alerting is on; when it is off the banner says
+// real alerts will not go out, so "delivered" does not read as "working".
+function ChannelTestResult({ outcome, onClose, alertingEnabled }) {
   const { name, result, error } = outcome;
   let severity = "error";
   let message;
@@ -231,6 +227,13 @@ function ChannelTestResult({ outcome, onClose }) {
           {result.response_body}
         </Box>
       )}
+      {result?.delivered && alertingEnabled !== true && (
+        <Box component="div" sx={{ mt: 0.5 }}>
+          Alerting is switched off for this organization (Settings &gt; Org
+          Config &gt; Alerting), so real alerts are not sent to this channel
+          until it is turned on.
+        </Box>
+      )}
     </Alert>
   );
 }
@@ -242,6 +245,7 @@ ChannelTestResult.propTypes = {
     error: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
+  alertingEnabled: PropTypes.bool,
 };
 
 export default function AlertsSection({ tab = "rules" }) {
@@ -831,6 +835,7 @@ export default function AlertsSection({ tab = "rules" }) {
       {!isRules && testOutcome && (
         <ChannelTestResult
           outcome={testOutcome}
+          alertingEnabled={alertingEnabled}
           onClose={() => setTestOutcome(null)}
         />
       )}

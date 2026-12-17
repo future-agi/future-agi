@@ -152,6 +152,43 @@ describe("notification channel edit and test", () => {
     );
   });
 
+  it("says real alerts are not sent when a test is delivered with alerting off", async () => {
+    const user = userEvent.setup();
+    state.config.alerting.enabled = false;
+    answer({
+      channel: "teams",
+      delivered: true,
+      status_code: 200,
+      refused: false,
+      error: "",
+      response_body: "",
+    });
+    render(view());
+    await user.click(
+      screen.getByRole("button", { name: "Send test to channel teams" }),
+    );
+
+    const result = await screen.findByTestId("gateway-channel-test-result");
+    expect(result).toHaveTextContent(
+      'Test notification sent to "teams". The destination answered HTTP 200.',
+    );
+    expect(result).toHaveTextContent(
+      /Alerting is switched off for this organization .* so real alerts are not sent to this channel/,
+    );
+  });
+
+  it("does not warn about alerting when it is on", async () => {
+    const user = userEvent.setup();
+    answer({ channel: "teams", delivered: true, status_code: 200 });
+    render(view());
+    await user.click(
+      screen.getByRole("button", { name: "Send test to channel teams" }),
+    );
+
+    const result = await screen.findByTestId("gateway-channel-test-result");
+    expect(result).not.toHaveTextContent(/Alerting is switched off/);
+  });
+
   it("shows the destination's error status and answer", async () => {
     const user = userEvent.setup();
     answer({

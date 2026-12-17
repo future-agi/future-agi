@@ -52,6 +52,15 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 	}
 }
 
+// Dialer is the guarded egress dialer the plugin sends an organization's
+// alerts through, so a channel test can send through the very same one.
+func (p *Plugin) Dialer() *egress.Dialer {
+	if p == nil {
+		return nil
+	}
+	return p.dialer
+}
+
 func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.

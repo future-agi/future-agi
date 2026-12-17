@@ -12,13 +12,20 @@ other org config save: only while the channel's type and URL stay as stored.
 Renaming a channel renames it in every rule that notifies it, so the rules
 keep sending to it.
 
-``channel_test_result`` reads the gateway's answer to a channel test.
+``send_stored_channel_test`` asks the gateway to send one sample alert
+through a saved channel, and ``channel_test_result`` reads its answer.
 """
 
 import copy
 
+import structlog
+
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import restore_entry_secrets
-from agentcc.services.settings_errors import SettingsRefused
+from agentcc.services.settings_errors import SettingsRefused, log_failure
+
+logger = structlog.get_logger(__name__)
 
 CHANNEL_TYPES = ("webhook", "slack", "log")
 EDITABLE_FIELDS = frozenset({"name", "type", "url", "headers"})
@@ -35,6 +42,14 @@ CHANNEL_NAME_TAKEN = (
     "alerting.channels already has a channel named '{name}'. Choose another name."
 )
 CHANNEL_OFF = "Channel '{name}' is off, so the gateway does not hold it. Turn it on, then send a test."
+GATEWAY_LACKS_CHANNEL = (
+    "The gateway does not hold this channel yet: the last config push did not "
+    "reach it. Reload the gateway config, then test again."
+)
+GATEWAY_CANNOT_TEST = (
+    "This gateway cannot send test notifications. Upgrade the gateway, then test again."
+)
+GATEWAY_UNREACHABLE = "The gateway could not be reached, so no test was sent."
 
 
 def _entries(channels):
@@ -178,3 +193,45 @@ def channel_test_result(name, kind, answer):
     if not result["delivered"] and not result["error"]:
         result["error"] = "The gateway did not confirm the test was delivered."
     return result
+
+
+def _gateway_failure_message(error):
+    """What a refused or failed channel test request tells the admin."""
+    if error.status_code == 404 and error.code == "channel_not_found":
+        return GATEWAY_LACKS_CHANNEL
+    if error.status_code in (404, 405):
+        return GATEWAY_CANNOT_TEST
+    return GATEWAY_UNREACHABLE
+
+
+def send_channel_test(alerting, org_id, name, client):
+    """Ask the gateway to send a sample alert through the channel ``name``.
+
+    ``alerting`` is the org's stored alerting section. A channel that is not
+    stored, or is off (so never pushed), is refused with SettingsRefused
+    before the gateway is asked. A gateway that cannot be reached, does not
+    hold the channel or cannot send tests answers undelivered, with a message
+    saying why.
+    """
+    channel = find_alert_channel(alerting, name)
+    if channel.get("enabled") is False:
+        raise SettingsRefused(CHANNEL_OFF.format(name=name))
+    kind = channel.get("type") or "webhook"
+    try:
+        answer = client.test_alert_channel(str(org_id), name)
+    except GatewayClientError as e:
+        log_failure(
+            logger, "test_alert_channel_gateway_error", e, status_code=e.status_code
+        )
+        answer = {"delivered": False, "error": _gateway_failure_message(e)}
+    return channel_test_result(name, kind, answer)
+
+
+def send_stored_channel_test(organization, name, client):
+    """``send_channel_test`` for the organization's active org config."""
+    org_config = AgentccOrgConfig.no_workspace_objects.filter(
+        organization=organization, is_active=True, deleted=False
+    ).first()
+    return send_channel_test(
+        org_config.alerting if org_config else None, organization.id, name, client
+    )

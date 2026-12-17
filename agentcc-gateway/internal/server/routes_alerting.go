@@ -44,16 +44,33 @@ type alertChannelTestResult struct {
 	ResponseBody string `json:"response_body,omitempty"`
 }
 
-// alertTestEgress is the guarded dialer channel tests send through, built
-// from the same mcp.egress.private_allow list as the alerting plugin's.
+// alertTestEgress is the guarded dialer channel tests send through. main
+// hands the server the alerting plugin's own dialer (SetAlertEgress), so a
+// test and a real alert dial through the same guard, built from the same
+// startup mcp.egress.private_allow, even after a /-/reload changes the
+// config. Only a server with no alerting plugin (where no real alert is sent)
+// builds one, once, from its own config.
 type alertTestEgress struct {
+	shared *egress.Dialer
 	once   sync.Once
 	dialer *egress.Dialer
 	err    error
 }
 
+// SetAlertEgress makes channel tests send through dialer, the alerting
+// plugin's. Call it before the server starts serving.
+func (s *Server) SetAlertEgress(dialer *egress.Dialer) {
+	if s == nil {
+		return
+	}
+	s.alertTestEgress.shared = dialer
+}
+
 func (s *Server) alertTestDialer() (*egress.Dialer, error) {
 	e := &s.alertTestEgress
+	if e.shared != nil {
+		return e.shared, nil
+	}
 	e.once.Do(func() {
 		e.dialer, e.err = egress.New(egress.Options{PrivateAllow: s.cfg.MCP.Egress.PrivateAllow})
 	})

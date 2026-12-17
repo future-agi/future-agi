@@ -15,9 +15,13 @@ import pytest
 from agentcc.models import AgentccOrgConfig
 from agentcc.services import outbound_settings
 from agentcc.services.alert_channels import (
+    GATEWAY_CANNOT_TEST,
+    GATEWAY_LACKS_CHANNEL,
+    GATEWAY_UNREACHABLE,
     channel_test_result,
     edit_alert_channel,
     find_alert_channel,
+    send_channel_test,
 )
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
@@ -309,6 +313,57 @@ def _active(organization):
         .order_by("-version")
         .first()
     )
+
+
+@pytest.mark.unit
+def test_send_channel_test_asks_the_gateway_for_the_org():
+    client = MagicMock()
+    client.test_alert_channel.return_value = {"delivered": True, "status_code": 202}
+    result = send_channel_test(_alerting(), "org-1", "teams", client)
+    client.test_alert_channel.assert_called_once_with("org-1", "teams")
+    assert result["channel"] == "teams"
+    assert result["type"] == "webhook"
+    assert result["delivered"] is True
+    assert result["status_code"] == 202
+
+
+@pytest.mark.unit
+def test_send_channel_test_refuses_unknown_and_off_channels():
+    alerting = _alerting()
+    alerting["channels"][1]["enabled"] = False
+    client = MagicMock()
+    with pytest.raises(SettingsRefused, match="no channel named 'gone'"):
+        send_channel_test(alerting, "org-1", "gone", client)
+    with pytest.raises(SettingsRefused, match="is off"):
+        send_channel_test(alerting, "org-1", "audit-log", client)
+    with pytest.raises(SettingsRefused, match="no channel named 'teams'"):
+        send_channel_test(None, "org-1", "teams", client)
+    client.test_alert_channel.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            GatewayClientError("x", status_code=404, error_code="channel_not_found"),
+            GATEWAY_LACKS_CHANNEL,
+        ),
+        (
+            GatewayClientError("x", status_code=404, error_code="not_found"),
+            GATEWAY_CANNOT_TEST,
+        ),
+        (GatewayClientError("x", status_code=405), GATEWAY_CANNOT_TEST),
+        (GatewayClientError("Cannot connect"), GATEWAY_UNREACHABLE),
+        (GatewayClientError("x", status_code=502), GATEWAY_UNREACHABLE),
+    ],
+)
+def test_send_channel_test_explains_gateway_failures(error, expected):
+    client = MagicMock()
+    client.test_alert_channel.side_effect = error
+    result = send_channel_test(_alerting(), "org-1", "teams", client)
+    assert result["delivered"] is False
+    assert result["error"] == expected
 
 
 @pytest.mark.django_db
