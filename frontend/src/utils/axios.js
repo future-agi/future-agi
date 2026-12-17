@@ -877,6 +877,8 @@ export const endpoints = {
       getCustomModal: apiPath("/model-hub/custom-models/"),
       createCustomModal: apiPath("/model-hub/custom_models/create/"),
       editCustomModel: apiPath("/model-hub/custom_models/edit/"),
+      customModelPrices: (id) =>
+        apiPath("/model-hub/custom_models/{id}/prices/", { id }),
       deleteModel: apiPath("/model-hub/custom_models/delete/"),
     },
     getLatestPrices: apiPath("/usage/get_latest_prices/"),
