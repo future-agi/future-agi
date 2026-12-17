@@ -80,7 +80,7 @@ const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
 
 // The goal's tooltip: why it is there, as the server says it ("Suggested
 // goal: the 92% of the week before."), else that it is suggested.
-export const goalTip = (why) =>
+const goalTip = (why) =>
   why
     ? `Suggested goal: ${String(why).replace(/\.?$/, ".")}`
     : "Suggested goal";

@@ -6,6 +6,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicSessions } from "../../api/topicSessionsApi";
 import { metric } from "../../exploreModel";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
+import { SIMULATE_CAP, failingIds } from "./loopModel";
 import { LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
@@ -18,31 +19,10 @@ const ObserveHandoff = lazy(
   () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
 );
 
-// The cases a hand-off carries, as Simulate's Add scenarios takes them.
-export const SIMULATE_CAP = 50;
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const FAILED = new Set([
-  "escalated",
-  "unresolved",
-  "abandoned",
-  "partially_resolved",
-  "partial",
-]);
 // An environment takes the cases as the Simulate hand-off reads it: built,
 // or with no status. One still building or stopped does not.
 const READY_ENVIRONMENT = new Set(["completed", "ready"]);
 const takesCases = (env) => !env.status || READY_ENVIRONMENT.has(env.status);
-
-/** The failing cases' unit ids, each once, at most 50. */
-export function failingIds(rows) {
-  const ids = new Set();
-  for (const row of rows ?? []) {
-    if (!FAILED.has(row.outcome) || !UUID.test(row.unit_id)) continue;
-    ids.add(row.unit_id);
-    if (ids.size === SIMULATE_CAP) break;
-  }
-  return [...ids];
-}
 
 export default function SimulateStep({
   n,

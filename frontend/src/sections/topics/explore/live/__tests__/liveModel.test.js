@@ -603,7 +603,8 @@ describe("attention side cards", () => {
       featureRequest(
         {
           name: "Change delivery address",
-          tooltip: "Users ask for it, but the agent has no tool that can do it.",
+          tooltip:
+            "Users ask for it, but the agent has no tool that can do it.",
           sessions: 3410,
           outcomes: { resolved: 120, unresolved: 3001 },
         },

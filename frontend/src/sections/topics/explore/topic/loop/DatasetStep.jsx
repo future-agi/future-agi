@@ -18,6 +18,7 @@ import {
   FAILING_CAP,
   PASSING_CAP,
   datasetName,
+  expectedCases,
 } from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
@@ -43,16 +44,6 @@ function Columns() {
         {DATASET_COLUMNS.length} columns
       </Box>
     </Tooltip>
-  );
-}
-
-/** The rows a dataset would hold, from how the topic's sessions ended. */
-export function expectedRows(topic) {
-  const total = Number(topic?.sessions) || 0;
-  const right = Number(topic?.outcomes?.resolved) || 0;
-  return (
-    Math.min(FAILING_CAP, Math.max(0, total - right)) +
-    Math.min(PASSING_CAP, right)
   );
 }
 
@@ -122,9 +113,7 @@ export default function DatasetStep({
         },
       );
     } catch {
-      setError(
-        "Could not build the dataset. Check permissions and try again.",
-      );
+      setError("Could not build the dataset. Check permissions and try again.");
     } finally {
       setBusy(false);
       queryClient.invalidateQueries({ queryKey: readKey });
@@ -139,7 +128,7 @@ export default function DatasetStep({
     });
   };
 
-  const rows = expectedRows(topic);
+  const rows = expectedCases(topic);
   let meta = `${formatCount(rows)} cases`;
   let tip = `${formatCount(FAILING_CAP)} that went wrong and ${formatCount(PASSING_CAP)} that went right at most, with inputs and outputs. Lands in Datasets as “${name}”.`;
   let onClick = onOpen;

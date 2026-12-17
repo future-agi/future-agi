@@ -664,9 +664,7 @@ export function featureRequest(topic, { days } = {}) {
       ? Math.round((100 * unresolved) / topic.sessions)
       : null;
   const outcome =
-    share == null
-      ? "."
-      : ` and the AI could not do it (${share}% unresolved).`;
+    share == null ? "." : ` and the AI could not do it (${share}% unresolved).`;
   return `${asked} asked for “${topic.name}” ${period}${outcome} The agent has no tool for it.`;
 }
 export function liveCsv(model, rows, scope) {

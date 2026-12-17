@@ -81,8 +81,8 @@ export default function RouteStep({
           onConfirm={confirm}
         >
           <Typography variant="s1" color="text.secondary">
-            Nothing changes here. Set the route for this topic&apos;s traffic
-            in Gateway, then watch resolution after release.
+            Nothing changes here. Set the route for this topic&apos;s traffic in
+            Gateway, then watch resolution after release.
           </Typography>
         </ConfirmStepDrawer>
       )}

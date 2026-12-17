@@ -139,7 +139,11 @@ export const evalQuestion = (name, passesWhen) =>
 /** "Passes when" read back from a saved eval's question (or its task name). */
 export function passesWhenOf(text) {
   const at = String(text ?? "").indexOf(PASSES);
-  return at < 0 ? "" : String(text).slice(at + PASSES.length).trim();
+  return at < 0
+    ? ""
+    : String(text)
+        .slice(at + PASSES.length)
+        .trim();
 }
 
 /**
@@ -196,6 +200,16 @@ export const datasetPrefix = (name) => `${name} · cases from `;
 export const datasetName = (name, end) =>
   `${datasetPrefix(name)}${shortDay(end)}`.slice(0, 170);
 
+/** The cases a dataset would copy, from how the topic's sessions ended. */
+export function expectedCases(topic) {
+  const total = Number(topic?.sessions) || 0;
+  const right = Number(topic?.outcomes?.resolved) || 0;
+  return (
+    Math.min(FAILING_CAP, Math.max(0, total - right)) +
+    Math.min(PASSING_CAP, right)
+  );
+}
+
 /**
  * The cases a dataset copies: up to 200 that went wrong (worst outcome
  * first) and 50 that went right, each a unit id once.
@@ -215,6 +229,30 @@ export function pickCases({ failing = [], passing = [] }) {
   const wrong = take(failing, FAILING_CAP);
   const right = take(passing, PASSING_CAP);
   return { wrong, right, ids: [...wrong, ...right] };
+}
+
+// ---- Simulate fix ----------------------------------------------------------
+
+// The cases a hand-off carries, as Simulate's Add scenarios takes them.
+export const SIMULATE_CAP = 50;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const FAILED = new Set([
+  "escalated",
+  "unresolved",
+  "abandoned",
+  "partially_resolved",
+  "partial",
+]);
+
+/** The failing cases' unit ids, each once, at most 50. */
+export function failingIds(rows) {
+  const ids = new Set();
+  for (const row of rows ?? []) {
+    if (!FAILED.has(row.outcome) || !UUID.test(row.unit_id)) continue;
+    ids.add(row.unit_id);
+    if (ids.size === SIMULATE_CAP) break;
+  }
+  return [...ids];
 }
 
 // ---- Watch after release ---------------------------------------------------

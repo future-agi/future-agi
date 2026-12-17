@@ -19,6 +19,7 @@ import { featureRequest } from "./live/liveModel";
 // link, never inside it, so opening it never opens the topic. It shows on
 // the row's hover or keyboard focus, and always where there is no hover.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const ROW_MENU_CLASS = "topic-row-menu";
 
 export default function TopicRowMenu({
@@ -173,6 +174,9 @@ TopicRowMenu.propTypes = {
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
     sessions: PropTypes.number,
+    // A live row's chips ("no_tool") and its change card's action.
+    chips: PropTypes.arrayOf(PropTypes.string),
+    action: PropTypes.shape({ id: PropTypes.string }),
   }).isRequired,
   busy: PropTypes.bool,
   // Instant eval is Enterprise: Check every session is marked without it.

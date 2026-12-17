@@ -1536,7 +1536,7 @@ export default function AskRunView({
       });
       if (!taskId) throw new Error("unconfirmed");
       await liveTask.refetch();
-      const asked = questions[0]?.question ?? "";
+      const asked = questions[0]?.fullQuestion || questions[0]?.question || "";
       enqueueSnackbar(
         `Keeps answering every new ${meta.noun}. Saved as the eval “${asked}” in Evals › Instant eval; this run shows a live dot.`,
         {

@@ -46,6 +46,8 @@ import {
 // done when the object it creates exists. Viewers, and organizations without
 // Instant eval, see the numbers but no steps.
 
+// The card's anchor, which the topic pages scroll to.
+// eslint-disable-next-line react-refresh/only-export-components
 export const CLOSE_LOOP_ID = "close-the-loop";
 const STEP_COUNT = 4;
 const PLAN_TIP =
@@ -164,6 +166,8 @@ const CREATED = { text: "Eval created", variant: "success" };
 // The create hands back { id, matchedStatus }. matchedStatus is set when the
 // server returned a matching live task instead of saving a new one; a paused
 // match answers nothing until it is resumed (as in KeepAnswering).
+// Shared with the live topic page's Create eval (loop/EvalStep).
+// eslint-disable-next-line react-refresh/only-export-components
 export function createdNotice(matchedStatus) {
   if (matchedStatus === undefined) return CREATED;
   if (matchedStatus === "paused")
@@ -175,6 +179,7 @@ export function createdNotice(matchedStatus) {
 }
 
 /** Why a Create eval confirm failed, by how far it got. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function stepError(error, phase) {
   if (phase === "check")
     return "Couldn't check for an existing task. Nothing was created.";
@@ -191,12 +196,13 @@ export function stepError(error, phase) {
   return getSafeActionErrorMessage(error, UNCONFIRMED);
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const sessionsText = (plan) =>
   plan.size != null && plan.population > plan.rows
     ? `${formatCount(plan.rows)} of ${formatCount(plan.population)} sessions`
     : `${formatCount(plan.rows)} ${plan.rows === 1 ? "session" : "sessions"}`;
 
-export function planNotice(plan) {
+function planNotice(plan) {
   if (!plan) return null;
   if (!plan.population) return "No sessions in this report's scope yet.";
   if (plan.creditLimited) return "Not enough credits left for this run.";
