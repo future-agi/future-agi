@@ -930,7 +930,9 @@ class AgentccProviderCredentialViewSet(
                 logger.warning(
                     "provider_credential_decrypt_failed",
                     provider_name=provider_name,
-                    organization_id=str(organization.id) if organization is not None else "",
+                    organization_id=str(organization.id)
+                    if organization is not None
+                    else "",
                     **error_log_fields(e),
                 )
                 return self._gm.bad_request(
