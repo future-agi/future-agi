@@ -1519,6 +1519,19 @@ export const endpoints = {
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
     },
+    w9: {
+      datasetsQuery: apiPath("/model-hub/datasets/query/"),
+      datasetFolders: apiPath("/model-hub/dataset-folders/"),
+      datasetFolder: (folderId) =>
+        apiPath("/model-hub/dataset-folders/{folder_id}/", {
+          folder_id: folderId,
+        }),
+      datasetFoldersMove: apiPath("/model-hub/dataset-folders/move-datasets/"),
+      datasetStar: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/star/", {
+          dataset_id: datasetId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),
