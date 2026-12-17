@@ -271,6 +271,14 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     if (!themePopperOpen) setThemePinned(false);
   }, [themePopperOpen]);
 
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
+
   // Cleanup timeouts on unmount
   useEffect(() => {
     return () => {

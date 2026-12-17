@@ -156,18 +156,21 @@ def test_a_scenario_sits_under_every_named_suite_it_is_in():
                 "number": 1,
                 "named_suites": [{"name": "Smoke"}, {"name": "Gate"}],
             },
-            {"name": "b", "number": 2, "named_suites": [{"name": "smoke tests"}]},
+            # Suite names are unique only with case counted.
+            {"name": "b", "number": 2, "named_suites": [{"name": "smoke"}]},
             {"name": "c", "number": 3, "named_suites": []},
+            {"name": "e", "number": 4, "named_suites": [{"name": "Smoke"}]},
         ],
         "suite",
     )
-    keys = _Rows(["a", "b", "c", "d"])
+    keys = _Rows(["a", "b", "c", "d", "e"])
     keys.values_list = lambda *paths, flat=False: keys._rows
 
     assert [(row["group"], row["name"]) for row in rows] == [
         ("Gate", "a"),
         ("Smoke", "a"),
-        ("smoke tests", "b"),
+        ("Smoke", "e"),
+        ("smoke", "b"),
         ("Ungrouped", "c"),
     ]
     # Totals count the whole filtered suite, the scenario off this page ("d") included.
@@ -175,10 +178,15 @@ def test_a_scenario_sits_under_every_named_suite_it_is_in():
         rows,
         keys,
         "suite",
-        suites={"a": ["Smoke", "Gate"], "b": ["smoke tests"], "d": ["Smoke"]},
+        suites={
+            "a": ["Smoke", "Gate"],
+            "b": ["smoke"],
+            "d": ["Smoke"],
+            "e": ["Smoke"],
+        },
     )
     totals = {one["name"]: one["total"] for one in sections}
-    assert totals == {"Gate": 1, "Smoke": 2, "smoke tests": 1, "Ungrouped": 1}
+    assert totals == {"Gate": 1, "Smoke": 3, "smoke": 1, "Ungrouped": 1}
 
 
 def test_a_sub_goal_reads_as_words():

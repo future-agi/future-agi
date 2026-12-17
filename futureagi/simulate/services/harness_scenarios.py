@@ -1563,6 +1563,7 @@ def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
             key=lambda row: (
                 row["group"] == "Ungrouped",
                 row["group"].lower(),
+                row["group"],
                 row.get("number") or 0,
             )
         )
