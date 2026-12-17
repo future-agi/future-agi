@@ -16017,6 +16017,10 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids.append(key_id)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
+    def get_org_config(self, org_id: str) -> dict:
+        # Managed models on, no org credentials: the bound key is minted.
+        return {"org_id": org_id, "managed_models": {"enabled": True}}
+
     def revoke_key(self, key_id: str) -> None:
         self.revoked_ids.append(key_id)
 
