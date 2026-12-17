@@ -18,6 +18,9 @@ const RELATED = [
   "src/sections/insights-hub/__tests__/insightsHubLinks.test.js",
   "src/sections/projects/Insights/__tests__/InsightsView.test.jsx",
   "src/sections/projects/__tests__/observeFilterConfig.test.js",
+  "src/sections/tasks/__tests__/TaskPages.accessibility.test.jsx",
+  "src/sections/tasks/components/__tests__/TaskConfigPanel.drawer.test.jsx",
+  "src/sections/projects/LLMTracing/__tests__/SkillTraceGridVeto.test.jsx",
 ];
 const findings = [];
 const cut = (text) => text.replace(/\s+/g, " ").slice(0, 160);

@@ -75,7 +75,10 @@ try {
   for (const result of await eslint.lintFiles(changed)) {
     for (const message of result.messages) {
       if (message.ruleId === "react-refresh/only-export-components") continue;
+      // Warnings the base already has.
       if (/HYDRATE_CATEGORICAL_OP/.test(message.message)) continue;
+      if (/buildSessionFilterFields|'rawOptions'/.test(message.message))
+        continue;
       const file = path.basename(result.filePath);
       lint.push(cut(`2 L ${file}:${message.line} ${message.message}`));
     }
@@ -95,7 +98,20 @@ try {
       ...options,
       filepath: full,
     });
-    const found = hunks(formatted.split("\n"), source.split("\n"), 2);
+    let found = hunks(formatted.split("\n"), source.split("\n"), 2);
+    if (BASE_UNFORMATTED.includes(file)) {
+      // Only the hunks this branch wrote: lines the base does not hold.
+      const base = spawnSync("git", ["show", `${BASE}:./${file}`], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      }).stdout;
+      const all = hunks(formatted.split("\n"), source.split("\n"), 400);
+      notes.push(`4 Z ${path.basename(file)} ${all.length} hunks in all`);
+      found = all
+        .filter((hunk) => hunk.have.some((line) => !base.includes(line)))
+        .slice(0, 2);
+    }
     for (const hunk of found) {
       const name = `${path.basename(file)}:${hunk.line}`;
       pretty.push(cut(`3 P ${name} a want ${flat(hunk.want)}`));

@@ -58,12 +58,7 @@ const FILTERS = [
 ];
 
 // The pill and the chips share where the panel shows, as the page does.
-function Scope({
-  rows = ROWS,
-  filters = FILTERS,
-  onApply = vi.fn(),
-  ...rest
-}) {
+function Scope({ rows = ROWS, filters = FILTERS, onApply = vi.fn(), ...rest }) {
   const [anchor, setAnchor] = useState(null);
   return (
     <>

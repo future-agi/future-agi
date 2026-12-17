@@ -865,11 +865,7 @@ export default function LiveSplitView({
           </Typography>
         )}
         {(valuesKey.marked || valuesKey.fold) && (
-          <ValueKey
-            valuesKey={valuesKey}
-            marks={marks}
-            splitName={splitName}
-          />
+          <ValueKey valuesKey={valuesKey} marks={marks} splitName={splitName} />
         )}
       </Stack>
       {hot.length > 0 ? (

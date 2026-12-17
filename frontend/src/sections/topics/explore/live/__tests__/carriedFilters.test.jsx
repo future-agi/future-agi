@@ -12,7 +12,10 @@ import {
 
 const toast = vi.hoisted(() => vi.fn());
 const catalog = vi.hoisted(() => ({ current: { data: [], isLoading: false } }));
-vi.mock("notistack", () => ({ enqueueSnackbar: toast }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: toast,
+}));
 vi.mock(
   "src/sections/projects/LLMTracing/TraceFilterPanel",
   async (importOriginal) => ({

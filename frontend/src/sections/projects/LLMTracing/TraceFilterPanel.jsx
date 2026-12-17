@@ -2982,7 +2982,6 @@ export function PropertyPicker({
         ]
       : []),
   ];
-  const navIndex = new Map(navItems.map((item, index) => [item.key, index]));
   const highlighted = navItems[highlight]?.key;
   // Typing points at the first match (after Split by's None); browsing
   // points at nothing until an arrow key is pressed.
