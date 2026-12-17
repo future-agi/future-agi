@@ -562,3 +562,88 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     }
     _inject_guardrail_credentials(checks, org.id)
     assert checks["external_partner"]["config"]["api_key"] == "partner-secret-xyz"
+
+
+@pytest.mark.django_db
+def test_failed_oss_upgrade_data_reconcile_retries_and_preserves_guardrail_secrets(
+    monkeypatch,
+):
+    """Transient DatabaseError during oss_upgrade_data_reconcile must propagate on real migrate
+    so the next boot/reconcile retries, and guardrail secrets remain intact across all phases."""
+    from io import StringIO
+    from unittest.mock import patch
+
+    from django.apps import apps as django_apps
+    from django.db import DatabaseError
+
+    from integrations.services.credentials import CredentialManager
+    from model_hub.apps import _seed_prompt_labels_after_migrate
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.prompt_base_template import PromptBaseTemplate
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    org = Organization.objects.create(
+        name=f"Guardrail Retry Org {uuid.uuid4().hex[:8]}"
+    )
+    blob = CredentialManager.encrypt(
+        {"external_partner": {"api_key": "partner-retry-secret-xyz"}}
+    )
+    policy = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        checks=[
+            {
+                "name": "external_partner",
+                "config": {"api_key": "__encrypted__"},
+            }
+        ],
+        encrypted_check_configs=blob,
+    )
+    dataset = Dataset.objects.create(
+        name=f"Retry Dataset {uuid.uuid4().hex[:6]}", organization=org
+    )
+    Dataset._base_manager.filter(pk=dataset.pk).update(dataset_config=None)
+
+    model_hub_cfg = django_apps.get_app_config("model_hub")
+
+    # 1. Transient DatabaseError inside reconcile_prompts must not be silently swallowed.
+    with patch.object(
+        PromptBaseTemplate,
+        "create_default_sample_templates",
+        side_effect=DatabaseError("transient connection reset"),
+    ):
+        with pytest.raises(DatabaseError, match="transient connection reset"):
+            _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+
+    # 2. Retry succeeds cleanly (via both post_migrate and explicit reconcile_oss_upgrade_data
+    # across expand/post-rollout/all) and repairs the previously pending dataset row.
+    _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {}
+
+    for phase in ("expand", "post-rollout", "all"):
+        buf = StringIO()
+        call_command("reconcile_oss_upgrade_data", phase=phase, stdout=buf)
+        assert "guardrails" not in json.loads(buf.getvalue())
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+    assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
+        "external_partner": {"api_key": "partner-retry-secret-xyz"}
+    }
+
+    # 3. Direct failure in reconcile_datasets also propagates on real migrate and retries cleanly.
+    Dataset._base_manager.filter(pk=dataset.pk).update(column_config=None)
+    monkeypatch.setattr(
+        reconcile_mod,
+        "reconcile_datasets",
+        lambda **_: (_ for _ in ()).throw(RuntimeError("transient reconcile failure")),
+    )
+    with pytest.raises(RuntimeError, match="transient reconcile failure"):
+        _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
