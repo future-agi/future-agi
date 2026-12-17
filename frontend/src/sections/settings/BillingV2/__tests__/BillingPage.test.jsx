@@ -227,6 +227,60 @@ describe("BillingPageV2", () => {
     expect(screen.getByText("Add Budget")).toBeInTheDocument();
   });
 
+  it("shows the plan price the billing overview sends from the catalog", async () => {
+    const overview = (fields) => (url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve({
+          data: { result: { ...MOCK_BILLING.data.result, ...fields } },
+        });
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    };
+    // The catalog Team price changed from $29 to $49.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Team",
+        billing_interval: "monthly",
+        plan_fee_interval_usd: 49,
+      }),
+    );
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    const { unmount } = renderWithQuery(<BillingPageV2 />);
+
+    expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
+      "Team plan: $49.00/mo minimum",
+    );
+    expect(screen.queryByText(/\$29\.00/)).not.toBeInTheDocument();
+    unmount();
+
+    // Billed yearly: the catalog's yearly price.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Team",
+        billing_interval: "annual",
+        plan_fee_interval_usd: 312,
+      }),
+    );
+    const annual = renderWithQuery(<BillingPageV2 />);
+    expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
+      "Team plan: $312.00/yr minimum",
+    );
+    annual.unmount();
+
+    // No catalog price (legacy or contract plan): no plan price line at all.
+    mockGet.mockImplementation(overview({ plan: "payg" }));
+    renderWithQuery(<BillingPageV2 />);
+    await screen.findByText("Current Period");
+    expect(screen.queryByTestId("billing-plan-price")).not.toBeInTheDocument();
+  });
+
   it("shows free plan message when plan is free", async () => {
     mockGet.mockImplementation((url) => {
       if (url.includes("billing-overview"))
