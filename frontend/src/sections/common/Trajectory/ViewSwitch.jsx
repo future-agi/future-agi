@@ -20,24 +20,24 @@ import { KeyHintTitle } from "src/sections/common/ux/KeyHintTooltip";
 export const VIEW_OPTIONS = Object.freeze({
   steps: {
     label: "Steps",
-    icon: "mdi:file-tree-outline",
+    icon: "solar:folder-tree-linear",
     tip: "Steps — every span as a tree",
   },
   graph: {
     label: "Graph",
-    icon: "mdi:graph-outline",
+    icon: "solar:graph-linear",
     tip: "Graph — how the steps connect",
     action: "graphView",
   },
   timeline: {
     label: "Timeline",
-    icon: "mdi:chart-gantt",
+    icon: "solar:chart-2-linear",
     tip: "Timeline — spans on one time axis",
     action: "timelineView",
   },
   call: {
     label: "Call",
-    icon: "mdi:phone-outline",
+    icon: "solar:phone-linear",
     tip: "Call — the conversation, turn by turn",
   },
 });
@@ -69,7 +69,7 @@ export default function ViewSwitch({
           data-view-menu={value}
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={<Iconify icon={cur.icon} width={15} />}
-          endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             flexShrink: 0,
             typography: "s2",

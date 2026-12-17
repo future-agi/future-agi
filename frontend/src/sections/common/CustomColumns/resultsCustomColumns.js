@@ -182,13 +182,13 @@ export function customGroupMenuItems(group, o = {}) {
   const items = [
     {
       label: `Sort ascending${on}`,
-      icon: "material-symbols:arrow-upward-rounded",
+      icon: "solar:arrow-up-linear",
       disabled: !canSort || !o.sortBy,
       onClick: () => o.sortBy?.(customSortOf(def, runId, "asc")),
     },
     {
       label: `Sort descending${on}`,
-      icon: "material-symbols:arrow-downward-rounded",
+      icon: "solar:arrow-down-linear",
       disabled: !canSort || !o.sortBy,
       onClick: () => o.sortBy?.(customSortOf(def, runId, "desc")),
     },
@@ -196,7 +196,7 @@ export function customGroupMenuItems(group, o = {}) {
   if (o.openColumn) {
     items.push({
       label: "Edit column…",
-      icon: "mdi:pencil-outline",
+      icon: "solar:pen-linear",
       divider: true,
       disabled: Boolean(o.readOnly),
       secondary: o.readOnly
@@ -219,7 +219,7 @@ export function addColumnItem(o = {}) {
     return [
       {
         label: "Add column…",
-        icon: "mdi:table-column-plus-after",
+        icon: "solar:add-square-linear",
         divider: true,
         disabled: true,
         secondary: NOT_IN_RELEASE,
@@ -229,7 +229,7 @@ export function addColumnItem(o = {}) {
   return [
     {
       label: "Add column…",
-      icon: "mdi:table-column-plus-after",
+      icon: "solar:add-square-linear",
       divider: true,
       disabled: Boolean(o.readOnly),
       secondary: o.readOnly
