@@ -423,9 +423,14 @@ not be rebuilt. Keep these receipts for both fresh and retained-volume rehearsal
 
 From this release, upgrade the gateway first: `AGENTCC_GATEWAY_VERSION` must be
 at this release (or later) before `FUTURE_AGI_VERSION` is. The backend calls Jev
-evaluators through the gateway's `/v1/systemone`; an older gateway answers 404,
-which every Jev eval reports as a final `JEV_PROVIDER_ERROR`. A newer gateway
-with an older backend is fine.
+evaluators through the gateway's `/v1/systemone` (an older gateway answers 404,
+which every Jev eval reports as a final `JEV_PROVIDER_ERROR`) and sends
+`privacy.gateway_log_storage_mode` in org config syncs (`PUT /-/orgs/{org_id}/config`,
+`POST /-/orgs/configs/bulk`), which an older gateway rejects under strict JSON
+decoding until upgraded (while the backend falls back to stripping the field so
+org config pushes still succeed during a mixed rollout, gateway-edge ZDR log
+storage enforcement requires the upgraded gateway). A newer gateway with an
+older backend is fine.
 
 The existing `FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN` (default 128) and
 `FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN` (default 256) apply equally to

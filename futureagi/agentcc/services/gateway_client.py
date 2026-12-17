@@ -1,5 +1,7 @@
 import json
 import os
+import time
+from collections.abc import Mapping
 from datetime import datetime
 from urllib.parse import quote
 
@@ -19,6 +21,67 @@ from tfc.ee_loader import is_cloud_env
 logger = structlog.get_logger(__name__)
 
 DEFAULT_TIMEOUT = 10.0
+_LOG_STORAGE_MODE_COMPAT_TTL_SECONDS = 60.0
+_LOG_STORAGE_MODE_KEYS = ("gateway_log_storage_mode", "gatewayLogStorageMode")
+_LOG_STORAGE_MODE_UNSUPPORTED_UNTIL: dict[str, float] = {}
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def clear_gateway_capability_cache() -> None:
+    """Clear cached gateway compatibility probes (used in tests and admin resets)."""
+    _LOG_STORAGE_MODE_UNSUPPORTED_UNTIL.clear()
+
+
+def _gateway_skips_log_storage_mode(admin_base_url: str) -> bool:
+    expires_at = _LOG_STORAGE_MODE_UNSUPPORTED_UNTIL.get(admin_base_url)
+    if expires_at is None:
+        return False
+    if _monotonic() >= expires_at:
+        _LOG_STORAGE_MODE_UNSUPPORTED_UNTIL.pop(admin_base_url, None)
+        return False
+    return True
+
+
+def _mark_gateway_skips_log_storage_mode(admin_base_url: str) -> None:
+    _LOG_STORAGE_MODE_UNSUPPORTED_UNTIL[admin_base_url] = (
+        _monotonic() + _LOG_STORAGE_MODE_COMPAT_TTL_SECONDS
+    )
+
+
+def _is_unknown_gateway_log_storage_mode_error(exc: "GatewayClientError") -> bool:
+    if exc.status_code != 400 or exc.error_code != "invalid_json":
+        return False
+    text = str(exc).lower()
+    return "unknown field" in text and any(
+        key.lower() in text for key in _LOG_STORAGE_MODE_KEYS
+    )
+
+
+def _strip_gateway_log_storage_mode(
+    body: Mapping[str, object],
+) -> tuple[dict[str, object], str | None]:
+    privacy = body.get("privacy")
+    if not isinstance(privacy, Mapping):
+        return dict(body), None
+    removed_mode: str | None = None
+    cleaned_privacy: dict[str, object] = {}
+    for key, value in privacy.items():
+        if key in _LOG_STORAGE_MODE_KEYS:
+            if removed_mode is None and value is not None:
+                removed_mode = str(value)
+            continue
+        cleaned_privacy[key] = value
+    if removed_mode is None and len(cleaned_privacy) == len(privacy):
+        return dict(body), None
+    updated = dict(body)
+    if cleaned_privacy:
+        updated["privacy"] = cleaned_privacy
+    else:
+        updated.pop("privacy", None)
+    return updated, removed_mode
 
 
 def resolve_gateway_public_url():
@@ -222,13 +285,49 @@ class GatewayClient:
 
     # --- Org Configs (multi-tenant) ---
 
-    def set_org_config(self, org_id, config):
-        """Push a per-org config to the gateway."""
-        body = GatewayOrgConfig.model_validate(config).model_dump(
+    def set_org_config(
+        self, org_id: str, config: Mapping[str, object]
+    ) -> dict[str, object]:
+        """Push a per-org config to the gateway.
+
+        When talking to an older gateway that strict-decodes org configs without
+        ``privacy.gateway_log_storage_mode``, retries once without that field
+        and caches the compatibility fallback briefly so org syncs do not fail
+        during a backend-first rollout.
+        """
+        body: dict[str, object] = GatewayOrgConfig.model_validate(config).model_dump(
             by_alias=True,
             exclude_none=True,
         )
-        return self._request("PUT", f"/-/orgs/{org_id}/config", json_body=body)
+        path = f"/-/orgs/{org_id}/config"
+        if _gateway_skips_log_storage_mode(self.admin_base_url):
+            fallback_body, removed_mode = _strip_gateway_log_storage_mode(body)
+            if removed_mode is not None:
+                logger.warning(
+                    "gateway_log_storage_mode_omitted_for_older_gateway",
+                    org_id=str(org_id),
+                    mode=removed_mode,
+                )
+            resp = self._request("PUT", path, json_body=fallback_body)
+            return resp if isinstance(resp, dict) else {}
+        try:
+            resp = self._request("PUT", path, json_body=body)
+            return resp if isinstance(resp, dict) else {}
+        except GatewayClientError as exc:
+            if not _is_unknown_gateway_log_storage_mode_error(exc):
+                raise
+            fallback_body, removed_mode = _strip_gateway_log_storage_mode(body)
+            if removed_mode is None:
+                raise
+            _mark_gateway_skips_log_storage_mode(self.admin_base_url)
+            logger.warning(
+                "gateway_log_storage_mode_unsupported_by_gateway",
+                org_id=str(org_id),
+                mode=removed_mode,
+                action="retrying_without_field",
+            )
+            resp = self._request("PUT", path, json_body=fallback_body)
+            return resp if isinstance(resp, dict) else {}
 
     def delete_org_config(self, org_id):
         """Remove a per-org config from the gateway."""
