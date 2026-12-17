@@ -304,13 +304,12 @@ export class HeldMediaResponse {
 export const REFRESH_TRIGGER_READ = '/tracer/project/list_projects/';
 const TOKEN_REFRESH = '/accounts/token/refresh/';
 
-// ProjectWrapperView's count and ObserveListView's sorted grid load together.
-// For an empty org the count unmounts the grid and cancels its GET, even if the
-// interceptor has already refreshed. Inject on the count, which stays mounted.
+// ProjectWrapperView and ObserveListView share one first-page read
+// (api/project/observe-project-list.js observeProjectsPageQuery, sorted by
+// updated_at), so the page sends a single list request. Inject on it.
 export function isRefreshTriggerRead(url: URL): boolean {
   return url.hostname === 'localhost' && url.pathname === REFRESH_TRIGGER_READ
-    && url.searchParams.get('project_type') === 'observe' && url.searchParams.get('page_number') === '0'
-    && !url.searchParams.has('sort_by');
+    && url.searchParams.get('project_type') === 'observe' && url.searchParams.get('page_number') === '0';
 }
 
 /** ONE explicit 401 fault injection, not natural expiry. Trigger must drive the

@@ -90,6 +90,9 @@ const recordingOggBytes = () => (recordingOgg ??=
 // ffmpeg/libopus (as tone.ogg), 7 s: amplitude-modulated bursts at 0.5–1.7, 2.5–4.2 and
 // 4.5–6.2 s with digital silence between; decodes to 336,000 frames (media_worker
 // duration_ms = 7000). Pipecat keeps the 0.2 s tone as the no-peaks control.
+// The drawer's Conversation view is a tab in its Views tablist (DrawerToolbar TabPill).
+const conversationTab = (drawer: Locator) => drawer.getByRole('tablist', { name: 'Views' })
+  .getByRole('tab').filter({ hasText: /^Conversation$/ });
 const LIVEKIT_OGG = readFileSync(new URL('../../fixtures/attachments/livekit-call.ogg', import.meta.url));
 const DURATION_MS = { livekit: 7000, pipecat: 200 } as const;
 // The seeded LiveKit call, in ms after it starts. The transcript text is seeded with the
@@ -531,7 +534,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       const fallbackRoute = F01.resolve(voiceProject);
       if(!live) await page.route(`**${fallbackRoute}`,route=>route.request().postDataJSON()?.items?.every((i:{representation:string})=>i.representation==='peaks') ? route.abort() : route.continue());
       const resolved = page.waitForResponse(exactResolve(voiceProject,item,traceKey,'playable'), { timeout: UI_READY });
-      await drawer.getByRole('button',{name:'Conversation',exact:true}).click();
+      await conversationTab(drawer).click();
       const response = await resolved;
       const grants = await response.json() as { items: Grant[] };
       expect(grants.items.map(g => [g.occurrence_id, g.status])).toStrictEqual([[item.occurrenceId, 'ready']]);
@@ -675,7 +678,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
         const requested:string[]=[];
         const onRequest=(request:Request)=>{ if (request.method()==='GET') requested.push(new URL(request.url()).pathname); };
         page.on('request',onRequest);
-        await drawer.getByRole('button',{name:'Conversation',exact:true}).click();
+        await conversationTab(drawer).click();
         const [peak]=(await peakGrant).items;
         await expect(panel.getByTestId('recording-waveform')).toBeVisible();
         page.off('request',onRequest);

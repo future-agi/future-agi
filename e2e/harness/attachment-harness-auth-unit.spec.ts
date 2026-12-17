@@ -82,13 +82,16 @@ test('H13 unit: media transport rejects HTTP and external origins before routing
 });
 
 
-test('H13 unit: inject the refresh fault on the persistent Observe count, never the cancellable grid', () => {
-  const count = new URL('http://localhost:8100/tracer/project/list_projects/?project_type=observe&page_number=0&page_size=100');
-  const grid = new URL(count);
-  grid.searchParams.set('page_size', '25');
-  grid.searchParams.set('sort_by', 'created_at');
-  expect(isRefreshTriggerRead(count)).toBe(true);
-  expect(isRefreshTriggerRead(grid)).toBe(false);
+test('H13 unit: inject the refresh fault on the Observe page\'s one first-page read, never a later page', () => {
+  // observeProjectsPageQuery: the wrapper's total and the grid's first view are one request.
+  const first = new URL('http://localhost:8100/tracer/project/list_projects/?page_number=0&page_size=25&sort_by=updated_at&sort_direction=desc&project_type=observe');
+  const later = new URL(first);
+  later.searchParams.set('page_number', '1');
+  const experiments = new URL(first);
+  experiments.searchParams.set('project_type', 'experiment');
+  expect(isRefreshTriggerRead(first)).toBe(true);
+  expect(isRefreshTriggerRead(later)).toBe(false);
+  expect(isRefreshTriggerRead(experiments)).toBe(false);
 });
 
 for (const scenario of [
