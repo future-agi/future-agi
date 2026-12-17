@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from model_hub.serializers.contracts import DerivedVariableDetailSerializer
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -201,6 +202,17 @@ class DatasetNameItemSerializer(serializers.Serializer):
     dataset_id = serializers.UUIDField()
     name = serializers.CharField()
     model_type = serializers.CharField(required=False, allow_blank=True)
+    row_count = serializers.IntegerField(required=False)
+    kind = serializers.CharField(required=False)
+    environment = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    datasetId = serializers.UUIDField(required=False, help_text="Legacy SDK alias")
+    modelType = serializers.CharField(
+        required=False, allow_blank=True, help_text="Legacy SDK alias"
+    )
 
 
 class DatasetNamesResultSerializer(serializers.Serializer):
