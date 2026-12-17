@@ -233,6 +233,26 @@ inline, else with the application keys. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where FI_API_SECRET_PEPPER lives: the chart's Secret when it is given
+inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPepperSecretName" -}}
+{{- if or .Values.secrets.apiSecretPepper (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPERS_RETIRED lives: the chart's Secret when it
+is given inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPeppersRetiredSecretName" -}}
+{{- if or .Values.secrets.apiSecretPeppersRetired (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* env entry reading a Secret key: dict "name" "secret" "key" ["optional"]. */}}
 {{- define "futureagi.secretEnv" -}}
 - name: {{ .name }}

@@ -358,6 +358,14 @@
           "type": "string",
           "description": "[GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated."
         },
+        "apiSecretPepper": {
+          "type": "string",
+          "description": "[FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated."
+        },
+        "apiSecretPeppersRetired": {
+          "type": "string",
+          "description": "[FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty."
+        },
         "extra": {
           "type": "object",
           "additionalProperties": {
