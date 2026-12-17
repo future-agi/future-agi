@@ -158,7 +158,7 @@ function Check({ done, children }) {
   return (
     <Stack direction="row" alignItems="center" gap={0.75}>
       <Iconify
-        icon={done ? "mdi:check-circle" : "mdi:circle-outline"}
+        icon={done ? "solar:check-circle-bold" : "solar:circle-linear"}
         width={16}
         sx={{ color: done ? "success.main" : "text.disabled", flexShrink: 0 }}
       />
@@ -321,7 +321,7 @@ export default function TodayStatus({
       >
         {first ? (
           <Iconify
-            icon={passed ? "mdi:check-circle" : "mdi:close-circle"}
+            icon={passed ? "solar:check-circle-bold" : "solar:close-circle-bold"}
             width={16}
             sx={{ color: passed ? "success.main" : "error.main" }}
           />
@@ -375,12 +375,12 @@ export default function TodayStatus({
             <Iconify
               icon={
                 finished
-                  ? "mdi:check-circle"
+                  ? "solar:check-circle-bold"
                   : streaming || (act && act.done > 0)
-                    ? "mdi:progress-clock"
+                    ? "solar:clock-circle-linear"
                     : passed
-                      ? "mdi:check-circle"
-                      : "mdi:close-circle"
+                      ? "solar:check-circle-bold"
+                      : "solar:close-circle-bold"
               }
               width={18}
               sx={{
@@ -463,11 +463,11 @@ export default function TodayStatus({
             <Box>
               <Button
                 size="small"
-                variant={finished ? "contained" : "outlined"}
+                variant="outlined"
                 color="primary"
                 onClick={onOpenResults}
                 data-testid="open-results"
-                endIcon={<Iconify icon="mdi:arrow-right" width={16} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
               >
                 {openResultsLabel}
               </Button>
@@ -536,7 +536,7 @@ export default function TodayStatus({
           data-testid="nothing-yet"
         >
           <Iconify
-            icon="mdi:help-circle-outline"
+            icon="solar:question-circle-linear"
             width={16}
             sx={{ color: "text.secondary", mt: "2px" }}
           />

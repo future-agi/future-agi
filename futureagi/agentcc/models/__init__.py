@@ -43,4 +43,6 @@ __all__ = [
     "AgentccShadowExperiment",
     "AgentccShadowResult",
     "AgentccProviderCredential",
+    "AgentccAutoReloadConsent",
 ]
+from .auto_reload_consent import AgentccAutoReloadConsent

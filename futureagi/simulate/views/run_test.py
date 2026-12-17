@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -1457,7 +1458,7 @@ class RunTestExecutionView(APIView):
         run_test: RunTest,
         scenario_ids: list[str],
         simulator_id: str | None,
-        max_credits: int | None = None,
+        max_credits: Decimal | int | None = None,
         track_run_budget: bool = False,
     ) -> dict:
         """
@@ -1494,9 +1495,12 @@ class RunTestExecutionView(APIView):
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
+                from simulate.services.harness_usage import json_credit_value
+
                 exec_metadata[NATIVE_RUN_BUDGET_KEY] = {
-                    "max_credits": max_credits,
+                    "max_credits": json_credit_value(max_credits),
                     "eval_cost_usd": "0.0000",
+                    "unit": "usd_1",
                 }
             # Create TestExecution record
             test_execution = TestExecution.objects.create(
@@ -9629,8 +9633,10 @@ class RunNewEvalsOnTestExecutionView(APIView):
             )
 
 
-def add_trace_details_to_call_executions(call_executions):
-    """Add trace details to call executions"""
+def add_trace_details_to_call_executions(call_executions, project_id):
+    """Add trace details to call executions within ``project_id``."""
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required")
 
     call_executions_dict = {}
     call_execution_ids = []
@@ -9647,7 +9653,9 @@ def add_trace_details_to_call_executions(call_executions):
     # (``tracer_obse_eval_attr_gin``) was dropped in migration 0074. The
     # equivalent containment check now goes to ClickHouse, which has the
     # same data and is much cheaper for this access pattern.
-    spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(call_execution_ids)
+    spans_by_call_exec = spans_by_eval_attribute_call_execution_ids(
+        str(project_id), call_execution_ids
+    )
 
     # Collect trace IDs and build trace_details
     trace_ids = set()
@@ -9681,6 +9689,7 @@ def add_trace_details_to_call_executions(call_executions):
         trace_to_session = {}
         traces_with_sessions = Trace.objects.filter(
             id__in=trace_ids,
+            project_id=project_id,
             session__isnull=False,
         ).values_list("id", "session_id")
 

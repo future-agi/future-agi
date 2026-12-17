@@ -1707,7 +1707,8 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
 
     Checks ``OrganizationRetentionPolicy`` (when installed), then
     ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``
-    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None).
+    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None),
+    then the ingestion default (``log_ingestion._default_log_storage_mode``).
     Fails closed to ``"off"`` on unknown values or lookup error.
     """
     try:
@@ -1789,7 +1790,10 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             if raw_mode is not None:
                 return _normalize_config_log_storage_mode(raw_mode)
 
-        return "raw_050"
+        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        from agentcc.services.log_ingestion import _default_log_storage_mode
+
+        return _default_log_storage_mode()
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",

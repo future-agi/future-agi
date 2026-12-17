@@ -8134,6 +8134,7 @@ class GetEvalsListView(APIView):
                             dataset_id,
                             search_text=search_text,
                             user_evals=user_evals,
+                            request=request,
                         )
                     )
             else:
@@ -8476,8 +8477,38 @@ class GetEvalsListView(APIView):
                 eval_tags__overlap=validated_data.get("eval_tags")
             )
 
+        user_evals_list = list(user_evals)
+        if request is not None:
+            req_org = (
+                getattr(request, "organization", None)
+                or getattr(request.user, "organization", None)
+                or organization
+            )
+            workspace = getattr(request, "workspace", None)
+            has_global_access = bool(
+                req_org is not None
+                and hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(req_org)
+            )
+        else:
+            req_org = organization
+            workspace = None
+            has_global_access = False
+
+        visible_ids = visible_eval_template_ids(
+            [ue.template_id for ue in user_evals_list if ue.template_id],
+            getattr(req_org, "id", None),
+            workspace,
+            has_global_workspace_access=has_global_access,
+        )
+        user_evals_list = [
+            ue
+            for ue in user_evals_list
+            if ue.template_id and str(ue.template_id) in visible_ids
+        ]
+
         return build_user_eval_list_items(
-            user_evals, is_experiment_scope=is_experiment_scope
+            user_evals_list, is_experiment_scope=is_experiment_scope
         )
 
     def _custom_build_evals(self, validated_data, organization, search_text):
