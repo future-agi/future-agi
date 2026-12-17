@@ -1022,6 +1022,9 @@ class InviteResendAPIView(APIView):
 
         # R2: WS Admins can only resend invites for workspaces they manage
         actor_membership = get_org_membership(request.user)
+        below_admin = (
+            actor_membership is None or actor_membership.level_or_legacy < Level.ADMIN
+        )
         if actor_membership and actor_membership.level_or_legacy < Level.ADMIN:
             if not _actor_manages_invite_workspaces(request.user, invite):
                 return gm.forbidden_response(
@@ -1092,6 +1095,10 @@ class InviteResendAPIView(APIView):
                     and invite.is_for_removed_membership(recipient, org_membership)
                 ):
                     OrganizationInvite.cancel_pending_for(recipient, organization)
+                    if below_admin:
+                        return gm.success_response(
+                            {"message": "Invite resent successfully."}
+                        )
                     return gm.forbidden_response(
                         get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
