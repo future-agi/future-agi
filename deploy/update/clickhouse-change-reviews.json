@@ -727,7 +727,7 @@
         ],
         "mitigation": "No ClickHouse statement or step change; the single DROP DATABASE text in an operator log hint is untouched. Two changes against dev: (1) migrate_and_seed now removes the boot fingerprint file before running migrate and seeds, so a failed or interrupted migrate is rerun on the next boot instead of skipped; a successful boot still writes the fingerprint at the end. (2) startup_detail() and phase_message(): on an ImproperlyConfigured failure the retrying phase of the /health/ placeholder and status.json carry the refusal's first line, capped at 300 characters with environment values redacted. The only new I/O is unlinking that marker file: no database lock, no scan, no ClickHouse schema or data change. Rollback: revert file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/10098#discussion_r4926959859",
+        "review": "https://github.com/future-agi/future-agi/pull/12524#discussion_r4962968225",
         "large_volume_rehearsal": true
       }
     },
