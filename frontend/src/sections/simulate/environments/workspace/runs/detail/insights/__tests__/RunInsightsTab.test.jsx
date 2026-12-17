@@ -60,10 +60,13 @@ vi.mock("../../evaluate/useRunCallIndex", () => ({
 
 vi.mock("../RunReportView", () => ({
   // eslint-disable-next-line react/prop-types
-  default: ({ configId, startedRunId }) => (
+  default: ({ configId, startedRunId, onStartedSeen }) => (
     <>
       <div>Report {configId}</div>
       <div>{`opened on run ${startedRunId ?? "latest"}`}</div>
+      <button type="button" onClick={onStartedSeen}>
+        report caught up
+      </button>
     </>
   ),
 }));
@@ -74,7 +77,8 @@ const renderTab = (props = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const view = render(
     <QueryClientProvider client={client}>
       <RunInsightsTab
         executionId="ex1"
@@ -85,6 +89,7 @@ const renderTab = (props = {}) => {
       />
     </QueryClientProvider>,
   );
+  return { ...view, invalidate };
 };
 
 // The rail's New report comes first; the empty state's is the last one.
@@ -384,5 +389,81 @@ describe("RunInsightsTab", () => {
     expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
     expect(mocks.fetchRunConfigs).not.toHaveBeenCalled();
     expect(mocks.startRunReport).toHaveBeenCalledTimes(2);
+  });
+
+  // The server may have made the report before the request was dropped, so the list and the
+  // price are read again either way.
+  it("refreshes the list when Cancel drops a start in flight", async () => {
+    const user = userEvent.setup();
+    mocks.startRunReport.mockImplementation(
+      (_args, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(
+              Object.assign(new Error("canceled"), { name: "CanceledError" }),
+            ),
+          );
+        }),
+    );
+    const { invalidate } = renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() => expect(mocks.startRunReport).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["run-insights", "ex1", "configs"],
+      }),
+    );
+  });
+
+  // The started run only bridges the list's lag: once the report shows it as its latest,
+  // the view goes back to the report's own latest run, so a newer run is not hidden.
+  it("goes back to the report's latest run once it has caught up with the started one", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    expect(await screen.findByText("opened on run r1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "report caught up" }));
+
+    expect(screen.getByText("opened on run latest")).toBeInTheDocument();
+  });
+
+  it("says a preview uses credits", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(screen.getByText(/Preview uses credits/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Preview on 3 trials" }),
+    ).toBeEnabled();
+  });
+
+  it("holds the preview when the credits don't cover it, and says why", async () => {
+    const user = userEvent.setup();
+    mocks.cost = {
+      ...PRICED,
+      data: {
+        ...PRICED.data,
+        credits: {
+          estimate: 3,
+          limited: true,
+          message: "You have 0.1 credits left this month.",
+        },
+      },
+    };
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(
+      screen.getByRole("button", { name: "Preview on 3 trials" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/You have 0.1 credits left this month./),
+    ).toBeInTheDocument();
   });
 });

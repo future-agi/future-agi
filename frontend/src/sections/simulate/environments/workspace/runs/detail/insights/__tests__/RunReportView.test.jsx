@@ -362,4 +362,25 @@ describe("RunReportView", () => {
       screen.getByText(/4 trials analysed · 2 categories/),
     ).toBeInTheDocument();
   });
+
+  // A report started again is read on its new run until the report itself names it; then the
+  // view lets go, so a newer run is not held back by an old start.
+  it("tells its tab once the report names the started run as its latest", () => {
+    const onStartedSeen = vi.fn();
+    mocks.config = {
+      data: { ...CONFIG, latest_run: { id: "run-new" } },
+      isLoading: false,
+      isError: false,
+    };
+    render(view({ startedRunId: "run-new", onStartedSeen }));
+
+    expect(onStartedSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the started run while the report still names an older one", () => {
+    const onStartedSeen = vi.fn();
+    render(view({ startedRunId: "run-new", onStartedSeen }));
+
+    expect(onStartedSeen).not.toHaveBeenCalled();
+  });
 });
