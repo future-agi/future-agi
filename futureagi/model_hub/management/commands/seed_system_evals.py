@@ -51,7 +51,13 @@ logger = structlog.get_logger(__name__)
 #     takes an optional noise_score with response/reference_answer inputs.
 # 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
 # 44: add secret_key_detection and prompt_injection_detection to the catalogue.
-SYSTEM_EVALS_VERSION = 45
+# 46: payment_agent_policy / payment_policy_adherence (231, 232); base was
+#     already at 45, so bump past it to seed the new evals.
+# 47: refresh the stored numeric_similarity number parser (base was already at 45).
+# 48: regex_pii_detection no longer accepts "|" in an email TLD and skips SSNs
+#     with an all-zero group (000, 00, 0000) or the never-issued 666 area.
+#     (base was already at 45.)
+SYSTEM_EVALS_VERSION = 48
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
