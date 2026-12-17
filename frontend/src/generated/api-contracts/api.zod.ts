@@ -8882,6 +8882,224 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+export const AgentccMcpRunsGuardListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const AgentccMcpRunsGuardListResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpRunsResumeCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const AgentccMcpRunsResumeCreateBody = zod.object({});
+
+export const AgentccMcpRunsResumeCreateResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpRunsStopCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const agentccMcpRunsStopCreateBodyReasonRegExp = new RegExp(
+  "^[A-Za-z0-9_.:-]{1,64}$",
+);
+
+export const AgentccMcpRunsStopCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpRunsStopCreateBodyReasonRegExp)
+    .optional(),
+});
+
+export const AgentccMcpRunsStopCreateResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpToolCallsListResponse = zod.object({
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  results: zod.array(
+    zod.object({
+      id: zod.number().optional(),
+      organization: zod.guid().optional(),
+      event_id: zod.string().min(1).optional(),
+      tool_call_id: zod.string().min(1).optional(),
+      request_id: zod.string().min(1).optional(),
+      generation_id: zod.string().min(1).optional(),
+      ts_ms: zod.number().optional(),
+      started_at: zod.iso.datetime({ offset: true }).optional(),
+      api_key_id: zod.string().min(1).optional(),
+      principal_kind: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+      virtual_server_id: zod.string().min(1).optional(),
+      server_id: zod.string().min(1).optional(),
+      tool: zod.string().min(1).optional(),
+      upstream_tool: zod.string().min(1).optional(),
+      tool_revision: zod.string().min(1).optional(),
+      via: zod.string().min(1).optional(),
+      era: zod.string().min(1).optional(),
+      protocol_version: zod.string().min(1).optional(),
+      session_hash: zod.string().min(1).optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_version: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_task_id: zod.string().min(1).optional(),
+      agent_trace_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_turn: zod.number().optional(),
+      agent_identity_source: zod.string().min(1).optional(),
+      session_id: zod.string().min(1).optional(),
+      outcome: zod.string().min(1).optional(),
+      denied_by: zod.string().min(1).optional(),
+      is_error: zod.boolean().optional(),
+      error_class: zod.string().min(1).optional(),
+      error_origin: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_message: zod.string().min(1).optional(),
+      approval_id: zod.string().min(1).optional(),
+      guardrail: zod.looseObject({}).optional(),
+      latency_ms: zod.number().optional(),
+      upstream_latency_ms: zod.number().optional(),
+      gateway_overhead_ms: zod.number().optional(),
+      bytes_in: zod.number().optional(),
+      bytes_out: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      credential_source: zod.string().min(1).optional(),
+      fallback_from: zod.string().min(1).optional(),
+      upstream_cost_micros: zod.number().optional(),
+      billed_cost_micros: zod.number().optional(),
+      markup_micros: zod.number().optional(),
+      markup_bps: zod.number().optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      dispatched: zod.boolean().optional(),
+      budget_scope: zod.string().min(1).optional(),
+      content_mode: zod.string().min(1).optional(),
+      evidence: zod.looseObject({}).optional(),
+      outcomes: zod.string().optional(),
+    }),
+  ),
+});
+
+/**
+ * The filters are the list's. Its columns are closed metadata
+(mcp_tool_call_export); an empty view answers 400 export_empty, a larger
+one export_too_large unless max_rows asks for the newest rows. The
+download is audited before it streams.
+ * @summary The filtered view as CSV or NDJSON, at most MAX_EXPORT_ROWS rows.
+ */
+
+export const AgentccMcpToolCallsExportListResponse = zod.object({
+  detail: zod.string().min(1).optional(),
+});
+
+export const AgentccMcpToolCallsReadParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccMcpToolCallsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number().optional(),
+    organization: zod.guid().optional(),
+    event_id: zod.string().min(1).optional(),
+    tool_call_id: zod.string().min(1).optional(),
+    request_id: zod.string().min(1).optional(),
+    generation_id: zod.string().min(1).optional(),
+    ts_ms: zod.number().optional(),
+    started_at: zod.iso.datetime({ offset: true }).optional(),
+    api_key_id: zod.string().min(1).optional(),
+    principal_kind: zod.string().min(1).optional(),
+    user_id: zod.string().min(1).optional(),
+    client_id: zod.string().min(1).optional(),
+    virtual_server_id: zod.string().min(1).optional(),
+    server_id: zod.string().min(1).optional(),
+    tool: zod.string().min(1).optional(),
+    upstream_tool: zod.string().min(1).optional(),
+    tool_revision: zod.string().min(1).optional(),
+    via: zod.string().min(1).optional(),
+    era: zod.string().min(1).optional(),
+    protocol_version: zod.string().min(1).optional(),
+    session_hash: zod.string().min(1).optional(),
+    agent_framework: zod.string().min(1).optional(),
+    agent_id: zod.string().min(1).optional(),
+    agent_version: zod.string().min(1).optional(),
+    agent_run_id: zod.string().min(1).optional(),
+    agent_parent_run_id: zod.string().min(1).optional(),
+    agent_root_run_id: zod.string().min(1).optional(),
+    agent_task_id: zod.string().min(1).optional(),
+    agent_trace_id: zod.string().min(1).optional(),
+    agent_workflow: zod.string().min(1).optional(),
+    agent_step: zod.string().min(1).optional(),
+    agent_turn: zod.number().optional(),
+    agent_identity_source: zod.string().min(1).optional(),
+    session_id: zod.string().min(1).optional(),
+    outcome: zod.string().min(1).optional(),
+    denied_by: zod.string().min(1).optional(),
+    is_error: zod.boolean().optional(),
+    error_class: zod.string().min(1).optional(),
+    error_origin: zod.string().min(1).optional(),
+    error_code: zod.string().min(1).optional(),
+    error_message: zod.string().min(1).optional(),
+    approval_id: zod.string().min(1).optional(),
+    guardrail: zod.looseObject({}).optional(),
+    latency_ms: zod.number().optional(),
+    upstream_latency_ms: zod.number().optional(),
+    gateway_overhead_ms: zod.number().optional(),
+    bytes_in: zod.number().optional(),
+    bytes_out: zod.number().optional(),
+    billing_mode: zod.string().min(1).optional(),
+    credential_type: zod.string().min(1).optional(),
+    credential_source: zod.string().min(1).optional(),
+    fallback_from: zod.string().min(1).optional(),
+    upstream_cost_micros: zod.number().optional(),
+    billed_cost_micros: zod.number().optional(),
+    markup_micros: zod.number().optional(),
+    markup_bps: zod.number().optional(),
+    cost_source: zod.string().min(1).optional(),
+    usage_estimated: zod.boolean().optional(),
+    dispatched: zod.boolean().optional(),
+    budget_scope: zod.string().min(1).optional(),
+    content_mode: zod.string().min(1).optional(),
+    evidence: zod.looseObject({}).optional(),
+    outcomes: zod.string().optional(),
+    arguments: zod.looseObject({}).optional(),
+    result: zod.looseObject({}).optional(),
+  }),
+});
+
 /**
  * Per-org gateway configuration management. Configs are versioned and immutable.
  */

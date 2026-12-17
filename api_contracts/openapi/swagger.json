@@ -14868,6 +14868,367 @@
             },
             "parameters": []
         },
+        "/agentcc/mcp/runs/{run_id}/guard/": {
+            "get": {
+                "operationId": "agentcc_mcp_runs_guard_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRunGuardState"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/runs/{run_id}/resume/": {
+            "post": {
+                "operationId": "agentcc_mcp_runs_resume_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRunGuardState"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/runs/{run_id}/stop/": {
+            "post": {
+                "operationId": "agentcc_mcp_runs_stop_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPRunStopRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPRunGuardState"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/tool-calls/": {
+            "get": {
+                "operationId": "agentcc_mcp_tool-calls_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccToolCallListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/tool-calls/export/": {
+            "get": {
+                "operationId": "agentcc_mcp_tool-calls_export_list",
+                "summary": "The filtered view as CSV or NDJSON, at most MAX_EXPORT_ROWS rows.",
+                "description": "The filters are the list's. Its columns are closed metadata\n(mcp_tool_call_export); an empty view answers 400 export_empty, a larger\none export_too_large unless max_rows asks for the newest rows. The\ndownload is audited before it streams.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccToolCallExportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/tool-calls/{id}/": {
+            "get": {
+                "operationId": "agentcc_mcp_tool-calls_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccToolCallDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/org-configs/": {
             "get": {
                 "operationId": "agentcc_org-configs_list",
@@ -164892,6 +165253,883 @@
                 },
                 "result": {
                     "$ref": "#/definitions/MCPRegistryDeleteResult"
+                }
+            }
+        },
+        "MCPRunGuardState": {
+            "required": [
+                "org_id",
+                "run_id",
+                "stopped",
+                "stop_reason",
+                "calls",
+                "max_calls",
+                "on_breach",
+                "paused"
+            ],
+            "type": "object",
+            "properties": {
+                "org_id": {
+                    "title": "Org id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stopped": {
+                    "title": "Stopped",
+                    "type": "boolean"
+                },
+                "stop_reason": {
+                    "title": "Stop reason",
+                    "type": "string"
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "on_breach": {
+                    "title": "On breach",
+                    "type": "string"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPRunStopRequest": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+                    "minLength": 1
+                }
+            }
+        },
+        "AgentccToolCall": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "ID",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool_call_id": {
+                    "title": "Tool call id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "request_id": {
+                    "title": "Request id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "ts_ms": {
+                    "title": "Ts ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "api_key_id": {
+                    "title": "Api key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "principal_kind": {
+                    "title": "Principal kind",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_tool": {
+                    "title": "Upstream tool",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool_revision": {
+                    "title": "Tool revision",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "via": {
+                    "title": "Via",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "era": {
+                    "title": "Era",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "protocol_version": {
+                    "title": "Protocol version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "session_hash": {
+                    "title": "Session hash",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_task_id": {
+                    "title": "Agent task id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_trace_id": {
+                    "title": "Agent trace id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_turn": {
+                    "title": "Agent turn",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_identity_source": {
+                    "title": "Agent identity source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "denied_by": {
+                    "title": "Denied by",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "is_error": {
+                    "title": "Is error",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "error_class": {
+                    "title": "Error class",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_origin": {
+                    "title": "Error origin",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_message": {
+                    "title": "Error message",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "approval_id": {
+                    "title": "Approval id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "guardrail": {
+                    "title": "Guardrail",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "upstream_latency_ms": {
+                    "title": "Upstream latency ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "gateway_overhead_ms": {
+                    "title": "Gateway overhead ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "bytes_in": {
+                    "title": "Bytes in",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "bytes_out": {
+                    "title": "Bytes out",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "credential_source": {
+                    "title": "Credential source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "fallback_from": {
+                    "title": "Fallback from",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_cost_micros": {
+                    "title": "Upstream cost micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billed_cost_micros": {
+                    "title": "Billed cost micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "markup_micros": {
+                    "title": "Markup micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "markup_bps": {
+                    "title": "Markup bps",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "dispatched": {
+                    "title": "Dispatched",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "budget_scope": {
+                    "title": "Budget scope",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "content_mode": {
+                    "title": "Content mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "evidence": {
+                    "title": "Evidence",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "outcomes": {
+                    "title": "Outcomes",
+                    "type": "string",
+                    "readOnly": true
+                }
+            }
+        },
+        "AgentccToolCallListResponse": {
+            "required": [
+                "next",
+                "previous",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccToolCall"
+                    }
+                }
+            }
+        },
+        "AgentccToolCallExportResponse": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AgentccToolCallDetail": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "ID",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "event_id": {
+                    "title": "Event id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool_call_id": {
+                    "title": "Tool call id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "request_id": {
+                    "title": "Request id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "generation_id": {
+                    "title": "Generation id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "ts_ms": {
+                    "title": "Ts ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "api_key_id": {
+                    "title": "Api key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "principal_kind": {
+                    "title": "Principal kind",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "virtual_server_id": {
+                    "title": "Virtual server id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_tool": {
+                    "title": "Upstream tool",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "tool_revision": {
+                    "title": "Tool revision",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "via": {
+                    "title": "Via",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "era": {
+                    "title": "Era",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "protocol_version": {
+                    "title": "Protocol version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "session_hash": {
+                    "title": "Session hash",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_framework": {
+                    "title": "Agent framework",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_version": {
+                    "title": "Agent version",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_parent_run_id": {
+                    "title": "Agent parent run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_root_run_id": {
+                    "title": "Agent root run id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_task_id": {
+                    "title": "Agent task id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_trace_id": {
+                    "title": "Agent trace id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_workflow": {
+                    "title": "Agent workflow",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_step": {
+                    "title": "Agent step",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "agent_turn": {
+                    "title": "Agent turn",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_identity_source": {
+                    "title": "Agent identity source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "denied_by": {
+                    "title": "Denied by",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "is_error": {
+                    "title": "Is error",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "error_class": {
+                    "title": "Error class",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_origin": {
+                    "title": "Error origin",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "error_message": {
+                    "title": "Error message",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "approval_id": {
+                    "title": "Approval id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "guardrail": {
+                    "title": "Guardrail",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "upstream_latency_ms": {
+                    "title": "Upstream latency ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "gateway_overhead_ms": {
+                    "title": "Gateway overhead ms",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "bytes_in": {
+                    "title": "Bytes in",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "bytes_out": {
+                    "title": "Bytes out",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "credential_source": {
+                    "title": "Credential source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "fallback_from": {
+                    "title": "Fallback from",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "upstream_cost_micros": {
+                    "title": "Upstream cost micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "billed_cost_micros": {
+                    "title": "Billed cost micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "markup_micros": {
+                    "title": "Markup micros",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "markup_bps": {
+                    "title": "Markup bps",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "usage_estimated": {
+                    "title": "Usage estimated",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "dispatched": {
+                    "title": "Dispatched",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "budget_scope": {
+                    "title": "Budget scope",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "content_mode": {
+                    "title": "Content mode",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "evidence": {
+                    "title": "Evidence",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "outcomes": {
+                    "title": "Outcomes",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccToolCallDetailResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccToolCallDetail"
                 }
             }
         },
