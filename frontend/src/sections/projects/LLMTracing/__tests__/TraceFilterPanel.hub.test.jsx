@@ -134,7 +134,7 @@ describe("the empty value", () => {
     panel();
     expect(screen.queryByPlaceholderText("Search properties...")).toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Value: choose a property first" }),
+      screen.getByRole("button", { name: "Select property first" }),
     );
     expect(screen.getByPlaceholderText("Search properties...")).toBeVisible();
   });

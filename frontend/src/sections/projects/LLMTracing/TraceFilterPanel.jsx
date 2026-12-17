@@ -4810,18 +4810,15 @@ function FilterRow({
         <Button
           size="small"
           variant="outlined"
-          aria-label="Value: choose a property first"
-          title="Choose a property first"
           onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
             flex: 1,
-            justifyContent: "flex-start",
             borderColor: "divider",
             color: "text.disabled",
             fontWeight: 400,
           }}
         >
-          Value
+          Select property first
         </Button>
       );
     }

@@ -354,6 +354,27 @@ describe("PropertyPicker", () => {
   });
 });
 
+describe("an unseen key on a traces picker under the catalog", () => {
+  it("offers 'Use exact attribute:' once the legacy read finds nothing", async () => {
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], debouncedSearch: "order.region" }),
+    );
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    renderPicker({ unifiedCatalogActive: true, pickerSource: "traces" });
+
+    typeSearch("order.region");
+
+    await waitFor(() =>
+      expect(
+        document.querySelector("[data-filter-property-manual-exact]"),
+      ).toHaveTextContent("Use exact attribute: order.region"),
+    );
+  });
+});
+
 describe("PropertyPicker keys", () => {
   const search = () => screen.getByPlaceholderText("Search properties...");
   const highlighted = () => {

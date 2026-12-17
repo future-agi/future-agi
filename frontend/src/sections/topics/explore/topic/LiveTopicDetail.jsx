@@ -5,9 +5,11 @@ import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
   useNavigate,
+  useOutletContext,
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import {
   Alert,
   Box,
@@ -769,6 +771,8 @@ export default function LiveTopicDetail() {
   const config = useTopicsConfig(projectId);
   // The filter panel's place: the Filter pill, a chip, "+" or Edit filters.
   const [filterAnchor, setFilterAnchor] = useState(null);
+  // A voice project filters its calls by their own fields.
+  const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
   const [initial] = useState(() => reportWindow("14", Date.now()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
@@ -861,6 +865,7 @@ export default function LiveTopicDetail() {
             onApply={applyRows}
             unit={config.data?.unit}
             units={config.data?.unit_label}
+            voice={voice}
             anchor={filterAnchor}
             onAnchor={setFilterAnchor}
           />
