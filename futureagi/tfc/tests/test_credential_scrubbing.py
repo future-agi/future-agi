@@ -471,3 +471,44 @@ def test_api_error_filters_bearer_prose_per_span_not_globally():
     assert "Missing Bearer token" in rendered
     assert MARKER not in rendered
     assert "[hidden: bearer-token]" in rendered
+
+
+@pytest.mark.parametrize(
+    ("message", "expected", "leaked_fragment"),
+    [
+        ("Bearer z", "Bearer [hidden: bearer-token]", "Bearer z"),
+        ("Bearer changeme", "Bearer [hidden: bearer-token]", "changeme"),
+        ("bearer abcdefgh", "bearer [hidden: bearer-token]", "abcdefgh"),
+        ("Bearer abcdefgh.", "Bearer [hidden: bearer-token]", "abcdefgh"),
+        (
+            '{"h": "Bearer qwertyuiop"}',
+            '{"h": "Bearer [hidden: bearer-token]"}',
+            "qwertyuiop",
+        ),
+        (
+            "Missing Bearer token\nBearer qwertyuiop",
+            "Missing Bearer token\nBearer [hidden: bearer-token]",
+            "qwertyuiop",
+        ),
+        (
+            "Missing Bearer  token",
+            "Missing Bearer  [hidden: bearer-token]",
+            "Missing Bearer  token",
+        ),
+    ],
+)
+def test_api_error_masks_non_allowlisted_or_multi_spaced_bearer_words(
+    message, expected, leaked_fragment
+):
+    prose = {"detail": "Missing Bearer token"}
+    assert scrub_error_payload(prose) is prose
+
+    assert scrub_error_payload({"detail": message}) == {"detail": expected}
+
+    response = custom_exception_handler(ValidationError({"detail": [message]}), {})
+    assert response.status_code == 400
+    rendered = json.dumps(response.data)
+    assert leaked_fragment not in rendered
+    assert "[hidden: bearer-token]" in rendered
+    if "\n" in message:
+        assert "Missing Bearer token" in rendered

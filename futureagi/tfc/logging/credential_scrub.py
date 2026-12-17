@@ -2234,30 +2234,47 @@ def _scrub_mapping_or_value(value, *, mask_credential_keys: bool = True):
 
 
 _BEARER_TOKEN_INDEX = _HEADER_INDEX["bare"]
-_PLAIN_BEARER_WORD = re.compile(r"[A-Za-z]{1,19}[.!?]?\Z", re.ASCII)
+_PLAIN_BEARER_PROSE_WORDS = frozenset(
+    {
+        "token",
+        "tokens",
+        "auth",
+        "authentication",
+        "authorization",
+        "scheme",
+        "header",
+        "credentials",
+        "required",
+    }
+)
+_PLAIN_BEARER_PROSE_MAX_LEN = max(map(len, _PLAIN_BEARER_PROSE_WORDS)) + 1
 
 
 def _is_plain_bearer_prose_span(text: str, start: int, end: int, index: int) -> bool:
     """Whether one ``bearer-token`` span is plain English prose (e.g. ``"Missing Bearer token"``).
 
     Evaluated per span in linear total time across ``text`` so a prose phrase
-    never disables ``bearer-token`` masking elsewhere in the same string. Any
-    encoding, backslash escape, non-space separator, quoted value, multi-word
-    or credential-shaped run, or following ``:`` / ``=`` stays masked.
+    never disables ``bearer-token`` masking elsewhere in the same string.
+    Requires literal ``bearer`` followed by one ASCII space and a closed
+    lowercase prose word; any other word, extra whitespace, encoding, backslash
+    escape, non-space separator, quoted value, multi-word or credential-shaped
+    run, or following ``:`` / ``=`` stays masked.
     """
     if index != _BEARER_TOKEN_INDEX:
         return False
-    if end - start > 20 or _PLAIN_BEARER_WORD.match(text, start, end) is None:
+    if end <= start or end - start > _PLAIN_BEARER_PROSE_MAX_LEN:
         return False
-    pos = start
-    while pos > 0 and text[pos - 1] == " ":
-        pos -= 1
-    if pos == start or pos < 6:
+    word = text[start:end]
+    if word.endswith((".", "!", "?")):
+        word = word[:-1]
+    if word not in _PLAIN_BEARER_PROSE_WORDS:
         return False
-    scheme = text[pos - 6 : pos]
+    if start < 7 or text[start - 1] != " ":
+        return False
+    scheme = text[start - 7 : start - 1]
     if not (scheme.isascii() and scheme.lower() == "bearer"):
         return False
-    if pos > 6 and text[pos - 7].isalnum():
+    if start > 7 and (text[start - 8].isalnum() or text[start - 8] == "_"):
         return False
     after = end
     length = len(text)
