@@ -3869,7 +3869,6 @@ function ValuePicker({
             }}
             sx={{
               width: { xs: 280, sm: 320 },
-              borderRadius: "8px",
               mt: 0.5,
               overflow: "hidden",
             }}
@@ -5848,7 +5847,7 @@ const TraceFilterPanel = ({
                     <Iconify
                       icon={
                         aiLoading
-                          ? "mdi:loading"
+                          ? "solar:refresh-linear"
                           : "solar:stars-minimalistic-linear"
                       }
                       width={16}
