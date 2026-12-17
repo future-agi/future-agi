@@ -64,19 +64,9 @@ vi.mock("../ObserveListView", async () => {
 });
 
 vi.mock("../ExperimentListView", () => ({ default: () => null }));
-vi.mock("../ProjectHeader", () => ({
-  default: ({ selectedRowsData, handleDelete }) => (
-    <button
-      type="button"
-      disabled={!selectedRowsData?.length}
-      onClick={handleDelete}
-    >
-      Delete Selected
-    </button>
-  ),
+vi.mock("../RightSection/ProjectRightSection", () => ({
+  default: () => null,
 }));
-vi.mock("../ProjectHeaderControls", () => ({ default: () => null }));
-vi.mock("../ProjectEmptyState", () => ({ default: () => null }));
 
 describe("ProjectWrapperView bulk and single delete confirmation", () => {
   beforeEach(() => {
