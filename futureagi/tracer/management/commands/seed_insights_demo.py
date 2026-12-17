@@ -3138,6 +3138,61 @@ def align_cause(project: Project, prompt: dict) -> str:
     return f"Why: the explanation's cause now names the live change {live['id']}."
 
 
+def align_lanes(project: Project) -> str:
+    """Once the spans are written, which sources a live run of the seeded
+    explanation would find connected: the snapshot was saved before any
+    span existed, so it claimed the prompt and agent lanes only, and its
+    "Likely" was capped by six sources a fresh run reads. The lanes are
+    read again and the verdict decided again over them, with the seeded
+    changes and comparison kept. Returns a line for the command's output,
+    or "" when nothing changed."""
+    from tracer.services.why import events as why_events
+    from tracer.services.why import explain, explanations
+    from tracer.services.why import lanes as why_lanes
+
+    explanation = WhyExplanation._base_manager.filter(
+        id=explanation_id(project.id)
+    ).first()
+    if explanation is None:
+        return ""
+    result = dict(explanation.result or {})
+    window = (explanation.request or {}).get("window") or {}
+    start = parse_datetime(str(window.get("start") or ""))
+    end = parse_datetime(str(window.get("end") or ""))
+    if start is None or end is None:
+        return ""
+    sources = why_events.collect(project, start, end).get("sources") or []
+    claimed = {
+        row["source"]: row.get("origin") or ""
+        for row in sources
+        if row.get("state") == "connected"
+    }
+    for row in result.get("lanes") or []:
+        if row.get("state") == "connected":
+            claimed.setdefault(row["source"], row.get("origin") or "")
+    merged = why_lanes.source_states(claimed)
+    if merged == result.get("lanes"):
+        return ""
+    metric = (explanation.request or {}).get("metric") or {}
+    name = f"{metric.get('name', '')} · {metric.get('measure_label', '')}"
+    answer = explain.explain(
+        explanations._change_back(result.get("change") or {}),
+        merged,
+        explanations._events_back(result.get("events") or []),
+        result.get("comparisons") or {},
+        bucket="day",
+        metric=explanations.metric_phrase(metric, name),
+        unit="%",
+    )
+    result.update(lanes=merged, **answer)
+    explanation.result = explanations.plain(result)
+    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
+        result=explanation.result
+    )
+    read = sum(1 for row in merged if row["state"] == "connected")
+    return f"Why: the explanation reads {read} connected sources, as live runs do."
+
+
 def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     """A saved explanation of the release topic's drop in resolution rate,
     scoped to that topic, built with the explainer's own analysis on the
@@ -4281,6 +4336,9 @@ class Command(BaseCommand):
         for done in published:
             self.stdout.write(done.backfill())
         note = align_cause(support.project, prompt)
+        if note:
+            self.stdout.write(note)
+        note = align_lanes(support.project)
         if note:
             self.stdout.write(note)
         for line in demo_ask.seed_asks(plans, timeline, user):

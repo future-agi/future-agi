@@ -56,3 +56,38 @@ def test_the_seeded_explanation_reads_like_a_live_run(organization, workspace):
     assert scored[0] == split["segment_key"]
     assert {"attr:channel", "attr:language", "attr:model"} <= set(scored)
     assert set(split["splits"]) <= set(scored)
+
+
+def test_the_seeded_explanation_reads_the_sources_a_live_run_finds(
+    organization, workspace, monkeypatch
+):
+    """Saved before any span existed, the snapshot claimed two sources;
+    once the spans are written it reads the lanes a live run finds, and its
+    "Likely" is capped only by the sources still not connected."""
+    from tracer.services.why import events as why_events
+    from tracer.services.why import lanes
+
+    _run(organization, workspace, scale=STORY_SCALE, end=_end())
+    project = _project(organization, workspace)
+    before = WhyExplanation.no_workspace_objects.get(
+        pk=seed.explanation_id(project.id)
+    ).result
+    assert len(before["confidence_capped_by"]) == 6
+    live = {lane: "from spans" for lane in ("prompt", "model", "agent", "tool")}
+    monkeypatch.setattr(
+        why_events,
+        "collect",
+        lambda project, start, end, **_: {
+            "events": [],
+            "sources": lanes.source_states(live),
+        },
+    )
+    assert "4 connected sources" in seed.align_lanes(project)
+    after = WhyExplanation.no_workspace_objects.get(
+        pk=seed.explanation_id(project.id)
+    ).result
+    assert set(after["confidence_capped_by"]) == {"kb", "gateway", "eval", "traffic"}
+    assert after["verdict"]["kind"] == "cause"
+    assert after["cause_event_id"] == before["cause_event_id"]
+    # Read again, nothing changes.
+    assert seed.align_lanes(project) == ""
