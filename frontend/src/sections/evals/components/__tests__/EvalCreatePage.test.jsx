@@ -17,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   useAuthContext: vi.fn(() => ({ role: "Owner" })),
   updateMutate: vi.fn(),
   updateMutateAsync: vi.fn(),
+  publishNewMutateAsync: vi.fn(),
+  axiosPut: vi.fn(),
+  useFeatureLocked: vi.fn(() => ({ locked: false, isLoading: false })),
+  useFeatureDenied: vi.fn(() => false),
 }));
 
 vi.mock("react-router", async (importActual) => {
@@ -44,8 +48,8 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 // stubbed the same way the other hooks here are.
 vi.mock("src/hooks/useCapabilities", async (original) => ({
   ...(await original()),
-  useFeatureLocked: () => ({ locked: false, isLoading: false }),
-  useFeatureDenied: () => false,
+  useFeatureLocked: (...args) => mocks.useFeatureLocked(...args),
+  useFeatureDenied: (...args) => mocks.useFeatureDenied(...args),
 }));
 vi.mock("src/api/evaluations/decision-models", () => ({
   default: () => ({ data: [] }),
@@ -60,6 +64,7 @@ vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mocks.axiosGet(...args),
     post: mocks.axiosPost,
+    put: mocks.axiosPut,
   },
   endpoints: {
     develop: {
@@ -80,6 +85,10 @@ vi.mock("../../hooks/useEvalDetail", () => ({
     isLoading: false,
     mutate: mocks.updateMutate,
     mutateAsync: mocks.updateMutateAsync,
+  }),
+  usePublishEvalById: () => ({
+    isLoading: false,
+    mutateAsync: mocks.publishNewMutateAsync,
   }),
 }));
 
@@ -105,7 +114,7 @@ vi.mock("src/utils/utils", () => ({
 }));
 
 vi.mock("../ModelSelector", () => ({
-  FAGI_MODEL_VALUES: new Set(),
+  FAGI_MODEL_VALUES: new Set(["turing_large", "turing_flash"]),
 }));
 
 vi.mock("../InstructionEditor", () => ({ default: () => null }));
@@ -147,6 +156,8 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
 describe("EvalCreatePage permissions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.useFeatureDenied.mockReturnValue(false);
     mocks.axiosPost.mockResolvedValue({ data: {} });
     mocks.axiosGet.mockResolvedValue({ data: {} });
   });
@@ -171,6 +182,7 @@ describe("EvalCreatePage permissions", () => {
   );
 
   it("does not open an existing draft for a viewer", () => {
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
     mocks.useParams.mockReturnValue({ draftId: "draft-1" });
     mocks.useAuthContext.mockReturnValue({ role: "Viewer" });
     render(<EvalCreatePage />);
@@ -212,22 +224,40 @@ describe("EvalCreatePage permissions", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/dashboard/evaluations");
   });
 
-  it("creates a draft for a role that can edit evaluations", async () => {
-    mocks.useParams.mockReturnValue({});
-    mocks.useAuthContext.mockReturnValue({ role: "Member" });
-    render(<EvalCreatePage />);
+  it("does not eagerly POST an empty draft on mount for a role that can edit evaluations", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.useParams.mockReturnValue({});
+      mocks.useAuthContext.mockReturnValue({ role: "Member" });
+      mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+      render(<EvalCreatePage />);
 
-    await waitFor(() =>
-      expect(mocks.axiosPost).toHaveBeenCalledWith(
-        "/evals/",
-        expect.objectContaining({ is_draft: true }),
-      ),
-    );
-    expect(
-      screen.queryByText(
-        "You don't have permission to create or edit evaluations.",
-      ),
-    ).not.toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(mocks.axiosPost).not.toHaveBeenCalled();
+      expect(
+        screen.queryByText(
+          "You don't have permission to create or edit evaluations.",
+        ),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not POST an empty draft past 800ms when agentic evals are locked and TURING_MODELS is denied", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.useParams.mockReturnValue({});
+      mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+      // Both AGENTIC_EVAL and TURING_MODELS locked (self-hosted/OSS org)
+      mocks.useFeatureLocked.mockReturnValue({ locked: true, isLoading: false });
+      render(<EvalCreatePage />);
+
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(mocks.axiosPost).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -443,6 +473,90 @@ describe("Unit: EvalCreatePage custom tags", () => {
       expect(mocks.updateMutateAsync).toHaveBeenCalledWith(
         expect.objectContaining({ tags: ["client-demo"], publish: true }),
       );
+    });
+  });
+});
+
+describe("Unit: EvalCreatePage save before the draft exists", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({});
+    mocks.useFeatureLocked.mockReturnValue({ locked: false, isLoading: false });
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "new-1" } } });
+    mocks.publishNewMutateAsync.mockReset().mockResolvedValue({});
+  });
+
+  it("publishes a code eval saved before the 800 ms draft autosave through the eval update hook", async () => {
+    const user = userEvent.setup();
+    render(<EvalCreatePage />);
+
+    await user.type(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      "quicksave",
+    );
+    await user.click(screen.getByRole("tab", { name: "Code" }));
+    await user.click(screen.getByRole("button", { name: "Save Evaluation" }));
+
+    await waitFor(() =>
+      expect(mocks.publishNewMutateAsync).toHaveBeenCalledWith({
+        templateId: "new-1",
+        payload: expect.objectContaining({
+          name: "quicksave",
+          eval_type: "code",
+          publish: true,
+        }),
+      }),
+    );
+    // The save created the draft itself; no autosave ran first.
+    expect(mocks.axiosPost).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled();
+    // No raw PUT bypasses the hook's payload clean-up and cache invalidation.
+    expect(mocks.axiosPut).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/evaluations/new-1",
+      ),
+    );
+  });
+});
+
+
+describe("Unit: EvalCreatePage lazy draft when Turing models are denied", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.useAuthContext.mockReturnValue({ role: "Owner" });
+    mocks.useParams.mockReturnValue({});
+    mocks.useFeatureLocked.mockImplementation((feature) => ({
+      locked: feature === "turing_models",
+      isLoading: false,
+    }));
+    mocks.useFeatureDenied.mockImplementation((feature) => feature === "turing_models");
+    mocks.axiosGet.mockResolvedValue({ data: {} });
+    mocks.axiosPost.mockResolvedValue({ data: { result: { id: "draft-byok" } } });
+  });
+
+  it("omits blank model when creating the lazy draft after first edit", async () => {
+    const user = userEvent.setup();
+    render(<EvalCreatePage />);
+
+    await user.type(
+      screen.getByPlaceholderText("Eg: Hallucination detector"),
+      "BYOK eval",
+    );
+
+    await waitFor(
+      () => {
+        expect(mocks.axiosPost).toHaveBeenCalledWith(
+          "/evals/",
+          expect.not.objectContaining({ model: "" }),
+        );
+      },
+      { timeout: 3000 },
+    );
+    expect(mocks.axiosPost.mock.calls[0][1]).toMatchObject({
+      is_draft: true,
     });
   });
 });

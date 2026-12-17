@@ -271,11 +271,9 @@ def _collector_up() -> bool:
 
 
 def _code_executor_up() -> bool:
-    """The standalone install runs the executor inside the app container, so
-    ``CODE_EXECUTOR_URL`` points at loopback there; the distributed install and the
-    ``sandbox`` profile run it as the ``code-executor`` container. Both serve
-    the same ``/health``, whose ``node`` is null where JavaScript evals cannot
-    run (the in-container one): LIMITED."""
+    """Standalone and Distributed installs both run the dedicated unprivileged
+    ``code-executor`` container. Its ``/health`` answers ``node: null`` only if
+    the image lacks Node.js, in which case JavaScript evals cannot run: LIMITED."""
     base = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:8060")
     if not base.strip():
         # Not deployed: the Helm chart with codeExecutor.enabled=false.
@@ -678,28 +676,32 @@ CHECKS = (
         "probe": _code_executor_up,
         "fix": {
             STANDALONE: (
-                "It runs inside `app`: `docker compose restart app`. With "
-                "`COMPOSE_PROFILES=sandbox`, run `docker compose up -d code-executor` "
-                "(the host must allow `privileged: true`)."
+                "Start it: `docker compose up -d code-executor` (on Linux hosts "
+                "with AppArmor, load the `fa-code-executor` profile with "
+                "`sudo bash bin/lib/sandbox-profile.sh` or set "
+                "`CODE_EXECUTOR_APPARMOR_PROFILE`)."
             ),
             DISTRIBUTED: (
-                "Start it: `docker compose up -d code-executor`. The host must "
-                "allow `privileged: true`."
+                "Start it: `docker compose up -d code-executor` (on Linux hosts "
+                "with AppArmor, load the `fa-code-executor` profile with "
+                "`sudo bash bin/lib/sandbox-profile.sh` or set "
+                "`CODE_EXECUTOR_APPARMOR_PROFILE`)."
             ),
             HELM: (
-                "Turn it on with `codeExecutor.enabled=true` in your values (the "
-                "nodes must allow `privileged: true`), then check "
+                "Turn it on with `codeExecutor.enabled=true` in your values "
+                "(nodes must allow unprivileged user namespaces and load the "
+                "`fa-code-executor` AppArmor profile unless "
+                "`codeExecutor.confinement=relaxed`), then check "
                 f"`kubectl -n {helm_namespace()} logs {helm_deployment('code-executor')}`."
             ),
         },
         "docs_url": _PREFLIGHT_DOCS + "code-execution-sandbox-failed",
-        # Up without Node.js: Standalone's built-in sandbox.
+        # Up without Node.js: Python evals work, JavaScript ones do not.
         "limited": {
             "detail": {
                 STANDALONE: (
-                    "Python code evals run here. JavaScript ones need the nsjail "
-                    "sandbox: set COMPOSE_PROFILES=sandbox in .env and run "
-                    "docker compose up -d"
+                    "Python code evals run here. JavaScript ones will not: this "
+                    "sandbox has no Node.js"
                 ),
                 DISTRIBUTED: (
                     "Python code evals run here. JavaScript ones will not: this "
@@ -707,17 +709,24 @@ CHECKS = (
                 ),
             },
         },
-        # Not deployed (empty CODE_EXECUTOR_URL): custom code evals are off or
-        # run in the workers (CODE_EXECUTOR_LOCAL_FALLBACK); never blocking.
+        # Not deployed (empty CODE_EXECUTOR_URL): custom code evals are off;
+        # never blocking.
         "absent": {
             "detail": "Custom code evaluations are off; every other eval works",
             "fix": {
-                STANDALONE: "Optional. `CODE_EXECUTOR_URL` is empty; remove it from `.env` to use the built-in sandbox.",
-                DISTRIBUTED: "Optional. `CODE_EXECUTOR_URL` is empty; point it at the code-executor service to turn it on.",
+                STANDALONE: (
+                    "Optional. `CODE_EXECUTOR_URL` is empty; remove it from `.env` "
+                    "(or point it at `http://code-executor:8060`) and run "
+                    "`docker compose up -d code-executor` to turn it on."
+                ),
+                DISTRIBUTED: (
+                    "Optional. `CODE_EXECUTOR_URL` is empty; point it at the "
+                    "code-executor service to turn it on."
+                ),
                 HELM: (
-                    "Optional. Turn it on with `codeExecutor.enabled=true` (the nodes must "
-                    "allow `privileged: true`), or, if everyone who writes evals is trusted, "
-                    "run them in the workers with `codeExecutor.localFallback=true`."
+                    "Optional. Turn it on with `codeExecutor.enabled=true` in your "
+                    "values (load the `fa-code-executor` AppArmor profile on nodes, "
+                    "or set `codeExecutor.confinement=relaxed`)."
                 ),
             },
         },

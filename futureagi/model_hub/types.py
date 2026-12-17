@@ -62,6 +62,7 @@ class EvalListItem(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
     template_type: Literal["single", "composite"]
     eval_type: Literal["llm", "code", "agent"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]
@@ -303,9 +304,8 @@ class EvalVersionItem(BaseModel):
     choice_scores: dict | None = None
     error_localizer_enabled: bool | None = None
     multi_choice: bool | None = None
+    choices: list | dict | None = None
     eval_tags: list = Field(default_factory=list)
-    # Derived from config_snapshot for FE label rendering.
-    choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
 
 

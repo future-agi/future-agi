@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
 from mcp_server.session_manager import STALE_SESSION_HOURS
-from mcp_server.usage_helpers import get_or_create_session
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY, get_or_create_session
 
 AUTH_REQUIRED_STATUS_CODES = (401, 403)
 
@@ -95,6 +95,26 @@ class TestMCPToolCallView:
         assert records.count() == 1
         assert records.first().response_status == "success"
 
+    def test_tool_call_keeps_a_search_phrase_out_of_usage_records(
+        self, auth_client, user, workspace
+    ):
+        phrase = "synthetic-stdio-search-phrase"
+        auth_client.post(
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "list_skills",
+                "params": {"content_search": phrase, "page_size": 5},
+            },
+            format="json",
+        )
+
+        (record,) = MCPUsageRecord.objects.filter(tool_name="list_skills")
+        assert record.request_params == {
+            "content_search": "[Filtered]",
+            "page_size": 5,
+        }
+        assert phrase not in record.error_message
+
     def test_tool_call_list_datasets(self, auth_client):
         response = auth_client.post(
             "/mcp/internal/tool-call/",
@@ -128,6 +148,69 @@ class TestMCPToolCallView:
         assert cache.get(day_key) == 4999
         assert cache.get(minute_key) is None
 
+    def test_deactivated_connection_blocks_discovery_and_dispatch_until_reactivated(
+        self, auth_client, mcp_connection, seed_call_counts
+    ):
+        active_call = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+        assert active_call.status_code == 200
+        sessions_before = MCPSession.objects.filter(connection=mcp_connection).count()
+
+        deactivate = auth_client.put(
+            "/mcp/config/",
+            {"is_active": False},
+            format="json",
+        )
+        assert deactivate.status_code == 200
+        assert deactivate.data["result"]["is_active"] is False
+
+        inactive_tools = auth_client.get("/mcp/internal/tools/")
+        assert inactive_tools.status_code == 200
+        assert inactive_tools.data["result"]["tools"] == []
+        assert inactive_tools.data["result"]["total"] == 0
+
+        minute_key, day_key = seed_call_counts(4999)
+        with patch("mcp_server.views.transport.executor.execute_sync") as execute_mock:
+            inactive_call = auth_client.post(
+                "/mcp/internal/tool-call/",
+                {"tool_name": "list_datasets", "params": {}},
+                format="json",
+            )
+
+        assert inactive_call.status_code == 403
+        assert "disabled" in inactive_call.json()["error"].lower()
+        execute_mock.assert_not_called()
+        assert cache.get(day_key) == 4999
+        assert cache.get(minute_key) is None
+        assert (
+            MCPSession.objects.filter(connection=mcp_connection).count()
+            == sessions_before
+        )
+
+        reactivate = auth_client.put(
+            "/mcp/config/",
+            {"is_active": True},
+            format="json",
+        )
+        assert reactivate.status_code == 200
+        assert reactivate.data["result"]["is_active"] is True
+
+        restored_tools = auth_client.get("/mcp/internal/tools/")
+        assert restored_tools.status_code == 200
+        restored_names = {t["name"] for t in restored_tools.data["result"]["tools"]}
+        assert "list_datasets" in restored_names
+
+        restored_call = auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "list_datasets", "params": {}},
+            format="json",
+        )
+        assert restored_call.status_code == 200
+        assert restored_call.data["status"] is True
+
     def test_tool_call_unauthenticated(self, db):
         client = APIClient()
         response = client.post(
@@ -140,6 +223,7 @@ class TestMCPToolCallView:
 
 DATABASE_URL = "postgres://u:p@h/db"
 PROVIDER_KEY = "vapi-private-key-value"
+VAPI_PUBLIC_KEY = "vapi-public-key-value"
 
 
 class TestMCPToolCallRedaction:
@@ -225,6 +309,60 @@ class TestMCPToolCallRedaction:
         assert config["steps"][0]["tool_values"] == {"MODE": "[Filtered]"}
         assert params["agent"]["connector"] == "vapi"
         self._assert_no_values(response, record)
+
+    def test_create_agent_vapi_public_key_redacted(self, auth_client):
+        response, record = self._call(
+            auth_client,
+            "create_agent",
+            {
+                "agent_name": "Vapi redacted agent",
+                "agent_type": "voice",
+                "provider": "vapi",
+                "assistant_id": "made-up-assistant",
+                "commit_message": "Initial",
+                "languages": ["en"],
+                "vapi_public_key": VAPI_PUBLIC_KEY,
+            },
+        )
+        assert response.status_code == 200, response.data
+        assert record.request_params["agent_name"] == "Vapi redacted agent"
+        assert record.request_params["vapi_public_key"] == "[Filtered]"
+        stored = json.dumps(record.request_params) + record.error_message
+        assert VAPI_PUBLIC_KEY not in stored
+        assert VAPI_PUBLIC_KEY not in json.dumps(response.data, default=str)
+
+
+class TestMCPToolCallSkillText:
+    marker = "PRIVATE-SKILL-TEXT-MARKER"
+
+    def _call(self, auth_client, params):
+        auth_client.post(
+            "/mcp/internal/tool-call/",
+            {"tool_name": "publish_skill", "params": params},
+            format="json",
+        )
+        return MCPUsageRecord.objects.get(tool_name="publish_skill").request_params
+
+    def test_unknown_key_with_file_text_is_not_stored(self, auth_client):
+        stored = self._call(
+            auth_client,
+            {
+                "files": [{"path": "SKILL.md", "content": self.marker}],
+                "dry_run": True,
+                "documents": [{"path": "SKILL.md", "content": self.marker}],
+            },
+        )
+        assert "documents" not in stored
+        assert stored[FILTERED_NAMES_KEY] == 1
+        assert stored["dry_run"] is True
+        assert "content" not in stored["files"][0]
+        assert self.marker not in json.dumps(stored)
+
+    def test_unknown_key_without_files_is_redacted(self, auth_client):
+        stored = self._call(
+            auth_client, {"bundle": {"SKILL.md": self.marker}, "note": "n"}
+        )
+        assert stored == {FILTERED_NAMES_KEY: 1, "note": "n"}
 
 
 class TestMCPToolListView:

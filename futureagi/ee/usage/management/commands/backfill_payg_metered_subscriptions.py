@@ -11,9 +11,9 @@ Subscriptions are created with Stripe's default collection method
 and reported — creating one for them would only fail into dunning.
 """
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
-from ee.usage.management.cloud_only import cloud_only_error
+from ee.usage.management.cloud_only import import_stripe_service
 
 
 class Command(BaseCommand):
@@ -29,14 +29,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         from django.db.models import Q
 
-        try:
-            from ee.cloud.billing.stripe_service import StripeService
-        except ModuleNotFoundError as exc:
-            if not exc.name or not (
-                exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
-            ):
-                raise
-            raise cloud_only_error("backfill_payg_metered_subscriptions") from exc
+        StripeService = import_stripe_service("backfill_payg_metered_subscriptions")
         from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
         qs = OrganizationSubscription.objects.filter(
@@ -85,3 +78,7 @@ class Command(BaseCommand):
             f"Done. created={created} skipped_no_customer={skipped_no_customer} "
             f"skipped_no_payment_method={skipped_no_pm} errors={errors}"
         )
+        if errors > 0:
+            raise CommandError(
+                f"backfill_payg_metered_subscriptions encountered {errors} error(s)."
+            )

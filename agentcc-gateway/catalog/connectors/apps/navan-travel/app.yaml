@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "navan-travel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Navan"
 description: "Sync corporate travel bookings, virtual travel cards, expense receipts, and policies from Navan."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.navan.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.navan.com/"

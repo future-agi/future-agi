@@ -9,15 +9,12 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import "./utils/apexchartsCompat";
 
 // Self-hosted Inter font — loads from bundle, no external request to Google Fonts
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
-// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
-import "quill/dist/quill.snow.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
@@ -58,7 +55,12 @@ import {
   scrubBlockedUiBreadcrumb,
   withoutDocumentAddresses,
 } from "./utils/replay-link-events";
+import {
+  resolveSentryRelease,
+  scrubSentryUserPii,
+} from "./utils/sentry-privacy";
 import logger from "./utils/logger";
+import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
@@ -140,7 +142,7 @@ Sentry.init({
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
   environment: CURRENT_ENVIRONMENT || "development",
-  release: import.meta.env.VITE_APP_VERSION || undefined,
+  release: resolveSentryRelease(),
   integrations: [
     // Router-aware tracing names page loads by route pattern
     // (/dashboard/observe/:id) instead of the raw URL, so each page
@@ -198,9 +200,11 @@ Sentry.init({
       withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
     ),
   beforeSendTransaction: (event) =>
-    sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
@@ -227,9 +231,11 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    return scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     );
   },
@@ -322,7 +328,7 @@ function ReplayRoute() {
     // Remember token-bearing routes even if Replay loads after this commit.
     noteSentryReplayPath(pathname);
     syncPostHogReplay(pathname);
-    // Sentry Replay records nothing on Insights and sign-in pages.
+    // Sentry Replay records nothing on Insights, sign-in and Omega frame pages.
     applyReplayRouteRule(pathname);
   }, [pathname]);
   return null;
@@ -371,6 +377,12 @@ function AfterFirstPaint() {
 const root = ReactDOM.createRoot(document.getElementById("root"));
 
 bootstrapSamlSession();
+
+// With VITE_OMEGA_CONSOLE unset, the Omega products show only where this
+// origin's Omega gateway answers (sections/omega/shell/gatewayProbe.js). Ask it
+// once as the app boots; the first render does not wait. A set switch ("1",
+// "0", "false") asks nothing.
+settleOmegaConsoleSwitch();
 
 root.render(
   <HelmetProvider>

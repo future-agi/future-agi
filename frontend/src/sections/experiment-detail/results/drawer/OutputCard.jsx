@@ -300,7 +300,7 @@ const OutputCard = ({
           <Button
             size="small"
             onClick={onViewTrace}
-            startIcon={<Iconify icon="mdi:chart-timeline-variant" width={14} />}
+            startIcon={<Iconify icon="solar:graph-up-linear" width={14} />}
             sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
           >
             View trace
@@ -374,7 +374,7 @@ const OutputCard = ({
         {run.target_type === "prompt" && t_.prompt_id && (
           <Button
             size="small"
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
             onClick={() =>
               navigate(
                 promptLinkOf(t_, {
@@ -397,7 +397,7 @@ const OutputCard = ({
         {run.target_type === "agent" && t_.graph_id && (
           <Button
             size="small"
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
             onClick={() =>
               navigate(
                 agentPlaygroundHref(t_, runWithConfig?.config ?? run?.config),

@@ -4645,6 +4645,64 @@ class ThirdPartyImageTests(UpdaterCase):
         self.rollback()
         self.assertIn(("pull", "temporal"), self.compose_calls())
 
+    # A latest or untagged image (deploy/update/floating.py) is refused unless FI_ALLOW_FLOATING_IMAGES is set.
+    FLOATING = ("temporal-admin-tools", "temporalio/admin-tools")
+
+    def test_a_floating_image_refuses_the_apply_and_restores_the_env_file(self):
+        self.missing(*self.FLOATING)
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertIn("temporal-admin-tools (temporalio/admin-tools)", str(exc))
+        self.assertIn("FI_ALLOW_FLOATING_IMAGES=1", str(exc))
+        self.assertEqual(self.env_bytes(), self.original)
+        verbs = [c[0] for c in self.compose_calls()]
+        self.assertNotIn("pull", verbs)
+        self.assertNotIn("up", verbs)
+
+    def test_a_latest_tag_is_refused_too(self):
+        self.missing("redis", "redis:latest")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertIn("redis (redis:latest)", str(exc))
+
+    def test_a_digest_pins_an_image_whatever_its_tag(self):
+        self.missing("redis", "redis:latest@sha256:" + "4" * 64)
+        self.apply()
+        self.assertNotIn("latest or untagged", self.out.getvalue())
+
+    def test_the_env_file_opt_in_applies_with_a_warning(self):
+        values = {g.variable: self.current + suffix(g) for g in self.groups}
+        self.build(values={**values, "FI_ALLOW_FLOATING_IMAGES": "1"})
+        self.missing(*self.FLOATING)
+        self.apply()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+        out = self.out.getvalue()
+        self.assertIn("Warning: these services run a latest or untagged image", out)
+        self.assertIn("FI_ALLOW_FLOATING_IMAGES is set", out)
+
+    def test_the_shell_opt_in_applies_too(self):
+        self.inst.environ["FI_ALLOW_FLOATING_IMAGES"] = "true"
+        self.missing(*self.FLOATING)
+        self.apply()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+
+    def test_a_rollback_only_warns(self):
+        # Releases up to v1.66.0 ship an untagged temporalio/admin-tools: refusing would strand the stack.
+        self.applied()
+        self.missing(*self.FLOATING)
+        self.rollback()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+        self.assertIn("a rollback only warns", self.out.getvalue())
+
+    def test_an_automatic_run_only_warns(self):
+        # Unattended: the automatic transaction warns instead of failing after its env commit.
+        updater = self.updater()
+        updater.active_record = {"kind": "apply", "automatic_transaction": True}
+        config = {"services": {"temporal-admin-tools": {"image": "temporalio/admin-tools"}}}
+        updater._check_floating(self.inst, config, [])
+        self.assertIn("an automatic update only warns", self.out.getvalue())
+        updater.active_record = {"kind": "apply"}
+        with self.assertRaises(UpdateError):
+            updater._check_floating(self.inst, config, [])
+
 
 class ComposeHintTests(UpdaterCase):
     """Failure messages name the Compose command that inspects this install."""

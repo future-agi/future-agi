@@ -339,6 +339,52 @@ class TestRemoveGuardrailRule:
         assert resp_ok.data["result"]["version"] == 3
         assert cfg.guardrails["rules"] == []
 
+    def test_removes_builtin_and_partner_rules_while_preserving_policy_checks(self):
+        from agentcc.views.gateway import (
+            _GuardrailRuleNotFound,
+            _remove_guardrail_rule,
+        )
+
+        cfg = SimpleNamespace(
+            guardrails={
+                "enabled": True,
+                "checks": [
+                    {
+                        "name": "pii-detector",
+                        "enabled": True,
+                        "action": "block",
+                        "_policy": "policy-1",
+                    }
+                ],
+                "rules": [
+                    {
+                        "name": "input-validation",
+                        "enabled": True,
+                        "action": "block",
+                        "config": {"deny_regex": ["forbidden-[0-9]+"]},
+                    },
+                    {
+                        "name": "futureagi-eval",
+                        "enabled": True,
+                        "action": "block",
+                        "config": {"eval_templates": ["toxicity"]},
+                    },
+                ],
+            }
+        )
+        org = SimpleNamespace(id="org-1")
+
+        _remove_guardrail_rule(org, cfg, "input-validation")
+        assert [r["name"] for r in cfg.guardrails["rules"]] == ["futureagi-eval"]
+        assert len(cfg.guardrails["checks"]) == 1
+
+        _remove_guardrail_rule(org, cfg, "futureagi-eval")
+        assert cfg.guardrails["rules"] == []
+        assert len(cfg.guardrails["checks"]) == 1
+
+        with pytest.raises(_GuardrailRuleNotFound):
+            _remove_guardrail_rule(org, cfg, "futureagi-eval")
+
 
 class TestKeyScopedPolicyPreservesOrgWideRules:
     """Bug 4: Saving or syncing key-scoped policies never wipes org-wide rules."""
@@ -420,6 +466,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
                     __exit__=MagicMock(return_value=False),
                 ),
             ),
+            patch("agentcc.views.guardrail_policy.lock_org_payload"),
             patch(
                 "agentcc.views.guardrail_policy.get_or_create_org_config",
                 return_value=active_cfg,

@@ -2,4 +2,9 @@
 # Do not configure callback URLs, advertise native tests or start native-runtime.
 services:
   app:
-    networks: !override [default, link-public, native-net]
+    # Keep the agentcc-gateway alias from docker-compose.standalone-e2e.yml.
+    networks: !override
+      default:
+        aliases: [agentcc-gateway]
+      link-public: {}
+      native-net: {}
