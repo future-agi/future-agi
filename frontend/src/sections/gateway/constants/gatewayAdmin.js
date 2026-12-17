@@ -8,6 +8,10 @@ export const GATEWAY_ADMIN_ONLY = "Owner or Admin only";
 // only, so there is no page a Member could be sent to instead.
 export const GATEWAY_ADMIN_ASK = "Ask an Owner or Admin of this organization.";
 export const GATEWAY_ADMIN_NOTICE = `Only an Owner or Admin can make changes here. ${GATEWAY_ADMIN_ASK}`;
+// Why a Viewer's Create key on Gateway keys is disabled: the server refuses a
+// gateway key write below the organization Member level.
+export const GATEWAY_VIEWER_KEY_REASON =
+  "Viewers have read-only access and cannot create gateway keys. Ask an Owner or Admin of this organization for the Member role.";
 
 // The same reason for one locked setting on a card or in a footer: what it
 // is (`action`), where an Owner or Admin changes it (`place`), and the same
