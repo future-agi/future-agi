@@ -15,6 +15,13 @@ class FileInput(TypedDict):
     content: str
 
 
+class FileRef(TypedDict):
+    """A push item naming bytes that an earlier version of the skill holds."""
+
+    path: str
+    sha256: str
+
+
 @dataclass(frozen=True)
 class Actor:
     user: User | None

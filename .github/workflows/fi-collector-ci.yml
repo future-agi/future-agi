@@ -324,7 +324,11 @@ jobs:
               TestPostgresPIIRefreshNeverWaitsForTheWritePool \
               TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool \
               TestPostgresPIIBoundAcrossCommit \
-              TestClickHouseTrajectoryByteExactRoundTrip
+              TestClickHouseTrajectoryByteExactRoundTrip \
+              TestClickHouseTrajectoryRefreshWritesFreshCopy \
+              TestClickHouseTrajectoryAttrsMatchDedupOff \
+              TestClickHouseDeadLetterReplayNeedsNoItems \
+              TestClickHouseTrajectoryBackfillCatalogEqualsDedupOffTwin
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1

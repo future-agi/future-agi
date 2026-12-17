@@ -777,3 +777,89 @@ def test_shipped_bundle_excludes_sunset_unbacked_rest_apps_from_list_and_detail(
     assert list_resp.status_code == 200
     returned_ids = {item["id"] for item in list_resp.data["results"]}
     assert sunset_app_id not in returned_ids
+
+
+@pytest.mark.unit
+def test_connector_catalog_idle_server_without_error_stays_connected(
+    tmp_path, monkeypatch
+):
+    """healthy=false with no last_error is not an outage.
+
+    The gateway serves that row for a server it has not connected yet and for
+    every per_user server until a member uses it.
+    """
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.16",
+                "sha256": "abc789",
+                "sourceCommit": "feedface",
+                "apps": [
+                    {
+                        "id": "github",
+                        "name": "GitHub",
+                        "category": "developer-tools",
+                        "tier": "official",
+                        "description": "Code hosting",
+                    }
+                ],
+                "providers": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-idle")
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                "github": {
+                    "enabled": True,
+                    "catalog_ref": "github/official@1.0.0",
+                    "credential_mode": "per_user",
+                }
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _FakeGatewayClient:
+        def mcp_status(self, org_id=None):
+            return {
+                "enabled": True,
+                "servers": [
+                    {
+                        "server_id": "github",
+                        "era": "auto",
+                        "transport": "http",
+                        "healthy": False,
+                        "tool_count": 0,
+                    }
+                ],
+            }
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            return_value=_FakeQS(),
+        ),
+        patch(
+            "agentcc.views.connector_catalog.get_gateway_client",
+            return_value=_FakeGatewayClient(),
+        ),
+    ):
+        req = _make_request("/agentcc/connectors/catalog/?connected=true", org=org)
+        resp = ConnectorCatalogListView.as_view()(req)
+        assert [item["id"] for item in resp.data["results"]] == ["github"]
+        card = resp.data["results"][0]["servers"][0]
+        assert card["connected"] is True
+        assert card["reachable"] is None
+        assert card["status"] == "configured"
