@@ -216,7 +216,7 @@ def _provider_refusal_error(exc: BaseException) -> ProviderRefusedGradingError |
     """
     try:
         refusal = extract_provider_refusal(exc)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     if refusal is None:
         return None

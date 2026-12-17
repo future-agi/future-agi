@@ -129,12 +129,12 @@ def sanitize_provider_refusal_message(
             if resp is not None:
                 try:
                     body = resp.json()
-                except Exception:
+                except Exception:  # noqa: BLE001
                     # An unparsable body, or a streamed one never read
                     # (httpx.ResponseNotRead is a RuntimeError).
                     try:
                         body = getattr(resp, "text", None)
-                    except Exception:
+                    except Exception:  # noqa: BLE001
                         body = None
         raw_msg = _extract_body_message(body)
         if raw_msg:

@@ -382,7 +382,7 @@ def start_voice_row(experiment_id, source_id, row_id, admission_id):
         )
     except LookupError as exc:
         message = str(exc)
-    except Exception:
+    except Exception:  # noqa: BLE001
         message = COULD_NOT_START
     else:
         message = None
@@ -501,7 +501,7 @@ def settle_voice_row(experiment_id, source_id, row_id, admission_id):
     if elapsed_ms / 1000 >= row_deadline_seconds():
         try:
             cancel_call(call_id)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
         return finish(
             _result(

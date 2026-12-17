@@ -425,7 +425,7 @@ def managed_billing_url():
         from django.conf import settings
 
         value = getattr(settings, "MANAGED_CREDITS_BILLING_URL", None)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     return value if isinstance(value, str) and value else None
 
@@ -858,7 +858,7 @@ def _port_eligibility(port, org_id, ws_id, model_name, operation) -> frozenset:
         )
     except ModelRouteError as exc:
         error = exc.detached()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "managed_route_eligibility_failed",
             operation=operation,
@@ -995,7 +995,7 @@ def admit_managed_request(binding, *, request_id=None) -> ModelRoute:
         )
     except ModelRouteError as exc:
         error = exc.detached()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "managed_route_admission_failed",
             operation=binding.operation,
@@ -1026,7 +1026,7 @@ def release_managed_request(route: ModelRoute) -> None:
     logged, never raised over the refusal that caused it."""
     try:
         route.port.release(route.gateway_route)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "managed_route_release_failed",
             operation=route.operation,
@@ -1113,7 +1113,7 @@ def _gateway_client(port, *, is_async: bool):
         client = port.client(is_async=is_async)
     except ModelRouteError as exc:
         error = exc.detached()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning("managed_gateway_client_failed", error_type=type(exc).__name__)
         error = ManagedRouteDenied("MANAGED_GATEWAY_UNAVAILABLE", retryable=True)
     if error is not None:
@@ -1361,7 +1361,7 @@ def _prepare_dispatch_before_deadline(binding, request, deadline_monotonic):
                     deadline_monotonic=deadline_monotonic,
                 )
             )
-        except BaseException as exc:
+        except BaseException as exc:  # noqa: BLE001
             result.set_exception(exc)
         finally:
             try:
@@ -1372,7 +1372,7 @@ def _prepare_dispatch_before_deadline(binding, request, deadline_monotonic):
     def release_late(prepared):
         try:
             _, route, _ = prepared.result()
-        except BaseException:
+        except BaseException:  # noqa: BLE001
             return  # Preparation already releases any failed admission.
         release_managed_request(route)
 
@@ -2166,7 +2166,7 @@ def managed_model_names(*, organization, workspace, models: Iterable[Mapping]):
             workspace_id=ws_id,
             model_names=tuple(sorted(names)),
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "managed_availability_unavailable", error_type=type(exc).__name__
         )

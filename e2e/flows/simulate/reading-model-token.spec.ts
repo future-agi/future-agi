@@ -33,11 +33,11 @@ interface ModelCall {
 }
 
 test(
-  'SIM-E2E-104: an agent scan reaches its model only on its own run token, which stops working when the scan ends',
+  'SIM-E2E-106: an agent scan reaches its model only on its own run token, which stops working when the scan ends',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-104',
+      id: 'SIM-E2E-106',
       area: 'simulate',
       userGoal:
         'A developer scans an uploaded agent folder; the scan sandbox reaches its model through the platform on a token of its own, never a platform key, and that token stops working once the scan ends',

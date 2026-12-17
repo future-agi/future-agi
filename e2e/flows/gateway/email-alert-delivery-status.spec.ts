@@ -18,10 +18,10 @@ type EmailAlert = {
   delivery_worker_available: boolean | null;
 };
 
-test('GW-E2E-025: Email alerts say whether a Temporal worker is there to send event emails', {
+test('GW-E2E-028: Email alerts say whether a Temporal worker is there to send event emails', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'GW-E2E-025',
+    id: 'GW-E2E-028',
     area: 'gateway',
     userGoal: 'A gateway admin can trust that an email alert will be sent on events, or sees why not',
     steps: [

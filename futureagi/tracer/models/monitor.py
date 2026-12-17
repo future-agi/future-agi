@@ -150,7 +150,7 @@ def backfill_encrypted_monitor_webhooks(
 
         with conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT id, {col_list} FROM {table_name} "
+                f"SELECT id, {col_list} FROM {table_name} "  # noqa: S608
                 f"WHERE {where_sql} ORDER BY id LIMIT %s",
                 params,
             )
