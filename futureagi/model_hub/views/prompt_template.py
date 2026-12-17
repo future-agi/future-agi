@@ -157,6 +157,7 @@ from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -3202,8 +3203,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             eval_template = None
             try:
+                scope_template = (
+                    template
+                    if template is not None
+                    else getattr(evaluation, "prompt_template", None)
+                )
+                scope_workspace = getattr(scope_template, "workspace", None)
+                scope_org_id = organization_id or getattr(
+                    scope_template, "organization_id", None
+                )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    id=evaluation.eval_template.id, deleted=False
+                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    id=evaluation.eval_template.id,
+                    deleted=False,
                 )
 
             except EvalTemplate.DoesNotExist:
