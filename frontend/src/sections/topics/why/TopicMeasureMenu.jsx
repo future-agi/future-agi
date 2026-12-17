@@ -17,7 +17,9 @@ import {
 import { SelectText } from "./CompareMenu";
 import { MEASURE_MENU_TITLE } from "./MeasureMenu";
 import MenuSearch from "./MenuSearch";
+import { askMeasureRequest, useAskMeasures } from "./askMeasures";
 import {
+  ASK_ANSWER,
   menuMatch,
   metricLabel,
   topicExplanationRequest,
@@ -56,6 +58,10 @@ function TopicMeasureList({
   const [query, setQuery] = useState("");
   const metric = explanation.request?.metric ?? {};
   const catalog = useTopicMeasureCatalog(projectId, metric.lens);
+  const ask = useAskMeasures(projectId);
+  const questions = ask.measures.filter((option) =>
+    menuMatch(option.label, query),
+  );
   const options = topicMeasureOptions(catalog.data, {
     report: isText(metric.run_id),
   });
@@ -111,6 +117,19 @@ function TopicMeasureList({
         <MenuItem disabled>No measures match</MenuItem>
       )}
       {items}
+      {/* The project's recent Ask questions, explained over these days. */}
+      {questions.length > 0 && <ListSubheader>Ask questions</ListSubheader>}
+      {questions.map((option) => (
+        <MenuItem
+          key={option.id}
+          data-testid="why-measure-ask"
+          onClick={() => onPick(option)}
+        >
+          <Typography variant="s1" noWrap>
+            {option.label}
+          </Typography>
+        </MenuItem>
+      ))}
     </Menu>
   );
 }
@@ -139,6 +158,16 @@ export default function TopicMeasureMenu({
     close();
     // One start at a time, Scope's and Compare's included.
     if (busy || option.id === metric.id) return;
+    if (option.type === ASK_ANSWER) {
+      // An Ask question's answer, over the same days: a number of the
+      // project, not of this topic.
+      start(askMeasureRequest(explanation, option), {
+        topic: false,
+        name: option.label,
+        lens: null,
+      });
+      return;
+    }
     start(
       topicExplanationRequest(explanation, { measureId: option.id }),
       subjectHint(explanation),
