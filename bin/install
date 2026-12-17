@@ -1863,8 +1863,15 @@ if [[ -n "$USER_EMAIL" ]]; then
   telemetry_timeout=$(compose_env_value FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS 2)
   # The password goes on stdin, never on a command line: in Standalone this
   # runs in the app container, where eval code can read /proc/*/cmdline.
+  # There `docker compose exec` starts as root; the image's entrypoint runs
+  # the command as uid 10001 instead, the user of every other process there,
+  # so nothing it writes is root's.
+  as_app_user=()
+  if [[ "$APP_SVC" == app ]]; then
+    as_app_user=(/opt/futureagi/bin/start)
+  fi
   if cu_out=$(printf '%s\n' "$USER_PASS" | $DC exec -T -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=${telemetry_timeout}" \
-                "$APP_SVC" python manage.py create_user \
+                "$APP_SVC" ${as_app_user[@]+"${as_app_user[@]}"} python manage.py create_user \
                 --email "$USER_EMAIL" --name "$USER_NAME" 2>&1); then
     cu_rc=0
   else
