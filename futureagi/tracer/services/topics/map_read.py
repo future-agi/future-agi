@@ -104,7 +104,7 @@ DID_CAPTION = "Showing what the AI did · Group by still applies to the other vi
 # the hub map, a topic page, the Explore tile, a group panel and filtered
 # reads. An edit to the grouping's topics or a decided suggestion changes the
 # key, so names, hides and merges show on the next read.
-CACHE_SECONDS = 900
+CACHE_SECONDS = 300
 FULL_POINTS = 6000
 # A topic page draws its topic and its nearest groups.
 FOCUS_NEIGHBOURS = 3
@@ -424,18 +424,21 @@ def _cache_key(project, lens, layout_version, end) -> str:
 
 
 def _topics_changed(project, lens: str) -> str:
-    """A short fingerprint of the grouping's topics (how many, and the last
-    time one was renamed, hidden, merged, added or sorted), one indexed
-    aggregate, so a cached map never outlives an edit."""
+    """A short fingerprint of the grouping's topics and of the edits made to
+    it (how many, and the latest), two indexed aggregates, so a cached map
+    never outlives a rename, hide, merge, move, undo or decided suggestion.
+    Edits are only ever added, an undo too."""
     from django.db.models import Max
 
-    from tracer.models.topics import Topic
+    from tracer.models.topics import Topic, TopicEdit
 
-    found = Topic.no_workspace_objects.filter(project=project, lens=lens).aggregate(
-        n=Count("id"), at=Max("updated_at")
-    )
-    at = found.get("at")
-    return f"{found.get('n') or 0}-{at.isoformat() if at else '-'}"
+    parts = []
+    for model, field in ((Topic, "updated_at"), (TopicEdit, "at")):
+        rows = model.no_workspace_objects.filter(project=project, lens=lens)
+        found = rows.aggregate(n=Count("id"), at=Max(field))
+        at = found.get("at")
+        parts.append(f"{found.get('n') or 0}-{at.isoformat() if at else '-'}")
+    return ":".join(parts)
 
 
 def _outcome_labels(project, unit: str) -> dict[str, str]:
@@ -1173,7 +1176,9 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
     keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
     return {
         **model,
-        "clusters": clusters,
+        "clusters": [
+            c for c in clusters if c["id"] in keep or c.get("merged_into") in keep
+        ],
         "points": [p for p in model["points"] if p["cluster_id"] in keep],
     }
 
@@ -1619,8 +1624,8 @@ def _clusters(
         )
         if island:
             # A suggestion just added: drawn where its island was, at its size,
-            # with its days, until the last 30 days are sorted into it.
-            cluster["emerging"] = _emerging(island["item"], days)
+            # until the last 30 days are sorted into it. It is a topic now
+            # (it opens its topic page), so it carries no suggestion.
             cluster["flags"]["new"] = True
             cluster["since"] = _island_since(island["item"], day0, days)
         ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
@@ -1646,7 +1651,7 @@ def _clusters(
             day0,
             days,
         )
-        cluster["emerging"] = _emerging(item, days)
+        cluster["emerging"] = _emerging(item, day0, days)
         cluster["since"] = _island_since(item, day0, days)
         cluster["flags"]["new"] = True
         clusters.append(cluster)
@@ -1713,18 +1718,30 @@ def _clusters(
     return clusters
 
 
-def _emerging(item, days) -> dict:
-    """A suggestion's island facts: its review item, sessions this week, its
-    14 days of counts lined up with the map's days, the day of its first
-    count, and the topic it would merge into."""
-    daily = [int(v) for v in (item.daily or []) if isinstance(v, int | float)][-DAYS:]
-    padded = [0] * (DAYS - len(daily)) + daily
-    first = next((i for i, n in enumerate(padded) if n > 0), None)
+def _seen_day(item, day0, days) -> str | None:
+    """The map's day (ISO) a suggestion was first seen on, named as the map
+    names its days, so it agrees with its first dots; without a first-seen
+    time, the day of its first Per day count."""
     first_seen = _aware(getattr(item, "first_seen", None))
-    if first is not None and days and first < len(days):
-        seen = days[first]
-    else:
-        seen = first_seen.date().isoformat() if first_seen else None
+    if isinstance(first_seen, datetime):
+        index = int((first_seen - day0).total_seconds() // 86400)
+        if days and 0 <= index < len(days):
+            return days[index]
+        return first_seen.date().isoformat()
+    daily = _padded_daily(item)
+    first = next((i for i, n in enumerate(daily) if n > 0), None)
+    return days[first] if first is not None and days else None
+
+
+def _padded_daily(item) -> list[int]:
+    daily = [int(v) for v in (item.daily or []) if isinstance(v, int | float)][-DAYS:]
+    return [0] * (DAYS - len(daily)) + daily
+
+
+def _emerging(item, day0, days) -> dict:
+    """A suggestion's island facts: its review item, sessions this week, its
+    14 days of counts lined up with the map's days, the day it was first
+    seen, and the topic it would merge into."""
     suggestion = (
         getattr(item, "merge_suggestion", None)
         if getattr(item, "merge_suggestion_id", None)
@@ -1732,9 +1749,9 @@ def _emerging(item, days) -> dict:
     )
     return {
         "review_id": str(item.id),
-        "first_seen": seen,
+        "first_seen": _seen_day(item, day0, days),
         "sessions": int(item.sessions or 0),
-        "daily": padded,
+        "daily": _padded_daily(item),
         "merge_into": (
             {"topic_id": str(suggestion.id), "name": suggestion.name}
             if suggestion
@@ -1744,13 +1761,10 @@ def _emerging(item, days) -> dict:
 
 
 def _island_since(item, day0, days) -> str | None:
-    """An island's "since": the day of its first Per day count (the day its
-    first dots fall on), else the day it was first seen."""
-    seen = _emerging(item, days)["first_seen"]
-    if seen and days and seen in days:
-        return _day(datetime.fromisoformat(seen))
-    first_seen = getattr(item, "first_seen", None)
-    return since_label(first_seen, day0, days) if first_seen else None
+    """An island's "since": the map's day it was first seen on (the day its
+    first dots fall on)."""
+    seen = _seen_day(item, day0, days)
+    return _day(datetime.fromisoformat(seen)) if seen else None
 
 
 def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:

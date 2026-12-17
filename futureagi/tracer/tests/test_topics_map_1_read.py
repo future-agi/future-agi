@@ -742,7 +742,8 @@ def test_largest_remainder_adds_up_exactly():
     split = map_read.largest_remainder(
         10, {"resolved": 61, "partial": 4, "escalated": 3, "unresolved": 32}
     )
-    assert split == {"resolved": 6, "partial": 0, "escalated": 0, "unresolved": 4}
+    # 6.1, 0.4, 0.3 and 3.2: the one left over goes to the largest remainder.
+    assert split == {"resolved": 6, "partial": 1, "escalated": 0, "unresolved": 3}
     assert map_read.largest_remainder(7, {"a": 1, "b": 1, "c": 1}) == {
         "a": 3,
         "b": 2,
@@ -985,7 +986,9 @@ def test_a_suggestion_just_added_draws_as_a_sorting_island(live_project, no_map_
     assert gift["flags"]["sorting"] is True
     assert gift["size"] == 4 and gift["dots"] == 4
     assert gift["color_index"] == map_read.EMERGING_COLOR
-    assert gift["emerging"]["review_id"] == str(item.id)
+    # A topic now: it opens its own page, not the suggestion.
+    assert gift["emerging"] is None
+    assert gift["since"] == "Dec 7"
     drawn = {p["id"] for p in result["points"] if p["cluster_id"] == str(added.id)}
     assert drawn == {f"near-{i:03d}" for i in range(4)}
     assert all(
