@@ -533,7 +533,7 @@ export default function VoiceSummarySection({
               aria-label="More: download CSV"
               onClick={(e) => setMenu(e.currentTarget)}
             >
-              <Iconify icon="mdi:dots-horizontal" width={18} />
+              <Iconify icon="solar:menu-dots-linear" width={18} />
             </IconButton>
             <Menu
               anchorEl={menu}
@@ -548,7 +548,7 @@ export default function VoiceSummarySection({
                 }}
               >
                 <Iconify
-                  icon="mdi:download-outline"
+                  icon="solar:download-minimalistic-linear"
                   width={16}
                   sx={{ mr: 1 }}
                 />

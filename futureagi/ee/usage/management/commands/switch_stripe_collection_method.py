@@ -3,7 +3,7 @@ subscriptions from send_invoice to charge_automatically and backfill
 card display fields (network logo, last 4). Orgs whose Stripe customer
 has no default payment method are skipped and keep send_invoice."""
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from ee.usage.management.cloud_only import cloud_only_error
 
@@ -96,3 +96,7 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Done. switched={switched} skipped={skipped} errors={errors}"
         )
+        if errors > 0:
+            raise CommandError(
+                f"switch_stripe_collection_method encountered {errors} error(s)."
+            )

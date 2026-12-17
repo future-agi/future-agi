@@ -4,7 +4,7 @@ import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExecution
+from simulate.models import AgentOptimiserRun, TestExecution
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.scoring_status import summary_job_alive
 from simulate.utils.agent_optimiser import (
@@ -292,9 +292,9 @@ def run_agent_prompt_optimiser_task(prompt_optimiser_run_id: str):
     Temporal activity to run the agent prompt optimiser.
     """
 
-    prompt_optimiser_run = AgentPromptOptimiserRun.objects.get(
-        id=prompt_optimiser_run_id
-    )
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
     prompt_optimiser_run.mark_as_running()
 
     try:

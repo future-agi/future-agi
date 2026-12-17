@@ -1,6 +1,7 @@
 {{- if .Values.codeExecutor.enabled }}
 {{- $e := .Values.codeExecutor -}}
 {{- $ctx := dict "root" . "component" "code-executor" -}}
+{{- $confinement := default "profiles" $e.confinement -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,10 +23,15 @@ spec:
         {{- with $e.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with $e.podAnnotations }}
       annotations:
+        {{- if eq $confinement "relaxed" }}
+        container.apparmor.security.beta.kubernetes.io/code-executor: unconfined
+        {{- else }}
+        container.apparmor.security.beta.kubernetes.io/code-executor: localhost/fa-code-executor
+        {{- end }}
+        {{- with omit $e.podAnnotations "container.apparmor.security.beta.kubernetes.io/code-executor" }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
     spec:
       # No service account token and no platform secrets (only its own bearer
       # token, which the server takes out of its environment): eval code runs here.
@@ -67,15 +73,45 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml $e.resources | nindent 12 }}
-          # nsjail creates Linux namespaces for each run, which needs a
-          # privileged container. Each run gets its own PID, mount, user, IPC,
-          # UTS and cgroup namespaces, rlimits and a read-only root, and runs
-          # as uid 0 with every capability dropped. There is no seccomp filter;
-          # by default nsjail isolates each run in its own network namespace
-          # (CODE_EXECUTOR_ALLOW_NETWORK=false) so user code cannot reach the
-          # pod network, DB proxies, or cloud metadata.
+          # File capabilities enable only the fixed init launcher. It sets
+          # no_new_privs and drops ALL capabilities before execing the server.
+          # nsjail creates its mount isolation inside an unprivileged user
+          # namespace; by default each run uses an isolated empty network
+          # namespace (CODE_EXECUTOR_ALLOW_NETWORK=false) so user code cannot
+          # reach the pod network, DB proxies, or cloud metadata.
           securityContext:
-            privileged: true
+            privileged: false
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: true
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN]
+            seccompProfile:
+              {{- if eq $confinement "relaxed" }}
+              type: Unconfined
+              {{- else }}
+              type: Localhost
+              localhostProfile: futureagi/fa-code-executor.json
+              {{- end }}
+          volumeMounts:
+            - name: executor-tmp
+              mountPath: /tmp
+            - name: executor-scripts
+              mountPath: /sandbox/scripts
+      securityContext:
+        fsGroup: 65534
+      volumes:
+        - name: executor-tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: executor-scripts
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service

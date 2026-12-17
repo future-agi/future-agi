@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "butterflymx"
-version: "1.0.0"
+version: "1.0.1"
 name: "ButterflyMX"
 description: "Control smart building video intercoms, QR visitor passes, and delivery PINs via ButterflyMX."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.butterflymx.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.butterflymx.com/"
