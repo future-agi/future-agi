@@ -309,8 +309,9 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       await page.getByRole('tab', { name: 'Evaluation', exact: true }).click();
       await page.getByRole('button', { name: 'Add Evaluations', exact: true }).click();
       // Wait for the actual drawer button: .last() can bind to the covered
-      // page button while the saved-eval list is still loading.
-      await page.getByText('All Evaluations', { exact: true }).locator('../..')
+      // page button while the saved-eval list is still loading. EvaluationDrawer's
+      // paper is role=dialog named "Evaluations" outside the experiment list.
+      await page.getByRole('dialog', { name: 'Evaluations', exact: true })
         .getByRole('button', { name: 'Add Evaluations', exact: true }).click();
       await page.getByPlaceholder('Search evaluations...').fill(evaluatorName);
       // EvalPickerList.jsx:800: row click expands details; its Add button
