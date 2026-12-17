@@ -205,6 +205,8 @@ VOLUME_ROLES = ('app-data', 'postgres-data', 'clickhouse-data')
 
 class RehearsalError(RuntimeError):
     fixed_assertion_detail = None
+    # Closed values of a failed offline loader (shipping.loader_failure_from).
+    loader_failure = None
 
 
 class ManualRelease(RehearsalError):
@@ -518,6 +520,7 @@ try:
 except ImportError:
     from django.db.migrations.operations.utils import resolve_relation
 import ast, re
+_loader_step = 'scope_input'
 schemas=a['database_schemas']
 assert type(schemas) is dict and set(schemas)=={'postgres','clickhouse'}
 assert all(type(v) is str and re.fullmatch(r'[a-z_][a-z0-9_]{0,62}',v) for v in schemas.values())
@@ -663,6 +666,7 @@ def touched(operation, migration, state):
                 if field is not None and (getattr(field,'primary_key',False) or getattr(field,'unique',False)):
                     tables|=inbound(current,app,model)
     return tables
+_loader_step = 'scope_operations'
 state=loader.project_state(nodes=sorted(loader.applied_migrations),at_end=True)
 scopes=[]
 for migration, backwards in plan:
@@ -675,6 +679,7 @@ for migration, backwards in plan:
         tables=[dict(engine=engine,table=table) for engine,table in sorted(tables)]))
 # ONE final line (decode_product_output reads only the last line): the same
 # real-loader plan as TARGET_LOADER_PLAN plus its pre-start table scope.
+_loader_step = 'scope_output'
 print(json.dumps(dict(planned=sorted([list(node) for node in loader.graph.nodes]),
     inventory=inventory,inventory_sha256=hashlib.sha256(json.dumps(inventory,sort_keys=True,
     separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest(),
@@ -1673,6 +1678,11 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
             result['assertion_detail'] = str(exc)[:512]
         elif type(exc) is RehearsalError and exc.fixed_assertion_detail is not None:
             result['assertion_detail'] = exc.fixed_assertion_detail
+    if isinstance(exc, RehearsalError) and exc.loader_failure is not None:
+        from scripts.update_rehearsal_shipping import project_loader_failure
+        loader_failure = project_loader_failure(exc.loader_failure)
+        if loader_failure:
+            result['loader_failure'] = loader_failure
     if getattr(exc, 'reason_code', None) is not None:
         # The updater check that refused, as basename:line; never locals or paths.
         package = Path(sys.modules['deploy.update'].__file__).resolve().parent
@@ -2201,6 +2211,11 @@ def _milestone_outcome(directory):
         failure=None if failure is None else {k: str(failure[k])[:512] for k in
             ('stage', 'reason', 'refusal_code', 'refusal_site', 'exception_type', 'detail', 'assertion_detail')
             if k in failure})
+    if failure is not None and type(failure.get('loader_failure')) is dict:
+        from scripts.update_rehearsal_shipping import project_loader_failure
+        loader_failure = project_loader_failure(failure['loader_failure'])
+        if loader_failure:
+            result['failure']['loader_failure'] = loader_failure
     if failure is not None and failure.get('refusal_code') == 'resource_sampling_gap':
         from scripts.update_rehearsal_resources import sampling_failure_diagnostics
         summary = sampling_failure_diagnostics(failure.get('resource_sampling_failure'))

@@ -1,0 +1,302 @@
+"""A failed target loader names its step, exception class and closed reason.
+
+The loader runs in a networkless container and its output is untrusted text, so
+only closed values may leave it: an exit code, an OOM flag, a stderr class, a
+step from a fixed list, an exception class name and a reason code from a fixed
+list. These tests pin that boundary at every hop to the uploaded file.
+"""
+import ast
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from scripts import rehearse_update_compatibility as rehearsal
+from scripts import update_rehearsal_shipping as shipping
+
+PRIVATE = b'PRIVATE_TOKEN=abc123 /secret/path/to/file.py'
+MARKER = b'LOADER_FAILED scope_operations AssertionError opaque_operation_table_scope_unavailable'
+
+
+def run_program(source, stdin='{}'):
+    """The program text exactly as the container runs it: python -I -B -c."""
+    return subprocess.run([sys.executable, '-I', '-B', '-c', source], input=stdin.encode(),
+                          capture_output=True, timeout=60)
+
+
+class MarkerParserTests(unittest.TestCase):
+    def fields(self, stderr, exit_code=1, oom=False):
+        return shipping.loader_failure_from(stderr, exit_code=exit_code, oom_killed=oom)
+
+    def test_the_marker_names_step_exception_and_reason_and_nothing_else(self):
+        stderr = b'noise ' + PRIVATE + b'\nTraceback (most recent call last):\n' + MARKER + b'\n'
+        result = self.fields(stderr)
+        self.assertEqual(result, dict(exit_code=1, oom_killed=False, step='scope_operations',
+                                      exception='AssertionError',
+                                      reason_code='opaque_operation_table_scope_unavailable'))
+        self.assertNotIn('PRIVATE', json.dumps(result))
+        self.assertNotIn('/secret', json.dumps(result))
+
+    def test_a_missing_count_is_carried_for_the_subset_step_only(self):
+        result = self.fields(b'LOADER_FAILED applied_subset AssertionError missing=2\n')
+        self.assertEqual(result['step'], 'applied_subset')
+        self.assertEqual(result['missing'], 2)
+        self.assertNotIn('missing', self.fields(b'LOADER_FAILED plan AssertionError missing=2\n'))
+
+    def test_no_marker_leaves_the_exit_code_and_oom_flag_alone(self):
+        self.assertEqual(self.fields(b'something else\n', exit_code=137, oom=True),
+                         dict(exit_code=137, oom_killed=True))
+        self.assertEqual(self.fields(b'', exit_code=1), dict(exit_code=1, oom_killed=False))
+
+    def test_hostile_markers_are_dropped(self):
+        hostile = (
+            b'LOADER_FAILED nowhere AssertionError\n',                                 # unknown step
+            b'LOADER_FAILED plan ' + b'A' * 200 + b'\n',                                # class name too long
+            b'LOADER_FAILED plan Assertion Error\n',                                   # space in the name
+            b'LOADER_FAILED plan AssertionError some free text\n',                     # not a closed reason
+            b'LOADER_FAILED plan AssertionError not_a_listed_reason_code\n',
+            b'LOADER_FAILED plan Assertion\xc3\xa9rror\n',                             # non-ASCII
+            b'xLOADER_FAILED plan AssertionError\n',                                   # not at line start
+            b'LOADER_FAILED plan AssertionError \n',                                   # trailing space
+            b'LOADER_FAILED plan AssertionError\r\n',                                  # carriage return
+            b'LOADER_FAILED plan AssertionError missing=99999999\n',                   # absurd count
+        )
+        for stderr in hostile:
+            with self.subTest(stderr=stderr[:60]):
+                self.assertEqual(self.fields(stderr), dict(exit_code=1, oom_killed=False))
+
+    def test_a_marker_spoofed_inside_a_multiline_message_cannot_beat_the_real_one(self):
+        # The real marker is written after the traceback, so the last strict match wins.
+        stderr = (b'AssertionError: first\nLOADER_FAILED setup ValueError\n'
+                  b'LOADER_FAILED plan AssertionError\n')
+        self.assertEqual(self.fields(stderr)['step'], 'plan')
+
+    def test_output_after_the_marker_does_not_lose_it(self):
+        self.assertEqual(self.fields(b'LOADER_FAILED plan KeyError\nFatal Python error: finalizing\n')['step'],
+                         'plan')
+
+    def test_undecodable_bytes_are_handled(self):
+        self.assertEqual(self.fields(b'\xff\xfe\x00\nLOADER_FAILED plan KeyError\n')['exception'], 'KeyError')
+        self.assertEqual(self.fields(b'\xff\xfe\x00\n'), dict(exit_code=1, oom_killed=False))
+
+    def test_text_stderr_is_accepted_too(self):
+        self.assertEqual(self.fields('LOADER_FAILED plan KeyError\n')['exception'], 'KeyError')
+
+
+class ProjectionTests(unittest.TestCase):
+    def test_only_valid_closed_values_survive(self):
+        good = dict(exit_code=1, oom_killed=False, stderr_class='other', step='plan',
+                    exception='KeyError', reason_code='unresolved_table_identity', missing=3)
+        self.assertEqual(shipping.project_loader_failure(good), good)
+        for key, bad in (('exit_code', True), ('exit_code', 256), ('exit_code', -1), ('exit_code', '1'),
+                         ('oom_killed', 1), ('stderr_class', 'free text'), ('step', 'x'),
+                         ('exception', 'A' * 61), ('exception', 'a b'), ('reason_code', 'free text'),
+                         ('missing', True), ('missing', -1), ('missing', 10 ** 7)):
+            with self.subTest(key=key, bad=bad):
+                self.assertNotIn(key, shipping.project_loader_failure(dict(good, **{key: bad})))
+
+    def test_unknown_keys_and_other_types_are_dropped(self):
+        self.assertEqual(shipping.project_loader_failure(dict(exit_code=1, extra='PRIVATE')),
+                         dict(exit_code=1))
+        for item in (None, [], 'text', 5):
+            self.assertEqual(shipping.project_loader_failure(item), {})
+
+
+class HookTests(unittest.TestCase):
+    """The marker is produced by the program that runs in the image."""
+
+    def test_an_uncaught_error_ends_with_the_marker_after_the_traceback(self):
+        result = run_program(shipping.LOADER_FAILURE_HOOK + "_loader_step='plan'\nassert False, 'secret detail'\n")
+        self.assertNotEqual(result.returncode, 0)
+        lines = result.stderr.decode().split('\n')
+        self.assertEqual([line for line in lines if line][-1], 'LOADER_FAILED plan AssertionError')
+        self.assertNotIn('secret detail', 'LOADER_FAILED plan AssertionError')
+
+    def test_a_closed_reason_is_carried_and_a_free_message_is_not(self):
+        for message, expected in (('opaque_operation_table_scope_unavailable',
+                                   'LOADER_FAILED scope_operations AssertionError opaque_operation_table_scope_unavailable'),
+                                  ('free text with PRIVATE', 'LOADER_FAILED scope_operations AssertionError')):
+            with self.subTest(message=message):
+                result = run_program(shipping.LOADER_FAILURE_HOOK +
+                                     "_loader_step='scope_operations'\nassert False, %r\n" % message)
+                self.assertEqual([line for line in result.stderr.decode().split('\n') if line][-1], expected)
+
+    def test_a_multiline_message_cannot_spoof_the_last_line(self):
+        result = run_program(shipping.LOADER_FAILURE_HOOK +
+                             "_loader_step='plan'\nraise ValueError('x\\nLOADER_FAILED setup KeyError')\n")
+        parsed = shipping.loader_failure_from(result.stderr, exit_code=1, oom_killed=False)
+        self.assertEqual((parsed['step'], parsed['exception']), ('plan', 'ValueError'))
+
+    def test_the_missing_count_is_reported_at_the_subset_step(self):
+        result = run_program(shipping.LOADER_FAILURE_HOOK +
+                             "_loader_step='applied_subset'\n_loader_missing=4\nassert False\n")
+        parsed = shipping.loader_failure_from(result.stderr, exit_code=1, oom_killed=False)
+        self.assertEqual((parsed['step'], parsed['missing']), ('applied_subset', 4))
+
+    def test_a_successful_program_writes_nothing_extra(self):
+        result = run_program(shipping.LOADER_FAILURE_HOOK + "print('ok')\n")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'ok\n', b''))
+
+    def test_the_hook_adds_no_name_the_programs_use(self):
+        tree = ast.parse(shipping.LOADER_FAILURE_HOOK)
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        names |= {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        for name in ('a', 'loader', 'plan', 'state', 'kind', 'tables', 'inventory', 'executor', 'schemas'):
+            self.assertNotIn(name, names)
+
+    def test_the_real_loader_program_stops_at_setup_when_django_is_missing(self):
+        # Under -I, with no Django importable, the first failure is in the prefix.
+        result = run_program(shipping.TARGET_LOADER_PLAN, stdin='{"applied": []}')
+        self.assertNotEqual(result.returncode, 0)
+        parsed = shipping.loader_failure_from(result.stderr, exit_code=result.returncode, oom_killed=False)
+        self.assertEqual(parsed['step'], 'setup')
+        self.assertIn(parsed['exception'], ('ModuleNotFoundError', 'ImportError'))
+        parsed = shipping.loader_failure_from(
+            run_program(rehearsal.target_table_scope_probe(), stdin='{}').stderr, exit_code=1, oom_killed=False)
+        self.assertEqual(parsed['step'], 'setup')
+
+
+class ProgramTextTests(unittest.TestCase):
+    def test_every_step_label_is_set_by_a_program(self):
+        source = shipping.TARGET_LOADER_PLAN + rehearsal.PENDING_TABLE_SCOPE
+        used = set(re.findall(r"^_loader_step *= *'([a-z_]+)'", source, re.M))
+        self.assertEqual(used | {'setup'}, set(shipping.LOADER_STEPS))
+
+    def test_the_closed_reasons_are_exactly_the_codes_the_scope_asserts_carry(self):
+        found = set(re.findall(r"'([a-z_]+_table_scope_unavailable|unresolved_table_identity)'",
+                               rehearsal.PENDING_TABLE_SCOPE))
+        self.assertEqual(found, set(shipping.LOADER_REASONS))
+
+    def test_the_prefix_and_the_django_prefix_are_untouched_and_the_hook_comes_first(self):
+        self.assertTrue(shipping.TARGET_LOADER_PLAN.startswith(shipping.LOADER_FAILURE_HOOK))
+        self.assertIn(shipping.OFFLINE_DJANGO_PREFIX, shipping.TARGET_LOADER_PLAN)
+        self.assertNotIn('excepthook', shipping.DJANGO_PREFIX + shipping.OFFLINE_DJANGO_PREFIX)
+
+    def test_the_steps_are_plain_top_level_assignments_and_nothing_is_wrapped(self):
+        for source in (shipping.TARGET_LOADER_PLAN, rehearsal.PENDING_TABLE_SCOPE):
+            tree = ast.parse(source)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_loader_step'
+                                                       for t in node.targets):
+                    self.assertIn(node, tree.body)
+
+    def test_the_step_comes_before_the_work_it_labels(self):
+        source = shipping.TARGET_LOADER_PLAN
+        self.assertLess(source.index("_loader_step = 'build_graph'"), source.index('MigrationLoader(None'))
+        self.assertLess(source.index("_loader_step = 'applied_subset'"), source.index("assert set(loader.applied_migrations)"))
+        self.assertLess(source.index("_loader_step = 'plan'"), source.index('executor.migration_plan('))
+
+
+class FailurePathTests(unittest.TestCase):
+    def driver(self, directory, stderr, returncode=1, oom=False, program=None):
+        from scripts import update_rehearsal_milestone as milestone
+        driver = milestone.TargetMilestone(Path(directory), context='colima-fagi-update', boot_timeout=4200)
+        driver.root.mkdir()
+        driver.source_migrations = {'applied': [['a', '0001']]}
+        driver.target_inspection = {'Id': 'sha256:' + 'b' * 64, 'Config': {'Volumes': {}}}
+        driver.installation = SimpleNamespace(docker=['docker'], subprocess_env=lambda: {},
+            config=lambda **kw: {'services': {'app': {'environment': {'ENV_TYPE': 'local'}}}})
+        if program is not None:
+            driver.loader_program = lambda: program
+        state = {}
+
+        def runner(argv, **kwargs):
+            if 'create' in argv:
+                name = argv[argv.index('--name') + 1]
+                token = argv[argv.index('--label') + 1].split('=', 1)[1]
+                state['row'] = dict(Id='c' * 64, Name='/' + name, Image=driver.target_inspection['Id'],
+                    Config={'Labels': {'futureagi.rehearsal.measurement': token}},
+                    HostConfig={'ReadonlyRootfs': True, 'NetworkMode': 'none', 'RestartPolicy': {'Name': 'no'}},
+                    Mounts=[{'Type': 'tmpfs'}], State={'Running': False, 'Status': 'created'})
+                return SimpleNamespace(returncode=0, stdout='c' * 64 + '\n', stderr='')
+            state['row']['State'].update(ExitCode=returncode, OOMKilled=oom)
+            return SimpleNamespace(returncode=returncode, stdout=b'', stderr=stderr)
+
+        def docker_run(*args, **kwargs):
+            if args[0] == 'ps':
+                value = 'c' * 64 if 'row' in state else ''
+            elif args[0] == 'inspect':
+                value = json.dumps([state['row']])
+            else:
+                del state['row']
+                value = ''
+            return SimpleNamespace(stdout=value)
+        driver.runner = runner
+        driver._json = lambda *args: [state['row']]
+        return driver, SimpleNamespace(docker_run=docker_run)
+
+    def failure(self, stderr, **kwargs):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, cleanup = self.driver(directory, stderr, **kwargs)
+            with mock.patch('deploy.update.docker_host.bounded_installation', return_value=cleanup):
+                with self.assertRaises(rehearsal.RehearsalError) as raised:
+                    driver.image_plan()
+            return raised.exception
+
+    def test_image_plan_attaches_the_closed_fields_and_keeps_the_fixed_message(self):
+        exc = self.failure(b'noise ' + PRIVATE + b'\n' + MARKER + b'\n')
+        self.assertEqual(str(exc), 'target loader failed')
+        self.assertEqual(exc.fixed_assertion_detail, 'target loader failed')
+        self.assertEqual(exc.loader_failure, dict(exit_code=1, oom_killed=False, step='scope_operations',
+            exception='AssertionError', reason_code='opaque_operation_table_scope_unavailable',
+            stderr_class=exc.loader_failure['stderr_class']))
+        self.assertNotIn('PRIVATE', json.dumps(exc.loader_failure))
+
+    def test_an_oom_kill_without_a_marker_still_reports_the_exit_code_and_flag(self):
+        exc = self.failure(b'', returncode=137, oom=True)
+        self.assertEqual((exc.loader_failure['exit_code'], exc.loader_failure['oom_killed']), (137, True))
+        self.assertNotIn('step', exc.loader_failure)
+
+    def test_the_failure_diagnostics_carry_the_projection_and_never_the_text(self):
+        exc = self.failure(b'noise ' + PRIVATE + b'\n' + MARKER + b'\n')
+        result = rehearsal.failure_diagnostics(exc)
+        self.assertEqual(result['loader_failure']['step'], 'scope_operations')
+        self.assertEqual(result['assertion_detail'], 'target loader failed')
+        self.assertNotIn('PRIVATE', json.dumps(result))
+        self.assertNotIn('/secret', json.dumps(result))
+
+    def test_a_loader_failure_attached_by_hand_is_projected_again(self):
+        exc = rehearsal.RehearsalError('target loader failed')
+        exc.loader_failure = dict(exit_code=1, step='/secret/path', exception='KeyError', extra='PRIVATE')
+        result = rehearsal.failure_diagnostics(exc)
+        self.assertEqual(result['loader_failure'], dict(exit_code=1, exception='KeyError'))
+
+    def test_the_milestone_outcome_keeps_valid_fields_and_drops_the_rest(self):
+        for loader_failure, expected in (
+                (dict(exit_code=1, oom_killed=False, step='plan', exception='KeyError'),
+                 dict(exit_code=1, oom_killed=False, step='plan', exception='KeyError')),
+                (dict(exit_code=True, step='plan', note='PRIVATE'), dict(step='plan'))):
+            with self.subTest(loader_failure=loader_failure), tempfile.TemporaryDirectory() as directory:
+                record = dict(status='failed', executed_stages=['a'], cleanup_verified=True,
+                              failure=dict(stage='probe_pending_scope', reason='suite_failed',
+                                           loader_failure=loader_failure))
+                (Path(directory) / 'milestone.json').write_bytes(json.dumps(record).encode())
+                outcome = rehearsal._milestone_outcome(Path(directory))
+                self.assertEqual(outcome['failure']['loader_failure'], expected)
+
+    def test_the_fields_reach_the_uploaded_file(self):
+        exc = self.failure(MARKER + b'\n')
+        diagnosed = rehearsal.failure_diagnostics(exc)
+        with tempfile.TemporaryDirectory() as directory:
+            milestone_dir = Path(directory) / 'milestone'
+            milestone_dir.mkdir()
+            failure = dict(diagnosed, stage='probe_pending_scope')
+            (milestone_dir / 'milestone.json').write_bytes(
+                json.dumps(dict(status='failed', executed_stages=[], cleanup_verified=True, failure=failure)).encode())
+            outcome = rehearsal._milestone_outcome(milestone_dir)
+            output = Path(directory) / 'qualification'
+            output.mkdir()
+            rehearsal.retain_diagnostics(output, failure=dict(eligible=False, milestone_outcome=outcome))
+            written = json.loads((output / 'diagnostics.json').read_bytes())
+        self.assertEqual(written['failure']['milestone_outcome']['failure']['loader_failure']['reason_code'],
+                         'opaque_operation_table_scope_unavailable')
+        self.assertNotIn('PRIVATE', json.dumps(written))
+
+
+if __name__ == '__main__':
+    unittest.main()

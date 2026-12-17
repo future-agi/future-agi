@@ -883,9 +883,18 @@ class TargetMilestone(SnapshotMilestone):
             row = self._json('inspect',cid)[0]
             if result.returncode or row['State'].get('OOMKilled'):
                 self._record_product_failure('offline_target_loader', result)
-            p.need(result.returncode==0 and not row['State']['Running'] and
-                   row['State']['ExitCode']==0 and not row['State'].get('OOMKilled'),
-                   'target loader failed')
+            if not (result.returncode==0 and not row['State']['Running'] and
+                    row['State']['ExitCode']==0 and not row['State'].get('OOMKilled')):
+                from deploy.update.processes import stderr_class
+                from scripts.update_rehearsal_shipping import loader_failure_from
+                error = p.RehearsalError('target loader failed')
+                error.fixed_assertion_detail = 'target loader failed'
+                # Closed values only: the exit code, the OOM flag, a stderr class
+                # and the program's own marker line. Never the container's text.
+                error.loader_failure = loader_failure_from(result.stderr,
+                    exit_code=row['State'].get('ExitCode'), oom_killed=bool(row['State'].get('OOMKilled')),
+                    stderr_class=stderr_class(result.stderr))
+                raise error
             return decode_product_output(result.stdout)
         finally:
             # Reconcile this random name even if create timed out. Never adopt
@@ -1732,6 +1741,7 @@ def run(args):
             failure['interruption_boundary'] = boundary
             driver._diagnostic_data['interruption_boundary'] = boundary
         if 'refusal_site' in diagnosed: failure['refusal_site'] = diagnosed['refusal_site']
+        if 'loader_failure' in diagnosed: failure['loader_failure'] = diagnosed['loader_failure']
         # Only fixed producer assertions, never raw product/subprocess errors.
         if isinstance(exc,p.RehearsalError): failure['detail'] = str(exc)[:512]
     finally:
