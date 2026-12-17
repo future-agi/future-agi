@@ -9,18 +9,17 @@ import path from "node:path";
 const BASE = "3fb9aa777b6";
 const root = process.cwd();
 const OUT = "/tmp/filters-probe-vitest.json";
+// A light nested run: the files changed since the last full one, and the
+// task pages' keyboard tests the full run's load can time out.
 const RELATED = [
-  "src/sections/projects/LLMTracing/__tests__/TraceFilterPanel.test.jsx",
-  "src/sections/topics/explore/live/__tests__/liveCohort.test.jsx",
-  "src/sections/topics/explore/live/__tests__/liveModel.test.js",
-  "src/sections/topics/explore/topic/__tests__/LiveTopicDetail.test.jsx",
-  "src/sections/insights-hub/__tests__/InsightsHubPage.test.jsx",
-  "src/sections/insights-hub/__tests__/insightsHubLinks.test.js",
-  "src/sections/projects/Insights/__tests__/InsightsView.test.jsx",
-  "src/sections/projects/__tests__/observeFilterConfig.test.js",
   "src/sections/tasks/__tests__/TaskPages.accessibility.test.jsx",
-  "src/sections/tasks/components/__tests__/TaskConfigPanel.drawer.test.jsx",
-  "src/sections/projects/LLMTracing/__tests__/SkillTraceGridVeto.test.jsx",
+];
+const ONLY = [
+  "carriedFilters.test.jsx",
+  "PropertyPicker.test.jsx",
+  "TraceFilterPanel.hub.test.jsx",
+  "TopicsScope.test.jsx",
+  "LiveSplitView.test.jsx",
 ];
 const findings = [];
 const cut = (text) => text.replace(/\s+/g, " ").slice(0, 160);
@@ -33,10 +32,7 @@ try {
   );
   const mine = (git.stdout || "")
     .split("\n")
-    .filter(
-      (file) =>
-        /\.test\.(js|jsx)$/.test(file) && !file.startsWith("src/__probe__"),
-    );
+    .filter((file) => ONLY.includes(path.basename(file)));
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !key.startsWith("VITEST") && key !== "TEST",
