@@ -137,15 +137,31 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
 ];
 const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
 
-export const usesCookieTokenTransport = (config) => {
-  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
-  let path;
+const OMEGA_SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange";
+const OMEGA_REAUTHENTICATION_REQUIRED_CODE = "omega_reauthentication_required";
+
+const requestPathname = (config) => {
   try {
-    path = new URL(String(config?.url ?? ""), "http://relative.invalid")
+    return new URL(String(config?.url ?? ""), "http://relative.invalid")
       .pathname;
   } catch {
+    return "";
+  }
+};
+
+const isOmegaReauthenticationRequired = (error) => {
+  if (error?.response?.status !== RESPONSE_CODES.UNAUTHORIZED) return false;
+  if (error?.response?.data?.code !== OMEGA_REAUTHENTICATION_REQUIRED_CODE) {
     return false;
   }
+  const path = requestPathname(error?.config).replace(/\/+$/, "");
+  return path.endsWith(OMEGA_SESSION_EXCHANGE_PATH);
+};
+
+export const usesCookieTokenTransport = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
+  const path = requestPathname(config);
+  if (!path) return false;
   return (
     COOKIE_TOKEN_TRANSPORT_PATHS.some((suffix) => path.endsWith(suffix)) ||
     COOKIE_TOKEN_TRANSPORT_PREFIXES.some((prefix) => path.includes(prefix))
@@ -262,12 +278,20 @@ axiosInstance.interceptors.response.use(
       return axiosInstance(originalRequest);
     }
 
+    // Omega session exchange refuses non-interactive/stale browser sessions
+    // (SSO, refreshed, or past max interactive age) with 401
+    // omega_reauthentication_required while the host session itself is still
+    // valid. Exempt it so non-remember-me users are not logged out and
+    // remember-me/SSO sessions do not refresh into another refusal.
+    const omegaReauthRequired = isOmegaReauthenticationRequired(error);
+
     // Handle 401 and try refresh
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
       url !== endpoints.auth.refreshToken &&
       !originalRequest?._retry &&
-      !signedOutOnSharedLink
+      !signedOutOnSharedLink &&
+      !omegaReauthRequired
     ) {
       const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
