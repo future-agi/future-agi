@@ -1272,7 +1272,6 @@ const (
 	finishReasonLength        = "length"
 	finishReasonToolCalls     = "tool_calls"
 	finishReasonContentFilter = "content_filter"
-	finishReasonError         = "error"
 	finishReasonOther         = "other"
 	finishReasonUnknown       = "unknown"
 	emptyContentsFallbackText = "."
@@ -1302,9 +1301,9 @@ func mapGeminiFinishReason(reason string) string {
 		geminiFinishReasonSPII,
 		geminiFinishReasonImageSafety:
 		return finishReasonContentFilter
-	case geminiFinishReasonMalformedFunctionCall:
-		return finishReasonError
-	case geminiFinishReasonOther:
+	// Avoid "error": the stream starter treats an empty "error" finish as a failed start (502) and drops the chunk.
+	case geminiFinishReasonMalformedFunctionCall,
+		geminiFinishReasonOther:
 		return finishReasonOther
 	default:
 		return finishReasonUnknown
@@ -1333,7 +1332,7 @@ func logCandidateFinish(model, rawReason, mappedReason string, emptyCandidate, s
 		return
 	}
 	switch mappedReason {
-	case finishReasonError, finishReasonOther, finishReasonUnknown:
+	case finishReasonOther, finishReasonUnknown:
 		slog.Warn("gemini: candidate finished with unmapped or error reason",
 			"model", model,
 			"finish_reason", mappedReason,

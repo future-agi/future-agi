@@ -2075,7 +2075,7 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"PROHIBITED_CONTENT", "content_filter"},
 		{"SPII", "content_filter"},
 		{"IMAGE_SAFETY", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "error"},
+		{"MALFORMED_FUNCTION_CALL", "other"},
 		{"OTHER", "other"},
 		{"FINISH_REASON_UNSPECIFIED", "unknown"},
 		{"UNKNOWN_VALUE", "unknown"},
@@ -2119,7 +2119,7 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 		{"PROHIBITED_CONTENT", "content_filter"},
 		{"SPII", "content_filter"},
 		{"IMAGE_SAFETY", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "error"},
+		{"MALFORMED_FUNCTION_CALL", "other"},
 		{"OTHER", "other"},
 		{"FINISH_REASON_UNSPECIFIED", "unknown"},
 		{"UNKNOWN_VALUE", "unknown"},
@@ -2265,7 +2265,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 		}
 		translateResponse(resp, "gemini-3-flash-preview")
 		records := logs()
-		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "error" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
+		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "other" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
 			t.Errorf("unexpected log records: %+v", records)
 		}
 	})
