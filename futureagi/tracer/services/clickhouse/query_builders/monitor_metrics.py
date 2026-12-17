@@ -15,6 +15,7 @@ Supports all metric types defined in ``MonitorMetricTypeChoices``:
 - TOKEN_USAGE
 - DAILY_TOKENS_SPENT
 - MONTHLY_TOKENS_SPENT
+- DAILY_COST
 - EVALUATION_METRICS
 
 Three query modes:
@@ -360,6 +361,17 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                   {time_win}
             """
 
+        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+            query = f"""
+                SELECT
+                    CASE WHEN countIf(cost != 0) = 0 THEN NULL
+                         ELSE sum(toFloat64(cost))
+                    END AS value
+                FROM {SPANS_TABLE}
+                {base_where}
+                  {time_win}
+            """
+
         elif metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS:
             query, params = self._build_eval_metric_value_query(params)
 
@@ -549,18 +561,24 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             MonitorMetricTypeChoices.TOKEN_USAGE,
             MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
             MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+            MonitorMetricTypeChoices.DAILY_COST,
         ):
             # Stats over calendar-aligned buckets. Empty result collapses to
-            # (0, 0), a single bucket to (value, 0), and no-token buckets are
-            # skipped via nullIf (v2 total_tokens is non-Nullable) — matching
-            # the old Python path. Buckets are on start_time (event time), the
-            # same axis as the window — no out-of-window trailing bucket.
+            # (0, 0), a single bucket to (value, 0), and no-token / no-cost
+            # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
+            # matching the old Python path. Buckets are on start_time (event
+            # time), the same axis as the window — no out-of-window trailing
+            # bucket.
             bucket_fn = self.time_bucket_expr(interval_kind or "hour")
-            agg = (
-                "countIf(status = 'ERROR')"
-                if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS
-                else "nullIf(sum(total_tokens), 0)"
-            )
+            if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
+                agg = "countIf(status = 'ERROR')"
+            elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+                agg = (
+                    "CASE WHEN countIf(cost != 0) = 0 THEN NULL "
+                    "ELSE sum(toFloat64(cost)) END"
+                )
+            else:
+                agg = "nullIf(sum(total_tokens), 0)"
             query = f"""
                 SELECT
                     coalesce(ifNotFinite(avg(bucket_value), 0), 0) AS mean,
@@ -788,6 +806,18 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                       AND provider != ''
                     GROUP BY timestamp, provider
                 )
+                GROUP BY timestamp
+                ORDER BY timestamp
+            """
+
+        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+            query = f"""
+                SELECT
+                    {bucket_expr} AS timestamp,
+                    sum(toFloat64(cost)) AS value
+                FROM {SPANS_TABLE}
+                {base_where}
+                  {time_filter}
                 GROUP BY timestamp
                 ORDER BY timestamp
             """
