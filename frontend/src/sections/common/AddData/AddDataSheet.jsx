@@ -6,7 +6,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -22,6 +21,7 @@ import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
@@ -126,9 +126,7 @@ const KindChip = ({ kind }) =>
       size="small"
       label={KIND_LABEL[kind]}
       sx={{
-        height: 20,
         typography: "s3",
-        fontWeight: 500,
         bgcolor: "action.hover",
         color: "text.secondary",
       }}
@@ -852,7 +850,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <Button
               size="small"
               color="inherit"
-              sx={{ fontWeight: 600 }}
               onClick={() => {
                 closeSnackbar(key);
                 useVersionDialogs.getState().openSave(datasetId);
@@ -990,7 +987,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           disabled={realNoNew}
           sx={{ typography: "s2", gap: 1 }}
         >
-          <Iconify icon="mdi:plus" width={16} />
+          <Iconify icon="solar:add-linear" width={16} />
           {realNoNew ? "New dataset (not available here yet)" : "New dataset"}
         </MenuItem>
         {datasets.map((d) => (
@@ -1120,7 +1117,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 size="small"
                 disabled={!target}
                 startIcon={
-                  <Iconify icon="mdi:file-upload-outline" width={16} />
+                  <Iconify icon="solar:upload-linear" width={16} />
                 }
                 onClick={() => setFileOpen(true)}
               >
@@ -1227,7 +1224,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                     size="small"
                     label="expected_source = human_correction"
                     sx={{
-                      height: 20,
                       typography: "s3",
                       fontFamily: "monospace",
                       bgcolor: "action.hover",
@@ -1289,7 +1285,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
           onClick={() => setReviewDrafts(false)}
           sx={{ typography: "s2", px: 0.5 }}
         >
@@ -1378,7 +1374,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       sx={{ py: 4, alignItems: "center", textAlign: "center" }}
     >
       <Iconify
-        icon="mdi:eye-off-outline"
+        icon="solar:eye-closed-linear"
         width={28}
         sx={{ color: "text.disabled" }}
       />
@@ -1413,7 +1409,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           onClick={() => onClose(true)}
           size="small"
         >
-          <Iconify icon="mingcute:close-line" color="text.primary" />
+          <Iconify icon="solar:close-linear" color="text.primary" />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -1609,10 +1605,10 @@ const AddDataSheet = () => {
   const Body = gridWritesClassic() ? ProductionDataSheet : SheetBody;
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         onClose={() => requestClose(false, true)}
+        size="lg"
         PaperProps={{
           sx: {
             width: narrow ? "100%" : SHEET_WIDTH,
@@ -1633,7 +1629,7 @@ const AddDataSheet = () => {
             }}
           />
         ) : null}
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}

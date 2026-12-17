@@ -297,11 +297,11 @@ def _compute_cost(entry):
     ):
         return 0
 
-    # The gateway recorded what the provider itself said the request cost.
-    # That is the cost even when it is 0 (free tiers exist), so it is never
-    # re-priced from the catalogue below.
+    # The gateway recorded an authoritative cost from org custom pricing or the
+    # provider's own response. That is the cost even when it is 0 (custom zero
+    # rates and free tiers exist), so it is never re-priced from the catalogue.
     if (
-        metadata.get("cost_source") == "provider_reported"
+        metadata.get("cost_source") in {"org_custom", "provider_reported"}
         and isinstance(gateway_cost, (int, float))
         and not isinstance(gateway_cost, bool)
         and math.isfinite(gateway_cost)
@@ -310,7 +310,8 @@ def _compute_cost(entry):
         return gateway_cost
 
     try:
-        if gateway_cost and Decimal(str(gateway_cost)) > 0:
+        parsed_cost = Decimal(str(gateway_cost))
+        if parsed_cost.is_finite() and parsed_cost > 0:
             return gateway_cost
     except (InvalidOperation, TypeError):
         pass
@@ -385,14 +386,19 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage)
+            result = calculate_total_cost(model, token_usage) or {}
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
             if result.get("pricing_source") == "default":
                 continue
-            total = result.get("total_cost", 0)
-            if total:
+            total = result.get("total_cost")
+            if total is None and result.get("pricing_source") == "unknown":
+                logger.warning(
+                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
+                    model,
+                )
+            elif total:
                 return total
         except Exception:
             pass
@@ -473,6 +479,27 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _default_log_storage_mode() -> str:
+    """The mode for an organization that never chose one.
+
+    On Future AGI Cloud, stored gateway logs are billed per GB, so an
+    organization stores nothing until it turns storage on: ``"off"``. A
+    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
+    never bills storage, keeps the logs on the operator's own database and has
+    no screen to change the mode, so it keeps storing them as it did before
+    modes existed. Any error while detecting the deployment answers ``"off"``.
+    """
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return "raw_050"
+    try:
+        return "off" if DeploymentMode.is_cloud() else "raw_050"
+    except Exception:
+        logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
+        return "off"
+
+
 def _gateway_log_storage_mode(org) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
 
@@ -481,7 +508,8 @@ def _gateway_log_storage_mode(org) -> str:
     2. ``PlanEntitlement`` per-org override on the dev line
        (``gateway_log_storage_mode`` / ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
     """
     if org is None:
@@ -562,7 +590,7 @@ def _gateway_log_storage_mode(org) -> str:
                     return normalized
                 return "off"
 
-        return "raw_050"
+        return _default_log_storage_mode()
     except Exception:
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",

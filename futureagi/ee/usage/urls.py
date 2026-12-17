@@ -1,10 +1,13 @@
 """Shippable EE URL patterns.
 
-Cloud billing/admin URLs have moved to ee.cloud.urls.
-This module remains for self-hosted EE endpoints (license status, capabilities)
-and the one billing ledger's routes under ``ledger/v1/`` (usage-event-v1
-ingest and billing-ledger-read-v1, phase 2a: balance, entries, usage,
-invoices and the workspace reads). Mounted at ``usage/`` (tfc/urls.py).
+Cloud billing/admin URLs live in ``ee.cloud.urls``, which ``tfc/urls.py``
+mounts ahead of this module, so on Cloud its billed ``v2/retention/*`` views
+answer first. This module exposes ``custom-billing/``, ``retention-policy/``
+(on Cloud its GET defers to the billed view and its writes are refused),
+``v2/sandbox-entitlement/``, the self-hosted ``v2/retention/*`` fallback
+(only when ``ee.cloud`` is absent; writes answer 409 while no deletion worker
+runs), and the billing ledger routes under ``ledger/v1/``. Mounted at
+``usage/`` (``tfc/urls.py``).
 """
 
 from django.apps import apps
@@ -25,6 +28,7 @@ from ee.usage.views.retention_policy import (
     RetentionPolicyUpdateView,
     RetentionPolicyView,
 )
+from ee.usage.views.sandbox_entitlement import SandboxEntitlementView
 
 urlpatterns: list[path] = [
     path(
@@ -36,6 +40,11 @@ urlpatterns: list[path] = [
         "retention-policy/",
         RetentionPolicyView.as_view(),
         name="retention-policy",
+    ),
+    path(
+        "v2/sandbox-entitlement/",
+        SandboxEntitlementView.as_view(),
+        name="v2-sandbox-entitlement",
     ),
 ]
 
