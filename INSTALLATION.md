@@ -1142,6 +1142,13 @@ organization can create a sandbox only when both of these are on:
 
 `futureagi/omega_rollout/readiness.py` states the same rule.
 
+For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
+
+| Variable                  | Set it to                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
+
 ---
 
 ## Configuring LLM providers

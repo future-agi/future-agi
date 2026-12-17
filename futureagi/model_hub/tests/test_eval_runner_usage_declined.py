@@ -10,6 +10,7 @@ pools, so they use a transactional database. Synthetic data only.
 """
 
 import json
+import threading
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -153,7 +154,9 @@ def limiter(monkeypatch):
 
     def log_api_call(*args, **kwargs):
         status = recorded.statuses.pop(0) if recorded.statuses else recorded.status
-        log = MagicMock(status=status)
+        # A real API call row stores its config as a JSON string, which a
+        # scored row reads back and extends.
+        log = MagicMock(status=status, config=json.dumps({}))
         recorded.logs.append(log)
         return log
 
@@ -261,11 +264,32 @@ def test_a_run_whose_rows_are_all_declined_ends_failed(eval_run, limiter):
         ),
         patch("model_hub.views.eval_runner.get_mixpanel_properties", return_value={}),
         patch("model_hub.views.eval_runner.track_mixpanel_event"),
+        capture_logs() as logs,
     ):
         runner_for(eval_run).run_prompt()
 
     eval_run.metric.refresh_from_db()
     assert eval_run.metric.status == StatusType.FAILED.value
+    # The usage-specific run event is kept for log-based alerts.
+    run_events = [
+        e
+        for e in logs
+        if e["event"]
+        in ("evaluation_run_all_rows_failed", "evaluation_run_usage_declined")
+    ]
+    assert run_events == [
+        {
+            "event": "evaluation_run_all_rows_failed",
+            "log_level": "warning",
+            "eval_id": str(eval_run.metric.id),
+        },
+        {
+            "event": "evaluation_run_usage_declined",
+            "log_level": "warning",
+            "eval_id": str(eval_run.metric.id),
+            "declined_rows": len(eval_run.rows),
+        },
+    ]
     cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
     assert sorted(cell.row_id for cell in cells) == sorted(
         row.id for row in eval_run.rows
@@ -368,14 +392,16 @@ def test_a_batch_run_whose_rows_are_all_declined_ends_failed(
 @pytest.mark.parametrize(
     "statuses", [[NO_CREDITS, DECLINED], [DECLINED, NO_CREDITS]], ids=["last", "first"]
 )
-def test_a_batch_run_with_a_row_refused_for_another_reason_completes(
+def test_a_batch_run_with_a_row_refused_for_another_reason_ends_failed(
     eval_run, limiter, pre_check_allows, statuses
 ):
     limiter.statuses = list(statuses)
 
     run_in_batches(eval_run)
 
-    assert status_of(eval_run.metric) == StatusType.COMPLETED.value
+    # Not every row was declined, but every eval cell failed: the run has no
+    # usable score, so it does not end COMPLETED (OME-2648).
+    assert status_of(eval_run.metric) == StatusType.FAILED.value
     cells = eval_cells(eval_run)
     assert sorted(cell.status for cell in cells) == [CellStatus.ERROR.value] * 2
     declined = [
@@ -474,6 +500,9 @@ def test_a_rerun_with_a_row_refused_for_another_reason_completes(
 
     rerun_rows(eval_run)
 
+    # The row rerun task (run_evaluation_task) keeps dev's rule: it fails a
+    # metric only on a row exception or when every row was declined. The
+    # every-cell-failed rule (OME-2648) covers full and batch runs only.
     assert status_of(eval_run.metric) == StatusType.COMPLETED.value
     cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
     assert sorted(cell.status for cell in cells) == [CellStatus.ERROR.value] * 2
@@ -484,3 +513,76 @@ def test_a_rerun_with_a_row_refused_for_another_reason_completes(
     ]
     assert len(declined) == 1
     assert limiter.evaluator.calls == 0
+
+
+# The custom prompt evaluator's refusal of a mapping that lacks a required
+# template variable (OME-2648: the seeded Groundedness column had no context).
+MISSING_CONTEXT = (
+    "Missing required input(s) for eval: context. "
+    "Required keys: ['output', 'input', 'context']. Optional keys: []. "
+    "Mapped inputs: ['output', 'input']. Map each missing key to a field "
+    "in this evaluator's variable mapping."
+)
+
+
+class MissingMappingEvaluator(StubEvaluator):
+    """Refuses every row the way the evaluator refuses a mapping that lacks a
+    required key; the first ``passes`` rows are answered instead."""
+
+    def __init__(self, passes=0):
+        super().__init__()
+        self.passes = passes
+        # The run evaluates rows on a thread pool.
+        self.lock = threading.Lock()
+
+    def run(self, **kwargs):
+        with self.lock:
+            self.calls += 1
+            passes = self.calls <= self.passes
+        if passes:
+            return SimpleNamespace(
+                eval_results=[
+                    {"data": "Passed", "failure": False, "reason": "Synthetic reason."}
+                ]
+            )
+        raise ValueError(MISSING_CONTEXT)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_whose_every_row_lacks_a_mapped_input_ends_failed_with_the_reason(
+    eval_run, limiter, pre_check_allows
+):
+    limiter.status = APICallStatusChoices.PROCESSING.value
+    limiter.evaluator = MissingMappingEvaluator()
+
+    with capture_logs() as logs:
+        runner_for(eval_run).run_prompt()
+
+    events = [e["event"] for e in logs]
+    assert "evaluation_run_all_rows_failed" in events
+    # No row was declined for usage, so the usage event is not logged.
+    assert "evaluation_run_usage_declined" not in events
+    # Every cell failed, so the run does not end COMPLETED, and each cell
+    # says which key to map instead of asking for a retry.
+    assert status_of(eval_run.metric) == StatusType.FAILED.value
+    cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
+    assert sorted(cell.row_id for cell in cells) == sorted(
+        row.id for row in eval_run.rows
+    )
+    for cell in cells:
+        assert cell.status == CellStatus.ERROR.value
+        assert json.loads(cell.value_infos)["reason"] == MISSING_CONTEXT
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_with_one_scored_row_completes(eval_run, limiter, pre_check_allows):
+    limiter.status = APICallStatusChoices.PROCESSING.value
+    limiter.evaluator = MissingMappingEvaluator(passes=1)
+
+    runner_for(eval_run).run_prompt()
+
+    assert status_of(eval_run.metric) == StatusType.COMPLETED.value
+    cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
+    assert sorted(cell.status for cell in cells) == sorted(
+        [CellStatus.PASS.value, CellStatus.ERROR.value]
+    )
