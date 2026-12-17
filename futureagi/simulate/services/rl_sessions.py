@@ -2168,7 +2168,26 @@ def _revoke_metering_key(session_id) -> None:
         logger.exception("rl_metering_key_revoke_error", session_id=str(session_id))
 
 
-def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
+def _is_session_starting(session: Any) -> bool:
+    """True when the session is still STARTING, checking the live DB row when available."""
+    if getattr(session, "state", None) == RlSession.State.STARTING:
+        return True
+    if not isinstance(session, RlSession) or not getattr(session, "id", None):
+        return False
+    try:
+        live_state = (
+            RlSession.no_workspace_objects.filter(id=session.id)
+            .values_list("state", flat=True)
+            .first()
+        )
+    except DatabaseError:
+        return False
+    return live_state == RlSession.State.STARTING
+
+
+def _delete_sandbox(
+    session_id, *, fetch_log: bool = True, emit_usage: bool = True
+) -> bool:
     """Delete a session's sandbox and record it. A failure records nothing, so the sweep
     retries; the session's own outcome is never touched here."""
     session = RlSession.no_workspace_objects.get(id=session_id)
@@ -2176,9 +2195,11 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
         _PREVIEWS.pop(session.provider_ref, None)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         if (
-            session.finished_at is None
+            emit_usage
+            and session.finished_at is None
             and getattr(session, "test_evaluation_id", None) is None
             and str(getattr(session, "metering_gateway_key_id", "") or "")
+            and not _is_session_starting(session)
         ):
             emit_interrupted_usage(session)
         return True
@@ -2216,8 +2237,10 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     # RL test trials explicitly decide billing on stop/retry paths (waiving
     # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).
     if (
-        session.finished_at is None
+        emit_usage
+        and session.finished_at is None
         and getattr(session, "test_evaluation_id", None) is None
+        and not _is_session_starting(session)
     ):
         emit_interrupted_usage(session)
     deleted_at = timezone.now()
@@ -2527,7 +2550,7 @@ def _forget_sandbox_for_retry(session_id) -> bool:
         .first()
         or ""
     )
-    if not _delete_sandbox(session_id):
+    if not _delete_sandbox(session_id, emit_usage=False):
         return False
     with transaction.atomic():
         cleared = bool(

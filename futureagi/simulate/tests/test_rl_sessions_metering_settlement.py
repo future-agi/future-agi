@@ -313,3 +313,161 @@ def test_sweep_sessions_not_starved_by_hundred_plus_waived_platform_failures(
     rl_sessions.sweep_sessions()
 
     assert [sid for sid, _, _ in scheduled] == [newer_closed.id]
+
+
+@pytest.mark.django_db
+def test_forget_sandbox_for_retry_does_not_settle_starting_metered_session(
+    monkeypatch,
+):
+    """Boot retries on a STARTING keyed session must not schedule settlement on
+    either the empty-provider_ref early-return path or the post-delete path,
+    while non-STARTING interrupted/failed sessions still emit."""
+    from accounts.models import Organization
+
+    org = Organization.objects.create(name="RL Boot Retry Metering Test Org")
+    now = timezone.now()
+
+    starting_no_ref = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.STARTING,
+        provider_ref="",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        finished_at=None,
+        metering_gateway_key_id="gk-retry-no-ref",
+        metering_settled_at=None,
+    )
+    starting_with_ref = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.STARTING,
+        provider_ref="sbx-retry-1",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        finished_at=None,
+        metering_gateway_key_id="gk-retry-with-ref",
+        metering_settled_at=None,
+    )
+    closed_with_ref = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.CLOSED,
+        provider_ref="sbx-closed-1",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        ended_at=now,
+        finished_at=None,
+        metering_gateway_key_id="gk-closed-with-ref",
+        metering_settled_at=None,
+    )
+    closed_no_ref = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.CLOSED,
+        provider_ref="",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        ended_at=now,
+        finished_at=None,
+        metering_gateway_key_id="gk-closed-no-ref",
+        metering_settled_at=None,
+    )
+    failed_session = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.FAILED,
+        provider_ref="sbx-failed-1",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        ended_at=now,
+        finished_at=None,
+        failure={"code": "sandbox_start_failed", "message": "boot failed"},
+        metering_gateway_key_id="gk-failed-1",
+        metering_settled_at=None,
+    )
+    open_session = RlSession.no_workspace_objects.create(
+        organization=org,
+        state=RlSession.State.OPEN,
+        provider_ref="sbx-open-1",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=10),
+        finished_at=None,
+        metering_gateway_key_id="gk-open-1",
+        metering_settled_at=None,
+    )
+
+    provider = MagicMock()
+    provider.get.side_effect = lambda ref, **_kw: SimpleNamespace(id=ref)
+    provider.delete.return_value = True
+
+    scheduled: list[tuple] = []
+    emitted_ids: list = []
+    real_emit = rl_sessions.emit_interrupted_usage
+
+    def _spy_emit(session):
+        emitted_ids.append(session.id)
+        return real_emit(session)
+
+    monkeypatch.setattr(rl_sessions, "emit_interrupted_usage", _spy_emit)
+    monkeypatch.setattr(
+        rl_sessions.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+    monkeypatch.setattr(
+        rl_sessions, "_emit_rl_sandbox_runtime_events", lambda *_a, **_kw: 0
+    )
+    monkeypatch.setattr(
+        rl_sessions, "_revoke_rl_ephemeral_gateway_key", lambda _id: None
+    )
+    monkeypatch.setattr(rl_sessions, "_revoke_metering_key", lambda _id: None)
+    monkeypatch.setattr(
+        "simulate.services.sandbox_admission.release_slot_by_provider_ref",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(rl_sessions.transaction, "on_commit", lambda fn: fn())
+    monkeypatch.setattr(
+        rl_gateway_metering,
+        "schedule_or_charge_now",
+        lambda sid, hint, **kw: scheduled.append((sid, hint, kw)),
+    )
+
+    # 1. _forget_sandbox_for_retry on STARTING keyed session with empty provider_ref.
+    assert rl_sessions._forget_sandbox_for_retry(starting_no_ref.id) is True
+    assert emitted_ids == []
+    assert scheduled == []
+
+    # 2. _forget_sandbox_for_retry on STARTING keyed session with a sandbox ref.
+    assert rl_sessions._forget_sandbox_for_retry(starting_with_ref.id) is True
+    starting_with_ref.refresh_from_db()
+    assert starting_with_ref.provider_ref == ""
+    assert starting_with_ref.sandbox_deleted_at is None
+    assert emitted_ids == []
+    assert scheduled == []
+
+    # 3. Direct _delete_sandbox on STARTING keyed sessions (both branches) also
+    #    skips emit while the DB row is STARTING.
+    assert rl_sessions._delete_sandbox(starting_no_ref.id, fetch_log=False) is True
+    RlSession.no_workspace_objects.filter(id=starting_with_ref.id).update(
+        provider_ref="sbx-retry-2"
+    )
+    assert rl_sessions._delete_sandbox(starting_with_ref.id, fetch_log=False) is True
+    assert emitted_ids == []
+    assert scheduled == []
+
+    # 4. Non-STARTING interrupted/failed sessions still emit (CLOSED settles;
+    #    FAILED reaches emit_interrupted_usage and is waived as platform failure).
+    assert rl_sessions._delete_sandbox(closed_with_ref.id, fetch_log=False) is True
+    assert rl_sessions._delete_sandbox(closed_no_ref.id, fetch_log=False) is True
+    assert rl_sessions._delete_sandbox(failed_session.id, fetch_log=False) is True
+    assert emitted_ids == [closed_with_ref.id, closed_no_ref.id, failed_session.id]
+    assert [sid for sid, _, _ in scheduled] == [closed_with_ref.id, closed_no_ref.id]
+
+    # 5. Direct emit_interrupted_usage on an OPEN session (play_trial path) still
+    #    schedules settlement (no terminal-state guard in emit_interrupted_usage).
+    rl_sessions.emit_interrupted_usage(open_session)
+    assert [sid for sid, _, _ in scheduled] == [
+        closed_with_ref.id,
+        closed_no_ref.id,
+        open_session.id,
+    ]
