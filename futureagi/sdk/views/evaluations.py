@@ -810,11 +810,12 @@ class StandaloneEvalView_v2(APIView):
             # the resolved row in its context and does not look it up again.
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(name=eval_name)
-                    & (
-                        Q(organization=organization, workspace=request.workspace)
-                        | Q(organization__isnull=True)
-                    )
+                    visible_eval_template_q(
+                        getattr(organization, "id", None),
+                        getattr(request, "workspace", None),
+                    ),
+                    name=eval_name,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.custom_error_response(
