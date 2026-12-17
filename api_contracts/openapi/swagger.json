@@ -143618,6 +143618,11 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "change_description": {
+                    "title": "Change description",
+                    "type": "string",
+                    "maxLength": 500
                 }
             }
         },

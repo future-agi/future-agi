@@ -3591,6 +3591,8 @@ export interface GatewayConfigPatchRequestApi {
   audit?: GatewayConfigPatchRequestApiAudit;
   model_database?: GatewayConfigPatchRequestApiModelDatabase;
   model_map?: GatewayConfigPatchRequestApiModelMap;
+  /** @maxLength 500 */
+  change_description?: string;
 }
 
 export type GatewayNamedConfigRequestApiConfig = {

@@ -6582,6 +6582,8 @@ export const AgentccGatewaysUpdateConfigParams = zod.object({
   id: zod.string(),
 });
 
+export const agentccGatewaysUpdateConfigBodyChangeDescriptionMax = 500;
+
 export const AgentccGatewaysUpdateConfigBody = zod.object({
   guardrails: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
@@ -6625,6 +6627,10 @@ export const AgentccGatewaysUpdateConfigBody = zod.object({
   model_database: zod.record(zod.string(), zod.looseObject({})).optional(),
   model_map: zod
     .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  change_description: zod
+    .string()
+    .max(agentccGatewaysUpdateConfigBodyChangeDescriptionMax)
     .optional(),
 });
 

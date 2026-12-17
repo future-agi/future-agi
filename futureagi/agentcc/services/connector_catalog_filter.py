@@ -506,6 +506,16 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     total = connectable + coming_soon
     return {
         "total": total,
+        "unique_apps": len(
+            {
+                canonical_product_key(a)
+                for a in apps
+                if isinstance(a, Mapping)
+                and not is_sunset_app(a)
+                and canonical_product_key(a)
+            }
+        ),
+        "connection_methods": provider_count,
         "connectable": connectable,
         "coming_soon": coming_soon,
         "verified": verified,
@@ -582,3 +592,97 @@ def search_and_paginate_catalog(
         "previous": safe_page - 1 if safe_page > 1 else None,
         "summary": summarize_catalog_counts(normalized),
     }
+
+
+_VARIANT_SUFFIXES = (
+    "_mcp",
+    "-mcp",
+    "_api",
+    "-api",
+    "_rest",
+    "-rest",
+    "_oauth",
+    "-oauth",
+)
+
+
+def canonical_product_key(app: Mapping[str, Any]) -> str:
+    """Return a canonical product key used to group vendor variants under one app."""
+    raw_id = str(app.get("id") or "").strip().lower()
+    for suffix in _VARIANT_SUFFIXES:
+        if raw_id.endswith(suffix) and len(raw_id) > len(suffix):
+            return raw_id[: -len(suffix)]
+    return raw_id
+
+
+def group_catalog_apps_by_vendor(apps: Sequence[Any]) -> list[dict[str, Any]]:
+    """Group sibling vendor variants (e.g. REST + MCP entries) under one app record.
+
+    Connection methods are ordered ready-first so callers see workable sign-in
+    paths before unconfigured or coming-soon options.
+    """
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+
+    def _method_sort_key(method: Mapping[str, Any]) -> tuple[int, int]:
+        readiness = str(method.get("oauth_readiness") or "")
+        is_held = str(method.get("status") or "").lower() == "coming_soon"
+        if not is_held and readiness == "ready":
+            return (0, 0)
+        if not is_held and method.get("auth_mode") in ("api_key", "no_auth", "oauth"):
+            return (1, 0)
+        if not is_held:
+            return (2, 0)
+        return (3, 0)
+
+    for raw in apps:
+        if not isinstance(raw, Mapping) or is_sunset_app(raw):
+            continue
+        key = canonical_product_key(raw)
+        if not key:
+            continue
+        providers = [
+            dict(p) for p in (raw.get("providers") or []) if isinstance(p, Mapping)
+        ]
+        primary = providers[0] if providers else {}
+        method_entry = {
+            "id": raw.get("id"),
+            "name": raw.get("name") or raw.get("id"),
+            "status": raw.get("status") or "connectable",
+            "auth_mode": raw.get("auth_mode") or classify_auth_mode(primary),
+            "oauth_readiness": classify_oauth_readiness(primary) if primary else "",
+            "transport": _provider_transport_kind(primary) if primary else "",
+        }
+        if key not in grouped:
+            entry = dict(raw)
+            entry["canonical_id"] = key
+            entry["variant_ids"] = [raw.get("id")]
+            entry["connection_methods"] = [method_entry]
+            grouped[key] = entry
+            order.append(key)
+        else:
+            existing = grouped[key]
+            if raw.get("id") not in existing["variant_ids"]:
+                existing["variant_ids"].append(raw.get("id"))
+                existing["connection_methods"].append(method_entry)
+            existing_providers = list(existing.get("providers") or [])
+            seen_pids = {
+                p.get("id") for p in existing_providers if isinstance(p, Mapping)
+            }
+            for prov in providers:
+                if prov.get("id") not in seen_pids:
+                    existing_providers.append(prov)
+                    seen_pids.add(prov.get("id"))
+            existing["providers"] = rank_providers_oauth_first(existing_providers)
+            if (
+                str(existing.get("status") or "").lower() == "coming_soon"
+                and str(raw.get("status") or "").lower() != "coming_soon"
+            ):
+                existing["status"] = raw.get("status")
+
+    result: list[dict[str, Any]] = []
+    for key in order:
+        entry = grouped[key]
+        entry["connection_methods"].sort(key=_method_sort_key)
+        result.append(entry)
+    return result
