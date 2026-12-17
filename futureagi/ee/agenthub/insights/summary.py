@@ -22,7 +22,12 @@ EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
 
-UNIT_WORDS = {"traces": "requests", "sessions": "conversations", "users": "users"}
+UNIT_WORDS = {
+    "traces": "requests",
+    "sessions": "conversations",
+    "users": "users",
+    "calls": "calls",
+}
 
 _SYSTEM = (
     "You write the executive summary of a product analytics report about an AI "
@@ -187,6 +192,14 @@ def pick_examples(
     return examples
 
 
+def _by_users(users: int, wanted: bool) -> str:
+    return f", {users} users" if wanted else ""
+
+
+def _from_users(users: int, wanted: bool) -> str:
+    return f" from {users} users" if wanted else ""
+
+
 def write_summary(
     *,
     question: str,
@@ -197,14 +210,16 @@ def write_summary(
     spend: Spend,
 ) -> dict:
     noun = UNIT_WORDS.get(unit, "items")
+    # A call has no user: the clause naming users is left out for calls.
+    by_users = unit != "calls"
     categories = result["categories"]
     tops = [c for c in categories if c["level"] == 1]
     lines = []
     for top in sorted(tops, key=lambda c: -c["stats"]["count"]):
         stats = top["stats"]
         line = (
-            f"[{top['id']}] {top['name']}: {stats['count']} {noun} ({_pct(stats['share'])}), "
-            f"{stats['users']} users. {top['description']}"
+            f"[{top['id']}] {top['name']}: {stats['count']} {noun} ({_pct(stats['share'])})"
+            f"{_by_users(stats['users'], by_users)}. {top['description']}"
         )
         for note in top.get("notable", [])[:3]:
             line += f" Notable: {_notable_text(note)}."
@@ -216,7 +231,7 @@ def write_summary(
             sstats = sub["stats"]
             sline = (
                 f"    [{sub['id']}] {sub['name']}: {sstats['count']} {noun} "
-                f"({_pct(sstats['share'])}), {sstats['users']} users."
+                f"({_pct(sstats['share'])}){_by_users(sstats['users'], by_users)}."
             )
             for note in sub.get("notable", [])[:2]:
                 sline += f" Notable: {_notable_text(note)}."
@@ -233,7 +248,7 @@ def write_summary(
     totals = result["totals"]
     prompt = (
         f"Report question: {question}\nAgent: {agent_description or 'an AI application'}\n"
-        f"Analysed {totals['count']} {noun} from {totals['users']} users "
+        f"Analysed {totals['count']} {noun}{_from_users(totals['users'], by_users)} "
         f"(sampled {result.get('sample_size')} of {result.get('population_size')}).\n\n"
         "Categories (id, name, size, notable differences vs everything else):\n"
         + "\n".join(lines)

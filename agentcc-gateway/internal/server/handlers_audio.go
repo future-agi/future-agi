@@ -95,6 +95,12 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -116,6 +122,9 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -273,9 +282,16 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
 		return
 	}
 	req.Model = rc.Model
@@ -302,6 +318,9 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
 	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -314,6 +333,15 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	// Type-assert to TranslationProvider.
 	tp, ok := provider.(providers.TranslationProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support audio translation",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
@@ -436,9 +464,16 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
 		return
 	}
 	req.Model = rc.Model
@@ -465,6 +500,9 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
 	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -477,6 +515,15 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	// Type-assert to TranscriptionProvider.
 	tp, ok := provider.(providers.TranscriptionProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support transcription",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
@@ -692,6 +739,12 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -713,6 +766,9 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

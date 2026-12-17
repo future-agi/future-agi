@@ -11,6 +11,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -972,12 +973,14 @@ const useLockAction = (envId, action) => {
     onSuccess: (data) => {
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
       queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      invalidateRlTraining(queryClient, envId);
     },
     onError: (error) => {
       if ([404, 409, 422].includes(errorStatus(error))) {
         queryClient.invalidateQueries({
           queryKey: environmentVersionsKey(envId),
         });
+        invalidateRlTraining(queryClient, envId);
       }
     },
   });

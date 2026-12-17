@@ -1,12 +1,16 @@
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.permissions import BasePermission
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
+from accounts.authentication import APIKeyAuthentication
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
 from agentcc.serializers.contracts import (
@@ -14,10 +18,88 @@ from agentcc.serializers.contracts import (
     SpendSummaryQuerySerializer,
     SpendSummaryResponseSerializer,
 )
+from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _matching_request_log_key_ids(org_id, org_api_key) -> set[str]:
+    """Return AgentccRequestLog.api_key_id values owned by ``org_api_key``."""
+    key_ids: set[str] = set()
+    if getattr(org_api_key, "id", None) is not None:
+        key_ids.add(str(org_api_key.id))
+    raw_api_key = getattr(org_api_key, "api_key", None)
+    if raw_api_key:
+        key_ids.add(str(raw_api_key))
+        key_hash = hashlib.sha256(str(raw_api_key).encode()).hexdigest()
+        matched_gateway_ids = AgentccAPIKey.no_workspace_objects.filter(
+            organization_id=org_id,
+            key_hash=key_hash,
+            deleted=False,
+        ).values_list("gateway_key_id", flat=True)
+        for gw_id in matched_gateway_ids:
+            if gw_id:
+                key_ids.add(str(gw_id))
+    return key_ids
+
+
+class _IsAdminTokenOrConsoleOrg(BasePermission):
+    """Allow gateway admin token (all orgs) or APIKeyAuthentication-scoped callers."""
+
+    def has_permission(self, request, view):
+        if IsAdminToken().has_permission(request, view):
+            request._spend_summary_admin = True
+            return True
+
+        request._spend_summary_admin = False
+        raw_req = getattr(request, "_request", request)
+        auth = APIKeyAuthentication()
+
+        # In-process DRF force_authenticate sets raw_req._force_auth_user (never
+        # settable over HTTP); route it through _set_workspace_context so org
+        # resolution, membership verification, and _authenticated_request_scope
+        # match real HTTP authentication. Never trust raw_req.user directly.
+        if getattr(raw_req, "_force_auth_user", None) is not None:
+            user = getattr(request, "user", None)
+            if not user or not getattr(user, "is_authenticated", False):
+                return False
+            auth._set_workspace_context(request, user)
+        else:
+            try:
+                authenticated = auth.authenticate(request)
+            except AuthenticationFailed:
+                return False
+            if not authenticated:
+                return False
+            user, token = authenticated
+            if not user or not getattr(user, "is_authenticated", False):
+                return False
+            request.user = user
+            request.auth = token
+
+        scope = getattr(raw_req, "_authenticated_request_scope", None)
+        org = scope[0] if isinstance(scope, tuple) and scope else None
+        if org is None:
+            return False
+
+        request._spend_summary_org_id = org.id
+        org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None:
+            request._spend_summary_scope = "api_key"
+            request._spend_summary_org_api_key = org_api_key
+            return True
+
+        level = user.get_membership_level(org)
+        if level is None:
+            return False
+        if level >= Level.ADMIN:
+            request._spend_summary_scope = "org_admin"
+        else:
+            request._spend_summary_scope = "member"
+            request._spend_summary_user_id = str(user.id)
+        return True
 
 
 def _period_start(period):
@@ -63,7 +145,7 @@ class SpendSummaryView(APIView):
     """
 
     authentication_classes = []
-    permission_classes = [IsAdminToken]
+    permission_classes = [_IsAdminTokenOrConsoleOrg]
     renderer_classes = [JSONRenderer]
     _gm = GeneralMethods()
 
@@ -83,7 +165,30 @@ class SpendSummaryView(APIView):
             logs = AgentccRequestLog.no_workspace_objects.filter(
                 started_at__gte=start,
                 deleted=False,
+                cache_hit=False,
             )
+            scope_kind = None
+            if not getattr(request, "_spend_summary_admin", False):
+                org_id = getattr(request, "_spend_summary_org_id", None)
+                if org_id is None:
+                    return self._gm.forbidden_response("Organization required")
+                logs = logs.filter(organization_id=org_id)
+                scope_kind = getattr(request, "_spend_summary_scope", None)
+                if scope_kind == "api_key":
+                    org_api_key = getattr(request, "_spend_summary_org_api_key", None)
+                    if org_api_key is None:
+                        return self._gm.forbidden_response("API key required")
+                    key_ids = _matching_request_log_key_ids(org_id, org_api_key)
+                    logs = (
+                        logs.filter(api_key_id__in=key_ids) if key_ids else logs.none()
+                    )
+                elif scope_kind == "member":
+                    caller_user_id = getattr(request, "_spend_summary_user_id", None)
+                    if not caller_user_id:
+                        return self._gm.forbidden_response("User required")
+                    logs = logs.filter(user_id=caller_user_id)
+                elif scope_kind != "org_admin":
+                    return self._gm.forbidden_response("Insufficient permissions")
 
             cost_sum = Coalesce(Sum("cost"), Value(0), output_field=DecimalField())
 
@@ -131,17 +236,21 @@ class SpendSummaryView(APIView):
                 if org_str in result and row["key_name"]:
                     result[org_str]["per_key"][row["key_name"]] = float(row["total"])
 
-            # Per-org, per-user spend
-            for row in (
-                logs.exclude(user_id__isnull=True)
-                .exclude(user_id="")
-                .values("organization_id", "user_id")
-                .annotate(total=cost_sum)
-                .filter(total__gt=0)
-            ):
-                org_str = str(row["organization_id"])
-                if org_str in result:
-                    result[org_str]["per_user"][row["user_id"]] = float(row["total"])
+            # Per-org, per-user spend (omitted for API-key-pair callers, which
+            # are scoped strictly to their own key's spend).
+            if scope_kind != "api_key":
+                for row in (
+                    logs.exclude(user_id__isnull=True)
+                    .exclude(user_id="")
+                    .values("organization_id", "user_id")
+                    .annotate(total=cost_sum)
+                    .filter(total__gt=0)
+                ):
+                    org_str = str(row["organization_id"])
+                    if org_str in result:
+                        result[org_str]["per_user"][row["user_id"]] = float(
+                            row["total"]
+                        )
 
             # Per-org, per-model spend
             for row in (

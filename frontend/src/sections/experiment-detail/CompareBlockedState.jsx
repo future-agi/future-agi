@@ -29,13 +29,15 @@ const FALLBACK_BODY =
 const PRIMARY_SX = { minHeight: 44 };
 
 function BackToExperiments({ to, secondary = false }) {
+  if (secondary) {
+    return (
+      <Button component={RouterLink} to={to} variant="text" sx={PRIMARY_SX}>
+        Back to Experiments
+      </Button>
+    );
+  }
   return (
-    <Button
-      component={RouterLink}
-      to={to}
-      variant={secondary ? "text" : "contained"}
-      sx={PRIMARY_SX}
-    >
+    <Button component={RouterLink} to={to} variant="contained" sx={PRIMARY_SX}>
       Back to Experiments
     </Button>
   );

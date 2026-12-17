@@ -61,6 +61,10 @@ class TestBatchedAsyncEvalUsesBatchWorkflow:
 
         with (
             patch(
+                "sdk.utils.async_evaluations.get_current_organization",
+                return_value=org,
+            ),
+            patch(
                 "sdk.utils.async_evaluations.Evaluation.objects.create",
                 side_effect=fake_create,
             ),

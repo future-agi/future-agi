@@ -49,6 +49,17 @@ def _parent(*, principal: SkillPrincipal, skill_id: UUID) -> HubSkill:
     return skill
 
 
+def visible_test_runs_queryset(
+    principal: SkillPrincipal, *, scope: SkillScope | None = None
+) -> QuerySet[HubSkillTestRun]:
+    _authorize(principal=principal, scope=scope)
+    return HubSkillTestRun.objects.filter(
+        job__organization_id=principal.scope.organization_id,
+        job__workspace_id=principal.scope.workspace_id,
+        job__kind="test",
+    ).filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+
+
 def list_visible_runs(
     *,
     principal: SkillPrincipal,
@@ -57,16 +68,10 @@ def list_visible_runs(
     page_size: int = 25,
     scope: SkillScope | None = None,
 ) -> dict:
-    _authorize(principal=principal, scope=scope)
+    visible = visible_test_runs_queryset(principal, scope=scope)
     _parent(principal=principal, skill_id=skill_id)
     queryset = (
-        HubSkillTestRun.objects.filter(
-            job__organization_id=principal.scope.organization_id,
-            job__workspace_id=principal.scope.workspace_id,
-            job__kind="test",
-            job__skill_id=skill_id,
-        )
-        .filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+        visible.filter(job__skill_id=skill_id)
         .select_related("job", "job__skill")
         .order_by("-job__created_at", "-job_id")
     )
@@ -104,16 +109,12 @@ def get_visible_run(
     skill_id: UUID | None = None,
     scope: SkillScope | None = None,
 ) -> HubSkillTestRun:
-    _authorize(principal=principal, scope=scope)
-    queryset = HubSkillTestRun.objects.filter(
+    queryset = visible_test_runs_queryset(principal, scope=scope).filter(
         job_id=run_id,
-        job__organization_id=principal.scope.organization_id,
-        job__workspace_id=principal.scope.workspace_id,
-        job__kind="test",
         job__skill__deleted=False,
         job__skill__organization_id=principal.scope.organization_id,
         job__skill__workspace_id=principal.scope.workspace_id,
-    ).filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+    )
     if skill_id is not None:
         queryset = queryset.filter(job__skill_id=skill_id)
     from django.db.models import BooleanField, ExpressionWrapper

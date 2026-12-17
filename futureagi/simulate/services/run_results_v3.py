@@ -1030,6 +1030,15 @@ def _unscored_reason(
 # Failures whose message the harness writes for the reader of a run, shown as it is.
 _READER_FAILURES = frozenset({"duplicate_commit", "evidence_unmeasured"})
 
+# Failures with platform-owned reader copy, taking precedence over raw receipt text.
+_FIXED_FAILURE_REASONS: Mapping[str, str] = {
+    "voice_dispatch_unacknowledged": (
+        "Your LiveKit agent never picked up the call. Each test call goes to the "
+        "worker named in LIVEKIT_AGENT_NAME. Check that your worker starts without "
+        "errors and doesn't set its own agent_name."
+    ),
+}
+
 
 def _grading_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     """User-facing reason when a scenario's sub-goal check is broken."""
@@ -1037,14 +1046,18 @@ def _grading_failure_reason(receipt: Mapping[str, Any]) -> str | None:
 
 
 def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
-    """A failure the harness explains in the reader's words (the agent repeated a write after its answer was lost and
-    the world committed it twice); None for any other failure."""
+    """A failure with fixed reader copy, or one the harness explains in the reader's words
+    (the agent repeated a write after its answer was lost and the world committed it twice);
+    None for any other failure."""
     failure = receipt.get("failure")
     if not isinstance(failure, Mapping):
         return None
-    if failure.get("code") == EGRESS_BLOCKED:
+    code = failure.get("code")
+    if code == EGRESS_BLOCKED:
         return egress_blocked_message(blocked_hosts_from(failure))
-    if failure.get("code") not in _READER_FAILURES:
+    if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
+        return _FIXED_FAILURE_REASONS[code]
+    if code not in _READER_FAILURES:
         return None
     message = str(failure.get("message") or "").strip()
     return message or None

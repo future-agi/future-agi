@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestRemoveMisreadUserinfo_SOCKSAndEscapedForms(t *testing.T) {
 // text is kept.
 func TestRemoveMisreadUserinfo_LongArrowChainStaysLinear(t *testing.T) {
 	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
-	chain := strings.Repeat("a->", 200000) + "a"
+	chain := strings.Repeat("a->", 400000) + "a"
 	msg := "lookup " + chain + " then misreadhost"
 	start := time.Now()
 	got := removeMisreadUserinfo(msg, pieces)
@@ -220,7 +221,7 @@ func shortestOfThree(f func()) time.Duration {
 // that grows with the number of piece lengths (about 8e9 bytes read again
 // here) fails it.
 func TestRemoveMisreadUserinfo_ManyArrowPieceLengths(t *testing.T) {
-	const words = 300
+	const words = 400
 	many := map[string]bool{"misreadhost": true}
 	for n := 4; n <= 9001; n += 3 {
 		many[strings.Repeat("b", n-1)+"-"] = true
@@ -234,7 +235,7 @@ func TestRemoveMisreadUserinfo_ManyArrowPieceLengths(t *testing.T) {
 	assertSameText(t, got, want)
 	withOne := shortestOfThree(func() { got = removeMisreadUserinfo(msg, one) })
 	assertSameText(t, got, want)
-	if withMany > 4*withOne+50*time.Millisecond {
+	if withMany > 3*withOne+50*time.Millisecond {
 		t.Fatalf("%d words of 3000 \"->\" took %s among %d pieces, %s with one", words, withMany, len(many), withOne)
 	}
 }
@@ -610,5 +611,167 @@ func TestReadForCallerMarginCoversAnEscapedSpelling(t *testing.T) {
 	}
 	if strings.Trim(got, "a") != "" {
 		t.Errorf("kept more than the start of the body: %q", strings.Trim(got, "a"))
+	}
+}
+
+// A worst-case shared-tail walk across many pieces stays bounded in time and
+// allocations because suffixHits steps in constant time when all remaining
+// pieces share the byte at depth d.
+func TestRemoveMisreadUserinfo_SharedTailWalkAllocsBounded(t *testing.T) {
+	tail := strings.Repeat("a->", 500) + "a"
+	reversed := make([]string, 0, 2048)
+	for i := range 2048 {
+		reversed = append(reversed, reversedBytes(fmt.Sprintf("p%04d%s", i, tail)))
+	}
+	slices.Sort(reversed)
+	r := &misreadRedactor{
+		message:  "x" + tail,
+		reversed: reversed,
+	}
+	// Warm slice capacity once before measuring allocations.
+	r.wordHits = r.suffixHits(r.wordHits, 0, len(r.message))
+	allocs := testing.AllocsPerRun(20, func() {
+		r.wordHits = r.suffixHits(r.wordHits, 0, len(r.message))
+	})
+	if allocs > 0 {
+		t.Fatalf("suffixHits allocated %.1f times per shared-tail walk, want 0", allocs)
+	}
+	if len(r.wordHits) != 0 {
+		t.Fatalf("unexpected suffix hits: %v", r.wordHits)
+	}
+}
+
+// Two different spellings of '>' in the same message are each preserved where
+// nothing is replaced and matched where a piece is present.
+func TestRemoveMisreadUserinfo_MultipleArrowSpellingsInOneMessage(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true}
+	msg := `a-&gt;b c-&#62;d pass-` + jsonGT + `word e-&#x3e;f`
+	want := `a-&gt;b c-&#62;d ` + redacted + ` e-&#x3e;f`
+	if got := removeMisreadUserinfo(msg, pieces); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Numeric entities without a trailing semicolon are recognized as '>' spellings
+// and preserved verbatim when not replaced.
+func TestRemoveMisreadUserinfo_NumericEntitiesWithoutSemicolon(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true}
+	for _, c := range [][2]string{
+		{"said pass-&#62word.", "said " + redacted + "."},
+		{"said pass-&#0062word.", "said " + redacted + "."},
+		{"said pass-&#x3eword.", "said " + redacted + "."},
+		{"said pass-&#X003Eword.", "said " + redacted + "."},
+		{"keep a-&#62b and c-&#x3ed", "keep a-&#62b and c-&#x3ed"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// A word whose core is shorter than the word (because of trailing wrapping)
+// still finds the core on a deep shared-tail walk and preserves the wrapping.
+func TestRemoveMisreadUserinfo_CoreShorterThanWordOnDeepWalk(t *testing.T) {
+	core := "p->" + strings.Repeat("a->", 200) + "a"
+	pieces := map[string]bool{core: true}
+	for i := range 256 {
+		pieces[fmt.Sprintf("q%03d%s", i, core[1:])] = true
+	}
+	msg := "seen (" + core + "))) done"
+	want := "seen (" + redacted + "))) done"
+	if got := removeMisreadUserinfo(msg, pieces); got != want {
+		t.Errorf("core not replaced on deep walk: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A piece ending in '-' followed by '>' (plain or spelled) and more text is
+// replaced consistently across all spellings while preserving the '>'.
+func TestRemoveMisreadUserinfo_PieceEndingInDashBeforeArrow(t *testing.T) {
+	pieces := map[string]bool{"pass-": true}
+	for _, c := range [][2]string{
+		{"said pass->word", "said " + redacted + ">word"},
+		{"said pass-&gt;word", "said " + redacted + "&gt;word"},
+		{"said pass-" + jsonGT + "word", "said " + redacted + jsonGT + "word"},
+		{"said pass-&#62;word", "said " + redacted + "&#62;word"},
+		{"said (pass-&gt;word)", "said (" + redacted + "&gt;word)"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// Reading pieces' arrow spellings does not depend on whether the message has
+// any spelled arrows, so both directions agree.
+func TestRemoveMisreadUserinfo_PieceSpelledArrowMatchesPlainMessage(t *testing.T) {
+	pieces := map[string]bool{"pass-&gt;word": true}
+	if got, want := removeMisreadUserinfo("said pass->word.", pieces), "said "+redacted+"."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// End to end through RedactCredentials and RedactForCaller with an ambiguous
+// URL whose misread host contains "->": the misread userinfo is redacted while
+// the real host is preserved.
+func TestRedactCredentialsAndCaller_URLHostWithArrow(t *testing.T) {
+	misreadHost := "secret->piece"
+	raw := "dial tcp: lookup " + misreadHost + ": parse \"https://" + misreadHost + "/path@" + userinfoHost + "/v1\": no such host"
+	for _, tc := range []struct {
+		name string
+		got  string
+	}{
+		{"RedactCredentials", RedactCredentials(raw)},
+		{"RedactForCaller", RedactForCaller(raw)},
+	} {
+		if strings.Contains(tc.got, misreadHost) || strings.Contains(tc.got, "secret") {
+			t.Errorf("%s leaked misread arrow host: %q", tc.name, tc.got)
+		}
+		if !strings.Contains(tc.got, userinfoHost) {
+			t.Errorf("%s dropped real host %q: %q", tc.name, userinfoHost, tc.got)
+		}
+	}
+}
+
+// Spelling patterns handle trailing backslashes without leaving one behind,
+// accept valid U+FFFD runes, reuse cached regexes across per-request secrets,
+// and prefilter secrets with no literal prefix on their longest alnum run.
+func TestSpellingPattern_BackslashSuffixAndReplacementCharAndCacheAndPrefilter(t *testing.T) {
+	// Trailing backslash in a JSON-escaped message must not leave a stray '\'.
+	bsSecret := `sec-value-1234\`
+	bsMsg := `{"err":"sec-value-1234\\"}`
+	if got := RedactSecrets(bsMsg, bsSecret); got != `{"err":"`+redacted+`"}` {
+		t.Errorf("trailing backslash left behind: got %q", got)
+	}
+
+	// Secret holding valid U+FFFD still gets a spelling pattern.
+	fffdSecret := "tok-\ufffd-value-99"
+	if re := spellingPattern(fffdSecret); re == nil {
+		t.Fatalf("spellingPattern returned nil for valid U+FFFD secret")
+	}
+	fffdMsg := `{"err":"tok-\ufffd-value-99"}`
+	if got := RedactSecrets(fffdMsg, fffdSecret); got != `{"err":"`+redacted+`"}` {
+		t.Errorf("U+FFFD secret not redacted: got %q", got)
+	}
+	if re := spellingPattern("bad-\xff-utf8"); re != nil {
+		t.Errorf("spellingPattern should return nil for invalid UTF-8")
+	}
+
+	// Per-request secrets reuse the cached compiled spelling pattern.
+	cacheSecret := "cache-check+secret/value"
+	n1 := newNamedSecret(cacheSecret)
+	n2 := newNamedSecret(cacheSecret)
+	if n1.mixed.pattern() == nil || n1.mixed.pattern() != n2.mixed.pattern() {
+		t.Errorf("expected cached *regexp.Regexp reuse across per-request namedSecret values")
+	}
+
+	// Secret with no literal prefix (PEM header) prefilters on longest alnum run.
+	pemSecret := "-----BEGIN PRIVATE KEY-----"
+	pemNamed := newNamedSecret(pemSecret)
+	if pemNamed.mixed.prefilter != "PRIVATE" {
+		t.Errorf("prefilter = %q, want %q", pemNamed.mixed.prefilter, "PRIVATE")
+	}
+	pemMsg := `{"err":"\u002d----BEGIN PRIVATE KEY----\u002d"}`
+	if got := RedactSecrets(pemMsg, pemSecret); got != `{"err":"`+redacted+`"}` {
+		t.Errorf("mixed-escape PEM header not redacted: got %q", got)
 	}
 }

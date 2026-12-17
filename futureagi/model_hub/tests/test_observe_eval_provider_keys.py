@@ -183,7 +183,8 @@ def test_dataset_row_bulk_and_single_resolve_via_cell_and_enforce_tenant_gate():
     cell_b = SimpleNamespace(pk=uuid.uuid4(), row=row_b)
 
     empty_qs = MagicMock()
-    empty_qs.select_related.return_value = []
+    empty_qs.select_related.return_value = empty_qs
+    empty_qs.order_by.return_value = []
     empty_qs.first.return_value = None
     empty_qs.__iter__.return_value = iter([])
 
@@ -203,6 +204,10 @@ def test_dataset_row_bulk_and_single_resolve_via_cell_and_enforce_tenant_gate():
         patch(
             "model_hub.models.develop_dataset.Cell.no_workspace_objects.filter",
             return_value=cell_qs,
+        ),
+        patch(
+            "model_hub.models.dataset_versions.DatasetVersionItem.no_workspace_objects.filter",
+            return_value=empty_qs,
         ),
     ):
         bulk = _resolve_pg_sources_bulk(

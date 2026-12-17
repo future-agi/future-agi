@@ -26,7 +26,6 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
@@ -87,9 +86,11 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
     max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.run_reliability_v3 import majority_passed
 from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
@@ -157,7 +158,7 @@ def _estimated_verify_budget_usd(
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION
     ) + evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     estimated = Decimal(max(1, scenario_count) * max(1, runs)) * per_execution
-    max_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_usd = Decimal(BUDGET_CREDITS_MAX)
     return min(max_usd, max(Decimal("0.01"), estimated.quantize(Decimal("0.0001"))))
 
 
@@ -1582,7 +1583,6 @@ def _score_and_finish(
 
 def _dispatch_check_run(run: HostedHarnessJob) -> None:
     """Start the verification check run's gateway workflow; fail immediately if scheduling fails."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -1593,31 +1593,8 @@ def _dispatch_check_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verification check run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked and run.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verification check run could not be scheduled")
