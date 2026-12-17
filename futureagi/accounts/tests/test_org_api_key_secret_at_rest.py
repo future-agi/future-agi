@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.db.models import Value
 from django.test import override_settings
 from rest_framework.exceptions import AuthenticationFailed
@@ -769,6 +770,15 @@ class TestOrgApiKeyBackfillAndRollbackCommand:
             _assert_rest_auth_works(created.api_key, GOLDEN_SECRET, user.id)
 
 
+def _accounts_leaf_migration() -> str:
+    """The accounts app's latest migration. A test that migrates accounts
+    backwards restores this, not the migration it reversed, so migrations
+    added after that one (and the columns they add) are back for the tests
+    that run next on the same database."""
+    [(_app, name)] = MigrationLoader(connection).graph.leaf_nodes("accounts")
+    return name
+
+
 @pytest.mark.django_db(transaction=True)
 def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
     monkeypatch, user, organization, workspace
@@ -809,11 +819,6 @@ def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
             )
             assert cursor.fetchone()[0] == plain
     finally:
-        call_command(
-            "migrate",
-            "accounts",
-            "0044_orgapikey_seal_secret_key",
-            verbosity=0,
-        )
+        call_command("migrate", "accounts", _accounts_leaf_migration(), verbosity=0)
         key.delete()
         assert seal_columns_present()
