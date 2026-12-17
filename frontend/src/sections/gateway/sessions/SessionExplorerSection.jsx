@@ -22,6 +22,9 @@ import {
   GatewayStatusChip,
 } from "../components/frame";
 import EventTime from "../components/EventTime";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import CopyReference from "../logs/CopyReference";
 import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
 import SegmentedFilter from "../components/SegmentedFilter";
@@ -208,6 +211,10 @@ SessionActions.propTypes = {
 };
 
 export default function SessionExplorerSection() {
+  const { gatewayId } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const { canWrite, disabledReason } = useWorkspaceWrite();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -461,6 +468,11 @@ export default function SessionExplorerSection() {
       testId="gateway-sessions"
       description="Conversations the gateway grouped by session id, with their requests, tokens, cost and latency."
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       <GatewayFilterBar
         search={search}
         onSearchChange={onFilter("search")}
