@@ -220,7 +220,7 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
       )}
       <DialogActions>
         {result ? (
-          <Button variant="contained" onClick={handleClose}>
+          <Button variant="contained" color="primary" onClick={handleClose}>
             Done
           </Button>
         ) : (

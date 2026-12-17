@@ -766,7 +766,7 @@ def expire_previous_secrets(now=None):
                 .exclude(previous_key_hash="")
                 .first()
             )
-            if key is None:
+            if key is None or key.previous_key_expires_at is None:
                 continue
             key.previous_key_hash = ""
             key.save(update_fields=["previous_key_hash", "updated_at"])

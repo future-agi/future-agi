@@ -9,7 +9,7 @@ secret in it.
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -360,7 +360,11 @@ def test_rotate_secret_endpoint_returns_the_secret_once_and_audits(
     assert entry.actor_id == user.id
     assert entry.metadata["actor_type"] == "user"
     assert entry.metadata["grace_period"] == "24h"
-    assert entry.changes["previous_key_expires_at"] == result["previous_key_expires_at"]
+    # The audit log stores isoformat ("+00:00") and the API renders "Z": the
+    # same instant in two spellings.
+    assert datetime.fromisoformat(
+        entry.changes["previous_key_expires_at"]
+    ) == datetime.fromisoformat(result["previous_key_expires_at"])
     blob = _audit_blob(key)
     key.refresh_from_db()
     assert raw_key not in blob
