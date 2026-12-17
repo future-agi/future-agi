@@ -74,6 +74,7 @@ import LiveTiles from "./LiveTiles";
 import LiveInsights from "./LiveInsights";
 import LiveSplitView from "./LiveSplitView";
 import { rowsWithoutSplitKey } from "./splitView";
+import { useCarriedFilters } from "./useCarriedFilters";
 import { propertyFromSuggestion } from "../api/splitApi";
 
 // A suggested split ({key, label}) as the split it starts: attribute keys
@@ -552,8 +553,9 @@ function ReadyDashboard({
   // Where the filter panel shows: the Filter pill, a chip, the chips' "+"
   // or the empty state's Edit filters; null while it is closed.
   const [filterAnchor, setFilterAnchor] = useState(null);
+  const project = useOutletContext()?.project;
   // A voice project filters its calls by their own fields.
-  const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
+  const voice = project?.source === SIMULATOR_SOURCE;
   const { rows, filters } = selection;
   const setRows = (nextRows) => {
     try {
@@ -573,6 +575,15 @@ function ReadyDashboard({
       );
     }
   };
+  // Filters a switch from another project carried here.
+  useCarriedFilters({
+    store: selection.store,
+    projectId,
+    unit: config.unit,
+    voice,
+    projectName: project?.name,
+    onApply: setRows,
+  });
   const [applied, setApplied] = useState(rows);
   // Align each auto-refresh to a shared 30-second window. Different
   // viewers can reuse one overview while manual refresh remains immediate.

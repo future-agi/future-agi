@@ -16,7 +16,10 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { paths } from "src/routes/paths";
 import HubFrame from "./HubFrame";
-import { createLiveCohorts } from "../topics/explore/live/liveCohort";
+import {
+  carriedFrom,
+  createLiveCohorts,
+} from "../topics/explore/live/liveCohort";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import {
@@ -57,10 +60,33 @@ export default function InsightsHubPage() {
   const preview = subPage ? null : searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
   const { user } = useSafeAuthContext();
-  const liveCohorts = React.useMemo(
-    () => createLiveCohorts(observeId, currentWorkspaceId, user?.id),
-    [observeId, currentWorkspaceId, user?.id],
-  );
+  // What the page showed last render: a switch to another project carries
+  // its Topics filters along (in memory), and Topics keeps those the new
+  // project has.
+  const shown = React.useRef(null);
+  const liveCohorts = React.useMemo(() => {
+    const scope = {
+      projectId: observeId,
+      workspaceId: currentWorkspaceId,
+      userId: user?.id,
+    };
+    return createLiveCohorts(
+      observeId,
+      currentWorkspaceId,
+      user?.id,
+      carriedFrom(shown.current, scope),
+    );
+  }, [observeId, currentWorkspaceId, user?.id]);
+  const cohort = searchParams.get("cohort");
+  useEffect(() => {
+    shown.current = {
+      projectId: observeId,
+      workspaceId: currentWorkspaceId,
+      userId: user?.id,
+      store: liveCohorts,
+      cohort,
+    };
+  });
   const {
     data: project,
     error,
