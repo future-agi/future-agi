@@ -33,7 +33,18 @@ _gm = GeneralMethods()
 
 def _query_error(errors):
     if "scope" in errors:
-        return Response({"status": False, "error": SCOPE_ERROR}, status=400)
+        return Response(
+            {
+                "status": False,
+                "type": "validation_error",
+                "code": "invalid_scope",
+                "detail": SCOPE_ERROR,
+                "message": SCOPE_ERROR,
+                "error": SCOPE_ERROR,
+                "result": SCOPE_ERROR,
+            },
+            status=400,
+        )
     return _gm.bad_request(errors)
 
 
@@ -107,7 +118,10 @@ class DatasetAuditView(APIView):
                 return Response(
                     {
                         "status": False,
+                        "type": "permission_denied",
                         "code": "permission_denied",
+                        "detail": message,
+                        "message": message,
                         "error": message,
                         "result": message,
                     },
@@ -129,7 +143,10 @@ class DatasetAuditView(APIView):
                 return Response(
                     {
                         "status": False,
+                        "type": "permission_denied",
                         "code": "permission_denied",
+                        "detail": message,
+                        "message": message,
                         "error": message,
                         "result": message,
                     },
