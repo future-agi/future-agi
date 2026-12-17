@@ -1,6 +1,7 @@
 """Imports can match traces to existing rows, copy into a new dataset and read a
 knowledge base again, inside the caller's tenant only."""
 
+import importlib.util
 import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -288,10 +289,14 @@ def versioned(actor):
     return version
 
 
+# Only a dataset with a saved version takes this path, and versions are saved
+# by the dataset versions service, which lands in its own change. The skip is
+# declared at collection so the test runs as soon as that module is present.
+@pytest.mark.skipif(
+    importlib.util.find_spec("model_hub.services.dataset_version_save") is None,
+    reason="model_hub.services.dataset_version_save is not on this branch yet",
+)
 def test_a_versioned_grid_records_the_match_as_a_saved_version(actors, trace_items):
-    # Only a dataset with a saved version takes this path, and versions are
-    # saved by the dataset versions service, which lands in its own change.
-    pytest.importorskip("model_hub.services.dataset_version_save")
     a, _, client, _, _ = actors
     project = project_of(a)
     answer = text_column(a["dataset"], "answer")
