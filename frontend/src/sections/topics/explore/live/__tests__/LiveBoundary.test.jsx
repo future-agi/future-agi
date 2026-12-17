@@ -413,7 +413,8 @@ describe("Live Topics workspace", () => {
     await screen.findAllByRole("link", { name: /^Refunds/ });
     expect(screen.getAllByRole("button", MORE)).toHaveLength(1);
     openMenu();
-    // Each with what it does under its name.
+    // Each with what it does under its name; the design's ⋯ also copies the
+    // list's API call.
     expect(menuItems()).toEqual([
       "New topicsNothing waiting",
       "SettingsWhat to read, coverage and privacy",
@@ -530,6 +531,15 @@ it("waits for the initial sort before mounting any live result requests", async 
   // A spinner and how far the first sort has got.
   expect(screen.getByTestId("topics-status")).toHaveTextContent(
     /^Sorting 16%$/,
+  );
+  // The design's words for the first sort, with how far it has got.
+  expect(
+    screen.getByText(
+      "Topics is on. Sorting the last 30 days; this page fills in as it goes.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
+    "Sorting the last 30 days · 16% · 8 of 50 sessions",
   );
   // Settings and Refresh work while sorting; New topics waits, and there is
   // nothing to export yet.

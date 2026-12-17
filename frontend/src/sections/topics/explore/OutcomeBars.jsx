@@ -31,8 +31,16 @@ const MEANING = {
   unresolved: "Left without it, or gave up",
   rest: "The report could not tell",
 };
-// Live Topics reads every session, not a report.
-const LIVE_MEANING = { ...MEANING, rest: "Not enough to tell" };
+// Live Topics reads every session, not a report, and words each ending as
+// the design does.
+const LIVE_MEANING = {
+  resolved: "The user got what they came for",
+  partial: "They got part of it, or had to work around the agent",
+  escalated:
+    "Handed to a person. Not a failure by itself: some requests should go to a person",
+  unresolved: "They left without it",
+  rest: "Not enough to tell",
+};
 
 // Live Topics draws Resolved and Partly in lighter greens, so Escalated and
 // Unresolved stand out. On a calm row (one that did not get worse) those two
@@ -110,6 +118,11 @@ export function OutcomeLegend({
   const recorded = topics.some((topic) => topic.outcomes);
   if (!recorded || !shown.some((p) => p.count > 0)) return null;
   const meaning = live ? LIVE_MEANING : MEANING;
+  const one = topics.find((topic) => topic.units?.one)?.units.one || "session";
+  const intro = `When a ${one} ends, Topics reads the whole conversation and its tool results and picks one ending. Nobody labels them by hand. Open any conversation to see why it got its colour.`;
+  const escalated = (words?.escalated || "Escalated").toLowerCase();
+  const unresolved = (words?.unresolved || "Unresolved").toLowerCase();
+  const endedBadly = `(on Where AI falls short) = ${escalated} + ${unresolved}.`;
   return (
     <>
       <Tooltip title={LEGEND_LABEL} arrow>
@@ -176,14 +189,20 @@ export function OutcomeLegend({
         onClose={popover.onClose}
         arrow="top-right"
       >
-        <Stack spacing={1} sx={{ p: 1.5, width: 260 }}>
+        <Stack spacing={1} sx={{ p: 1.5, width: live ? 340 : 260 }}>
           <Typography variant="m3">{LEGEND_LABEL}</Typography>
+          {/* Who decides how a session ended. */}
+          {live && (
+            <Typography variant="s1" color="text.secondary">
+              {intro}
+            </Typography>
+          )}
           {parts.map((part) => (
             <Stack
               key={part.id}
               direction="row"
               spacing={1}
-              alignItems="center"
+              alignItems={live ? "flex-start" : "center"}
             >
               <Swatch color={part.color} />
               <Typography variant="s1" sx={{ fontWeight: 500 }}>
@@ -199,6 +218,22 @@ export function OutcomeLegend({
               </Typography>
             </Stack>
           ))}
+          {live && (
+            <Typography
+              variant="s1"
+              color="text.secondary"
+              data-testid="ended-badly-meaning"
+              sx={{ pt: 1, borderTop: "1px solid", borderColor: "divider" }}
+            >
+              <Box
+                component="span"
+                sx={{ fontWeight: 500, color: "text.primary" }}
+              >
+                Ended badly
+              </Box>{" "}
+              {endedBadly}
+            </Typography>
+          )}
         </Stack>
       </CustomPopover>
     </>

@@ -30,7 +30,16 @@ const field = (key) => ({
 const eligible = (property) => splitEligibility(property).eligible;
 const system = SYSTEM_DIMS.filter((k) => k !== "user_id").map(field);
 
-export default function LiveSplit({ scope, value, onSelect }) {
+// `prefix` names the control ("Split by"); the topic page's group cards
+// pass none and name only the attribute, with no None and no clear.
+export default function LiveSplit({
+  scope,
+  value,
+  onSelect,
+  prefix = "Split by",
+  clearable = true,
+  allowNone = true,
+}) {
   const [anchor, setAnchor] = useState(null);
   const [catalog, setCatalog] = useState(false);
   const open = Boolean(anchor);
@@ -64,7 +73,7 @@ export default function LiveSplit({ scope, value, onSelect }) {
       sx={{ maxWidth: "100%" }}
     >
       <ButtonBase
-        aria-label={`Split by: ${label}`}
+        aria-label={`${prefix || "Attribute"}: ${label}`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => setAnchor(e.currentTarget)}
@@ -84,13 +93,15 @@ export default function LiveSplit({ scope, value, onSelect }) {
           },
         }}
       >
-        <Box
-          component="span"
-          color="text.secondary"
-          sx={{ whiteSpace: "nowrap" }}
-        >
-          Split by
-        </Box>
+        {prefix && (
+          <Box
+            component="span"
+            color="text.secondary"
+            sx={{ whiteSpace: "nowrap" }}
+          >
+            {prefix}
+          </Box>
+        )}
         <Typography
           variant="s1"
           component="span"
@@ -101,7 +112,7 @@ export default function LiveSplit({ scope, value, onSelect }) {
         </Typography>
         <Iconify icon="solar:alt-arrow-down-linear" width={12} />
       </ButtonBase>
-      {value && (
+      {value && clearable && (
         <IconButton
           size="small"
           aria-label="Clear split"
@@ -115,11 +126,13 @@ export default function LiveSplit({ scope, value, onSelect }) {
           anchorEl={anchor}
           open
           onClose={close}
-          MenuListProps={{ "aria-label": "Split by" }}
+          MenuListProps={{ "aria-label": prefix || "Attribute" }}
         >
-          <MenuItem selected={!value} onClick={() => pick(null)}>
-            None
-          </MenuItem>
+          {allowNone && (
+            <MenuItem selected={!value} onClick={() => pick(null)}>
+              None
+            </MenuItem>
+          )}
           {suggested.length > 0 && (
             <Typography
               component="li"
@@ -197,4 +210,7 @@ LiveSplit.propTypes = {
   scope: PropTypes.object.isRequired,
   value: PropTypes.object,
   onSelect: PropTypes.func.isRequired,
+  prefix: PropTypes.string,
+  clearable: PropTypes.bool,
+  allowNone: PropTypes.bool,
 };

@@ -726,6 +726,12 @@ def topic_rows(
                     {"date": point["date"], "value": point["sessions"]}
                     for point in series.get(tid, [])
                 ],
+                # The measure a day over the same 14 days, from the same read:
+                # the Over time view's line over the sparkline's bars.
+                "measure_daily": [
+                    {"date": point["date"], "value": point.get("measure")}
+                    for point in series.get(tid, [])
+                ],
                 "chips": _chips(
                     topic,
                     start=start,
@@ -740,6 +746,10 @@ def topic_rows(
                 "position": getattr(topic, "position", None),
                 "sorting": _sorting(topic),
                 "why": None,
+                # The row's name tooltip ("<description> · 7% of all
+                # sessions") and its New chip ("First seen Nov 26").
+                "description": getattr(topic, "description", "") or "",
+                "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
             }
         )
     if with_why and rows:

@@ -3145,7 +3145,11 @@ export default function LiveInsights({
               explain={view === "hurt" && canReport ? explain : undefined}
               compare={view === "moved" ? compare : undefined}
               onLens={onLens}
-              onSort={() => onView("bars", { sort: "unresolved" })}
+              onSort={
+                onView
+                  ? () => onView("bars", { sort: "unresolved" })
+                  : undefined
+              }
             />
           )}
           {data?.sorting_note && (
@@ -3160,11 +3164,14 @@ export default function LiveInsights({
           )}
         </Box>
       )}
-      <Box sx={{ px: 2, pb: 2 }}>
-        <Button size="small" color="inherit" onClick={() => onView("bars")}>
-          Back to Outcome bars
-        </Button>
-      </Box>
+      {/* On a topic page the view sits in its Explore fold: no way back. */}
+      {onView && (
+        <Box sx={{ px: 2, pb: 2 }}>
+          <Button size="small" color="inherit" onClick={() => onView("bars")}>
+            Back to Outcome bars
+          </Button>
+        </Box>
+      )}
     </Box>
   );
 }
@@ -3174,8 +3181,9 @@ LiveInsights.propTypes = {
   // the server used from their own answer, which can fall back to another.
   measure: PropTypes.object.isRequired,
   view: PropTypes.string.isRequired,
-  // (view, params): shows another view, with page params to set.
-  onView: PropTypes.func.isRequired,
+  // (view, params): shows another view, with page params to set; none on a
+  // topic page's Explore fold, which has no way back.
+  onView: PropTypes.func,
   // (item, action, example, params): opens a topic or a hand-off.
   onOpen: PropTypes.func.isRequired,
   // Split by's property: Who is hit hardest checks it alone.

@@ -1,0 +1,45 @@
+import { create } from "src/utils/zustand";
+import { readTopicFilter } from "./topicSessionsLink";
+
+// What the Sessions and Trace lists' server says about the topic they are
+// filtered to (metadata.topic_filter: its name, how many match, their
+// share, whether it is still sorting), for the "Topic is <name>" bar above
+// the list. Each list writes its own entry from its first page.
+
+export const useTopicFilterMeta = create(() => ({
+  sessions: null,
+  traces: null,
+}));
+
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+/**
+ * The topic filter's meta from a list response, kept only in the shape
+ * the bar reads; null for anything else.
+ */
+export function topicFilterMeta(metadata) {
+  const meta = metadata?.topic_filter;
+  if (!meta || typeof meta !== "object") return null;
+  return {
+    topicId: String(meta.topic_id ?? ""),
+    lens: String(meta.lens ?? ""),
+    name: typeof meta.name === "string" ? meta.name : "",
+    matched: isNumber(meta.matched) ? meta.matched : null,
+    share: isNumber(meta.share) ? meta.share : null,
+    total: isNumber(meta.total_sorted) ? meta.total_sorted : null,
+    truncated: meta.truncated === true,
+    sorting: Boolean(meta.sorting),
+    units:
+      meta.unit_label && typeof meta.unit_label.many === "string"
+        ? meta.unit_label.many
+        : null,
+  };
+}
+
+/** Records a list's topic meta ("sessions" or "traces"). */
+export function setTopicFilterMeta(list, metadata) {
+  useTopicFilterMeta.setState({ [list]: topicFilterMeta(metadata) });
+}
+
+/** The list request's `topic` parameter from an address, or null. */
+export const topicParamOf = (search) => readTopicFilter(search)?.param ?? null;

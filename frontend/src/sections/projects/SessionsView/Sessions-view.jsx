@@ -28,6 +28,7 @@ import { useObserveHeader } from "src/sections/project/context/ObserveHeaderCont
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
+import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
@@ -1196,6 +1197,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
         />
       </Suspense>
+
+      {/* Opened from a topic: "Topic is <name> ×", its count and the way
+          back to the topic page. */}
+      {!isUserMode && <TopicFilterBar list="sessions" />}
 
       {/* Filter chips. Inject `display_name` so chips render the column's
           human-readable label instead of the raw snake_case / UUID id. */}

@@ -539,6 +539,49 @@ def test_the_page_names_its_compare_window_and_series_span(observe_project, conf
     assert result["outcome_labels"] is None
 
 
+def test_each_day_counts_the_units_that_ended_badly(
+    observe_project, config, monkeypatch
+):
+    asked = []
+
+    def daily(project, lens, topic_ids, *, window, measure_id, unit_ids):
+        asked.append(measure_id)
+        share = 0.25 if measure_id == "ended_badly" else 0.75
+        return {
+            str(topic_ids[0]): [
+                {"date": "2026-11-30", "sessions": 8, "measure": share},
+                {"date": "2026-12-01", "sessions": 0, "measure": None},
+            ]
+        }
+
+    analytics = types.SimpleNamespace(
+        topic_rows=lambda *args, **kwargs: [],
+        daily=daily,
+        compare_window=lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        topic_detail,
+        "_optional",
+        lambda name: analytics if name == "analytics" else None,
+    )
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 4)
+
+    result = read(observe_project, refunds, measure_id="resolution_rate")
+
+    # The page's own measure, then Ended badly for the count beside it.
+    assert asked == ["resolution_rate", "ended_badly"]
+    assert result["series"][0]["measure"] == pytest.approx(0.75)
+    assert result["series"][0]["ended_badly"] == 2
+    assert result["series"][1]["ended_badly"] is None
+
+    # On Ended badly itself the same read gives the count.
+    asked.clear()
+    result = read(observe_project, refunds, measure_id="ended_badly")
+    assert asked == ["ended_badly"]
+    assert result["series"][0]["ended_badly"] == 2
+
+
 def test_outcome_labels_come_in_the_project_words(observe_project, config, monkeypatch):
     asked = []
     words = {

@@ -44,6 +44,9 @@ import { Choice, ScopeFilter } from "../TopicsScope";
 import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
+import { topicListName, topicSessionsLink } from "../topicSessionsLink";
+import { runTopicEdit } from "../topic/topicEdits";
+import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
@@ -71,6 +74,7 @@ import {
   measureMenu,
   liveSorts,
   overviewCall,
+  crossesLenses,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
@@ -194,6 +198,25 @@ function countText(config, view) {
     return `Filtered · ${compactCount(matched)} of ${units(all)}`;
   if (!view.filtered && Number.isFinite(all)) return units(all);
   return week && `${week} · last 7 days`;
+}
+
+// The first sort's line: "Sorting the last 30 days · 23% · 8 of 50
+// sessions".
+function backfillLine(config) {
+  const words = unitWords(config);
+  const { done = 0, total } = config.backfill ?? {};
+  if (!total) return "Sorting the last 30 days";
+  const pct = Math.round((100 * Math.min(done, total)) / total);
+  return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
+}
+
+// The message when the first sort finishes.
+function finishedLine(config) {
+  const words = unitWords(config);
+  const sorted = config.coverage?.sessions_sorted ?? config.backfill?.done;
+  return Number.isFinite(sorted)
+    ? `Sorting finished. All ${asNumber(sorted)} ${words.many} are in topics.`
+    : `Sorting finished. All ${words.many} are in topics.`;
 }
 
 // The one line of status on the toolbar: a coloured dot and the count
@@ -455,6 +478,7 @@ function liveMenuItems({
       disabled: !onExport,
       onClick: onExport,
     },
+    // The same list as JSON from the API: a curl with your API keys.
     {
       id: "api",
       label: "Copy API call",
@@ -491,6 +515,14 @@ export default function LiveDashboard(props) {
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
+  // When the first sort finishes: "Sorting finished. All N sessions are in
+  // topics."
+  const wasSorting = useRef(config.status === "backfilling");
+  useEffect(() => {
+    if (wasSorting.current && config.status === "live")
+      enqueueSnackbar(finishedLine(config), { variant: "success" });
+    wasSorting.current = config.status === "backfilling";
+  }, [config]);
   if (selection.missing)
     return (
       <Alert
@@ -534,6 +566,12 @@ export default function LiveDashboard(props) {
         <Iconify icon="solar:widget-4-linear" width={28} />
         <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
           Finding your first topics
+        </Typography>
+        <Typography variant="s1" color="text.secondary">
+          Topics is on. Sorting the last 30 days; this page fills in as it goes.
+        </Typography>
+        <Typography variant="s1" data-testid="backfill-progress">
+          {backfillLine(config)}
         </Typography>
         <Typography variant="s1" color="text.secondary">
           You can leave this page while sorting continues.
@@ -880,8 +918,16 @@ function ReadyDashboard({
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
-  const topicPath = (topic) =>
-    liveTopicPath({ ...scope, basic, cohort }, topic);
+  const crossScope = {
+    project_id: projectId,
+    start: scope.start,
+    end: scope.end,
+    filters: scope.filters,
+  };
+  const crossable = crossesLenses(lenses, scope);
+  // A topic's page, or one of its conversations on it.
+  const topicPath = (topic, example) =>
+    liveTopicPath({ ...scope, basic, cohort }, topic, undefined, example);
   // Any filter on, dates included, starts a new explanation instead of
   // opening the saved one; the lead card names its button by the same rule.
   const narrowed = filters.length > 0;
@@ -917,6 +963,29 @@ function ReadyDashboard({
     check: (topic) => open(topic, "fix"),
     // Explain in Reports: the topic page hands its sessions to a report.
     report: (topic) => open(topic, "report"),
+    // Its sessions in Sessions (Trace for traces), filtered to the topic.
+    listName: topicListName(config.unit),
+    sessions: (topic) =>
+      topicSessionsLink({
+        projectId,
+        unit: config.unit,
+        lens: lensId,
+        topicId: topic.id,
+        name: topic.name,
+        back: topicPath(topic),
+      }),
+    // Rename, merge or split…: the topic page with its ⋯ menu open.
+    edit: canWrite ? (topic) => open(topic, "edit") : undefined,
+    hide: canWrite
+      ? (topic) =>
+          runTopicEdit({
+            client,
+            projectId,
+            lens: lensId,
+            body: { op: "hide", topic_ids: [topic.id] },
+            message: `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
+          })
+      : undefined,
   };
   const jump = () => {
     section.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -924,9 +993,11 @@ function ReadyDashboard({
   };
   const model = { ...source, splits: columns, source: "live", basic };
   const download = () => {
+    // topics-<project>-<grouping>.csv: the hub frame has read the project.
+    const project = client.getQueryData(projectDetailQueryKey(projectId));
     saveCsv(
       liveCsv(model, shown, scope),
-      topicsCsvName(null, projectId, lensId),
+      topicsCsvName(project?.data?.result?.name, projectId, lensId),
     );
     enqueueSnackbar(`Exported ${formatCount(shown.length)} topics`, {
       variant: "success",
@@ -1009,7 +1080,17 @@ function ReadyDashboard({
         measure={reading ?? { id: measure, unit: "pct" }}
         view={view}
         onView={chooseView}
-        onOpen={open}
+        // An Explore view opens the topic with its Explore fold open; from
+        // Evals vs users, at "Did your evals notice?". A row's own action
+        // (Fix plan, a report with its question) goes as it is.
+        onOpen={(t, action, example, more) =>
+          open(
+            t,
+            action ?? (view === "evals" ? "evals" : "explore"),
+            example,
+            more,
+          )
+        }
         split={view === "hurt" ? split : null}
         onSplit={setSplit}
         compare={{
@@ -1114,6 +1195,8 @@ function ReadyDashboard({
           handoffs={handoffs}
           releases={releases}
           highlight={hovered}
+          noProblem={!query && lensId === "short" ? source?.no_problem : null}
+          crossScope={crossable ? crossScope : null}
         />
         {topicQuery(query) && (
           <Typography
@@ -1274,7 +1357,7 @@ function ReadyDashboard({
             onReview={() => setReview(true)}
             onExport={exportable ? download : undefined}
             onAlerts={() => navigate(paths.dashboard.alerts)}
-            onCopyApi={grid && lens ? copyApi : undefined}
+            onCopyApi={grid && lens && source ? copyApi : undefined}
           />
         </Stack>
       </Stack>

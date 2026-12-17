@@ -17,6 +17,7 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
@@ -158,7 +159,11 @@ const setup = ({
   liveCohorts,
   client = newClient(),
 } = {}) => {
-  return render(
+  return render(page({ entry, config, liveCohorts, client }));
+};
+// The page as setup renders it, to render again with a new config.
+function page({ entry = "/", config, liveCohorts, client }) {
+  return (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[entry]}>
@@ -181,9 +186,9 @@ const setup = ({
           </Routes>
         </MemoryRouter>
       </ThemeProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-};
+}
 
 const table = () =>
   screen.findAllByRole("link", { name: /^Refunds/ }, { timeout: 8000 });
@@ -848,6 +853,30 @@ describe("a scope with no sessions", () => {
     const empty = within(message.parentElement);
     expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+  });
+});
+
+describe("the first sort", () => {
+  it("says once when the first sort finishes", () => {
+    enqueueSnackbar.mockClear();
+    const client = newClient();
+    const sorting = { status: "backfilling", backfill: { done: 8, total: 50 } };
+    const view = setup({ client, config: sorting });
+    const finished = () =>
+      enqueueSnackbar.mock.calls.filter(([message]) =>
+        String(message).startsWith("Sorting finished"),
+      );
+    expect(finished()).toHaveLength(0);
+    view.rerender(page({ client, config: {} }));
+    expect(finished()).toEqual([
+      [
+        "Sorting finished. All 508 sessions are in topics.",
+        { variant: "success" },
+      ],
+    ]);
+    // A later config read, still live, says nothing more.
+    view.rerender(page({ client, config: { coverage_rate: 0.9 } }));
+    expect(finished()).toHaveLength(1);
   });
 });
 

@@ -103,6 +103,10 @@ import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
+  setTopicFilterMeta,
+  topicParamOf,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
   skillsColumnDef,
   SkillAgentCell,
   TracePageSkillsProbe,
@@ -379,9 +383,13 @@ const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
     params,
     signal,
-  }).then((response) =>
-    parseAxiosResult(response, parseTraceObserveListResponse),
-  );
+  }).then((response) => {
+    // A list narrowed to a topic: the server names the topic back beside
+    // the typed page, for the bar above the list.
+    if (params.topic)
+      setTopicFilterMeta("traces", response?.data?.result?.metadata);
+    return parseAxiosResult(response, parseTraceObserveListResponse);
+  });
 
 const TraceGrid = React.forwardRef(
   (
@@ -623,6 +631,15 @@ const TraceGrid = React.forwardRef(
         setContinuationNotice(null);
       }
     }, [continuationNotice, gridRef]);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's traces and names it back. Read from the
+    // address on each render (the grid re-renders through its URL state).
+    const topicParam = projectId
+      ? topicParamOf(globalThis.location?.search)
+      : null;
+    useEffect(() => {
+      setTopicFilterMeta("traces", null);
+    }, [topicParam]);
     const selectionQueryKey = useMemo(
       () =>
         JSON.stringify({
@@ -636,6 +653,7 @@ const TraceGrid = React.forwardRef(
           showErrors,
           compareType,
           listSortKey,
+          topic: topicParam,
         }),
       [
         filters,
@@ -648,6 +666,7 @@ const TraceGrid = React.forwardRef(
         showErrors,
         compareType,
         listSortKey,
+        topicParam,
       ],
     );
     const filterRequestKey = useMemo(
@@ -906,6 +925,7 @@ const TraceGrid = React.forwardRef(
                   // traces turned off since this datasource was built.
                   ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({

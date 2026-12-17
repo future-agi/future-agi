@@ -23,6 +23,12 @@ import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
 import LiveTopicDetail from "../LiveTopicDetail";
+import {
+  brokeReason,
+  chartPeriod,
+  silentTip,
+  storyOrder,
+} from "../topicPageModel";
 
 const h = vi.hoisted(() => ({
   mode: "model",
@@ -43,6 +49,8 @@ const h = vi.hoisted(() => ({
   edit: vi.fn(),
   undo: vi.fn(),
   live: vi.fn(),
+  alerts: vi.fn(),
+  fold: vi.fn(),
   filterMounts: 0,
 }));
 vi.mock("../../api/configApi", () => ({
@@ -58,9 +66,13 @@ vi.mock("../../api/configApi", () => ({
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: h.whyOn, projectId: "p1" }),
 }));
-vi.mock("../../api/topicApi", () => ({
+// The page's reads are stubbed; a picked "Which groups" card reads nothing
+// here, and the error helpers stay real.
+vi.mock("../../api/topicApi", async (importOriginal) => ({
+  ...(await importOriginal()),
   useTopicDetail: h.detail,
   fetchTopicUnits: h.units,
+  useTopicConcentration: () => ({}),
 }));
 // The reads are stubbed; the error helpers stay real, as the edit messages
 // read them.
@@ -74,6 +86,11 @@ vi.mock("../../api/editsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   postTopicEdit: (...args) => h.edit(...args),
   undoTopicEdit: (...args) => h.undo(...args),
+}));
+// The alert view's read of the topic's alerts.
+vi.mock("../../api/alertsApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useTopicAlerts: (...args) => h.alerts(...args),
 }));
 // The merge picker's list of the lens's topics.
 vi.mock("../../live/liveApi", () => ({
@@ -98,6 +115,13 @@ vi.mock("../loop/LiveCloseLoop", () => ({
   },
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));
+// The Explore fold has its own tests; here, only what the page asks of it.
+vi.mock("../TopicExploreFold", () => ({
+  default: (props) => {
+    h.fold(props);
+    return <section aria-label="Explore this topic" />;
+  },
+}));
 vi.mock("../../../why/TopicWhyButton", () => ({
   default: (props) => {
     h.why(props);
@@ -280,19 +304,22 @@ function mount({
   example,
   client,
   action,
+  lens = "want",
+  topicId = "t1",
+  measure = lens === "short" ? "ended_badly" : "resolution_rate",
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
   const url = liveTopicPath(
     {
       project_id: "p1",
-      lens: "want",
-      measure: "resolution_rate",
+      lens,
+      measure,
       compare: "prev7",
       cohort,
       start,
       end,
     },
-    { id: "t1", ...(goal != null ? { goal } : {}) },
+    { id: topicId, ...(goal != null ? { goal } : {}) },
     action,
     example,
   );
@@ -463,7 +490,8 @@ describe("live topic page header", () => {
       }),
     });
     mount();
-    expect(screen.getByText("Sorting")).toBeVisible();
+    // The design's chip: "Sorting 30 days".
+    expect(screen.getByText("Sorting 30 days")).toBeVisible();
     expect(screen.getByText("From Reports")).toBeVisible();
     expect(screen.queryByText("Alert on")).toBeNull();
   });
@@ -633,7 +661,8 @@ describe("live topic page header", () => {
       },
       dateOption: "7D",
       window: [start, range.end],
-      label: "Refund status",
+      // The scope as the design names it.
+      label: "Topic is Refund status · 12,480 sessions",
       source: "Topics",
       back: {
         label: "Back to topic",
@@ -857,7 +886,35 @@ describe("live topic facts", () => {
     });
     mount();
     expect(screen.queryByText("Live")).toBeNull();
-    expect(screen.getByText("Sorting")).toBeVisible();
+    expect(screen.getByText("Sorting 30 days")).toBeVisible();
+  });
+
+  it("shows a topic still sorting as its progress, with Back and Remove", async () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          sessions: 340,
+          chips: ["sorting", "from_reports"],
+          sorting: { done: 23, total: 100, pct: 0.23 },
+        },
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sorting this topic" });
+    expect(within(card).getByText("340 sessions match so far")).toBeVisible();
+    expect(within(card).getByText("23%")).toBeVisible();
+    // Its numbers wait for the sort to finish.
+    expect(screen.queryByRole("region", { name: "Topic metrics" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Back" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove topic" }));
+    await waitFor(() =>
+      expect(h.edit).toHaveBeenCalledWith({
+        project_id: "p1",
+        lens: "want",
+        op: "hide",
+        topic_ids: ["t1"],
+      }),
+    );
   });
 
   it("leaves the share out when the server has none", () => {
@@ -880,15 +937,43 @@ describe("live topic facts", () => {
     expect(screen.queryByText("Alert on")).toBeNull();
   });
 
-  it("opens the alert editor from the Alert on chip", () => {
+  // The design's alert view, then Edit alert opens the editor.
+  it("shows the alert from the Alert on chip, and edits it from there", () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { chips: ["got_worse"] },
         alert: { id: "a1", status: "on" },
       }),
     });
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a1",
+            kind: "measure_below",
+            measure: "resolution_rate",
+            threshold: 0.85,
+            status: "on",
+            frequency_min: 60,
+            send_to: { slack: true, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
     mount();
     fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(
+      within(view).getByText("Resolution rate below 85%"),
+    ).toBeInTheDocument();
+    expect(
+      within(view).getByText("Slack, ops@example.com"),
+    ).toBeInTheDocument();
+    expect(within(view).getByText("On · hourly")).toBeInTheDocument();
+    expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
+      "61% · alert at 85%",
+    );
+    fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
     expect(search().get("action")).toBe("watch");
   });
 
@@ -1324,6 +1409,79 @@ describe("live topic chart", () => {
     expect(period.worse).toBeUndefined();
   });
 
+  it("captions a move with the release it followed", () => {
+    mount();
+    const props = h.chart.mock.calls.at(-1)[0];
+    expect(props.period.tip).toContain(
+      "Resolution rate fell from 92% to 61% after Prompt v2.4 on Nov 24.",
+    );
+    expect(props.title).toBe("Resolution rate over time");
+    expect(props.lineName).toBe("Resolved");
+    expect(
+      chartPeriod(
+        { label: "Ended badly", unit: "pct", value: 0.2, previous: 0.2 },
+        "the previous 7 days",
+      ).tip,
+    ).toBe("20% over the previous 7 days, then 20% over this time range.");
+  });
+
+  it("draws an alert's line on the chart", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        alert: {
+          id: "a1",
+          threshold: 0.85,
+          measure: "resolution_rate",
+          kind: "measure_below",
+          status: "on",
+        },
+      }),
+    });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].threshold).toEqual({
+      value: 0.85,
+      label: "Alert below 85%",
+    });
+  });
+
+  it("draws no alert line for a muted alert or another kind", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        alert: {
+          id: "a1",
+          threshold: 50,
+          measure: "resolution_rate",
+          kind: "volume_jump",
+          status: "on",
+        },
+      }),
+    });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
+  });
+
+  it("draws any rate over time, not only the resolution rate", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        metrics: metrics.map((cell) =>
+          cell.id === "measure" ? { ...cell, label: "Ended badly" } : cell,
+        ),
+      }),
+    });
+    mount({ measure: "ended_badly" });
+    const props = h.chart.mock.calls.at(-1)[0];
+    expect(props.title).toBe("Ended badly over time");
+    expect(props.lineName).toBe("Ended");
+  });
+
+  it("orders a falls-short story by lens, as the design does", () => {
+    expect(storyOrder("silent", "short")[0]).toBe("bd");
+    expect(storyOrder("falls_short", "short")[0]).toBe("loop");
+    expect(storyOrder("concentrated", "short")[0]).toBe("loop");
+    expect(storyOrder("concentrated", "want")[0]).toBe("time");
+    expect(storyOrder("default", "want")[0]).toBe("time");
+  });
+
   it("labels the chart with the server's days, whatever the time range", () => {
     h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
     mount({ start: "2026-12-01T00:00:00.000Z" });
@@ -1366,10 +1524,45 @@ describe("live topic chart", () => {
       name: "Resolution rate over time",
     });
     const plan = screen.getByRole("region", { name: "Close the loop" });
-    const where = screen.getByRole("heading", { name: "Plan" });
+    const where = screen.getByRole("group", { name: "Plan" });
     expect(after(chart, plan)).toBe(true);
     expect(after(plan, where)).toBe(true);
   });
+
+  // The design (topic.js) leads a topic of Where AI falls short with Close
+  // the loop, then the breakdown, then the chart.
+  it.each(["concentrated", "falls_short"])(
+    "leads a %s topic of Where AI falls short with Close the loop",
+    (story) => {
+      const concentration = [
+        {
+          property: { key: "plan", label: "Plan" },
+          kind: "incidence",
+          values: [{ label: "free", sessions: 40, value: 0.5, worse: true }],
+        },
+      ];
+      h.detail.mockReturnValue({
+        data: detail({
+          topic: { lens: "short", name: "Said done but the tool failed" },
+          lens: { id: "short", name: "Where AI falls short" },
+          concentration,
+          story,
+        }),
+      });
+      mount({ lens: "short" });
+      const after = (a, b) =>
+        Boolean(
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      const plan = screen.getByRole("region", { name: "Close the loop" });
+      const where = screen.getByRole("region", { name: "Breakdown" });
+      const chart = screen.getByRole("region", {
+        name: "Resolution rate over time",
+      });
+      expect(after(plan, where)).toBe(true);
+      expect(after(where, chart)).toBe(true);
+    },
+  );
 
   it.each(["concentrated", "falls_short"])(
     "puts the chart and Close the loop before the breakdown on a %s topic",
@@ -1412,7 +1605,7 @@ describe("live topic chart", () => {
     const chart = screen.getByRole("region", {
       name: "Resolution rate over time",
     });
-    const where = screen.getByRole("heading", { name: "Plan" });
+    const where = screen.getByRole("group", { name: "Plan" });
     expect(
       where.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -1457,23 +1650,57 @@ describe("live topic breakdown", () => {
     expect(
       within(card).getByRole("button", { name: "Which groups" }),
     ).toHaveAttribute("aria-pressed", "true");
-    // An incidence card says what its share is, and gives the answer.
+    // An incidence card says what its share is, and gives the answer, the
+    // worse value in red, as bars.
     expect(
       within(card).getByText(
-        "Share of each value’s sessions that are in this topic",
+        "Share of each value’s sessions that hit this, by group",
       ),
     ).toBeVisible();
-    expect(within(card).getByText("v2.4 12% vs 4%")).toBeVisible();
+    expect(within(card).getByTestId("group-answer")).toHaveTextContent(
+      "v2.4 12% vs 4%",
+    );
+    const group = within(card).getByRole("group", { name: "Prompt version" });
+    expect(within(group).getByText("v2.4")).toBeVisible();
+    expect(within(group).getByText("v2.3")).toBeVisible();
+    // The gap is a "+N" chip: red at 5 points or more over the average.
     fireEvent.click(
       within(card).getByRole("button", { name: "What users did" }),
     );
     expect(within(card).getByText("Re-asked")).toBeVisible();
-    expect(within(card).getByText("7 points above average")).toBeVisible();
-    expect(within(card).getByText("Same as average")).toBeVisible();
+    expect(within(card).getByText("+7")).toBeVisible();
+    expect(within(card).getByText("±0")).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
     expect(
       within(card).getByText("Said it was done but the tool failed"),
     ).toBeVisible();
+  });
+
+  it("opens the linked topic from a Falls short row", () => {
+    h.detail.mockReturnValue({ data: detail({ cross_lens }) });
+    mount();
+    const card = screen.getByRole("region", { name: "Breakdown" });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: /Said it was done but the tool failed/,
+      }),
+    );
+    expect(pathname()).toBe("/dashboard/insights/p1/topics/short/s1");
+  });
+
+  it("names the No errors chip from what users did", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: ["silent_failure"], silent_failure: true },
+        signals,
+        story: "silent",
+      }),
+    });
+    mount();
+    expect(silentTip(signals, "sessions")).toBe(
+      "No errors in Error Feed, but 16% of users asked again",
+    );
+    expect(screen.getByText("No errors")).toBeVisible();
   });
 
   it("opens a silent failure's breakdown on what users did", () => {
@@ -1510,15 +1737,16 @@ describe("live topic conversations", () => {
       within(section).getByText("free").closest(".MuiChip-root"),
     ).toHaveAttribute("title", "Plan: free");
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    // "Broke here" says why, as the design's tooltip does.
     expect(
       within(section)
         .getByText("Your refund was issued.")
-        .closest("[title='Broke here']"),
+        .closest("[title='Broke here: this reply did not do what was asked']"),
     ).not.toBeNull();
     // A resolved conversation shows its last reply, untinted.
     expect(within(section).getByText("Refund confirmed")).toBeVisible();
     const last = within(section).getByText("It reached your card on Monday.");
-    expect(last.closest("[title='Broke here']")).toBeNull();
+    expect(last.closest("[title^='Broke here']")).toBeNull();
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
@@ -1621,8 +1849,9 @@ describe("live topic conversations", () => {
       ],
     };
     mount();
+    const conversations = screen.getByRole("region", { name: "Conversations" });
     expect(
-      screen.getByText("Returned").closest(".MuiChip-root"),
+      within(conversations).getByText("Returned").closest(".MuiChip-root"),
     ).not.toBeNull();
     // The subtopic's bar reads its outcomes in the same words.
     expect(
@@ -1670,10 +1899,11 @@ describe("live topic conversations", () => {
       },
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    // Titled "<Session> <id>", as the design does.
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
     expect(
       within(drawer)
-        .getByRole("link", { name: "Open in Observe" })
+        .getByRole("link", { name: "Open this session in Observe" })
         .getAttribute("href"),
     ).toBe("/dashboard/observe/p1/llm-tracing?tab=traces");
     fireEvent.click(
@@ -1706,16 +1936,134 @@ describe("live topic conversations", () => {
       },
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
     expect(
       within(drawer).queryByRole("button", { name: "Remove from topic" }),
     ).toBeNull();
     // A trace-only conversation still opens in Observe.
     expect(
       within(drawer)
-        .getByRole("link", { name: "Open in Observe" })
+        .getByRole("link", { name: "Open this session in Observe" })
         .getAttribute("href"),
     ).toBe("/dashboard/observe/p1/trace/tr1");
+  });
+
+  it("heads the transcript with its outcome, topic, attributes and turns", () => {
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "unresolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        chips: [
+          { key: "prompt_version", label: "Prompt version", value: "v2.4" },
+          { key: "plan", label: "Plan", value: "free" },
+        ],
+        timeline: [
+          { turn: 1, role: "user", status: "ok" },
+          { turn: 1, role: "tool", status: "error" },
+          { turn: 1, role: "agent", status: "broke" },
+        ],
+        turns: [
+          { index: 0, role: "user", text: "Where is my refund?" },
+          {
+            index: 1,
+            role: "tool",
+            text: "pending",
+            tool: { name: "refund.status", status: "error" },
+          },
+          { index: 2, role: "agent", text: "It is done.", broke: true },
+        ],
+        links: { session_url: null, trace_url: null },
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    expect(within(drawer).getByText("Unresolved")).toBeVisible();
+    expect(within(drawer).getByText("Refund status")).toBeVisible();
+    expect(within(drawer).getByText("v2.4 +1")).toBeVisible();
+    const strip = within(drawer).getByTestId("transcript-timeline");
+    expect(strip.children).toHaveLength(3);
+    expect(strip.children[2]).toHaveAttribute("data-status", "broke");
+    expect(within(drawer).getByText("Broke here")).toBeVisible();
+    expect(
+      brokeReason({ role: "agent" }, [{ role: "tool", text: "pending" }]),
+    ).toBe("the agent said it was done, but the tool reply says otherwise");
+  });
+
+  it("shows how many more ended badly under a transcript that broke", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        series: series.map((point, i) => ({
+          ...point,
+          ended_badly: i < 7 ? 10 : 20,
+        })),
+        topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
+      }),
+    });
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "unresolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [
+          { index: 0, role: "user", text: "Where is my refund?" },
+          { index: 1, role: "agent", text: "It is done.", broke: true },
+        ],
+        links: {},
+      },
+    });
+    mount({ example: "u1" });
+    const card = screen.getByRole("region", { name: "Ended badly" });
+    // This week: the last 7 days, 20 a day.
+    expect(within(card).getByText("140")).toBeVisible();
+    expect(within(card).getByTestId("ended-badly-release")).toBeTruthy();
+    expect(
+      within(card).getByRole("button", { name: "Fix plan" }),
+    ).toBeVisible();
+  });
+
+  it("opens every conversation in Sessions with the topic as its filter", () => {
+    const TID = "8f3a51c2-0000-4000-8000-000000000001";
+    h.examples = EXAMPLES;
+    h.detail.mockReturnValue({ data: detail({ topic: { id: TID } }) });
+    mount({ topicId: TID });
+    const all = screen.getByRole("link", { name: "All 12.5k" });
+    const url = new URL(all.getAttribute("href"), "https://x.invalid");
+    expect(url.pathname).toBe("/dashboard/observe/p1/sessions");
+    expect(url.searchParams.get("topic")).toBe(`want:${TID}`);
+    expect(url.searchParams.get("topicName")).toBe("Refund status");
+    expect(url.searchParams.get("topicBack")).toContain(
+      `/dashboard/insights/p1/topics/want/${TID}`,
+    );
+  });
+
+  it("opens a sub-topic's sessions as Topic › sub-topic, red when worse", () => {
+    const TID = "8f3a51c2-0000-4000-8000-000000000001";
+    const SID = "8f3a51c2-0000-4000-8000-000000000002";
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { id: TID },
+        subtopics: [
+          {
+            id: SID,
+            name: "Late refund",
+            sessions: 400,
+            outcomes: { resolved: 100, unresolved: 300 },
+            measure: { value: 0.25 },
+            worse: true,
+          },
+        ],
+      }),
+    });
+    mount({ topicId: TID });
+    const card = screen.getByRole("region", { name: "Sub-topics" });
+    const row = within(card).getByRole("link", { name: /Late refund/ });
+    expect(row).toHaveAttribute("data-worse", "true");
+    const url = new URL(row.getAttribute("href"), "https://x.invalid");
+    expect(url.searchParams.get("topic")).toBe(`want:${SID}`);
+    expect(url.searchParams.get("topicName")).toBe(
+      "Refund status › Late refund",
+    );
   });
 
   it("shows a conversation with no stored transcript as empty, with no retry", () => {
@@ -1725,7 +2073,7 @@ describe("live topic conversations", () => {
       refetch: vi.fn(),
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
     expect(
       within(drawer).getByText("No retained transcript"),
     ).toBeInTheDocument();
@@ -1744,7 +2092,7 @@ describe("live topic conversations", () => {
       refetch,
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Conversation" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
     expect(
       within(drawer).getByText("Conversation unavailable"),
     ).toBeInTheDocument();
@@ -1915,5 +2263,83 @@ describe("live topic scope controls", () => {
       "t1",
       expect.not.objectContaining({ cohort: expect.anything() }),
     );
+  });
+});
+
+describe("live topic why it happens", () => {
+  const CAUSE = {
+    text: "The agent says a refund is done before the tool confirms it.",
+    evidence: [
+      { quote: "It is done.", unit_id: "u1" },
+      { quote: "Your refund was issued.", unit_id: "u2" },
+      { quote: "A third quote is left out.", unit_id: "u3" },
+    ],
+    fix: "Wait for the refund tool before saying it is done.",
+  };
+
+  it("leads with the saved explanation, then two quotes and the fix", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4 changed the refund reply",
+          },
+          root_cause: CAUSE,
+        },
+      }),
+    });
+    mount();
+    const why = screen.getByRole("region", { name: "Why it happens" });
+    expect(within(why).getByTestId("why-lead")).toHaveTextContent(
+      "Prompt v2.4 changed the refund reply",
+    );
+    expect(within(why).getByRole("link", { name: "See why" })).toBeVisible();
+    expect(within(why).getAllByTestId("why-quote")).toHaveLength(2);
+    expect(within(why).getByText(/Wait for the refund tool/)).toBeVisible();
+    fireEvent.click(
+      within(why).getByRole("button", {
+        name: "Open the conversation quoted as #2",
+      }),
+    );
+    expect(search().get("example")).toBe("u2");
+  });
+
+  it("states the reported cause when no explanation is saved", () => {
+    h.whyOn = false;
+    h.detail.mockReturnValue({
+      data: detail({ topic: { root_cause: CAUSE } }),
+    });
+    mount();
+    const why = screen.getByRole("region", { name: "Why it happens" });
+    expect(within(why).getByTestId("why-lead")).toHaveTextContent(CAUSE.text);
+    expect(within(why).queryByRole("link", { name: "See why" })).toBeNull();
+  });
+});
+
+describe("live topic hand-offs from the Topics tab", () => {
+  it("opens the Explore fold at the evals view from ?action=evals", () => {
+    mount({ action: "evals" });
+    expect(h.fold).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focus: "evals" }),
+    );
+    // Kept once, then taken off the address.
+    expect(search().has("action")).toBe(false);
+  });
+
+  it("keeps the Explore fold shut on a plain visit", () => {
+    mount();
+    expect(h.fold).toHaveBeenLastCalledWith(
+      expect.objectContaining({ focus: null }),
+    );
+  });
+
+  it("opens the ⋯ menu on its changes from ?action=edit", async () => {
+    mount({ action: "edit" });
+    expect(
+      await screen.findByRole("menuitem", { name: "Rename" }),
+    ).toBeVisible();
+    expect(search().has("action")).toBe(false);
   });
 });

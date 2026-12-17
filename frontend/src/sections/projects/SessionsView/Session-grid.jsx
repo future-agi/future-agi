@@ -66,6 +66,10 @@ import {
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import {
+  setTopicFilterMeta,
+  topicParamOf,
+} from "src/sections/topics/explore/topicFilterStore";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -375,6 +379,13 @@ const SessionGrid = React.forwardRef(
         .map(({ colId, sort }) => ({ column_id: colId, direction: sort }));
       setSortSignature(JSON.stringify(nextSortModel));
     }, []);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's sessions and names it back. Read from the
+    // address on each render (the grid re-renders on every address change,
+    // through its URL state).
+    const topicParam = userIdForUserMode
+      ? null
+      : topicParamOf(globalThis.location?.search);
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -385,6 +396,7 @@ const SessionGrid = React.forwardRef(
           dateInterval: dateInterval || null,
           pageSize,
           sortSignature,
+          topic: topicParam,
         }),
       [
         dateInterval,
@@ -394,6 +406,7 @@ const SessionGrid = React.forwardRef(
         workspaceId,
         userIdForUserMode,
         sortSignature,
+        topicParam,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -456,6 +469,7 @@ const SessionGrid = React.forwardRef(
                 dateInterval: dateInterval || null,
                 sort: sortParams,
                 pageSize: requestPageSize,
+                topic: topicParam,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -474,6 +488,7 @@ const SessionGrid = React.forwardRef(
                   sort_params: JSON.stringify(sortParams),
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -663,6 +678,9 @@ const SessionGrid = React.forwardRef(
               params.api.totalRowCountIsLowerBound =
                 totalState.totalRowCountIsLowerBound;
               useSessionsGridStore.setState(totalState);
+              // The topic the server filtered to, for the bar above.
+              if (pageNumber === 0)
+                setTopicFilterMeta("sessions", topicParam ? metadata : null);
 
               const discoveredRowCount = publishPage({
                 request,

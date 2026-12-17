@@ -1,0 +1,144 @@
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+import TopicFilterBar from "../TopicFilterBar";
+import { setTopicFilterMeta, topicFilterMeta } from "../topicFilterStore";
+import { topicSessionsLink } from "../topicSessionsLink";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+
+const theme = createTheme({ palette: palette("light"), typography });
+const TID = "8f3a51c2-0000-4000-8000-000000000001";
+const link = topicSessionsLink({
+  projectId: "p1",
+  unit: "sessions",
+  lens: "want",
+  topicId: TID,
+  name: "Refund status",
+  back: `/dashboard/insights/p1/topics/want/${TID}?start=a`,
+});
+
+function Where() {
+  const { search } = useLocation();
+  return <output data-testid="where">{search}</output>;
+}
+
+function mount(url = link) {
+  // The bar reads the browser's address first, as the app's router keeps it.
+  window.history.pushState({}, "", url);
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="*"
+            element={
+              <>
+                <TopicFilterBar list="sessions" />
+                <Where />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+}
+
+afterEach(() => {
+  act(() => setTopicFilterMeta("sessions", null));
+  window.history.pushState({}, "", "/");
+  vi.clearAllMocks();
+});
+
+describe("the topic filter over Sessions", () => {
+  it("says which topic, how many and their share, with the way back", () => {
+    act(() =>
+      setTopicFilterMeta("sessions", {
+        topic_filter: {
+          topic_id: TID,
+          lens: "want",
+          name: "Refund status",
+          matched: 3920,
+          share: 0.07,
+          total_sorted: 56000,
+          truncated: false,
+          sorting: false,
+          unit_label: { one: "session", many: "sessions" },
+        },
+      }),
+    );
+    mount();
+    expect(screen.getByText("Topic is Refund status")).toBeVisible();
+    expect(screen.getByTestId("topic-filter-count")).toHaveTextContent(
+      "3,920 sessions · 7%",
+    );
+    const back = screen.getByRole("link", { name: "Back to topic" });
+    expect(back).toHaveAttribute(
+      "href",
+      `/dashboard/insights/p1/topics/want/${TID}?start=a`,
+    );
+    expect(screen.getByRole("link", { name: "Open topic" })).toBeVisible();
+  });
+
+  it("removes the filter from its chip, and says so", () => {
+    mount();
+    fireEvent.click(screen.getByTestId("CancelIcon"));
+    expect(screen.getByTestId("where").textContent).toBe("?tab=sessions");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Topic filter removed", {
+      variant: "info",
+    });
+  });
+
+  it("waits while the topic still sorts, with Show all sessions", () => {
+    act(() =>
+      setTopicFilterMeta("sessions", {
+        topic_filter: { name: "Refund status", sorting: true, matched: 0 },
+      }),
+    );
+    mount();
+    expect(screen.getByTestId("topic-filter-sorting")).toHaveTextContent(
+      "Sorting into Refund status…",
+    );
+    expect(screen.queryByTestId("topic-filter-count")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all sessions" }));
+    expect(screen.getByTestId("where").textContent).toBe("?tab=sessions");
+  });
+
+  it("says so where the list can't be narrowed to the topic", () => {
+    window.history.pushState({}, "", link);
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[link]}>
+          <TopicFilterBar list="traces" filtered={false} />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText(
+        "This list shows every trace: it can't be narrowed to Refund status yet.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Topic is Refund status")).toBeNull();
+    expect(screen.getByRole("link", { name: "Back to topic" })).toBeVisible();
+  });
+
+  it("draws nothing on a list not opened from a topic", () => {
+    mount("/dashboard/observe/p1/sessions?tab=sessions");
+    expect(screen.queryByTestId("topic-filter-bar")).toBeNull();
+  });
+
+  it("keeps only the meta the bar reads", () => {
+    expect(topicFilterMeta({})).toBeNull();
+    const meta = topicFilterMeta({
+      topic_filter: { matched: "x", share: 0.5 },
+    });
+    expect(meta).toMatchObject({ matched: null, share: 0.5, sorting: false });
+  });
+});

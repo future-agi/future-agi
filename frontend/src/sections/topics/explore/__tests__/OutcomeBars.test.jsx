@@ -108,16 +108,25 @@ describe("the topics table's columns", () => {
       />,
     );
 
-  it("names the outcome and cost columns in the project's words", () => {
+  // The design's table has no outcome columns: each row's small bar reads
+  // its outcomes, in the project's words.
+  it("names its columns as the design does, in the project's words", () => {
     table({ unit_label: { one: "run", many: "runs" }, outcome_labels: RUNS });
-    for (const name of ["Completed", "Returned", "Failed", "Cost / run"])
-      expect(screen.getByText(name)).toBeInTheDocument();
-    expect(screen.queryByText("Resolved")).toBeNull();
+    const columns = ["Runs", "Share", "Task completed", "Change", "Users"];
+    for (const name of [...columns, "Avg cost", "Trend"])
+      expect(screen.getByRole("columnheader", { name })).toBeInTheDocument();
+    expect(screen.getByRole("img")).toHaveAccessibleName(
+      "Completed 50%, Returned 20%, Failed 30%",
+    );
   });
 
   it("keeps its own words when the server sends none", () => {
     table({});
-    const own = ["Resolved", "Escalated", "Unresolved", "Cost / session"];
-    for (const name of own) expect(screen.getByText(name)).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Sessions" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("img")).toHaveAccessibleName(
+      "Resolved 50%, Escalated 20%, Unresolved 30%",
+    );
   });
 });

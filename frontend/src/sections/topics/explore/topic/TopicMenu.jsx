@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Divider,
@@ -101,10 +101,17 @@ export default function TopicMenu({
   onReport,
   onAlert,
   onEdit,
+  openOnMount = false,
 }) {
   const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
   const [dialog, setDialog] = useState(null);
+  // The Topics row's "Rename, merge or split…" opens this page with the
+  // menu open on its changes.
+  const button = useRef(null);
+  useEffect(() => {
+    if (openOnMount && button.current) setAnchor(button.current);
+  }, [openOnMount]);
   if (!canWrite) return null;
   const choose = (action) => () => {
     setAnchor(null);
@@ -125,6 +132,7 @@ export default function TopicMenu({
     <>
       <Tooltip title="More topic actions" arrow>
         <IconButton
+          ref={button}
           size="small"
           aria-label="More topic actions"
           aria-haspopup="menu"
@@ -259,4 +267,6 @@ TopicMenu.propTypes = {
   onAlert: PropTypes.func.isRequired,
   // Sends a change: `onEdit(body, extra)` resolves truthy once saved.
   onEdit: PropTypes.func.isRequired,
+  // Opens the menu once the page has drawn it.
+  openOnMount: PropTypes.bool,
 };

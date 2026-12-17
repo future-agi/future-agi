@@ -199,6 +199,32 @@ def test_compare_a_release_older_than_30_days(observe_project):
 
 
 # ── TopicRows ───────────────────────────────────────────────────────────────
+def test_rows_carry_the_description_and_when_first_seen(observe_project):
+    live(observe_project)
+    seen = NOW - timedelta(days=3)
+    refunds = topic(
+        observe_project,
+        "Refunds",
+        description="Where a refund is",
+        first_seen_at=seen,
+    )
+    login = topic(observe_project, "Login")
+    many(observe_project, refunds, 4, 2)
+    many(observe_project, login, 4, 2)
+
+    rows = rows_by_id(observe_project)
+
+    assert rows[str(refunds.id)]["description"] == "Where a refund is"
+    assert rows[str(refunds.id)]["first_seen_at"].startswith(seen.date().isoformat())
+    assert rows[str(login.id)]["description"] == ""
+    # The measure a day beside the sparkline's sessions, on the same days.
+    daily = rows[str(refunds.id)]["measure_daily"]
+    spark = rows[str(refunds.id)]["sparkline"]
+    assert [p["date"] for p in daily] == [p["date"] for p in spark]
+    read = [p["value"] for p in daily if p["value"] is not None]
+    assert read and read[-1] == pytest.approx(0.5)
+
+
 def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")

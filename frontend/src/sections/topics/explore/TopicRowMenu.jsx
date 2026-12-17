@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
 import {
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -34,6 +36,10 @@ export default function TopicRowMenu({
   live = false,
   whyOn = true,
   onToggle,
+  sessionsLink,
+  listName = "Sessions",
+  onEdit,
+  onHide,
 }) {
   const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
@@ -92,6 +98,7 @@ export default function TopicRowMenu({
   };
   // The surrounding row already opens the topic for read-only members.
   if (!canWrite) return null;
+  const sessionsTo = sessionsLink?.(topic) ?? null;
   return (
     <>
       <Tooltip title="More" arrow>
@@ -123,6 +130,22 @@ export default function TopicRowMenu({
           </ListItemIcon>
           <ListItemText>Open topic</ListItemText>
         </MenuItem>
+        {/* Its sessions in Sessions (Trace for traces), filtered to it. */}
+        {sessionsTo && (
+          <MenuItem
+            component={RouterLink}
+            to={sessionsTo}
+            disabled={empty}
+            onClick={close}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:list-check-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>
+              Open its {unitsWord} in {listName}
+            </ListItemText>
+          </MenuItem>
+        )}
         {whyOn && (
           <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
             <ListItemIcon>
@@ -162,6 +185,23 @@ export default function TopicRowMenu({
             <ListItemText>Copy feature request</ListItemText>
           </MenuItem>
         )}
+        {(onEdit || onHide) && <Divider />}
+        {onEdit && (
+          <MenuItem onClick={choose(onEdit)}>
+            <ListItemIcon>
+              <Iconify icon="solar:pen-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>Rename, merge or split…</ListItemText>
+          </MenuItem>
+        )}
+        {onHide && (
+          <MenuItem onClick={choose(onHide)}>
+            <ListItemIcon>
+              <Iconify icon="solar:eye-closed-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>Hide topic</ListItemText>
+          </MenuItem>
+        )}
       </Menu>
     </>
   );
@@ -190,4 +230,12 @@ TopicRowMenu.propTypes = {
   unitsWord: PropTypes.string,
   // Called with true when the menu opens and false when it closes.
   onToggle: PropTypes.func,
+  // The topic's sessions in Sessions (or Trace): topic → address or null.
+  sessionsLink: PropTypes.func,
+  // "Sessions", or "Trace" for a project read by traces.
+  listName: PropTypes.string,
+  // Rename, merge or split…: opens the topic with its changes.
+  onEdit: PropTypes.func,
+  // Hides the topic, with an Undo.
+  onHide: PropTypes.func,
 };
