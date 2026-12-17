@@ -526,6 +526,66 @@ def _unstored_version_refusal(
     return _named_version_unbuildable(version, VERSION_UNCHECKED)
 
 
+def _unowned_named_version_refusal(
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
+) -> Any:
+    """The refusal of a build naming a version of an agent that was never connected
+    on the Agents page and not made by environments: the bind never builds one, so
+    the creation refuses it before it is held, and the preflight reports it. A
+    version that can't be read as one of that agent's is refused as unreadable."""
+    from simulate.models import AgentVersion
+    from simulate.services.harness_agent_versions import (
+        VERSION_UNOWNED,
+        connected_agent,
+        environment_owned,
+    )
+    from simulate.services.harness_versioning.versions import versioning_enabled
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.voice_binding import workspace_scope_q
+
+    metadata = payload.get("metadata") or {}
+    if (
+        not versioning_enabled()
+        or not metadata.get("agent_version_id")
+        or metadata.get("adaptation")
+    ):
+        return None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+    except ValueError:
+        return None
+    if (
+        not AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id),
+            id=definition_id,
+            organization_id=organization_id,
+            deleted=False,
+        ).exists()
+        or connected_agent(definition_id)
+        or environment_owned(definition_id)
+    ):
+        return None
+    try:
+        version_id = uuid.UUID(str(metadata.get("agent_version_id")))
+    except ValueError:
+        return _named_version_unreadable(metadata)
+    if not AgentVersion.no_workspace_objects.filter(
+        id=version_id, agent_definition_id=definition_id, deleted=False
+    ).exists():
+        return _named_version_unreadable(metadata)
+    return HostedHarnessError(
+        "version_not_buildable",
+        "This agent version can't be built from here: its agent is not"
+        " connected on the Agents page. Connect the agent to make a version"
+        " that can be built",
+        status_code=409,
+        details={
+            "reason": VERSION_UNOWNED,
+            "agent_version_id": str(metadata.get("agent_version_id")),
+        },
+    )
+
+
 def _unstored_agent_refusal(
     organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
@@ -537,6 +597,7 @@ def _unstored_agent_refusal(
     from simulate.services.harness_agent_versions import (
         VERSION_UNCHECKED,
         _connector_agent_type,
+        _production_version,
         environment_owned,
     )
     from simulate.services.harness_versioning.versions import versioning_enabled
@@ -575,7 +636,7 @@ def _unstored_agent_refusal(
         or environment_owned(definition.id)
     ):
         return None
-    version = definition.active_version or definition.latest_version
+    version = _production_version(definition.id)
     if (
         version is None
         or HarnessAgentVersionRuntime._base_manager.filter(
@@ -649,6 +710,18 @@ def _unchecked_version_refusal(
             "agent_version_id": str(metadata.get("agent_version_id") or ""),
         },
     )
+
+
+def _unbuilt_version_fix(refusal: Any) -> str:
+    """What the preflight tells the person to do about a version the creation
+    refuses."""
+    from simulate.services.harness_agent_versions import VERSION_UNOWNED
+
+    if refusal.code == "version_not_readable":
+        return "Pick the version again, or another version, then build again"
+    if (refusal.details or {}).get("reason") == VERSION_UNOWNED:
+        return "Connect the agent on the Agents page, then build a version of it"
+    return "Pick a version that has stored settings, then build again"
 
 
 def _named_version_unreadable(metadata: dict[str, Any]) -> Any:
@@ -4898,10 +4971,16 @@ class HostedHarnessProvider:
                     organization.id, workspace, payload.get("metadata") or {}
                 )
             return Response(refusal.as_dict(), status=refusal.status_code)
+        # As the build preflight refuses it: a version, or an agent named with no
+        # version, that has nothing stored to build from.
         unstored = (
             None
             if connected_build or replay is not None
-            else _unstored_version_refusal(organization.id, workspace, payload)
+            else (
+                _unstored_version_refusal(organization.id, workspace, payload)
+                or _unowned_named_version_refusal(organization.id, workspace, payload)
+                or _unstored_agent_refusal(organization.id, workspace, payload)
+            )
         )
         if unstored is not None:
             return Response(unstored.as_dict(), status=unstored.status_code)
@@ -5436,6 +5515,7 @@ class HostedHarnessProvider:
         unstored = (
             (
                 _unstored_version_refusal(org_id, workspace, payload)
+                or _unowned_named_version_refusal(org_id, workspace, payload)
                 or _unstored_agent_refusal(org_id, workspace, payload)
             )
             if connected_runtime is None and named is None
@@ -5531,7 +5611,7 @@ class HostedHarnessProvider:
                     "Agent version is checked",
                     "failed",
                     unstored.message,
-                    fix="Pick a version that has stored settings, then build again",
+                    fix=_unbuilt_version_fix(unstored),
                     reason_code=unstored.code,
                 )
             )
