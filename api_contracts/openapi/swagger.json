@@ -161693,6 +161693,36 @@
                 }
             }
         },
+        "GatewayConfigLogging": {
+            "required": [
+                "request_logging",
+                "storage_mode"
+            ],
+            "type": "object",
+            "properties": {
+                "request_logging": {
+                    "title": "Request logging",
+                    "type": "boolean"
+                },
+                "storage_mode": {
+                    "title": "Storage mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string"
+                },
+                "include_bodies": {
+                    "title": "Include bodies",
+                    "type": "boolean"
+                },
+                "content_mode": {
+                    "title": "Content mode",
+                    "type": "string"
+                }
+            }
+        },
         "GatewayStatus": {
             "required": [
                 "status"
@@ -161838,6 +161868,9 @@
                     "additionalProperties": {
                         "$ref": "#/definitions/GatewayConfigProvider"
                     }
+                },
+                "logging": {
+                    "$ref": "#/definitions/GatewayConfigLogging"
                 },
                 "gateway": {
                     "$ref": "#/definitions/GatewayStatus"

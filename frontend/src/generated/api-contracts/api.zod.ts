@@ -7133,6 +7133,15 @@ export const AgentccGatewaysConfigResponse = zod.object({
         conn_pool_size: zod.number(),
       }),
     ),
+    logging: zod
+      .object({
+        request_logging: zod.boolean(),
+        storage_mode: zod.string().min(1),
+        level: zod.string().optional(),
+        include_bodies: zod.boolean().optional(),
+        content_mode: zod.string().optional(),
+      })
+      .optional(),
     gateway: zod.object({
       status: zod.string().min(1),
       deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),

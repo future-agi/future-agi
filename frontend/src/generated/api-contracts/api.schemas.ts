@@ -3645,6 +3645,15 @@ export interface GatewayConfigProviderApi {
   conn_pool_size: number;
 }
 
+export interface GatewayConfigLoggingApi {
+  request_logging: boolean;
+  /** @minLength 1 */
+  storage_mode: string;
+  level?: string;
+  include_bodies?: boolean;
+  content_mode?: string;
+}
+
 export type GatewayStatusApiDeploymentProfile =
   (typeof GatewayStatusApiDeploymentProfile)[keyof typeof GatewayStatusApiDeploymentProfile];
 
@@ -3721,6 +3730,7 @@ export interface GatewayConfigResultApi {
   created_at?: string;
   updated_at?: string;
   providers: GatewayConfigResultApiProviders;
+  logging?: GatewayConfigLoggingApi;
   gateway: GatewayStatusApi;
 }
 
