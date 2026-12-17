@@ -6762,8 +6762,16 @@ class TestDashboardQueryBuilder:
         assert "usage_ev0_scan.organization_id =" not in join
         assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
         assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
-        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in join
-        assert "AND usage_ev0_scan.created_at < %(end_date)s " in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert (
+            "AND usage_ev0_scan.created_at < %(end_date)s " in join
+            or "AND usage_ev0_scan.created_at < fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC') "
+            in join
+        )
         assert (
             "ORDER BY usage_ev0_scan._peerdb_version DESC "
             "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
@@ -6783,8 +6791,16 @@ class TestDashboardQueryBuilder:
         assert "usage_ev0_scan.workspace_id =" not in join
         assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
         assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
-        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in join
-        assert "AND usage_ev0_scan.created_at < %(end_date)s " in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert (
+            "AND usage_ev0_scan.created_at < %(end_date)s " in join
+            or "AND usage_ev0_scan.created_at < fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC') "
+            in join
+        )
         assert (
             "ORDER BY usage_ev0_scan._peerdb_version DESC "
             "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
@@ -11426,8 +11442,16 @@ class TestDashboardV2RewriteRouting:
         ) in sql
         assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in sql
         assert "usage_apicalllog AS usage_ev0_scan FINAL" not in sql
-        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
-        assert "AND usage_ev0_scan.created_at < %(end_date)s " in sql
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in sql
+        )
+        assert (
+            "AND usage_ev0_scan.created_at < %(end_date)s " in sql
+            or "AND usage_ev0_scan.created_at < fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC') "
+            in sql
+        )
         assert (
             "ORDER BY usage_ev0_scan._peerdb_version DESC "
             "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "

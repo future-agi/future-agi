@@ -4264,23 +4264,27 @@ class DashboardQueryBuilder:
                 # ``_peerdb_is_deleted``. Live/status predicates deliberately
                 # stay outside LIMIT 1 BY so a tombstone cannot resurrect an
                 # older successful version.
-                eval_rows = (
-                    "(SELECT "
-                    f"toUInt8(1) AS eval_matched, {latest_alias}.* "
-                    "FROM ("
-                    f"SELECT {_usage_eval_latest_projection(scan_alias)} "
-                    f"FROM usage_apicalllog AS {scan_alias} "
-                    f"PREWHERE {scan_scope} "
-                    f"AND {scan_alias}.source_id = %({param_key})s "
-                    f"AND {scan_alias}.created_at >= %(start_date)s "
-                    f"AND {scan_alias}.created_at < %(end_date)s "
-                    f"ORDER BY {scan_alias}._peerdb_version DESC "
-                    f"LIMIT 1 BY {scan_alias}.id"
-                    f") AS {latest_alias} "
-                    f"WHERE {latest_alias}._peerdb_is_deleted = 0 "
-                    f"AND {latest_alias}.deleted = 0 "
-                    f"AND {latest_alias}.status = 'success' "
-                    f"AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}'))"
+                eval_rows = exact_datetime_bounds_in_sql(
+                    (
+                        "(SELECT "
+                        f"toUInt8(1) AS eval_matched, {latest_alias}.* "
+                        "FROM ("
+                        f"SELECT {_usage_eval_latest_projection(scan_alias)} "
+                        f"FROM usage_apicalllog AS {scan_alias} "
+                        f"PREWHERE {scan_scope} "
+                        f"AND {scan_alias}.source_id = %({param_key})s "
+                        f"AND {scan_alias}.created_at >= %(start_date)s "
+                        f"AND {scan_alias}.created_at < %(end_date)s "
+                        f"ORDER BY {scan_alias}._peerdb_version DESC "
+                        f"LIMIT 1 BY {scan_alias}.id"
+                        f") AS {latest_alias} "
+                        f"WHERE {latest_alias}._peerdb_is_deleted = 0 "
+                        f"AND {latest_alias}.deleted = 0 "
+                        f"AND {latest_alias}.status = 'success' "
+                        f"AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}'))"
+                    ),
+                    params,
+                    ("start_date", "end_date"),
                 )
                 join_clause = (
                     f"LEFT JOIN {eval_rows} AS {alias} "
