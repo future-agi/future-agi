@@ -54,6 +54,7 @@ import {
   DORMANT_POLICY_LABEL,
   isDormantPolicy,
 } from "../guardrails/policyStatus";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 // The key settings the console knows by name; any other plain setting reads
 // as sentence-case words. Identity and authority names (id, team, owner,
@@ -577,6 +578,7 @@ const KeyDetailDrawer = ({
                       {isDormantPolicy(policy) && (
                         <Chip
                           size="small"
+                          variant="outlined"
                           color="warning"
                           label={DORMANT_POLICY_LABEL}
                           data-testid={`key-policy-dormant-${policy.id}`}
@@ -622,6 +624,7 @@ const KeyDetailDrawer = ({
             <Box
               component="code"
               sx={{
+                  fontFamily: GATEWAY_MONO,
                 display: "block",
                 m: 0,
                 p: 1.25,

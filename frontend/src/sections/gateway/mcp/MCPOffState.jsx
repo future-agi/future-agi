@@ -2,6 +2,8 @@
 import React from "react";
 
 import FeatureOffState from "src/components/feature-off-state";
+import Box from "@mui/material/Box";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 // The Connectors page's body on a deployment that runs with MCP off. It is a
 // state, not an error: nothing failed, and there is nothing to connect here.
@@ -19,7 +21,7 @@ export const MCP_SETUP_GUIDE =
 const ADMIN_DETAILS = (
   <p>
     Connectors run on the gateway&apos;s MCP. Configure{" "}
-    <code>AGENTCC_MCP_STATE_KEYS</code>, set <code>mcp.enabled: true</code> in
+    <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>AGENTCC_MCP_STATE_KEYS</Box>, set <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>mcp.enabled: true</Box> in
     the gateway config, then restart the gateway.
   </p>
 );
