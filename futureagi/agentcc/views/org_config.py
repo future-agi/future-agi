@@ -47,6 +47,9 @@ from agentcc.serializers.org_config import (
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
 )
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_servers_write_error,
+)
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
@@ -348,6 +351,12 @@ class AgentccOrgConfigViewSet(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
                 if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
+                if reason := mcp_managed_servers_write_error(
+                    data.get("mcp", {}),
+                    stored_mcp=saved_mcp,
+                    allow_unchanged_saved=True,
+                ):
                     raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One

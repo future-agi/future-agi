@@ -122,6 +122,10 @@ from agentcc.serializers.provider_credential import (
     validated_service_account_json,
 )
 from agentcc.services.budget_validation import budget_keys_validation_error
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_server_entry_error,
+    mcp_managed_servers_write_error,
+)
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -1350,7 +1354,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
                     elif field == "mcp":
-                        reason = mcp_server_id_error(value, stored_mcp=existing)
+                        reason = (
+                            mcp_server_id_error(value, stored_mcp=existing)
+                            or mcp_managed_servers_write_error(
+                                submitted,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                            or mcp_managed_servers_write_error(
+                                value,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                        )
                     else:
                         reason = None
                     if reason:
@@ -2858,6 +2874,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
+                if reason := mcp_managed_server_entry_error(
+                    server_id,
+                    server_config,
+                    saved=saved,
+                    allow_unchanged_saved=False,
+                ):
+                    raise SettingsRefused(reason)
                 servers[server_id] = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),

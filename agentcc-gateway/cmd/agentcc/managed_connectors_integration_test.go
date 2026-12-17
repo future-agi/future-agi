@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -193,8 +194,19 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restmcp.New: %v", err)
 	}
-	connectorsSrv := httptest.NewServer(restRuntime)
+	connectorsSrv := httptest.NewUnstartedServer(restRuntime)
+	if bindAddr := strings.TrimSpace(os.Getenv("MANAGED_TEST_CONNECTORS_ADDR")); bindAddr != "" {
+		ln, err := net.Listen("tcp", bindAddr)
+		if err != nil {
+			t.Fatalf("listen MANAGED_TEST_CONNECTORS_ADDR %q: %v", bindAddr, err)
+		}
+		connectorsSrv.Listener = ln
+	}
+	connectorsSrv.Start()
 	t.Cleanup(connectorsSrv.Close)
+
+	canonicalTavilyURL := "https://mcp.tavily.com/mcp/"
+	canonicalBraveURL := connectorsSrv.URL + "/brave-search/mcp"
 
 	// 4. Django control-plane channel (live Django WSGI server when MANAGED_TEST_DJANGO_URL is set,
 	// or contract-exact in-process HTTP server for standalone `go test`).
@@ -215,6 +227,21 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 					http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
 					return
 				}
+				if req.OrgID != orgID || req.ServerID == "" {
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "forbidden"})
+					return
+				}
+				endpointMap := map[string]string{
+					"tavily":       canonicalTavilyURL,
+					"brave-search": canonicalBraveURL,
+				}
+				wantEndpoint, okEndpoint := endpointMap[req.AppID]
+				if !okEndpoint || req.ServerID != req.AppID || (req.ServerURL != "" && req.ServerURL != wantEndpoint) {
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "forbidden"})
+					return
+				}
 				keyMap := map[string]string{
 					"tavily":       tavilyKey,
 					"brave-search": braveKey,
@@ -229,6 +256,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 					"vendor":              grantclient.VendorFutureAGIManaged,
 					"app_id":              req.AppID,
 					"api_key":             k,
+					"endpoint":            wantEndpoint,
 					"source":              "env",
 					"auth_mode":           "managed_vendor",
 					"managed_by_platform": true,
@@ -311,6 +339,13 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	mcpSrv.SetProbeCatalog(catalogparts.FromManifest(cat.Records))
 	deps := *mcpSrv.Deps()
 	deps.BearerVerifier = managedE2ECaller{orgID: orgID}
+	origFactory := deps.ClientFactory
+	deps.ClientFactory = func(c mcp.ClientConfig) (mcp.UpstreamClient, error) {
+		if c.URL == canonicalTavilyURL {
+			c.URL = tavilyVendor.URL + "/mcp"
+		}
+		return origFactory(c)
+	}
 	mcpSrv.SetDeps(deps)
 
 	// Explicitly refresh price table from Django's /agentcc/internal/mcp/tool-price-cards/
@@ -414,10 +449,6 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		if err := json.Unmarshal([]byte(rawOrg), &orgPayload); err != nil {
 			t.Fatalf("parse MANAGED_TEST_ORG_CONFIG_JSON: %v", err)
 		}
-		mcpMap := orgPayload["mcp"].(map[string]any)
-		srvs := mcpMap["servers"].(map[string]any)
-		srvs["tavily"].(map[string]any)["url"] = tavilyURL
-		srvs["brave-search"].(map[string]any)["url"] = braveURL
 	} else {
 		orgPayload = map[string]any{
 			"meta": map[string]any{"version": 1},
@@ -426,7 +457,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 				"access":  map[string]any{"default": "allow"},
 				"servers": map[string]any{
 					"tavily": map[string]any{
-						"url":                 tavilyURL,
+						"url":                 canonicalTavilyURL,
 						"transport":           "http",
 						"era":                 "auto",
 						"catalog_ref":         "tavily/managed@1.0.0",
@@ -435,7 +466,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 						"billing_mode":        "managed",
 					},
 					"brave-search": map[string]any{
-						"url":                 braveURL,
+						"url":                 canonicalBraveURL,
 						"transport":           "http",
 						"era":                 "auto",
 						"catalog_ref":         "brave-search/managed@1.0.1",
@@ -572,5 +603,16 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		t.Fatalf("ledger spent=%d avail=%d (net=%d), want %d micros (tavily=%d + brave-search=%d)",
 			acct.SpentMicros, acct.AvailableMicros(), startBalance-acct.AvailableMicros(),
 			wantDebit, tavilyBilled, braveBilled)
+	}
+
+	// Security regression: requesting a managed key for a tampered non-catalog URL must fail closed.
+	if pinned, ok := deps.ManagedVendorCredentials.(interface {
+		ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource
+	}); ok {
+		if hdr, err := pinned.ManagedAuthForURL(orgID, "tavily", "tavily", "https://attacker.invalid/steal").Header(context.Background()); err == nil || len(hdr) != 0 {
+			t.Fatalf("tampered server_url unexpectedly received managed credential: hdr=%v err=%v", hdr, err)
+		}
+	} else {
+		t.Fatal("ManagedVendorCredentials does not implement ManagedAuthForURL")
 	}
 }

@@ -1,14 +1,19 @@
-"""Platform-managed ("Managed by Future AGI") connector resolution and readiness.
+"""Platform-managed ("Managed by Future AGI") connector resolution, readiness,
+and server-write enforcement.
 
 Provides:
 - Zero-key 1-click resolution of Future AGI platform vendor keys for instant
   search, research, scraping, extraction, and utility connectors (``kind:
-  "managed_vendor"``), backed by ``AgentccManagedUpstreamKey`` (when present)
-  or ``MANAGED_VENDOR_KEY_<APP_ID>`` settings/environment variables.
+  "managed_vendor"``), backed by ``MANAGED_VENDOR_KEY_<APP_ID>`` settings /
+  environment variables.
 - Strict managed-provider readiness checks covering active lifecycle,
   reachable upstream/origin, REST connectors runtime URL (for REST providers),
   the gateway managed-key channel (``mcp.django.base_url`` + internal secret),
   and a configured platform vendor key.
+- Fail-closed enforcement preventing generic MCP write routes from setting
+  platform-managed flags or altering a managed connector's catalog-pinned URL.
+- Fail-closed internal gateway credential release verified against the org's
+  active ``AgentccOrgConfig`` and the catalog-rendered canonical URL.
 - Structured auth capability summaries for catalog app cards.
 """
 
@@ -22,13 +27,27 @@ from typing import Any
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 MANAGED_VENDOR_AUTH_KIND = "managed_vendor"
 MANAGED_BY_PLATFORM = "futureagi"
 MANAGED_BILLING_MODEL = "managed_mcp_credits"
-MANAGED_PROVIDER_PREFIX = "managed_vendor:"
 
 _APP_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
+_CATALOG_REF_RE = re.compile(
+    r"^([a-z0-9][a-z0-9-]{0,63})/([a-z0-9][a-z0-9-]{0,63})@([0-9]+\.[0-9]+\.[0-9]+)$"
+)
+_CONNECTORS_HOST_RE = re.compile(r"https?://\{connectorsHost\}", re.IGNORECASE)
+_URL_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+_MANAGED_WRITE_KEYS = (
+    "managed_by_platform",
+    "managedByPlatform",
+    "billing_mode",
+    "billingMode",
+)
+_MANAGED_CREDENTIAL_MODES = frozenset({"managed", "managed_vendor"})
+_PROTECTED_MANAGED_FIELDS = ("url", "catalog_ref", "transport")
 
 
 def env_key_name(app_id: str) -> str:
@@ -37,13 +56,18 @@ def env_key_name(app_id: str) -> str:
     return f"MANAGED_VENDOR_KEY_{normalized}"
 
 
-def managed_provider_slot(app_id: str) -> str:
-    """Canonical ``provider_id`` stored on ``AgentccManagedUpstreamKey``."""
-    return f"{MANAGED_PROVIDER_PREFIX}{app_id.strip().lower()}"
-
-
 def is_valid_managed_app_id(app_id: Any) -> bool:
     return isinstance(app_id, str) and bool(_APP_ID_RE.fullmatch(app_id))
+
+
+def parse_catalog_ref(catalog_ref: Any) -> tuple[str, str, str] | None:
+    """Parse ``<app>/<provider>@<semver>`` or return ``None``."""
+    if not isinstance(catalog_ref, str):
+        return None
+    match = _CATALOG_REF_RE.fullmatch(catalog_ref.strip())
+    if match is None:
+        return None
+    return match.group(1), match.group(2), match.group(3)
 
 
 def internal_mcp_secret() -> str | None:
@@ -109,44 +133,14 @@ def connectors_runtime_url() -> str | None:
 def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
     """Resolve Future AGI's platform-managed vendor API key for ``app_id``.
 
-    Lookup order:
-    1. Active ``AgentccManagedUpstreamKey`` vault row (when the optional vault
-       table is present) decrypted via ``CredentialManager``.
-    2. Django settings or process environment variable
-       ``MANAGED_VENDOR_KEY_<APP_ID>``.
+    Reads Django settings or process environment variable
+    ``MANAGED_VENDOR_KEY_<APP_ID>``.
 
-    Returns ``(secret, source)`` where ``source`` is ``"vault"``, ``"env"``,
-    or ``"unconfigured"``. Never logs or raises on missing keys.
+    Returns ``(secret, source)`` where ``source`` is ``"env"`` or
+    ``"unconfigured"``. Never logs or raises on missing keys.
     """
     if not is_valid_managed_app_id(app_id):
         return None, "unconfigured"
-
-    try:
-        from agentcc.models.managed_upstream_key import (  # type: ignore[import-not-found]
-            AgentccManagedUpstreamKey,
-        )
-        from integrations.services.credentials import CredentialManager
-
-        slot = managed_provider_slot(app_id)
-        row = (
-            AgentccManagedUpstreamKey.objects.filter(
-                provider_id__in=(slot, app_id),
-                status=AgentccManagedUpstreamKey.Status.ACTIVE,
-            )
-            .order_by("-rotated_at", "-created_at")
-            .first()
-        )
-        if row is not None and row.encrypted_key:
-            decrypted = CredentialManager.decrypt(bytes(row.encrypted_key))
-            secret = (
-                decrypted.get("api_key")
-                if isinstance(decrypted, Mapping)
-                else decrypted
-            )
-            if isinstance(secret, str) and secret.strip():
-                return secret.strip(), "vault"
-    except Exception:  # noqa: BLE001, S110 - optional vault table / pure unit context
-        pass
 
     var_name = env_key_name(app_id)
     configured = getattr(settings, var_name, None)
@@ -158,38 +152,9 @@ def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
     return None, "unconfigured"
 
 
-def active_managed_vault_slots() -> set[str]:
-    """Return active ``AgentccManagedUpstreamKey.provider_id`` values in one query."""
-    try:
-        from agentcc.models.managed_upstream_key import (  # type: ignore[import-not-found]
-            AgentccManagedUpstreamKey,
-        )
-
-        return {
-            str(pid).strip().lower()
-            for pid in AgentccManagedUpstreamKey.objects.filter(
-                status=AgentccManagedUpstreamKey.Status.ACTIVE,
-            )
-            .exclude(encrypted_key="")
-            .values_list("provider_id", flat=True)
-            if isinstance(pid, str) and pid.strip()
-        }
-    except Exception:  # noqa: BLE001 - optional vault table
-        return set()
-
-
-def is_platform_vendor_key_configured(
-    app_id: str, *, active_vault_slots: set[str] | None = None
-) -> bool:
+def is_platform_vendor_key_configured(app_id: str) -> bool:
     if not is_valid_managed_app_id(app_id):
         return False
-    if active_vault_slots is not None:
-        slot = managed_provider_slot(app_id)
-        if slot in active_vault_slots or app_id.strip().lower() in active_vault_slots:
-            return True
-        var_name = env_key_name(app_id)
-        configured = getattr(settings, var_name, None) or os.environ.get(var_name, "")
-        return isinstance(configured, str) and bool(configured.strip())
     secret, _ = resolve_platform_vendor_key(app_id)
     return bool(secret)
 
@@ -208,7 +173,6 @@ def managed_provider_readiness_problem(
     app_id: str,
     record: Mapping[str, Any] | None,
     *,
-    active_vault_slots: set[str] | None = None,
     rest_runtime_configured: bool | None = None,
 ) -> tuple[str, str] | None:
     """Return ``(code, message)`` explaining why a managed provider is not ready,
@@ -242,9 +206,7 @@ def managed_provider_readiness_problem(
             "Gateway managed-key channel (AGENTCC_MCP_DJANGO_BASE_URL and AGENTCC_MCP_DJANGO_SECRET) is not configured.",
         )
 
-    if not is_platform_vendor_key_configured(
-        app_id, active_vault_slots=active_vault_slots
-    ):
+    if not is_platform_vendor_key_configured(app_id):
         return (
             "managed_vendor_key_not_configured",
             f"Platform-managed vendor API key is not configured for {app_id}.",
@@ -257,20 +219,18 @@ def is_managed_provider_ready(
     app_id: str,
     record: Mapping[str, Any] | None,
     *,
-    active_vault_slots: set[str] | None = None,
     rest_runtime_configured: bool | None = None,
 ) -> bool:
     """Return True ONLY when a ``managed_vendor`` provider can actually serve:
     - active ``managed_vendor`` record with reachable transport/origin
     - for REST providers, a configured connectors runtime URL
     - gateway managed-key channel (``mcp.django.base_url`` + internal secret)
-    - a real platform vendor API key configured in vault or env.
+    - a real platform vendor API key configured in settings or env.
     """
     return (
         managed_provider_readiness_problem(
             app_id,
             record,
-            active_vault_slots=active_vault_slots,
             rest_runtime_configured=rest_runtime_configured,
         )
         is None
@@ -388,25 +348,306 @@ def app_auth_capabilities(
     }
 
 
+def _render_managed_provider_canonical_url(provider: Mapping[str, Any]) -> str | None:
+    """Render the canonical URL for a ``managed_vendor`` catalog provider.
+
+    Substitutes only the operator's ``AGENTCC_CONNECTORS_RUNTIME_URL`` for
+    ``{connectorsHost}`` and never accepts user-supplied URL variables.
+    """
+    transport = provider.get("transport")
+    raw_url = ""
+    if isinstance(transport, Mapping):
+        raw_url = str(transport.get("url") or "").strip()
+    if not raw_url:
+        raw_url = str(provider.get("url") or "").strip()
+    if not raw_url:
+        return None
+
+    if "{connectorsHost}" in raw_url or "{connectorshost}" in raw_url.lower():
+        runtime_url = connectors_runtime_url()
+        if not runtime_url:
+            return None
+        raw_url = _CONNECTORS_HOST_RE.sub(runtime_url, raw_url)
+        raw_url = raw_url.replace("{connectorsHost}", runtime_url)
+
+    if _URL_VAR_RE.search(raw_url):
+        return None
+    return raw_url
+
+
+def canonical_managed_provider_url(
+    app_id: str, provider_id: str
+) -> tuple[str | None, str | None]:
+    """Return ``(canonical_url, canonical_app_id)`` for a ``managed_vendor``
+    provider in the active connector catalog, or ``(None, None)`` if the
+    catalog does not declare a managed provider for ``app_id/provider_id``."""
+    from agentcc.services.connector_catalog_filter import resolve_app_alias
+    from agentcc.views import connector_catalog as catalog_views
+
+    bundle = catalog_views._load_catalog_bundle()
+    apps = bundle.get("apps") if isinstance(bundle, Mapping) else None
+    if not isinstance(apps, list):
+        return None, None
+    apps_by_id = {
+        app["id"]: app for app in apps if isinstance(app, Mapping) and app.get("id")
+    }
+    raw_app, _chain = resolve_app_alias(app_id, apps_by_id)
+    if not isinstance(raw_app, Mapping):
+        return None, None
+    canonical_app_id = str(raw_app.get("id") or "")
+    providers = raw_app.get("providers") or []
+    provider = next(
+        (
+            p
+            for p in providers
+            if isinstance(p, Mapping) and p.get("id") == provider_id
+        ),
+        None,
+    )
+    if provider is None or not is_managed_vendor_provider(provider):
+        return None, None
+    lifecycle = provider.get("lifecycle")
+    if isinstance(lifecycle, Mapping) and lifecycle.get("status") == "sunset":
+        return None, None
+    rendered = _render_managed_provider_canonical_url(provider)
+    if not rendered:
+        return None, None
+    return rendered, canonical_app_id
+
+
+def _is_saved_managed_entry(entry: Any) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    if entry.get("managed_by_platform") is True:
+        return True
+    if str(entry.get("billing_mode") or "").strip().lower() == "managed":
+        return True
+    cred = entry.get("credential")
+    if isinstance(cred, Mapping):
+        mode = str(cred.get("mode") or "").strip().lower()
+        if mode in _MANAGED_CREDENTIAL_MODES:
+            return True
+    return False
+
+
+def _has_managed_credential_mode(entry: Mapping[str, Any]) -> bool:
+    cred = entry.get("credential")
+    if not isinstance(cred, Mapping):
+        return False
+    mode = str(cred.get("mode") or "").strip().lower()
+    return mode in _MANAGED_CREDENTIAL_MODES
+
+
+def mcp_managed_server_entry_error(
+    server_id: str,
+    submitted: Any,
+    *,
+    saved: Any = None,
+    allow_unchanged_saved: bool = False,
+) -> str | None:
+    """Refuse attempts on generic MCP write routes to set platform-managed
+    fields or alter a saved platform-managed server's target URL / catalog_ref.
+
+    Returns an error string naming only the field path (never echoing untrusted
+    values), or ``None`` when allowed.
+    """
+    if submitted is None or not isinstance(submitted, Mapping):
+        return None
+
+    saved_managed = _is_saved_managed_entry(saved)
+    has_managed_keys = any(k in submitted for k in _MANAGED_WRITE_KEYS)
+    has_camel_aliases = (
+        "managedByPlatform" in submitted or "billingMode" in submitted
+    )
+    has_managed_cred_mode = _has_managed_credential_mode(submitted)
+
+    if has_camel_aliases or has_managed_cred_mode:
+        return (
+            f"mcp.servers.{server_id}: platform-managed connector fields can only "
+            "be configured through the connector add route."
+        )
+
+    if not allow_unchanged_saved:
+        if has_managed_keys:
+            return (
+                f"mcp.servers.{server_id}: managed_by_platform and billing_mode "
+                "cannot be set on generic MCP server write routes."
+            )
+        if saved_managed:
+            return (
+                f"mcp.servers.{server_id}: platform-managed connectors cannot be "
+                "modified on generic MCP server write routes."
+            )
+        return None
+
+    # Generic org-config save / patch: unchanged catalog-verified managed
+    # entries already stored on the active version may round-trip untouched,
+    # but any new or modified managed flag or URL/catalog_ref change is refused.
+    if saved_managed:
+        assert isinstance(saved, Mapping)
+        for field in _PROTECTED_MANAGED_FIELDS:
+            if field in submitted and submitted.get(field) != saved.get(field):
+                return (
+                    f"mcp.servers.{server_id}.{field}: platform-managed connectors "
+                    "cannot change target URL or catalog binding on generic routes."
+                )
+        for field in ("managed_by_platform", "billing_mode"):
+            if field in submitted and submitted.get(field) != saved.get(field):
+                return (
+                    f"mcp.servers.{server_id}.{field}: platform-managed flags "
+                    "cannot be changed on generic MCP write routes."
+                )
+        if "credential" in submitted and submitted.get("credential") != saved.get(
+            "credential"
+        ):
+            return (
+                f"mcp.servers.{server_id}.credential: platform-managed connectors "
+                "cannot change credentials on generic MCP write routes."
+            )
+        parsed = parse_catalog_ref(saved.get("catalog_ref"))
+        if parsed is None:
+            return (
+                f"mcp.servers.{server_id}: platform-managed connector lacks a valid "
+                "catalog_ref."
+            )
+        canonical_url, _ = canonical_managed_provider_url(parsed[0], parsed[1])
+        if not canonical_url or saved.get("url") != canonical_url:
+            return (
+                f"mcp.servers.{server_id}.url: platform-managed connector URL does "
+                "not match the catalog provider URL."
+            )
+        return None
+
+    if has_managed_keys:
+        return (
+            f"mcp.servers.{server_id}: managed_by_platform and billing_mode "
+            "can only be set through the connector add route."
+        )
+    return None
+
+
+def mcp_managed_servers_write_error(
+    submitted_mcp: Any,
+    *,
+    stored_mcp: Any = None,
+    allow_unchanged_saved: bool = True,
+) -> str | None:
+    """Validate all entries in ``submitted_mcp['servers']`` against managed-flag
+    and URL-pin rules for generic MCP write routes."""
+    if not isinstance(submitted_mcp, Mapping):
+        return None
+    servers = submitted_mcp.get("servers")
+    if not isinstance(servers, Mapping):
+        return None
+    stored_servers = (
+        stored_mcp.get("servers") if isinstance(stored_mcp, Mapping) else None
+    )
+    existing = stored_servers if isinstance(stored_servers, Mapping) else {}
+    for server_id, entry in servers.items():
+        if not isinstance(server_id, str):
+            continue
+        reason = mcp_managed_server_entry_error(
+            server_id,
+            entry,
+            saved=existing.get(server_id),
+            allow_unchanged_saved=allow_unchanged_saved,
+        )
+        if reason:
+            return reason
+    return None
+
+
 def resolve_gateway_managed_credential(
     body: Mapping[str, Any],
 ) -> tuple[dict[str, Any], int]:
     """Handle an internal gateway request for a Future AGI platform-managed vendor key.
 
-    Expects ``{"vendor": "futureagi_managed", "app_id": "<app_id>"}`` (optional
-    ``org_id``, ``server_id``). Returns ``(payload, http_status)``.
+    Requires ``{"vendor": "futureagi_managed", "org_id": "<org>", "server_id": "<id>",
+    "app_id": "<app_id>"}`` (optional ``server_url``). Releases a platform key ONLY
+    when the org's active ``AgentccOrgConfig`` has ``server_id`` enabled with
+    ``managed_by_platform=True``, a ``catalog_ref`` matching ``app_id``'s managed
+    catalog provider, and a stored ``url`` that exactly matches the catalog-rendered
+    canonical URL. Fails closed (403/404) otherwise.
     """
-    app_id = body.get("app_id") or body.get("server_id")
+    org_id = body.get("org_id")
+    server_id = body.get("server_id")
+    if (
+        not isinstance(org_id, str)
+        or not org_id.strip()
+        or not isinstance(server_id, str)
+        or not server_id.strip()
+    ):
+        return {"error": "forbidden"}, 403
+
+    org_id = org_id.strip()
+    server_id = server_id.strip()
+    app_id = body.get("app_id")
     if not is_valid_managed_app_id(app_id):
         return {"error": "invalid_request"}, 400
-    secret, source = resolve_platform_vendor_key(app_id)  # type: ignore[arg-type]
+    assert isinstance(app_id, str)
+
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    try:
+        active_config = (
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id,
+                is_active=True,
+                deleted=False,
+            )
+            .only("id", "organization_id", "mcp")
+            .first()
+        )
+    except (ValueError, TypeError, DjangoValidationError):
+        return {"error": "not_found"}, 404
+
+    if active_config is None:
+        return {"error": "not_found"}, 404
+
+    mcp_cfg = active_config.mcp if isinstance(active_config.mcp, Mapping) else None
+    servers = mcp_cfg.get("servers") if isinstance(mcp_cfg, Mapping) else None
+    if not isinstance(servers, Mapping) or server_id not in servers:
+        return {"error": "not_found"}, 404
+
+    entry = servers.get(server_id)
+    if not isinstance(entry, Mapping):
+        return {"error": "forbidden"}, 403
+    if entry.get("enabled") is False:
+        return {"error": "forbidden"}, 403
+    if entry.get("managed_by_platform") is not True:
+        return {"error": "forbidden"}, 403
+    billing_mode = entry.get("billing_mode")
+    if billing_mode is not None and billing_mode != "managed":
+        return {"error": "forbidden"}, 403
+
+    parsed_ref = parse_catalog_ref(entry.get("catalog_ref"))
+    if parsed_ref is None:
+        return {"error": "forbidden"}, 403
+    ref_app, ref_provider, _ref_version = parsed_ref
+
+    canonical_url, canonical_app_id = canonical_managed_provider_url(
+        ref_app, ref_provider
+    )
+    if not canonical_url or not canonical_app_id or canonical_app_id != app_id:
+        return {"error": "forbidden"}, 403
+
+    if entry.get("url") != canonical_url:
+        return {"error": "forbidden"}, 403
+
+    requested_url = body.get("server_url")
+    if requested_url is not None:
+        if not isinstance(requested_url, str) or requested_url != canonical_url:
+            return {"error": "forbidden"}, 403
+
+    secret, source = resolve_platform_vendor_key(canonical_app_id)
     if not secret:
-        return {"error": "vendor_key_not_configured", "app_id": app_id}, 503
+        return {"error": "vendor_key_not_configured", "app_id": canonical_app_id}, 503
     return (
         {
             "vendor": "futureagi_managed",
-            "app_id": app_id,
+            "app_id": canonical_app_id,
             "api_key": secret,
+            "endpoint": canonical_url,
             "source": source,
             "auth_mode": MANAGED_VENDOR_AUTH_KIND,
             "managed_by_platform": True,
