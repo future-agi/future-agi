@@ -188,6 +188,9 @@ def django_response_hook(
             span.set_attribute("enduser.id", str(request.user.id))
 
         _redact_url_attributes(span)
+        # A library query keeps the "[REDACTED]" marker OTelContextMiddleware
+        # records, not the empty url.query left by the redaction above.
+        _scrub_library_url(span, request)
 
     except Exception:
         pass  # Don't fail the request if hook fails
