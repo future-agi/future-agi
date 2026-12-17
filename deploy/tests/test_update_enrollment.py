@@ -864,6 +864,9 @@ class SetupCliTests(unittest.TestCase):
             root = Path(temp).resolve()
             (root / '.env').write_text('FUTURE_AGI_VERSION=latest\n')
             (root / 'docker-compose.yml').write_text('services: {}\n')
+            # A self-hosted release origin (setup accepts only that or the GitHub latest-release URL): the
+            # signed-update probe reads only the GitHub release list, so this run makes no network request.
+            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.invalid\n')
             binpath = root / 'bin'
             binpath.mkdir()
             for name, source in (('bash', '/bin/bash'), ('dirname', '/usr/bin/dirname')):
@@ -983,6 +986,49 @@ class SetupCapacityReasonTests(unittest.TestCase):
                 self.capacity(available)
             self.assertEqual(raised.exception.reason_code, code)
         self.capacity(64 * 1024 * 1024)
+
+
+class SetupSignedUpdatesWarningTests(unittest.TestCase):
+    """Opting in warns, before consent, when no release has a signed update manifest yet."""
+
+    REASON = 'Signed updates are not available yet: no stable release of future-agi/future-agi has one'
+
+    def warn(self, root, **args):
+        from deploy.update import __main__ as cli
+        options = SimpleNamespace(**{'mode': 'apply', **args})
+        out = io.StringIO()
+        with mock.patch.object(cli, 'signed_updates_unavailable', return_value=self.REASON) as probe, \
+                mock.patch('sys.stdout', out):
+            cli._signed_updates_warning(options, root)
+        return out.getvalue(), probe
+
+    def test_unpublished_manifest_warns_for_every_opt_in_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for mode in ('notify', 'download', 'apply'):
+                with self.subTest(mode=mode):
+                    out, probe = self.warn(root, mode=mode)
+                    self.assertTrue(out.startswith('Warning: ' + self.REASON), out)
+                    self.assertIn('scheduled runs report it and update nothing', out)
+                    probe.assert_called_once_with(
+                        'https://github.com/future-agi/future-agi/releases/latest/download/future-agi-update-manifest.json')
+
+    def test_no_probe_when_nothing_would_be_scheduled_or_the_source_is_explicit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for args in ({'mode': 'manual'}, {'mode': None}, {'deactivate': True},
+                         {'release_source': 'https://github.com/acme/fork'}):
+                with self.subTest(args=args):
+                    out, probe = self.warn(root, **args)
+                    self.assertEqual(out, '')
+                    probe.assert_not_called()
+
+    def test_configured_manifest_source_is_the_one_probed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.com/m.json\n')
+            out, probe = self.warn(root)
+            probe.assert_called_once_with('https://updates.example.com/m.json')
 
 
 if __name__ == '__main__':
