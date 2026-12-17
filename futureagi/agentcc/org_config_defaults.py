@@ -38,7 +38,7 @@ def _parse_semantic_threshold(raw_threshold: object) -> float | None:
     if isinstance(raw_threshold, (int, float, str)):
         try:
             parsed = float(raw_threshold)
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             return None
     else:
         return None
@@ -66,7 +66,7 @@ def _normalize_semantic_config(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {"enabled": False}
     normalized: dict[str, Any] = dict(value)
-    normalized["enabled"] = bool(normalized.get("enabled", False))
+    normalized["enabled"] = normalized.get("enabled") is True
     raw_threshold = normalized.get("threshold")
     if raw_threshold is not None:
         parsed = _parse_semantic_threshold(raw_threshold)

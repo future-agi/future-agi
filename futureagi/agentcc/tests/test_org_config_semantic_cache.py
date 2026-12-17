@@ -4,7 +4,11 @@ import pytest
 
 from accounts.models import Organization
 from agentcc.models import AgentccOrgConfig
-from agentcc.org_config_defaults import default_cache_config, normalize_cache_config
+from agentcc.org_config_defaults import (
+    _normalize_semantic_config,
+    default_cache_config,
+    normalize_cache_config,
+)
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
@@ -54,6 +58,8 @@ def test_normalize_cache_config_defaults_semantic_off_and_preserves_valid_thresh
         -0.5,
         float("nan"),
         float("inf"),
+        "1e400",
+        10**400,
         True,
         "",
         "abc",
@@ -69,7 +75,23 @@ def test_normalize_cache_config_defaults_semantic_off_and_preserves_valid_thresh
 
 @pytest.mark.parametrize(
     "bad_threshold",
-    [0.25, 0.49, 1.01, 1.5, 0, -0.1, math.nan, math.inf, "NaN", "inf", True, "", "abc"],
+    [
+        0.25,
+        0.49,
+        1.01,
+        1.5,
+        0,
+        -0.1,
+        math.nan,
+        math.inf,
+        "NaN",
+        "inf",
+        "1e400",
+        10**400,
+        True,
+        "",
+        "abc",
+    ],
 )
 def test_write_serializer_rejects_out_of_range_semantic_threshold(bad_threshold):
     serializer = AgentccOrgConfigWriteSerializer(
@@ -153,3 +175,45 @@ def test_org_config_serializers_default_semantic_off_and_persist_opt_in():
     )
     legacy_repr = AgentccOrgConfigSerializer(legacy).data
     assert legacy_repr["cache"]["semantic"] == {"enabled": True}
+
+
+@pytest.mark.parametrize("raw_enabled", ["false", "0", "no", "true", 1, 0, None])
+def test_normalize_semantic_config_does_not_coerce_non_bool_enabled(raw_enabled):
+    normalized = _normalize_semantic_config({"enabled": raw_enabled})
+    assert normalized["enabled"] is False
+    assert normalize_cache_config(
+        {"enabled": True, "semantic": {"enabled": raw_enabled}}
+    )["semantic"] == {"enabled": False}
+
+
+@pytest.mark.parametrize("bad_enabled", ["false", "0", "no", 1, 0, None, "true"])
+def test_write_serializer_rejects_non_bool_semantic_enabled(bad_enabled):
+    serializer = AgentccOrgConfigWriteSerializer(
+        data={
+            "cache": {
+                "enabled": True,
+                "default_ttl": "5m",
+                "semantic": {"enabled": bad_enabled},
+            }
+        }
+    )
+    assert not serializer.is_valid()
+    assert "cache" in serializer.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bad_enabled", ["false", "0", "no", 1])
+def test_org_config_api_rejects_non_bool_semantic_enabled(auth_client, bad_enabled):
+    response = auth_client.post(
+        "/agentcc/org-configs/",
+        {
+            "cache": {
+                "enabled": True,
+                "default_ttl": 300,
+                "semantic": {"enabled": bad_enabled},
+            }
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert not AgentccOrgConfig.no_workspace_objects.exists()
