@@ -1601,6 +1601,33 @@ class TestAddExperimentEvalView:
             source_id=str(experiment.id),
         )
         assert metric.config["reason_column"] is True
+        assert "description" not in metric.config
+
+    def test_add_experiment_eval_does_not_store_a_blank_description(
+        self, auth_client, experiment, experiment_dataset, eval_template
+    ):
+        """Non-dataset saves that omit the note must not gain a description key."""
+        payload = {
+            "name": "experiment-eval-no-note",
+            "template_id": str(eval_template.id),
+            "config": {"mapping": {"output": "output_column"}},
+        }
+
+        with patch("model_hub.views.experiments.ExperimentRunner") as mock_runner:
+            mock_runner.return_value = MagicMock()
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(
+            name="experiment-eval-no-note",
+            template=eval_template,
+            source_id=str(experiment.id),
+        )
+        assert "description" not in metric.config
 
     def test_add_experiment_eval_missing_name(
         self, auth_client, experiment, experiment_dataset, eval_template

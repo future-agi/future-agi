@@ -338,6 +338,11 @@
       "sha256": "d6598c6921e9e4c8ade1dbe318949977778111072431ec10a4345e4d28f3d414"
     },
     {
+      "pattern": "fi-collector/cmd/fi-dead-letter-replay/main_test.go",
+      "reason": "Inspected testing.T fake ClickHouse server fixtures; the DROP TABLE text is a hostile _dead_letter_table value asserted to land in the remainder, never sent to ClickHouse.",
+      "sha256": "4b59e443bc526592c4ab0bfd66888a49ac83e1ca1eed7536532c368d4ee0adf2"
+    },
+    {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL/Kafka fixtures, not a shipping entrypoint.",
       "sha256": "47928121f0401a375b7011d39248ae69798630a6c7a024b077e2d5f4a1ab275d"

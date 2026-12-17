@@ -76,6 +76,10 @@ import {
 // ---------------------------------------------------------------------------
 // Map dashboard category → graph API type
 // ---------------------------------------------------------------------------
+const ObserveGraphWhy = React.lazy(
+  () => import("src/sections/topics/why/ObserveGraphWhy"),
+);
+
 const CATEGORY_TO_TYPE = {
   system_metric: "SYSTEM_METRIC",
   systemMetric: "SYSTEM_METRIC",
@@ -145,6 +149,15 @@ function bucketEpochMs(bucket) {
       ? parseISO(withUtcZone(bucket))
       : new Date(bucket);
   return isValid(instant) ? instant.getTime() : null;
+}
+
+// Whether a plotted bucket holds anything: traffic, a cost the bucket could
+// not fully price, or a reading. With no traffic, a zero reading counts only
+// where the bucket does not report its traffic at all. A range whose every
+// bucket is empty (no traces in it) shows the empty state, not a flat line.
+function bucketHasData(point, traffic) {
+  if (traffic > 0 || isIncompleteCost(point.cost_coverage)) return true;
+  return point.y != null && (point.y !== 0 || traffic == null);
 }
 
 const graphMetricIdentity = (metric) =>
@@ -550,9 +563,18 @@ const PrimaryGraph = ({
   );
 
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = allowSkillSplit && hasSkillFilter(combinedFilters) &&
+  const splitAvailable =
+    allowSkillSplit &&
+    hasSkillFilter(combinedFilters) &&
     (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
-    ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(metricDef.id);
+    [
+      "latency",
+      "cost",
+      "tokens",
+      "total_tokens",
+      "traffic",
+      "error_rate",
+    ].includes(metricDef.id);
   const splitEnabled = splitAvailable && splitRequested;
 
   // Fetch graph data
@@ -959,7 +981,10 @@ const PrimaryGraph = ({
       if (x === null) continue;
       mData.push({
         x,
-        y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
+        y:
+          isIncompleteCost(item.cost_coverage) || item.value == null
+            ? null
+            : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
@@ -997,7 +1022,9 @@ const PrimaryGraph = ({
   const metricSeriesName = metricSeriesQualifiers.length
     ? `${metricDef.label} (${metricSeriesQualifiers.join(", ")})`
     : metricDef.label;
-  const lineSeriesName = metricData.some((point) => isIncompleteCost(point.cost_coverage))
+  const lineSeriesName = metricData.some((point) =>
+    isIncompleteCost(point.cost_coverage),
+  )
     ? `${metricSeriesName} · Cost coverage incomplete`
     : metricSeriesName;
   const trafficSeriesName = "Traffic";
@@ -1139,7 +1166,8 @@ const PrimaryGraph = ({
         y: {
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
-            if (seriesIndex === 0 && isIncompleteCost(coverage)) return monetaryCostLabel(null, coverage);
+            if (seriesIndex === 0 && isIncompleteCost(coverage))
+              return monetaryCostLabel(null, coverage);
             if (v == null) return "-";
             if (seriesIndex === 0) {
               return metricDef.unit
@@ -1165,7 +1193,9 @@ const PrimaryGraph = ({
     ],
   );
 
-  const hasData = metricData.length > 0;
+  const hasData = metricData.some((point, index) =>
+    bucketHasData(point, trafficData[index]?.y),
+  );
 
   // Order of category groups in the dropdown
   const groupOrder = ["system_metric", "eval_metric", "annotation_metric"];
@@ -1178,6 +1208,7 @@ const PrimaryGraph = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           mb: 0,
         }}
       >
@@ -1188,8 +1219,18 @@ const PrimaryGraph = ({
             {graphLabel}
           </Typography>
 
-          {splitAvailable && <FormControlLabel label={OBSERVE_SKILL_COPY.splitBySkillVersion}
-            control={<Switch size="small" checked={splitEnabled} onChange={(event) => setSplitRequested(event.target.checked)} />} />}
+          {splitAvailable && (
+            <FormControlLabel
+              label={OBSERVE_SKILL_COPY.splitBySkillVersion}
+              control={
+                <Switch
+                  size="small"
+                  checked={splitEnabled}
+                  onChange={(event) => setSplitRequested(event.target.checked)}
+                />
+              }
+            />
+          )}
           {/* Metric picker trigger */}
           <ButtonBase
             data-testid="graph-metric-picker-trigger"
@@ -1464,7 +1505,33 @@ const PrimaryGraph = ({
         </Box>
 
         {/* Legend */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            flexWrap: "wrap",
+          }}
+        >
+          {hasData &&
+            !graphStatusMessage &&
+            !splitEnabled &&
+            !observeType &&
+            observeId &&
+            observeId === effectiveObserveId &&
+            (metricDef.apiType === "EVAL" ||
+              (trafficLabel === "spans" &&
+                ["error_rate", "traffic"].includes(metricDef.id))) && (
+              <React.Suspense fallback={null}>
+                <ObserveGraphWhy
+                  projectId={effectiveObserveId}
+                  trafficLabel={trafficLabel}
+                  metric={metricDef}
+                  filters={combinedFilters}
+                  interval={selectedInterval}
+                />
+              </React.Suspense>
+            )}
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             <Box
               sx={{

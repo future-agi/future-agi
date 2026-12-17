@@ -16,6 +16,7 @@ import { addIcon } from "@iconify/react";
 import Iconify from "src/components/iconify";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
+import { isAuditLogConfigured } from "src/api/develop/dataset-access";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useMCPStatus } from "src/sections/gateway/mcp/hooks/useMCPConfig";
@@ -38,6 +39,7 @@ import {
 } from "src/hooks/useCapabilities";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   ROLES,
   showRoleSpecific,
@@ -148,6 +150,8 @@ export function useNavData() {
   // Instant eval, Reports needs Insights): never while capabilities load or
   // after a failed read, and not when one of them still works.
   const insightsHubEnabled = useInsightsHubEnabled();
+  // Its hover text names the hub's tabs, so Topics only with its flag on.
+  const topicsTabEnabled = useTopicsTabEnabled();
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsHubLocked = insightsDenied && instantEvalDenied;
@@ -275,6 +279,9 @@ export function useNavData() {
                   title: "Insights",
                   path: paths.dashboard.insightsHub.root,
                   icon: <Iconify icon="solar:chart-2-linear" />,
+                  tooltip: topicsTabEnabled
+                    ? "Topics, Ask and Reports for every project"
+                    : "Ask and Reports for every project",
                   ...(insightsHubLocked && { info: <EnterpriseMark /> }),
                 },
               ]
@@ -416,6 +423,7 @@ export function useNavData() {
     epochsAllowed,
     insightsHubEnabled,
     insightsHubLocked,
+    topicsTabEnabled,
     errorFeedDenied,
     falconAIDenied,
     omegaEnabled,
@@ -708,6 +716,11 @@ export function useNavSettingsData() {
         path: "/dashboard/settings/org-settings",
         icon: SettingsIcons.Security,
       });
+      orgItems.push({
+        title: "Audit Log",
+        path: "/dashboard/settings/audit-log",
+        icon: <Iconify icon="solar:history-linear" />,
+      });
     }
     if (!isCloud && isOrgAdminPlus) {
       orgItems.push({
@@ -810,6 +823,13 @@ export function useWorkspaceSettingsNav(workspaceId) {
       path: `/dashboard/settings/workspace/${workspaceId}/members`,
       icon: SettingsIcons.Management,
     });
+    if (isAuditLogConfigured()) {
+      items.push({
+        title: "Audit Log",
+        path: `/dashboard/settings/workspace/${workspaceId}/audit-log`,
+        icon: <Iconify icon="solar:history-linear" />,
+      });
+    }
   }
 
   if (!isWsViewer) {
