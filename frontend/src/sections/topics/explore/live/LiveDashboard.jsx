@@ -51,7 +51,8 @@ import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
 import { useLiveRead } from "./liveApi";
 import {
-  PERIODS,
+  periodChoices,
+  periodDays,
   BASELINES,
   DIAGNOSTICS,
   LIVE_SORTS,
@@ -624,14 +625,10 @@ function ReadyDashboard({
   const [mapEnd, setMapEnd] = useState(null);
   const mapSlots = mapLead && mapEnd ? { lead: mapLead, end: mapEnd } : null;
   const volumeView = view === "time" || view === "matrix";
-  const periodsAvailable =
-    volumeView || map
-      ? PERIODS.filter((period) => period.id !== "30")
-      : PERIODS;
-  const days = params.get("days");
-  const periods = selected(
-    periodsAvailable,
-    days === "30" && (volumeView || map) ? "14" : days,
+  // The map and the volume views draw two weeks at most.
+  const { options: periodsAvailable, chosen: periods } = periodChoices(
+    params.get("days"),
+    volumeView || map,
   );
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
@@ -735,7 +732,7 @@ function ReadyDashboard({
   const cards = !showHero || changesOff ? null : heldChanges;
   const changesFailed = cards === undefined && changes.isError;
   const topics = useMemo(
-    () => liveRows(source, cards, breakdown, basic, Number(periods.id)),
+    () => liveRows(source, cards, breakdown, basic, periodDays(periods.id)),
     [source, cards, breakdown, basic, periods.id],
   );
   const shown = useMemo(() => findTopics(topics, query), [topics, query]);
@@ -888,7 +885,9 @@ function ReadyDashboard({
           <LiveMap
             scope={scope}
             basic={basic}
-            days={periods.id}
+            days={String(
+              (Date.parse(date.end) - Date.parse(date.start)) / 86400000,
+            )}
             query={query}
             lens={mapDid ? "did" : lensId}
             slots={mapSlots}
