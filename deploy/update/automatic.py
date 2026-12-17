@@ -460,7 +460,8 @@ class AutomaticLifecycle:
             run_id=engine.active_record['run_id'], target=self.target, observation=observation,
             backup_raw=guard.proof.raw, render_config=lambda raw: self.render_config(engine.installation, raw),
             backup_max_age_seconds=engine.settings.automation_policy.backup_max_age_seconds,
-            cold_hold=self.cold_hold, backup_seal=self.backup_seal)
+            cold_hold=self.cold_hold, backup_seal=self.backup_seal,
+            extra_env_changes=getattr(engine, '_pending_pepper_changes', None))
         require({p.name: p.value for p in intent.pins} == engine.active_record['env_changes'],
                 ReasonCode.CONFIGURATION_CHANGED)
         self.intent = intent

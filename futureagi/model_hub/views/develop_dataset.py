@@ -247,6 +247,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -448,6 +449,26 @@ def _cached_comparison_matches_selection(
         and [str(ds_id) for ds_id in stored_ids] == requested_ids
         and metadata.get("base_column_name") == base_column_name
     )
+
+
+def _with_legacy_sdk_aliases(item):
+    """Add the camelCase keys read by already released SDKs."""
+    aliased = {**item, "datasetId": item["dataset_id"]}
+    if "model_type" in item:
+        aliased["modelType"] = item["model_type"]
+    return aliased
+
+
+def _dataset_list_extras(dataset):
+    """The additive list fields: the task-suite environment and the kind."""
+    config = dataset.dataset_config
+    metadata = dataset.metadata
+    environment = config.get("environment") if isinstance(config, dict) else None
+    kind = metadata.get("kind") if isinstance(metadata, dict) else None
+    return {
+        "environment": environment if isinstance(environment, dict) else None,
+        "kind": kind if isinstance(kind, str) and kind else "rows",
+    }
 
 
 def _request_dataset_queryset(request):
@@ -4886,18 +4907,22 @@ class GetDatasetsNamesView(APIView):
 
             # Format response
             datasets.extend(
-                {
-                    "dataset_id": str(dataset.id),
-                    "name": dataset.name,
-                    "model_type": dataset.model_type,
-                    "row_count": dataset.row_count,
-                }
+                _with_legacy_sdk_aliases(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "name": dataset.name,
+                        "model_type": dataset.model_type,
+                        "row_count": dataset.row_count,
+                        **_dataset_list_extras(dataset),
+                    }
+                )
                 for dataset in annotated_datasets
             )
 
             if include_experiments:
-                experiments = ExperimentsTable.objects.filter(
-                    dataset__in=queryset, deleted=False
+                # A quick test's hidden host is in no list, this picker included.
+                experiments = without_quick_tests(
+                    ExperimentsTable.objects.filter(dataset__in=queryset, deleted=False)
                 ).prefetch_related(
                     Prefetch(
                         "experiments_datasets",
@@ -4919,7 +4944,9 @@ class GetDatasetsNamesView(APIView):
                         unique_datasets.append(dataset)
 
                 datasets.extend(
-                    {"dataset_id": str(dataset.id), "name": dataset.name}
+                    _with_legacy_sdk_aliases(
+                        {"dataset_id": str(dataset.id), "name": dataset.name}
+                    )
                     for dataset in unique_datasets
                 )
 
@@ -8530,6 +8557,8 @@ class GetEvalsListView(APIView):
                 deleted=False,
                 visible_ui=True,
             )
+            # Decision trees run through their own routes, not dataset columns.
+            .exclude(eval_type="dag")
             # Prefetch the relations get_created_by_name() walks so it reads
             # from memory instead of issuing a query per template (N+1 on
             # model_hub_evaluator, model_hub_eval_template_version and
@@ -8616,7 +8645,7 @@ class GetEvalsListView(APIView):
     ):
         eval_templates = EvalTemplate.objects.filter(
             organization=organization, deleted=False, visible_ui=True
-        )
+        ).exclude(eval_type="dag")
         if search_text:
             from model_hub.utils.eval_list import normalize_search_for_name
 

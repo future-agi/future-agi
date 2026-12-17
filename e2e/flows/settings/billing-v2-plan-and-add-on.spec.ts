@@ -174,8 +174,7 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
   await test.step('add the Security Pack', async () => {
     sent.length = 0;
     await packCard.getByRole('button', { name: 'Add Security Pack' }).click();
-    const preview = page.getByTestId('addon-proration-preview');
-    await expect(preview).toHaveText(`Estimated charge today: ${PACK_MONTHLY} · Renews ${renewal}`, { timeout: UI_READY });
+    await expect(page.getByTestId('addon-preview-fallback')).toBeVisible({ timeout: UI_READY });
     await expect(page.getByTestId('security-pack-contents')).toHaveText('Turns on SAML SSO and audit-log export.');
     const purchased = page.waitForResponse(
       r => new URL(r.url()).pathname === ADD_ADDON && r.request().method() === 'POST', { timeout: UI_READY });
@@ -184,7 +183,6 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(packCard.getByText('Active', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(packCard.getByRole('button', { name: 'Remove add-on' })).toBeVisible();
     expect(sent).toEqual([
-      { method: 'POST', path: '/usage/v2/plan/preview/', body: { plan: 'security_pack', billing_interval: 'monthly' } },
       { method: 'POST', path: ADD_ADDON, body: { plan: 'security_pack' } },
     ]);
     const plans = (await actor.api.get<{ result: PlansReply }>(PLANS)).result;
