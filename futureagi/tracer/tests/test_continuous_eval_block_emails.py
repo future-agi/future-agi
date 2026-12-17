@@ -1,4 +1,4 @@
-"""Tests for workspace emails when continuous evals are blocked by plan limits or credits (TH-10966)."""
+"""Tests for workspace emails when continuous evals are blocked by plan limits or credits."""
 
 from __future__ import annotations
 
@@ -47,8 +47,12 @@ from tracer.utils.eval import _run_failure_text
 
 pytestmark = pytest.mark.django_db
 
+RATE_LIMIT_MESSAGE = "Rate limit reached. Please try again later or upgrade your plan."
 
-def _make_user(email: str, *, is_active: bool = True, optouts: list[str] | None = None) -> User:
+
+def _make_user(
+    email: str, *, is_active: bool = True, optouts: list[str] | None = None
+) -> User:
     user = User.objects.create(
         email=email,
         name="Test User",
@@ -136,7 +140,7 @@ def _make_eval_log(
     *,
     status: str = EvalEntryStatus.ERRORED,
     error: bool = True,
-    error_message: str | None = "Rate limit reached. Please try again later or upgrade your plan.",
+    error_message: str | None = RATE_LIMIT_MESSAGE,
     skipped_reason: str | None = None,
     output_metadata: dict | None = None,
     updated_at=None,
@@ -153,7 +157,9 @@ def _make_eval_log(
         output_metadata=output_metadata,
     )
     if updated_at is not None:
-        EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(updated_at=updated_at)
+        EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(
+            updated_at=updated_at
+        )
         entry.refresh_from_db()
     return entry
 
@@ -175,7 +181,7 @@ class TestClassification:
 
         rl = _make_eval_log(
             task,
-            error_message="Rate limit reached. Please try again later or upgrade your plan.",
+            error_message=RATE_LIMIT_MESSAGE,
         )
         cr = _make_eval_log(
             task,
@@ -297,7 +303,9 @@ class TestClassification:
         assert classify_eval_logger_block(non_plan_child) is None
 
     def test_run_failure_text_preserves_api_call_limit_status(self):
-        rl_text = _run_failure_text(ValueError("API call not allowed : ", "rate_limited"))
+        rl_text = _run_failure_text(
+            ValueError("API call not allowed : ", "rate_limited")
+        )
         cr_text = _run_failure_text(
             ValueError("API call not allowed : ", "insufficient_credits")
         )
@@ -315,8 +323,9 @@ class TestDeliveryAndDigest:
         p2 = _make_project(org, ws, name="Support Bot")
         t1 = _make_task(p1, name="Toxicity Check")
         t2 = _make_task(p2, name="Groundedness Check")
-        # Historical task should be ignored
-        historical = _make_task(p1, name="One-off Backfill", run_type=RunType.HISTORICAL)
+        historical = _make_task(
+            p1, name="One-off Backfill", run_type=RunType.HISTORICAL
+        )
 
         _make_eval_log(t1, updated_at=now - timedelta(minutes=10))
         _make_eval_log(t1, updated_at=now - timedelta(minutes=5))
@@ -415,7 +424,6 @@ class TestRecipientsAndUnsubscribe:
             name="Acme Team", ws_name="Core", owner_email="owner@acme.test"
         )
 
-        # Workspace Admin (should receive)
         ws_admin = _make_user("wsadmin@acme.test")
         ws_admin_org_mem = OrganizationMembership.objects.create(
             user=ws_admin,
@@ -433,7 +441,6 @@ class TestRecipientsAndUnsubscribe:
             is_active=True,
         )
 
-        # Active project creator who is a workspace member (should receive)
         creator = _make_user("creator@acme.test")
         creator_org_mem = OrganizationMembership.objects.create(
             user=creator,
@@ -451,7 +458,6 @@ class TestRecipientsAndUnsubscribe:
             is_active=True,
         )
 
-        # Former project creator removed from workspace (must NOT receive)
         former_creator = _make_user("former@acme.test")
         former_org_mem = OrganizationMembership.objects.create(
             user=former_creator,
@@ -469,7 +475,6 @@ class TestRecipientsAndUnsubscribe:
             is_active=False,
         )
 
-        # Inactive user who is org Owner (must NOT receive)
         inactive_owner = _make_user("inactive@acme.test", is_active=False)
         OrganizationMembership.objects.create(
             user=inactive_owner,
@@ -479,7 +484,6 @@ class TestRecipientsAndUnsubscribe:
             is_active=True,
         )
 
-        # Unsubscribed workspace admin (must NOT receive)
         unsub_admin = _make_user("unsub@acme.test", optouts=[EVAL_BLOCKED_BY_PLAN])
         unsub_org_mem = OrganizationMembership.objects.create(
             user=unsub_admin,
@@ -497,7 +501,6 @@ class TestRecipientsAndUnsubscribe:
             is_active=True,
         )
 
-        # Plain workspace member who is NOT a project creator (must NOT receive)
         member = _make_user("member@acme.test")
         member_org_mem = OrganizationMembership.objects.create(
             user=member,
@@ -540,13 +543,11 @@ class TestDedupeCooldownAndCutoff:
         assert r1["emails_sent"] == 1
         assert len(configured_email) == 1
 
-        # Second run 10 minutes later with another rate-limit error -> deduped
         t1 = t0 + timedelta(minutes=10)
         _make_eval_log(t, updated_at=t1 - timedelta(minutes=1))
         r2 = check_and_notify_blocked_continuous_evals(now=t1)
         assert r2["emails_sent"] == 0
 
-        # Separate cause (insufficient credits) notifies immediately!
         _make_eval_log(
             t,
             error_message="Insufficient credits. Please recharge your account.",
@@ -556,12 +557,9 @@ class TestDedupeCooldownAndCutoff:
         assert r3["emails_sent"] == 1
         assert "out of credits" in configured_email[-1].subject
 
-        # 7 days later with NO new rate-limit blocks since t0? Wait: we added one at t1-1m!
-        # Let's check credits: no new credits blocks after t1 -> should NOT re-notify credits at t1 + 8d.
         t_plus_8d = t1 + timedelta(days=8)
         configured_email.clear()
         r4 = check_and_notify_blocked_continuous_evals(now=t_plus_8d)
-        # Only rate_limit re-notifies (1 eval at t1 - 1m > t0), NOT credits (0 new evals > t1).
         assert r4["emails_sent"] == 1
         assert len(configured_email) == 1
         assert "rate limit" in configured_email[0].subject
@@ -576,18 +574,15 @@ class TestDedupeCooldownAndCutoff:
         p = _make_project(org, ws)
         t = _make_task(p)
 
-        # Older than 15 minutes -> ignored on first run
         _make_eval_log(t, updated_at=now - timedelta(minutes=30))
         r1 = check_and_notify_blocked_continuous_evals(now=now)
         assert r1["emails_sent"] == 0
 
-        # Within 15m, but before explicit rollout cutoff -> ignored
         settings.EVAL_BLOCK_EMAIL_CUTOFF = (now - timedelta(minutes=2)).isoformat()
         _make_eval_log(t, updated_at=now - timedelta(minutes=5))
         r2 = check_and_notify_blocked_continuous_evals(now=now)
         assert r2["emails_sent"] == 0
 
-        # After rollout cutoff -> sent, counting only the 1 new eval
         _make_eval_log(t, updated_at=now - timedelta(minutes=1))
         r3 = check_and_notify_blocked_continuous_evals(now=now)
         assert r3["emails_sent"] == 1
@@ -679,7 +674,6 @@ class TestFailureHandlingAndIsolation:
         assert row.last_notified_at is None
         assert row.pending_since is not None
 
-        # Next 15-minute tick succeeds even though blocked_at is now > 15m old
         r2 = check_and_notify_blocked_continuous_evals(now=now + timedelta(minutes=15))
         assert r2["emails_sent"] == 1
         row.refresh_from_db()
@@ -723,7 +717,6 @@ class TestFailureHandlingAndIsolation:
             workspace=ws2, last_notified_at__isnull=False
         ).exists()
 
-        # Next run retries Fail WS and skips already-notified OK WS
         r2 = check_and_notify_blocked_continuous_evals(now=now + timedelta(minutes=2))
         assert r2["emails_sent"] == 1
         assert WorkspaceEvalBlockNotification.objects.filter(
