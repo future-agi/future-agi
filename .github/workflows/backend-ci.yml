@@ -280,7 +280,7 @@ jobs:
         # BACKEND_PYTEST_WORKERS repository variable sets it for every run;
         # unset, 0 or 1 runs today's single process. The ci:xdist label runs
         # 4 for that pull request only. Anything but a number warns and runs
-        # one process. 14 is the conftest cap, MAX_XDIST_WORKERS (one Redis
+        # one process. 32 is the conftest cap, MAX_XDIST_WORKERS (one Redis
         # db per worker; test_backend_pytest_workers.py pins it).
         env:
           REQUESTED: ${{ vars.BACKEND_PYTEST_WORKERS }}
@@ -294,9 +294,9 @@ jobs:
           elif [[ -n $REQUESTED ]]; then
             echo "::warning title=Pytest workers::BACKEND_PYTEST_WORKERS is not a number; the shards run one process."
           fi
-          if (( n > 14 )); then
-            echo "::warning title=Pytest workers::$n workers exceed the cap; the shards run 14."
-            n=14
+          if (( n > 32 )); then
+            echo "::warning title=Pytest workers::$n workers exceed the cap; the shards run 32."
+            n=32
           fi
           if (( n < 2 )); then n=0; fi
           echo "count=$n" >> "$GITHUB_OUTPUT"

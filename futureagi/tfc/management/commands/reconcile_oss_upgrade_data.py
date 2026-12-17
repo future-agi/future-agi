@@ -29,7 +29,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -114,10 +114,13 @@ def _is_ephemeral_integration_key() -> bool:
         .strip()
         .lower()
     )
-    return (
-        env_type == "local"
-        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+        or str(getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or "").strip()
+        or str(getattr(settings, "INTEGRATION_ENCRYPTION_KEYS", "") or "").strip()
     )
+    return env_type == "local" and not has_persistent_key
 
 
 def _prune_dataset_column_order_chunk(
@@ -261,7 +264,7 @@ def reconcile_prompts(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         if hasattr(PromptBaseTemplate, "create_default_sample_templates"):
             created_tpls = PromptBaseTemplate.create_default_sample_templates()
             templates_created = len(created_tpls) if created_tpls else 0
-    except (ImportError, DatabaseError):
+    except ImportError:
         templates_created = 0
 
     return {
@@ -367,6 +370,13 @@ def reconcile_monitor_delivery_credentials(
             "status": "skipped_ephemeral_key",
         }
 
+    if encrypt_fn is None and monitor_mod._delivery_fernet() is None:
+        return {
+            "monitor_rows_encrypted": 0,
+            "pending_plaintext_rows": len(pending),
+            "status": "skipped_no_key",
+        }
+
     encrypted_rows = 0
     for idx in range(0, len(pending), BATCH_SIZE):
         chunk = pending[idx : idx + BATCH_SIZE]
@@ -395,7 +405,13 @@ def reconcile_monitor_delivery_credentials(
                         and val
                         and not val.startswith(resolved_prefix)
                     ):
-                        updates[field] = resolved_encrypt(val)
+                        encrypted_val = resolved_encrypt(val)
+                        if (
+                            isinstance(encrypted_val, str)
+                            and encrypted_val != val
+                            and encrypted_val.startswith(resolved_prefix)
+                        ):
+                            updates[field] = encrypted_val
                 if updates:
                     qs.filter(pk=pk).update(**updates)
                     encrypted_rows += 1

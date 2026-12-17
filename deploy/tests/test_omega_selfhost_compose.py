@@ -248,6 +248,12 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             self.assertEqual(omega_conf.count("{"), omega_conf.count("}"))
             self.assertIn("location = /omega/api/healthz", omega_conf)
             self.assertIn("return 200 '{\"live\":false}';", omega_conf)
+            # No Console upstream: /omega/console/ is an honest 404, never the
+            # UI's own index.html (the frame's probe then shows its setup panel).
+            self.assertIn(
+                'return 404 \'{"error":"omega_console_not_configured"}\';',
+                omega_conf,
+            )
 
             env_on = {
                 **env_off,
@@ -267,8 +273,15 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             self.assertIn(
                 "set $omega_console_upstream http://omega-gateway:8089;", omega_conf_on
             )
-            self.assertIn("rewrite ^/omega/console/(.*)$ /$1 break;", omega_conf_on)
+            # The gateway's Console listener serves only /omega/console/...:
+            # the prefix is passed through, never rewritten away.
+            self.assertNotRegex(omega_conf_on, r"(?m)^\s*rewrite\s")
+            self.assertIn("proxy_hide_header X-Content-Type-Options;", omega_conf_on)
+            self.assertIn(
+                'add_header X-Content-Type-Options "nosniff" always;', omega_conf_on
+            )
             self.assertIn("proxy_pass $omega_console_upstream;", omega_conf_on)
+            self.assertNotIn("omega_console_not_configured", omega_conf_on)
             self.assertNotIn("proxy_pass http://omega-gateway", omega_conf_on)
 
             # A path in the upstream is refused: a variable proxy_pass would
@@ -320,6 +333,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             off_txt = out_off.read_text(encoding="utf-8")
             self.assertEqual(off_txt.count("{"), off_txt.count("}"))
             self.assertIn("return 200 '{\"live\":false}';", off_txt)
+            self.assertIn(
+                'return 404 \'{"error":"omega_console_not_configured"}\';', off_txt
+            )
 
             out_on = Path(tmp) / "on.conf"
             subprocess.run(
@@ -339,8 +355,11 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             self.assertEqual(on_txt.count("{"), on_txt.count("}"))
             self.assertIn("set $omega_api_upstream http://omega-gateway:8088;", on_txt)
             self.assertIn("proxy_pass $omega_api_upstream;", on_txt)
-            self.assertIn("rewrite ^/omega/console/(.*)$ /$1 break;", on_txt)
+            self.assertNotRegex(on_txt, r"(?m)^\s*rewrite\s")
+            self.assertIn("proxy_hide_header X-Content-Type-Options;", on_txt)
+            self.assertIn('add_header X-Content-Type-Options "nosniff" always;', on_txt)
             self.assertIn("proxy_pass $omega_console_upstream;", on_txt)
+            self.assertNotIn("omega_console_not_configured", on_txt)
             self.assertNotIn("proxy_pass http://omega-gateway", on_txt)
 
 
@@ -400,7 +419,7 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
         self.assertIn("OMEGA_FAILS_OPEN", proc.stdout)
 
     def test_frontend_nginx_proxies_to_a_running_gateway(self) -> None:
-        """Service name resolved per request; the Console prefix is stripped."""
+        """Service name resolved per request; the Console prefix is kept."""
         suffix = uuid.uuid4().hex[:10]
         network, gateway = f"qa-omega-net-{suffix}", f"qa-omega-gw-{suffix}"
         echo = (
@@ -473,7 +492,7 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
             )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("port=8088 uri=/omega/api/healthz?a=1", proc.stdout)
-        self.assertIn("port=8089 uri=/assets/x.js?v=2", proc.stdout)
+        self.assertIn("port=8089 uri=/omega/console/assets/x.js?v=2", proc.stdout)
 
     def test_standalone_omega_routes_pass_nginx_t(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -508,3 +527,166 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ROOT_OK", proc.stdout)
         self.assertIn("OMEGA_FAILS_OPEN", proc.stdout)
+
+
+def _gateway_image() -> str:
+    dockerfile = (ROOT / "services/omega-gateway/Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    return re.search(r"^FROM (\S+)$", dockerfile, re.MULTILINE).group(1)
+
+
+# A flat Vite dist-embed build of the Console (OMEGA_CONSOLE_BASE=/omega/console/):
+# console.html is the entry, the hashed assets sit under assets/.
+CONSOLE_ENTRY = (
+    "<!doctype html><title>Embedded Console</title>"
+    "<script type=module src=/omega/console/assets/entry-Ab12Cd34.js></script>"
+)
+CONSOLE_ASSET = "console.log('embed')"
+JWKS_SCRIPT = (
+    "const c = require('crypto');"
+    "const { publicKey } = c.generateKeyPairSync('rsa', { modulusLength: 2048 });"
+    "require('fs').writeFileSync('/tmp/jwks.json', JSON.stringify({ keys: [{"
+    " ...publicKey.export({ format: 'jwk' }), kid: 'smoke', alg: 'RS256', use: 'sig' }] }));"
+)
+
+
+@unittest.skipUnless(_docker_ready(), "needs Docker")
+class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
+    """The embedded Console loads through the UI's nginx on the documented overlay.
+
+    FA frames /omega/console/?embed=1 by default. With the standalone overlay the
+    UI's nginx proxies that path to the gateway's real Console listener, which
+    serves files only under /omega/console/ and sends a CSP whose frame-ancestors
+    names the UI origin. The document and one hashed asset must answer 200, and
+    the UI's own X-Frame-Options DENY / frame-ancestors 'none' must not be added
+    to them (the browser would refuse to frame the Console).
+    """
+
+    def _docker(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, check=check, timeout=300
+        )
+
+    def test_unconfigured_console_path_is_a_404_not_the_ui(self) -> None:
+        script = (
+            "cp /src/nginx.conf /etc/nginx/conf.d/default.conf\n"
+            "cp /src/security-headers.conf /etc/nginx/security-headers.conf\n"
+            "sh /src/docker-entrypoint.sh true\n"
+            "mkdir -p /usr/share/nginx/html && echo ok > /usr/share/nginx/html/index.html\n"
+            "nginx\n"
+            "sleep 1\n"
+            "wget -qO- http://127.0.0.1/ | grep -qx ok\n"
+            "echo ROOT_OK\n"
+            "wget -S -O /tmp/body 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+            "cat /tmp/body 2>/dev/null || true\n"
+        )
+        proc = self._docker(
+            "run",
+            "--rm",
+            "--entrypoint",
+            "sh",
+            "-v",
+            f"{ROOT / 'frontend'}:/src:ro",
+            "-e",
+            "CONFIG_PATH=/tmp/config.js",
+            _nginx_image(),
+            "-ec",
+            script,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("ROOT_OK", proc.stdout)
+        self.assertIn("404 Not Found", proc.stdout)
+        self.assertNotIn("HTTP/1.1 200", proc.stdout)
+
+    def test_console_document_and_asset_load_from_the_gateway_listener(self) -> None:
+        overlay = _compose_config(
+            ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
+            "--profile",
+            "omega",
+            env=OVERLAY_ENV,
+        )
+        app_env = overlay["services"]["app"]["environment"]
+        gw_env = dict(overlay["services"]["omega-gateway"]["environment"])
+        # The overlay's own values, with the mounted files pointed at this test's.
+        gw_env.pop("OMEGA_HOST_EVENTS_SECRETS_FILE", None)
+        gw_env["OMEGA_ASSERTION_JWKS_FILE"] = "/tmp/jwks.json"
+        gw_env["OMEGA_GATEWAY_ROUTE_POLICY_FILE"] = "/policy/route-policy.json"
+        frame_ancestor = (
+            gw_env.get("OMEGA_CONSOLE_FRAME_ANCESTORS")
+            or gw_env["OMEGA_ALLOWED_ORIGINS"]
+        )
+        suffix = uuid.uuid4().hex[:10]
+        network, gateway = f"omega-console-net-{suffix}", f"omega-console-gw-{suffix}"
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp, "console")
+            (build / "assets").mkdir(parents=True)
+            (build / "console.html").write_text(CONSOLE_ENTRY, encoding="utf-8")
+            (build / "assets" / "entry-Ab12Cd34.js").write_text(
+                CONSOLE_ASSET, encoding="utf-8"
+            )
+            os.chmod(tmp, 0o755)
+            self._docker("network", "create", network)
+            try:
+                run = ["run", "-d", "--rm", "--name", gateway, "--network", network]
+                run += ["--network-alias", "omega-gateway", "-w", "/gw"]
+                run += ["-v", f"{ROOT / 'services/omega-gateway'}:/gw:ro"]
+                run += ["-v", f"{build}:{gw_env['OMEGA_CONSOLE_STATIC_DIR']}:ro"]
+                run += [
+                    "-v",
+                    f"{ROOT / 'services/omega-gateway/config'}:/policy-src:ro",
+                ]
+                for k, v in gw_env.items():
+                    run += ["-e", f"{k}={v}"]
+                run += [
+                    "--entrypoint",
+                    "sh",
+                    _gateway_image(),
+                    "-ec",
+                    (
+                        "mkdir -p /policy && cp /policy-src/selfhost-route-policy.json"
+                        " /policy/route-policy.json\n"
+                        f'node -e "{JWKS_SCRIPT}"\n'
+                        "exec node src/server.mjs\n"
+                    ),
+                ]
+                self._docker(*run)
+                script = (
+                    "cp /src/nginx.conf /etc/nginx/conf.d/default.conf\n"
+                    "cp /src/security-headers.conf /etc/nginx/security-headers.conf\n"
+                    "sh /src/docker-entrypoint.sh true\n"
+                    "nginx\n"
+                    "for i in $(seq 1 30); do "
+                    "wget -q -O /dev/null 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js'"
+                    " && break; sleep 1; done\n"
+                    "echo '== document'\n"
+                    "wget -S -O /tmp/doc --header 'Accept: text/html'"
+                    " 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+                    "cat /tmp/doc 2>/dev/null || true; echo\n"
+                    "echo '== asset'\n"
+                    "wget -S -O /tmp/asset"
+                    " 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
+                    "cat /tmp/asset 2>/dev/null || true; echo\n"
+                )
+                cmd = ["run", "--rm", "--network", network, "--entrypoint", "sh"]
+                cmd += ["-v", f"{ROOT / 'frontend'}:/src:ro"]
+                cmd += ["-e", "CONFIG_PATH=/tmp/config.js"]
+                for k in ("OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"):
+                    cmd += ["-e", f"{k}={app_env[k]}"]
+                cmd += [_nginx_image(), "-ec", script]
+                proc = self._docker(*cmd, check=False)
+                logs = self._docker("logs", gateway, check=False)
+            finally:
+                self._docker("rm", "-f", gateway, check=False)
+                self._docker("network", "rm", network, check=False)
+        out = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, out + logs.stdout + logs.stderr)
+        document, _, asset = out.partition("== asset")
+        self.assertIn("HTTP/1.1 200", document, out + logs.stdout + logs.stderr)
+        self.assertIn("<title>Embedded Console</title>", document)
+        self.assertIn(f"frame-ancestors {frame_ancestor}", document)
+        self.assertNotIn("frame-ancestors 'none'", document)
+        self.assertNotIn("x-frame-options", document.lower())
+        self.assertIn("HTTP/1.1 200", asset, out)
+        self.assertIn(CONSOLE_ASSET, asset)
