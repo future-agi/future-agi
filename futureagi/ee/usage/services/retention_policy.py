@@ -13,11 +13,11 @@ recording retention policies with:
 from __future__ import annotations
 
 import inspect
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 import structlog
 from django.apps import apps
@@ -215,7 +215,28 @@ def _q4(val: Decimal) -> Decimal:
     return val.quantize(FOUR_DP, rounding=ROUND_HALF_UP)
 
 
-def resolve_org_plan_config(organization) -> PlanRetentionConfig:
+_T = TypeVar("_T")
+
+
+def _call_with_strict(
+    fn: Callable[..., _T], *args: Any, strict: bool, **kwargs: Any
+) -> _T:
+    """Pass ``strict=True`` when ``fn`` accepts it, preserving compatibility with patched helpers."""
+    if strict:
+        try:
+            params: Mapping[str, inspect.Parameter] = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "strict" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            return fn(*args, strict=True, **kwargs)
+    return fn(*args, **kwargs)
+
+
+def resolve_org_plan_config(
+    organization, *, strict: bool = False
+) -> PlanRetentionConfig:
     """Resolve the Pricing V2 retention tier for an organization.
 
     Precedence:
@@ -266,7 +287,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
                     pass
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
+    except ImportError:
+        logger.debug("retention_contract_module_unavailable")
+    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+        if strict:
+            raise
         logger.debug("retention_contract_lookup_failed", exc_info=True)
 
     # Check Pricing V2 subscription tier when no active contract defines the plan
@@ -289,7 +314,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
             v2_plan = v2_state.get("plan") if isinstance(v2_state, dict) else None
             if v2_plan:
                 raw_plan = str(v2_plan)
-        except Exception:  # noqa: BLE001 - optional cloud v2 state lookup
+        except ImportError:
+            logger.debug("retention_cloud_v2_module_unavailable")
+        except Exception:  # noqa: BLE001 - optional cloud v2 state lookup unless strict
+            if strict:
+                raise
             logger.debug("retention_cloud_v2_state_lookup_failed", exc_info=True)
 
     if raw_plan is None:
@@ -302,7 +331,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
             ).first()
             if sub is not None:
                 raw_plan = getattr(sub, "plan_v2", None) or sub.plan
-        except Exception:  # noqa: BLE001 - best-effort subscription lookup
+        except ImportError:
+            raw_plan = None
+        except Exception:  # noqa: BLE001 - best-effort subscription lookup unless strict
+            if strict:
+                raise
             raw_plan = None
 
     tier_key = PLAN_TO_RETENTION_TIER.get(
@@ -507,6 +540,8 @@ def _resolve_stream_included_days(
     organization_or_id,
     data_type: str,
     plan_cfg: PlanRetentionConfig,
+    *,
+    strict: bool = False,
 ) -> int:
     """Unified per-stream included retention days across summary, preview, apply, and enforce."""
     org_id = str(
@@ -518,12 +553,16 @@ def _resolve_stream_included_days(
         or ""
     )
     if org_id:
-        contract_days = _resolve_active_contract_retention_days(
-            org_id, data_type, plan_cfg=plan_cfg
+        contract_days = _call_with_strict(
+            _resolve_active_contract_retention_days,
+            org_id,
+            data_type,
+            plan_cfg=plan_cfg,
+            strict=strict,
         )
         if contract_days is not None:
             return contract_days
-        grandfathered = _grandfathered_included_days(org_id, data_type)
+        grandfathered = _grandfathered_included_days(org_id, data_type, strict=strict)
         if grandfathered is not None and grandfathered > plan_cfg.included_days:
             # An organization that existed before the pricing change keeps its
             # old window as included days: no extension charge for it.
@@ -539,7 +578,9 @@ _ENTITLEMENT_RETENTION_STREAM: dict[str, str] = {
 }
 
 
-def _grandfathered_included_days(org_id: str, data_type: str) -> int | None:
+def _grandfathered_included_days(
+    org_id: str, data_type: str, *, strict: bool = False
+) -> int | None:
     """Days from the org's ``grandfathered`` retention row (usage migration 0044)."""
     stream = _ENTITLEMENT_RETENTION_STREAM.get(str(data_type))
     if stream is None:
@@ -558,7 +599,11 @@ def _grandfathered_included_days(org_id: str, data_type: str) -> int | None:
             .values_list("value_int", flat=True)
             .first()
         )
-    except Exception:  # noqa: BLE001 - best-effort grandfather lookup
+    except ImportError:
+        return None
+    except Exception:  # noqa: BLE001 - best-effort grandfather lookup unless strict
+        if strict:
+            raise
         logger.debug("retention_grandfather_lookup_failed", exc_info=True)
         return None
     return int(days) if isinstance(days, int) and days > 0 else None
@@ -1252,7 +1297,7 @@ def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
 
 
 def _resolve_plan_config_for_org_id(
-    org_id: str, row=None
+    org_id: str, row=None, *, strict: bool = False
 ) -> PlanRetentionConfig | None:
     """Resolve current PlanRetentionConfig for an org_id without crashing on mock rows."""
     org_obj = None
@@ -1263,13 +1308,19 @@ def _resolve_plan_config_for_org_id(
             from accounts.models.organization import Organization
 
             org_obj = Organization.objects.filter(pk=org_id).first()
-        except Exception:  # noqa: BLE001 - best-effort org lookup by id
+        except ImportError:
+            org_obj = None
+        except Exception:  # noqa: BLE001 - best-effort org lookup by id unless strict
+            if strict:
+                raise
             org_obj = None
     if org_obj is None:
         return None
     try:
-        return resolve_org_plan_config(org_obj)
-    except Exception:  # noqa: BLE001 - best-effort plan config resolution
+        return _call_with_strict(resolve_org_plan_config, org_obj, strict=strict)
+    except Exception:  # noqa: BLE001 - best-effort plan config resolution unless strict
+        if strict:
+            raise
         return None
 
 
@@ -1368,6 +1419,7 @@ def _resolve_active_contract_retention_days(
     data_type: str,
     *,
     plan_cfg: PlanRetentionConfig | None = None,
+    strict: bool = False,
 ) -> int | None:
     """Return retention days granted by an active, non-expired billing contract.
 
@@ -1408,17 +1460,24 @@ def _resolve_active_contract_retention_days(
             if raw_days is None:
                 raw_days = extra.get("observe_retention_days")
         if raw_days is not None:
-            parsed = int(raw_days)
+            try:
+                parsed = int(raw_days)
+            except (TypeError, ValueError):
+                return None
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                 resolved_plan = (
                     plan_cfg
                     if plan_cfg is not None
-                    else _resolve_plan_config_for_org_id(str(org_id))
+                    else _resolve_plan_config_for_org_id(str(org_id), strict=strict)
                 )
                 if resolved_plan is not None:
                     parsed = min(parsed, _max_allowed_days(resolved_plan))
                 return parsed
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
+    except ImportError:
+        return None
+    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+        if strict:
+            raise
         logger.debug("effective_retention_contract_lookup_failed", exc_info=True)
     return None
 
@@ -1486,7 +1545,9 @@ def resolve_entitlement_retention_days(
     stream = _ENTITLEMENT_RETENTION_STREAM.get(canonical)
     if stream is None:
         return None
-    contract_days = _resolve_active_contract_retention_days(org_id, canonical)
+    contract_days = _call_with_strict(
+        _resolve_active_contract_retention_days, org_id, canonical, strict=True
+    )
     if contract_days is not None:
         return contract_days
     if override_rows is None:
@@ -1515,10 +1576,12 @@ def resolve_entitlement_retention_days(
         return explicit_days if explicit_days > 0 else None
     if not any(plan == GRANDFATHERED_PLAN for plan, _ in override_rows):
         return None
-    plan_cfg = _resolve_plan_config_for_org_id(org_id)
+    plan_cfg = _resolve_plan_config_for_org_id(org_id, strict=True)
     if plan_cfg is None:
         return None
-    included_days = _resolve_stream_included_days(org_id, canonical, plan_cfg)
+    included_days = _resolve_stream_included_days(
+        org_id, canonical, plan_cfg, strict=True
+    )
     return included_days if included_days > plan_cfg.included_days else None
 
 

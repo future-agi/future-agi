@@ -9,7 +9,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
+import sys
+from types import ModuleType
+
 import pytest
+from django.db import DatabaseError
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -592,3 +596,145 @@ def test_grandfathered_row_longer_than_included_days_is_the_window():
 
     assert kept is True
     assert purged is False
+
+
+@pytest.mark.django_db
+def test_contract_lookup_error_aborts_retention_purge_without_deleting_data():
+    """A failing contract lookup must fail closed rather than letting a
+    migration-0044 grandfathered 30-day row (or shorter explicit row) delete
+    data inside an Enterprise-contract org's entitlement window."""
+    from ee.usage.models.custom_billing import (
+        ContractStatusChoices,
+        OrganizationBillingContract,
+    )
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("contract-err")
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key="enterprise",
+        status=ContractStatusChoices.ACTIVE,
+        contract_start_date=now.date() - timedelta(days=30),
+    )
+    _grandfathered_row(org, "retention_eval_results_days", 30)
+    _grandfathered_row(org, "retention_gateway_logs_days", 30)
+
+    eval_row = _make_eval_row(org, ws, created_at=now - timedelta(days=60))
+    log = AgentccRequestLog.objects.create(
+        organization=org,
+        request_id=f"req-contract-err-{uuid.uuid4().hex[:8]}",
+        provider="openai",
+        model="gpt-4o",
+        status_code=200,
+    )
+    AgentccRequestLog.objects.filter(pk=log.pk).update(
+        created_at=now - timedelta(days=60)
+    )
+
+    # Control: without a fault, Enterprise contract org keeps 60-day-old data.
+    assert rp.resolve_entitlement_retention_days(str(org.id), "eval_results") is None
+    assert rp.resolve_entitlement_retention_days(str(org.id), "gateway_logs") is None
+
+    with patch.object(
+        OrganizationBillingContract.objects,
+        "filter",
+        side_effect=DatabaseError("contract lookup unavailable"),
+    ):
+        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
+        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "gateway_logs")
+        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+            dre.purge_expired_eval_results(now=now)
+        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+            gw_retention.purge_expired_request_logs(now=now)
+
+    eval_row.refresh_from_db()
+    assert eval_row.deleted is False
+    assert AgentccRequestLog.objects.filter(pk=log.pk).exists()
+
+    # Sibling case: active contract + shorter explicit override row still fails closed
+    # when the contract lookup raises.
+    PlanEntitlement.objects.create(
+        organization=org,
+        plan=PlanChoices.ENTERPRISE,
+        feature="retention_eval_results_days",
+        value_int=30,
+    )
+    with patch.object(
+        OrganizationBillingContract.objects,
+        "filter",
+        side_effect=DatabaseError("contract lookup unavailable"),
+    ):
+        with pytest.raises(DatabaseError, match="contract lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
+
+
+@pytest.mark.django_db
+def test_plan_lookup_error_aborts_retention_purge_without_deleting_data():
+    """A failing subscription or Cloud V2 plan lookup must fail closed during
+    retention enforcement rather than falling back to developer (14d) and turning
+    a grandfathered 30-day row into a deletion window."""
+    from ee.usage.models.usage import OrganizationSubscription
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org, ws, _ = _make_org_context("plan-err")
+    _grandfathered_row(org, "retention_eval_results_days", 30)
+    _grandfathered_row(org, "retention_gateway_logs_days", 30)
+
+    eval_row = _make_eval_row(org, ws, created_at=now - timedelta(days=60))
+    log = AgentccRequestLog.objects.create(
+        organization=org,
+        request_id=f"req-plan-err-{uuid.uuid4().hex[:8]}",
+        provider="openai",
+        model="gpt-4o",
+        status_code=200,
+    )
+    AgentccRequestLog.objects.filter(pk=log.pk).update(
+        created_at=now - timedelta(days=60)
+    )
+
+    with patch.object(
+        OrganizationSubscription.objects,
+        "filter",
+        side_effect=DatabaseError("subscription lookup unavailable"),
+    ):
+        # Non-strict callers keep their soft developer fallback.
+        assert rp.resolve_org_plan_config(org).plan_key == "developer"
+
+        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
+        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "gateway_logs")
+        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+            dre.purge_expired_eval_results(now=now)
+        with pytest.raises(DatabaseError, match="subscription lookup unavailable"):
+            gw_retention.purge_expired_request_logs(now=now)
+
+    eval_row.refresh_from_db()
+    assert eval_row.deleted is False
+    assert AgentccRequestLog.objects.filter(pk=log.pk).exists()
+
+    # Sibling case: Cloud V2 state lookup error also fails closed in strict mode
+    # while non-strict resolve_org_plan_config falls back gracefully.
+    fake_v2 = ModuleType("ee.cloud.billing.billing_v2_views")
+
+    def _boom(_org):
+        raise DatabaseError("cloud v2 state lookup unavailable")
+
+    fake_v2._subscription = _boom  # type: ignore[attr-defined]
+    fake_v2.catalog = lambda: {}  # type: ignore[attr-defined]
+    fake_v2.state_for = lambda *_args, **_kwargs: {}  # type: ignore[attr-defined]
+    fake_cloud = ModuleType("ee.cloud")
+    fake_billing = ModuleType("ee.cloud.billing")
+    with patch.dict(
+        sys.modules,
+        {
+            "ee.cloud": fake_cloud,
+            "ee.cloud.billing": fake_billing,
+            "ee.cloud.billing.billing_v2_views": fake_v2,
+        },
+    ):
+        assert rp.resolve_org_plan_config(org).plan_key == "developer"
+        with pytest.raises(DatabaseError, match="cloud v2 state lookup unavailable"):
+            rp.resolve_entitlement_retention_days(str(org.id), "eval_results")
