@@ -115,7 +115,8 @@ function MergeMenu({ anchor, suggested, topics, unit, onPick, onClose }) {
   // The suggested topic heads the menu once; a search lists every match.
   const shown = topics.filter(
     (t) =>
-      t.name.toLowerCase().includes(wanted) && (wanted || t.id !== suggested?.id),
+      t.name.toLowerCase().includes(wanted) &&
+      (wanted || t.id !== suggested?.id),
   );
   const row = (topic) => (
     <MenuItem key={topic.id} title={topic.name} onClick={() => onPick(topic)}>
