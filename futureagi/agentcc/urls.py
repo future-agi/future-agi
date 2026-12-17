@@ -5,6 +5,7 @@ from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
 from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlpatterns
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
 from agentcc.urls_mcp_credentials import urlpatterns as mcp_credentials_urlpatterns
+from agentcc.urls_mcp_approvals import urlpatterns as mcp_approvals_urlpatterns
 from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
 from agentcc.urls_mcp_revisions import urlpatterns as mcp_revisions_urlpatterns
 from agentcc.urls_mcp_toolcalls import urlpatterns as mcp_toolcalls_urlpatterns
@@ -119,6 +120,7 @@ urlpatterns = [
     ),
     *mcp_analytics_urlpatterns,
     *mcp_credentials_urlpatterns,
+    *mcp_approvals_urlpatterns,
     *mcp_registry_urlpatterns,
     *mcp_revisions_urlpatterns,
     *mcp_toolcalls_urlpatterns,
