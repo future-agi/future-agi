@@ -258,7 +258,7 @@ func TestAccessorsDateScheduledIDsAtNow(t *testing.T) {
 				if c, ok := db.CalculateCost(id, in, out, CostOptions{}); !ok || !closeTo(c, wantCost) {
 					t.Errorf("CalculateCost(%s) = %v, want %v", id, c, wantCost)
 				}
-				if c, ok := db.CalculateProviderCost(id, "gemini", "", in, out, CostOptions{}); !ok || !closeTo(c, wantCost) {
+				if c, ok := db.CalculateProviderCost(id, ownProvider(id), "", in, out, CostOptions{}); !ok || !closeTo(c, wantCost) {
 					t.Errorf("CalculateProviderCost(%s) = %v, want %v", id, c, wantCost)
 				}
 			}
@@ -311,7 +311,7 @@ func TestAtAccessorsIgnoreTheClock(t *testing.T) {
 			t.Errorf("PricesAt(%s) = %+v", id, prices.Card)
 		}
 		want := 1000*flashRates2026.in + 100*flashRates2026.out
-		if c, ok := db.CalculateProviderCostAt(id, "gemini", "", 1000, 100, CostOptions{}, lastSecondOf2026); !ok || !closeTo(c, want) {
+		if c, ok := db.CalculateProviderCostAt(id, ownProvider(id), "", 1000, 100, CostOptions{}, lastSecondOf2026); !ok || !closeTo(c, want) {
 			t.Errorf("CalculateProviderCostAt(%s) = %v, want %v", id, c, want)
 		}
 	}
@@ -448,4 +448,14 @@ func TestScheduleSurvivesRefreshAndSync(t *testing.T) {
 		}
 		check(t, "after a refresh", New(BaseModels(), nil))
 	})
+}
+
+// ownProvider is the provider a scheduled key is billed under: its prefix, or
+// gemini for the bare name. Another provider's entry is not a sourced price
+// for it, and is refused.
+func ownProvider(id string) string {
+	if prefix, _, ok := strings.Cut(id, "/"); ok {
+		return prefix
+	}
+	return "gemini"
 }

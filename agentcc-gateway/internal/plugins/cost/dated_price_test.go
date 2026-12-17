@@ -83,16 +83,25 @@ func TestCardPricesAtTheRequestStart(t *testing.T) {
 	})
 }
 
-// A provider the card refuses (a known vendor serving another vendor's model)
-// is priced by the model database's cost (finalize's CalculateProviderCost)
-// at the request's start.
+// An own-key call to a provider listing the model under its own prefix is
+// priced by the model database's cost (finalize's CalculateProviderCostAt) at
+// the request's start.
 func TestModelDBCostPricesAtTheRequestStart(t *testing.T) {
 	db := modeldb.New(modeldb.BundledModels, nil)
 	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
-	if _, ok := db.Prices("groq", "gemini-3.7-flash"); ok {
-		t.Fatal("fixture: the card must refuse groq's gemini-3.7-flash")
-	}
 	runDated(t, straddleCases(flashCost2026, flashCost2027), func(start time.Time) *models.RequestContext {
+		rc := flashRC("vertex_ai", "gemini-3.7-flash", start)
+		p.ProcessResponse(context.Background(), rc)
+		return rc
+	})
+}
+
+// A known vendor serving another vendor's scheduled model has no sourced
+// price: the schedule prices it at neither date.
+func TestUnsourcedProviderStaysUnpricedAcrossTheChange(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	runDated(t, straddleCases("", ""), func(start time.Time) *models.RequestContext {
 		rc := flashRC("groq", "gemini-3.7-flash", start)
 		p.ProcessResponse(context.Background(), rc)
 		return rc
