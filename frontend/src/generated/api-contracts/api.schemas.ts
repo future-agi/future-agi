@@ -61300,6 +61300,15 @@ export interface InvestigationLimitsApi {
   max_evidence_bytes: number;
   /** @minimum 1 */
   max_tool_result_bytes: number;
+  /** @minimum 0 */
+  max_reader_calls?: number;
+  /** @minimum 0 */
+  max_check_calls?: number;
+  /**
+   * @minimum 1
+   * @maximum 5
+   */
+  min_check_score?: number;
 }
 
 export interface InvestigationClaimApi {

@@ -295340,6 +295340,22 @@
                     "title": "Max tool result bytes",
                     "type": "integer",
                     "minimum": 1
+                },
+                "max_reader_calls": {
+                    "title": "Max reader calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_check_calls": {
+                    "title": "Max check calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "min_check_score": {
+                    "title": "Min check score",
+                    "type": "integer",
+                    "maximum": 5,
+                    "minimum": 1
                 }
             }
         },

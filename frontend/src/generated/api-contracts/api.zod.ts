@@ -152265,6 +152265,12 @@ export const tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxChi
 
 export const tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxParallelChildrenMin = 0;
 
+export const tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxReaderCallsMin = 0;
+
+export const tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxCheckCallsMin = 0;
+
+export const tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMinCheckScoreMax = 5;
+
 export const TracerInternalErrorFeedV2ClaimsCreateResponse = zod.object({
   claims: zod.array(
     zod.object({
@@ -152352,6 +152358,25 @@ export const TracerInternalErrorFeedV2ClaimsCreateResponse = zod.object({
         max_output_tokens_total: zod.number().min(1),
         max_evidence_bytes: zod.number().min(1),
         max_tool_result_bytes: zod.number().min(1),
+        max_reader_calls: zod
+          .number()
+          .min(
+            tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxReaderCallsMin,
+          )
+          .optional(),
+        max_check_calls: zod
+          .number()
+          .min(
+            tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMaxCheckCallsMin,
+          )
+          .optional(),
+        min_check_score: zod
+          .number()
+          .min(1)
+          .max(
+            tracerInternalErrorFeedV2ClaimsCreateResponseClaimsItemLimitsMinCheckScoreMax,
+          )
+          .optional(),
       }),
       verification_capabilities: zod.array(zod.string().min(1)),
       feature_enabled: zod.boolean(),
