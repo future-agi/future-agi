@@ -339,7 +339,8 @@ def _responds_with_exception(handler):
 def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
     """Only backend-authored setup messages may reach the response.
 
-    EvalConfigError joins CodeEvalSetupError as an explicit safe type; arbitrary
+    EvalConfigError and CodeEvalResultError (the fixed "no usable result"
+    texts of a code eval) join CodeEvalSetupError as explicit safe types; arbitrary
     ValueError and provider exceptions must still use the private-error boundary.
     UnavailableModelError is safe too: its text is the backend's own catalog-miss
     template, quoting only the model name the caller saved or sent (the prompt
@@ -360,6 +361,7 @@ def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
             for handler in node.handlers:
                 if handler.name and _responds_with_exception(handler):
                     assert isinstance(handler.type, ast.Name) and handler.type.id in {
+                        "CodeEvalResultError",
                         "CodeEvalSetupError",
                         "EvalConfigError",
                         "UnavailableModelError",

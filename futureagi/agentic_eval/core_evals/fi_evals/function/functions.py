@@ -19,6 +19,7 @@ from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarit
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
     CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+    CodeEvalResultError,
     CodeEvalSetupError,
     CodeEvalUserScriptError,
     NoOpenAiApiKeyException,
@@ -2099,7 +2100,7 @@ def custom_code_eval(
                 language=actual_language,
                 public_message=CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
             )
-        raise ValueError(message)
+        raise CodeEvalResultError(message)
 
     status = result.get("status")
     if status == "skip":
@@ -2111,7 +2112,7 @@ def custom_code_eval(
                 language=actual_language,
                 public_message=CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
             )
-        raise ValueError(message)
+        raise CodeEvalResultError(message)
     if status != "success":
         error_msg = result.get("data", "Unknown error in code eval")
         # Only the sandbox's own texts: an eval script can print any result.
