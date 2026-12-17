@@ -117,7 +117,7 @@ function CheckAvatar({ entry, size = 34 }) {
         width: size,
         height: size,
         flexShrink: 0,
-        borderRadius: size >= 36 ? 1.5 : 1,
+        borderRadius: 1,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -208,25 +208,16 @@ function CheckCatalogCard({ entry, onSelect }) {
         justifyContent: "space-between",
         gap: 1.25,
         p: 1.75,
-        borderRadius: 1.5,
+        borderRadius: 1,
         border: "1px solid",
-        borderColor: isFirstParty
-          ? alpha(theme.palette.primary.main, isDark ? 0.45 : 0.32)
-          : "divider",
-        bgcolor: isFirstParty
-          ? alpha(theme.palette.primary.main, isDark ? 0.08 : 0.03)
-          : "background.paper",
-        transition:
-          "border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        transition: "border-color 150ms ease, background-color 150ms ease",
         "&:hover": {
-          borderColor: "primary.main",
-          bgcolor: alpha(theme.palette.primary.main, isDark ? 0.1 : 0.035),
-          boxShadow: isDark
-            ? `0 0 0 1px ${alpha(theme.palette.primary.main, 0.35)}`
-            : `0 4px 14px ${alpha(theme.palette.primary.main, 0.1)}`,
+          borderColor: "text.secondary",
+          bgcolor: "action.hover",
           "& .check-card-arrow": {
             opacity: 1,
-            transform: "translateX(2px)",
           },
         },
         "&:focus-visible": {
@@ -254,7 +245,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.primary"
                 sx={{
                   fontWeight: 600,
-                  fontSize: 13.5,
+                  fontSize: 13,
                   lineHeight: 1.3,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -270,7 +261,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.secondary"
                 sx={{
                   display: "block",
-                  fontSize: 11.5,
+                  fontSize: 12,
                   lineHeight: 1.3,
                   mt: 0.15,
                   overflow: "hidden",
@@ -300,7 +291,7 @@ function CheckCatalogCard({ entry, onSelect }) {
           variant="body2"
           color="text.secondary"
           sx={{
-            fontSize: 12.5,
+            fontSize: 12,
             lineHeight: 1.45,
             display: "-webkit-box",
             WebkitLineClamp: 2,
@@ -442,7 +433,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
         sx={{
           flex: 1,
           minWidth: 0,
-          fontSize: 12.5,
+          fontSize: 12,
           fontWeight: active ? 600 : highlight ? 600 : 500,
           color: active ? activeAccent : "text.primary",
           overflow: "hidden",
@@ -524,7 +515,7 @@ function ActionSelectorCards({
           gap: 1.25,
         }}
       >
-        {choices.map((choice, index) => {
+        {choices.map((choice) => {
           const selected = value === choice.value;
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
@@ -582,15 +573,12 @@ function ActionSelectorCards({
               onKeyDown={handleRadioKeyDown}
               sx={{
                 p: 1.5,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: selected ? accent : "divider",
                 bgcolor: selected
                   ? alpha(accent, isDark ? 0.15 : 0.06)
                   : "background.paper",
-                boxShadow: selected
-                  ? `0 0 0 1px ${alpha(accent, isDark ? 0.45 : 0.3)}`
-                  : "none",
                 textAlign: "left",
                 display: "flex",
                 flexDirection: "column",
@@ -599,7 +587,7 @@ function ActionSelectorCards({
                 gap: 0.5,
                 opacity: disabled || choice.disabled ? 0.55 : 1,
                 transition:
-                  "border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease",
+                  "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": {
                   borderColor: selected ? accent : theme.palette.text.secondary,
                 },
@@ -650,7 +638,7 @@ function ActionSelectorCards({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 11.5, lineHeight: 1.4, pl: 2.75 }}
+                  sx={{ fontSize: 12, lineHeight: 1.4, pl: 2.75 }}
                 >
                   {actionHelp(choice.value, { enforced })}
                 </Typography>
@@ -876,9 +864,7 @@ export default function AddCheckDialog({
       fields: { ...prev.fields, [key]: val },
     }));
 
-  const railBg = isDark
-    ? alpha(theme.palette.common.white, 0.02)
-    : alpha(theme.palette.grey[500], 0.035);
+  const railBg = "background.neutral";
 
   return (
     <ClosableDialog
@@ -924,7 +910,7 @@ export default function AddCheckDialog({
               sx={{
                 width: 34,
                 height: 34,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -952,7 +938,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.secondary"
-                sx={{ fontSize: 12.5, mt: 0.25 }}
+                sx={{ fontSize: 12, mt: 0.25 }}
               >
                 Choose from Future AGI Protect, built-in gateway checks, agent
                 security, or 15 third-party guardrail providers.
@@ -1188,7 +1174,7 @@ export default function AddCheckDialog({
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 10.5,
+                  fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1237,7 +1223,7 @@ export default function AddCheckDialog({
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 10.5,
+                  fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1459,7 +1445,7 @@ export default function AddCheckDialog({
             <Box
               sx={{
                 p: 1.75,
-                borderRadius: 1.5,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: railBg,
@@ -1471,7 +1457,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.primary"
-                sx={{ fontWeight: 500, fontSize: 13.5 }}
+                sx={{ fontWeight: 500, fontSize: 13 }}
               >
                 {selectedEntry.description}
               </Typography>
@@ -1502,7 +1488,7 @@ export default function AddCheckDialog({
                 gap: 1.5,
                 px: 1.75,
                 py: 1.25,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
               }}
@@ -1569,7 +1555,7 @@ export default function AddCheckDialog({
               <Box
                 sx={{
                   p: 1.75,
-                  borderRadius: 1.25,
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   display: "flex",
@@ -1626,7 +1612,7 @@ export default function AddCheckDialog({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 11.5 }}
+                  sx={{ fontSize: 12 }}
                 >
                   A match scoring at or below this threshold is ignored.
                 </Typography>
@@ -1638,7 +1624,7 @@ export default function AddCheckDialog({
               <Box
                 sx={{
                   p: 2,
-                  borderRadius: 1.5,
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   display: "flex",
@@ -1667,7 +1653,7 @@ export default function AddCheckDialog({
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: 11.5 }}
+                      sx={{ fontSize: 12 }}
                     >
                       Encrypted at rest (BYOK)
                     </Typography>
