@@ -483,11 +483,11 @@ describe("AddEvaluationDrawer — load states", () => {
     expect(screen.getByTestId("eval-picker")).toBe(node);
   });
 
-  it("shows a spinner, not the not-built message, while the run test's evals load", async () => {
+  it("shows skeletons, not the not-built message, while the run test's evals load", async () => {
     axios.get.mockReturnValue(new Promise(() => {}));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument();
     expect(screen.queryByText("Not ready yet")).toBeNull();
     expect(screen.queryByTestId("eval-picker")).toBeNull();
   });
@@ -951,7 +951,9 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
     axios.get.mockReturnValue(new Promise(() => {}));
     renderById();
 
-    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[aria-busy="true"]')).toBeInTheDocument(),
+    );
     expect(screen.queryByText("This evaluation no longer exists.")).toBeNull();
   });
 
