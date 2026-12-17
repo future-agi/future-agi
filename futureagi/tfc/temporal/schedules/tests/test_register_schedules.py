@@ -1249,3 +1249,235 @@ def test_webhooks_schedules_are_opt_in_on_hosted(monkeypatch):
     self_hosted_ids = {s.schedule_id for s in get_all_schedules()}
     assert "webhooks-health" in self_hosted_ids
     assert "webhooks-retention" in self_hosted_ids
+
+
+def test_stale_task_runner_lifecycle_marker_pauses_and_auto_unpauses(monkeypatch):
+    from temporalio.client import Schedule, ScheduleActionStartWorkflow
+    from temporalio.converter import DataConverter
+
+    from tfc.temporal.schedules.manager import (
+        STALE_TASK_RUNNER_PAUSE_MARKER,
+        reconcile_stale_task_runner_schedules,
+    )
+
+    converter = DataConverter.default.payload_converter
+    monkeypatch.setattr(
+        "tfc.temporal.common.registry._import_temporal_activity_modules",
+        lambda: None,
+    )
+    _ACTIVITY_REGISTRY.clear()
+    _ACTIVITY_REGISTRY["active_test_activity"] = {"queue": "default"}
+
+    def _raw_task_runner_schedule(
+        activity_name: str, *, paused: bool = False, note: str = ""
+    ) -> Schedule:
+        payload = converter.to_payload(
+            TaskRunnerInput(
+                activity_name=activity_name,
+                args=[],
+                kwargs={},
+                queue="default",
+            )
+        )
+        action = ScheduleActionStartWorkflow(
+            "TaskRunnerWorkflow",
+            id=f"scheduled-{activity_name}",
+            task_queue="default",
+        )
+        action.args = [payload]
+        return Schedule(
+            action=action,
+            spec=ScheduleSpec(),
+            state=ScheduleState(paused=paused, note=note),
+        )
+
+    stored: dict[str, Schedule] = {
+        "stale-schedule": _raw_task_runner_schedule(
+            "retired_activity", paused=False, note="Schedule for retired_activity"
+        ),
+        "stale-for-update": _raw_task_runner_schedule(
+            "retired_for_update", paused=False, note="Schedule for retired_for_update"
+        ),
+        "op-paused-stale": _raw_task_runner_schedule(
+            "retired_activity", paused=True, note="Paused for incident 99"
+        ),
+        "op-paused-active": _raw_task_runner_schedule(
+            "active_test_activity",
+            paused=True,
+            note="Paused by operator maintenance",
+        ),
+        "non-taskrunner": Schedule(
+            action=ScheduleActionStartWorkflow(
+                "SQLRetentionWorkflow",
+                id="scheduled-non-taskrunner",
+                task_queue="default",
+            ),
+            spec=ScheduleSpec(),
+            state=ScheduleState(paused=False, note="Retention"),
+        ),
+    }
+
+    handles: dict[str, MagicMock] = {}
+
+    def _get_handle(schedule_id: str) -> MagicMock:
+        if schedule_id not in handles:
+
+            async def describe():
+                return SimpleNamespace(
+                    schedule=stored[schedule_id],
+                    raw_description=SimpleNamespace(conflict_token=b"1"),
+                )
+
+            async def pause(*, note=None):
+                stored[schedule_id].state.paused = True
+                if note is not None:
+                    stored[schedule_id].state.note = note
+
+            async def unpause(*, note=None):
+                stored[schedule_id].state.paused = False
+                if note is not None:
+                    stored[schedule_id].state.note = note
+
+            async def update(updater):
+                result = await updater(SimpleNamespace(description=await describe()))
+                stored[schedule_id] = result.schedule
+
+            handles[schedule_id] = MagicMock(
+                describe=AsyncMock(side_effect=describe),
+                pause=AsyncMock(side_effect=pause),
+                unpause=AsyncMock(side_effect=unpause),
+                update=AsyncMock(side_effect=update),
+            )
+        return handles[schedule_id]
+
+    client = MagicMock()
+    client.data_converter = DataConverter.default
+    client.get_schedule_handle.side_effect = _get_handle
+    client.list_schedules = AsyncMock(
+        side_effect=lambda: _AsyncIterMock(
+            [
+                SimpleNamespace(
+                    id=sid,
+                    schedule=SimpleNamespace(
+                        action=SimpleNamespace(workflow=sched.action.workflow)
+                    ),
+                )
+                for sid, sched in stored.items()
+            ]
+        )
+    )
+
+    first = reconcile_stale_task_runner_schedules(client)
+    assert set(first["paused"]) == {"stale-schedule", "stale-for-update"}
+    assert first["unpaused"] == []
+    assert stored["stale-schedule"].state.paused is True
+    assert STALE_TASK_RUNNER_PAUSE_MARKER in stored["stale-schedule"].state.note
+    # Operator-paused and non-TaskRunner schedules are untouched.
+    assert stored["op-paused-stale"].state == ScheduleState(
+        paused=True, note="Paused for incident 99"
+    )
+    handles["op-paused-stale"].pause.assert_not_awaited()
+    assert stored["op-paused-active"].state == ScheduleState(
+        paused=True, note="Paused by operator maintenance"
+    )
+    handles["op-paused-active"].unpause.assert_not_awaited()
+    assert stored["non-taskrunner"].state.paused is False
+    assert "non-taskrunner" not in handles
+
+    # Repeating reconciliation while still stale does not re-pause.
+    second = reconcile_stale_task_runner_schedules(client)
+    assert second == {"paused": [], "unpaused": []}
+    assert handles["stale-schedule"].pause.await_count == 1
+
+    # Re-registering activities unpauses marker-paused schedules both via
+    # a_register_schedules update AND via reconciliation, while operator pauses stay paused.
+    _ACTIVITY_REGISTRY["retired_activity"] = {"queue": "default"}
+    _ACTIVITY_REGISTRY["retired_for_update"] = {"queue": "default"}
+
+    asyncio.run(
+        a_register_schedules(
+            client,
+            [
+                ScheduleConfig(
+                    schedule_id="stale-for-update",
+                    activity_name="retired_for_update",
+                    interval_seconds=60,
+                    queue="default",
+                ),
+                ScheduleConfig(
+                    schedule_id="op-paused-active",
+                    activity_name="active_test_activity",
+                    interval_seconds=60,
+                    queue="default",
+                ),
+            ],
+        )
+    )
+    assert stored["stale-for-update"].state.paused is False
+    assert STALE_TASK_RUNNER_PAUSE_MARKER not in stored["stale-for-update"].state.note
+    assert stored["op-paused-active"].state == ScheduleState(
+        paused=True, note="Paused by operator maintenance"
+    )
+
+    third = reconcile_stale_task_runner_schedules(client)
+    assert third == {"paused": [], "unpaused": ["stale-schedule"]}
+    assert stored["stale-schedule"].state.paused is False
+    assert stored["op-paused-stale"].state == ScheduleState(
+        paused=True, note="Paused for incident 99"
+    )
+
+
+def test_reconcile_stale_task_runner_handles_not_found_and_dict_payloads(monkeypatch):
+    from temporalio.client import Schedule, ScheduleActionStartWorkflow
+
+    from tfc.temporal.schedules.manager import (
+        STALE_TASK_RUNNER_PAUSE_MARKER,
+        reconcile_stale_task_runner_schedules,
+    )
+
+    monkeypatch.setattr(
+        "tfc.temporal.common.registry._import_temporal_activity_modules",
+        lambda: None,
+    )
+    _ACTIVITY_REGISTRY.clear()
+
+    action = ScheduleActionStartWorkflow(
+        "TaskRunnerWorkflow", id="scheduled-dict", task_queue="default"
+    )
+    action.args = [{"activity_name": "dict_missing_activity"}]
+    sched = Schedule(
+        action=action,
+        spec=ScheduleSpec(),
+        state=ScheduleState(paused=False, note="running"),
+    )
+
+    missing_handle = MagicMock(
+        describe=AsyncMock(
+            side_effect=RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+        )
+    )
+    dict_handle = MagicMock(
+        describe=AsyncMock(
+            return_value=SimpleNamespace(
+                schedule=sched,
+                raw_description=SimpleNamespace(conflict_token=b"1"),
+            )
+        ),
+        pause=AsyncMock(),
+    )
+
+    client = MagicMock()
+    client.get_schedule_handle.side_effect = lambda sid: (
+        missing_handle if sid == "gone" else dict_handle
+    )
+    client.list_schedules = AsyncMock(
+        return_value=_AsyncIterMock(
+            [SimpleNamespace(id="gone"), SimpleNamespace(id="dict-schedule")]
+        )
+    )
+
+    result = reconcile_stale_task_runner_schedules(client)
+    assert result == {"paused": ["dict-schedule"], "unpaused": []}
+    pause_note = dict_handle.pause.await_args.kwargs["note"]
+    assert STALE_TASK_RUNNER_PAUSE_MARKER in pause_note
+    assert "dict_missing_activity" in pause_note
