@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -388,7 +389,12 @@ func (h *Handlers) asyncCaller(w http.ResponseWriter, r *http.Request) (asyncCal
 			caller.identity = k.ScheduledIdentity()
 			caller.keyHash = k.KeyHash
 		} else if caller.rawKey != "" {
-			if k := h.keyStore.Authenticate(caller.rawKey); k != nil {
+			k, authErr := h.keyStore.AuthenticateContext(r.Context(), caller.rawKey)
+			if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return asyncCallerInfo{}, false
+			}
+			if k != nil {
 				caller.identity = k.ScheduledIdentity()
 				caller.keyHash = k.KeyHash
 			}
