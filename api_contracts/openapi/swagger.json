@@ -13724,6 +13724,165 @@
             },
             "parameters": []
         },
+        "/agentcc/internal/mcp/tool-price-rates/": {
+            "get": {
+                "operationId": "agentcc_internal_mcp_tool_price_rates_list",
+                "description": "GET /agentcc/internal/mcp/tool-price-rates/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ToolPriceRatesFeedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-tools/settings/": {
+            "get": {
+                "operationId": "agentcc_managed_tools_settings_read",
+                "description": "GET and PUT /agentcc/managed-tools/settings/?workspace=.",
+                "parameters": [
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "agentcc_managed_tools_settings_update",
+                "description": "GET and PUT /agentcc/managed-tools/settings/?workspace=.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsUpdateRequest"
+                        }
+                    },
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-tools/usage/": {
+            "get": {
+                "operationId": "agentcc_managed_tools_usage_list",
+                "description": "GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.",
+                "parameters": [
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "from_time",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolUsageResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/mcp-registry/": {
             "get": {
                 "operationId": "agentcc_mcp-registry_list",
@@ -147446,6 +147605,278 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "ToolPriceRateCard": {
+            "required": [
+                "app_id",
+                "tool_name",
+                "unit",
+                "upstream_micros",
+                "billed_micros",
+                "markup_micros",
+                "markup_bps",
+                "free_on_failure",
+                "max_micros_per_call",
+                "vendor_pricing_url",
+                "last_verified_at",
+                "price_effective_until"
+            ],
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "title": "App id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool_name": {
+                    "title": "Tool name",
+                    "type": "string"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "upstream_micros": {
+                    "title": "Upstream micros",
+                    "type": "integer"
+                },
+                "billed_micros": {
+                    "title": "Billed micros",
+                    "type": "integer"
+                },
+                "markup_micros": {
+                    "title": "Markup micros",
+                    "type": "integer"
+                },
+                "markup_bps": {
+                    "title": "Markup bps",
+                    "type": "integer"
+                },
+                "free_on_failure": {
+                    "title": "Free on failure",
+                    "type": "boolean"
+                },
+                "max_micros_per_call": {
+                    "title": "Max micros per call",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "vendor_pricing_url": {
+                    "title": "Vendor pricing url",
+                    "type": "string"
+                },
+                "last_verified_at": {
+                    "title": "Last verified at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "price_effective_until": {
+                    "title": "Price effective until",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ToolPriceRatesFeedResponse": {
+            "required": [
+                "schema",
+                "generated_at",
+                "count",
+                "cards"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generated_at": {
+                    "title": "Generated at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "cards": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ToolPriceRateCard"
+                    }
+                }
+            }
+        },
+        "ManagedToolSettingsResponse": {
+            "required": [
+                "workspace_id",
+                "org_enabled",
+                "workspace_override",
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "org_enabled": {
+                    "title": "Org enabled",
+                    "type": "boolean"
+                },
+                "workspace_override": {
+                    "title": "Workspace override",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ManagedToolSettingsUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "workspace_override": {
+                    "title": "Workspace override",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ManagedToolUsageRow": {
+            "required": [
+                "occurred_at",
+                "idempotency_key",
+                "workspace_id",
+                "capability",
+                "vendor",
+                "sku",
+                "units",
+                "unit",
+                "cost_usd",
+                "cost_source",
+                "charge_state",
+                "credential_type",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "occurred_at": {
+                    "title": "Occurred at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "capability": {
+                    "title": "Capability",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "sku": {
+                    "title": "Sku",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "charge_state": {
+                    "title": "Charge state",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "conversation_id": {
+                    "title": "Conversation id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "deployment_id": {
+                    "title": "Deployment id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ManagedToolUsageResponse": {
+            "required": [
+                "results",
+                "next_cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedToolUsageRow"
+                    }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },

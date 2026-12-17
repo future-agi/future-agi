@@ -1,0 +1,409 @@
+"""Tests for ManagedToolPriceRate model, pricing sync command, internal feed,
+and managed tool usage/settings APIs (tenant isolation, permissions, pagination)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccOrgConfig,
+    AgentccRequestLog,
+    AgentccToolCall,
+    ManagedToolPriceRate,
+)
+from agentcc.models.managed_tool_price_rate import (
+    DEFAULT_MANAGED_TOOL_MARKUP_BPS,
+    apply_markup_micros,
+    micros_to_usd,
+    usd_to_micros,
+)
+from agentcc.services import managed_tool_usage
+from agentcc.services.managed_tool_price_rates import (
+    load_rates_from_json_source,
+    resolve_managed_tool_price_rate,
+    seed_default_managed_tool_rates,
+)
+from tfc.constants.levels import Level
+
+
+def _make_org_and_workspace(suffix: str) -> tuple[Organization, Workspace]:
+    org = Organization.objects.create(name=f"Org-{suffix}")
+    ws = Workspace.objects.create(name=f"WS-{suffix}", organization=org)
+    return org, ws
+
+
+def _make_member(
+    org: Organization, workspace: Workspace, email: str, level: int
+) -> User:
+    user = User.objects.create_user(email=email, password="TestPassword123!")
+    user.organization = org
+    user.save(update_fields=["organization"])
+    OrganizationMembership.no_workspace_objects.create(
+        user=user, organization=org, level=level, is_active=True
+    )
+    return user
+
+
+def _authed_client(user: User, org: Organization, workspace: Workspace) -> APIClient:
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.credentials(
+        HTTP_X_ORGANIZATION_ID=str(org.pk),
+        HTTP_X_WORKSPACE_ID=str(workspace.pk),
+    )
+    return client
+
+
+def test_price_rate_micros_and_zero_markup_math():
+    assert DEFAULT_MANAGED_TOOL_MARKUP_BPS == 0
+    assert usd_to_micros(Decimal("0.004000")) == 4_000
+    assert usd_to_micros(None) == 0
+    assert usd_to_micros(Decimal("-1.0")) == 0
+    assert micros_to_usd(4_000) == Decimal("0.004000")
+    assert apply_markup_micros(4_000, 0) == (4_000, 0)
+    assert apply_markup_micros(0, 500) == (0, 0)
+    assert apply_markup_micros(10_000, 250) == (10_250, 250)
+
+
+@pytest.mark.django_db
+def test_seed_defaults_and_custom_override_and_force():
+    first = seed_default_managed_tool_rates()
+    assert first["created"] == 26
+    assert first["updated"] == 0
+    assert first["skipped_custom"] == 0
+    assert ManagedToolPriceRate.objects.count() == 26
+    assert all(r.markup_bps == 0 for r in ManagedToolPriceRate.objects.all())
+
+    exa = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="")
+    exa.upstream_usd_per_unit = Decimal("0.012000")
+    exa.is_custom_override = True
+    exa.save()
+
+    second = seed_default_managed_tool_rates(force=False)
+    assert second["skipped_custom"] == 1
+    exa.refresh_from_db()
+    assert exa.upstream_usd_per_unit == Decimal("0.012000")
+
+    forced = seed_default_managed_tool_rates(force=True)
+    assert forced["skipped_custom"] == 0
+    exa.refresh_from_db()
+    assert exa.upstream_usd_per_unit == Decimal("0.004000")
+    assert exa.is_custom_override is False
+
+
+@pytest.mark.django_db
+def test_resolve_rate_precedence_and_expiry():
+    now = timezone.now()
+    ManagedToolPriceRate.objects.create(
+        app_id="exa",
+        tool_name="",
+        unit=ManagedToolPriceRate.Unit.SEARCH,
+        upstream_usd_per_unit=Decimal("0.005000"),
+        markup_bps=0,
+    )
+    ManagedToolPriceRate.objects.create(
+        app_id="exa",
+        tool_name="deep_search",
+        unit=ManagedToolPriceRate.Unit.SEARCH,
+        upstream_usd_per_unit=Decimal("0.025000"),
+        markup_bps=0,
+    )
+    ManagedToolPriceRate.objects.create(
+        app_id="exa",
+        tool_name="expired_tool",
+        unit=ManagedToolPriceRate.Unit.SEARCH,
+        upstream_usd_per_unit=Decimal("0.099000"),
+        markup_bps=0,
+        price_effective_until=now - timedelta(hours=1),
+    )
+
+    override = resolve_managed_tool_price_rate("exa", "deep_search", now=now)
+    assert override is not None
+    assert override.source == "db_tool_override"
+    assert override.billed_micros == 25_000
+
+    fallback = resolve_managed_tool_price_rate("exa", "expired_tool", now=now)
+    assert fallback is not None
+    assert fallback.source == "db_default"
+    assert fallback.billed_micros == 5_000
+
+    builtin = resolve_managed_tool_price_rate("firecrawl", now=now)
+    assert builtin is not None
+    assert builtin.source == "builtin_default"
+    assert builtin.markup_bps == 0
+    assert resolve_managed_tool_price_rate("nonexistent-vendor", now=now) is None
+
+
+@pytest.mark.django_db
+def test_sync_command_from_json_and_ssrf_refusal(tmp_path: Path):
+    feed = tmp_path / "rates.json"
+    past = (timezone.now() - timedelta(days=1)).isoformat()
+    feed.write_text(
+        json.dumps(
+            {
+                "rates": [
+                    {
+                        "app_id": "exa",
+                        "tool_name": "neural_search",
+                        "unit": "search",
+                        "upstream_usd_per_unit": "0.009000",
+                        "markup_bps": 0,
+                        "price_effective_until": past,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    call_command("sync_managed_tool_pricing", "--from-json", str(feed))
+    row = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="neural_search")
+    assert row.upstream_micros_per_unit == 9_000
+    assert row.billed_micros_per_unit == 9_000
+
+    with pytest.raises(ValueError, match="Refused pricing feed host"):
+        load_rates_from_json_source("http://169.254.169.254/latest/meta-data/")
+
+    with pytest.raises(ValueError, match="Refused private or link-local"):
+        load_rates_from_json_source("http://127.0.0.1:8000/rates.json")
+
+    with pytest.raises(CommandError):
+        call_command(
+            "sync_managed_tool_pricing",
+            "--from-json",
+            "http://localhost:8000/rates.json",
+        )
+
+
+@pytest.mark.django_db
+@override_settings(AGENTCC_MCP_DJANGO_SECRET="internal-test-secret-xyz")
+def test_internal_tool_price_rates_endpoint_auth_and_overrides():
+    ManagedToolPriceRate.objects.create(
+        app_id="exa",
+        tool_name="custom_op",
+        unit=ManagedToolPriceRate.Unit.SEARCH,
+        upstream_usd_per_unit=Decimal("0.015000"),
+        markup_bps=0,
+    )
+    client = APIClient()
+
+    unauth = client.get("/agentcc/internal/mcp/tool-price-rates/")
+    assert unauth.status_code == 401
+
+    wrong = client.get(
+        "/agentcc/internal/mcp/tool-price-rates/",
+        HTTP_X_AGENTCC_MCP_INTERNAL="wrong-secret",
+    )
+    assert wrong.status_code == 401
+
+    ok = client.get(
+        "/agentcc/internal/mcp/tool-price-rates/",
+        HTTP_X_AGENTCC_MCP_INTERNAL="internal-test-secret-xyz",
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["schema"] == "tool-price-card-v1"
+    assert body["count"] == 27
+    override_cards = [
+        c
+        for c in body["cards"]
+        if c["app_id"] == "exa" and c["tool_name"] == "custom_op"
+    ]
+    assert len(override_cards) == 1
+    assert override_cards[0]["billed_micros"] == 15_000
+    assert override_cards[0]["markup_bps"] == 0
+
+
+@pytest.mark.django_db
+def test_managed_tool_usage_pagination_booking_and_tenant_isolation(monkeypatch):
+    org_a, ws_a = _make_org_and_workspace("usage-a")
+    org_b, ws_b = _make_org_and_workspace("usage-b")
+    user_a = _make_member(org_a, ws_a, "owner-a@example.com", Level.OWNER)
+    user_b = _make_member(org_b, ws_b, "owner-b@example.com", Level.OWNER)
+
+    key_a = AgentccAPIKey.no_workspace_objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        name="key-a",
+        key_prefix="sk-a",
+        key_hash="hash-a-" + uuid.uuid4().hex,
+        gateway_key_id="gw-key-a",
+    )
+    key_b = AgentccAPIKey.no_workspace_objects.create(
+        organization=org_b,
+        workspace=ws_b,
+        name="key-b",
+        key_prefix="sk-b",
+        key_hash="hash-b-" + uuid.uuid4().hex,
+        gateway_key_id="gw-key-b",
+    )
+
+    t0 = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    AgentccToolCall.objects.create(
+        organization=org_a,
+        event_id="evt-a-1",
+        tool_call_id="tc-a-1",
+        api_key_id=key_a.gateway_key_id,
+        server_id="exa",
+        tool="web_search",
+        billing_mode=AgentccToolCall.BillingMode.MANAGED,
+        credential_type="managed",
+        billed_cost_micros=4_000,
+        cost_source="price_card",
+        started_at=t0,
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        request_id="req-a-2",
+        started_at=t0 + timedelta(seconds=5),
+        metadata={
+            "tool_settlement_id": "tool:a-2",
+            "tool_capability": "scrape_page",
+            "tool_vendor": "firecrawl",
+            "tool_cost_usd": "0.002000",
+            "tool_cost_source": "price_card",
+        },
+    )
+    AgentccToolCall.objects.create(
+        organization=org_b,
+        event_id="evt-b-secret",
+        tool_call_id="tc-b-1",
+        api_key_id=key_b.gateway_key_id,
+        server_id="exa",
+        tool="secret_search",
+        billing_mode=AgentccToolCall.BillingMode.MANAGED,
+        credential_type="managed",
+        billed_cost_micros=9_000,
+        cost_source="price_card",
+        started_at=t0 + timedelta(seconds=2),
+    )
+
+    monkeypatch.setattr(
+        managed_tool_usage, "is_booked", lambda keys: {"evt-a-1"} & set(keys)
+    )
+
+    client_a = _authed_client(user_a, org_a, ws_a)
+    page1 = client_a.get(f"/agentcc/managed-tools/usage/?workspace={ws_a.pk}&limit=1")
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert len(body1["results"]) == 1
+    assert body1["results"][0]["idempotency_key"] == "evt-a-1"
+    assert body1["results"][0]["status"] == "booked"
+    assert body1["results"][0]["cost_usd"] == "0.004000"
+    assert body1["next_cursor"] is not None
+
+    page2 = client_a.get(
+        f"/agentcc/managed-tools/usage/?workspace={ws_a.pk}&limit=10&cursor={body1['next_cursor']}"
+    )
+    assert page2.status_code == 200
+    body2 = page2.json()
+    assert [r["idempotency_key"] for r in body2["results"]] == ["tool:a-2"]
+    assert body2["results"][0]["status"] == "pending"
+    assert body2["next_cursor"] is None
+
+    cross = client_a.get(f"/agentcc/managed-tools/usage/?workspace={ws_b.pk}")
+    assert cross.status_code == 404
+
+    bad_cursor = client_a.get(
+        f"/agentcc/managed-tools/usage/?workspace={ws_a.pk}&cursor=not-valid"
+    )
+    assert bad_cursor.status_code == 400
+    bad_limit = client_a.get(
+        f"/agentcc/managed-tools/usage/?workspace={ws_a.pk}&limit=999"
+    )
+    assert bad_limit.status_code == 400
+
+    client_b = _authed_client(user_b, org_b, ws_b)
+    peer_resp = client_b.get(f"/agentcc/managed-tools/usage/?workspace={ws_b.pk}")
+    assert peer_resp.status_code == 200
+    assert [r["idempotency_key"] for r in peer_resp.json()["results"]] == [
+        "evt-b-secret"
+    ]
+
+    assert managed_tool_usage.usage_page(None, ws_a).rows == []
+
+
+@pytest.mark.django_db
+def test_managed_tool_settings_permissions_updates_and_isolation():
+    org_a, ws_a = _make_org_and_workspace("settings-a")
+    org_b, ws_b = _make_org_and_workspace("settings-b")
+    admin_a = _make_member(org_a, ws_a, "admin-a@example.com", Level.ADMIN)
+    member_a = _make_member(org_a, ws_a, "member-a@example.com", Level.MEMBER)
+
+    admin_client = _authed_client(admin_a, org_a, ws_a)
+    member_client = _authed_client(member_a, org_a, ws_a)
+
+    read_default = member_client.get(
+        f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}"
+    )
+    assert read_default.status_code == 200
+    assert read_default.json() == {
+        "workspace_id": str(ws_a.pk),
+        "org_enabled": True,
+        "workspace_override": None,
+        "enabled": True,
+    }
+
+    denied = member_client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}",
+        {"enabled": False},
+        format="json",
+    )
+    assert denied.status_code == 403
+
+    updated = admin_client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}",
+        {"enabled": False, "workspace_override": True},
+        format="json",
+    )
+    assert updated.status_code == 200
+    assert updated.json() == {
+        "workspace_id": str(ws_a.pk),
+        "org_enabled": False,
+        "workspace_override": True,
+        "enabled": True,
+    }
+    assert (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org_a, is_active=True, deleted=False
+        ).count()
+        == 1
+    )
+
+    cleared = admin_client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}",
+        {"workspace_override": None},
+        format="json",
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["workspace_override"] is None
+    assert cleared.json()["enabled"] is False
+
+    unknown = admin_client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}",
+        {"bogus": True},
+        format="json",
+    )
+    assert unknown.status_code == 400
+
+    cross = admin_client.put(
+        f"/agentcc/managed-tools/settings/?workspace={ws_b.pk}",
+        {"enabled": True},
+        format="json",
+    )
+    assert cross.status_code == 404

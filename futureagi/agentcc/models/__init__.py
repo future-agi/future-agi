@@ -10,6 +10,7 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.org_config import AgentccOrgConfig
@@ -33,6 +34,7 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "ManagedToolPriceRate",
     "AgentccMCPRegistryEntry",
     "AgentccToolCall",
     "AgentccBlocklist",

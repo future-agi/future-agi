@@ -8179,6 +8179,100 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
   applied_projects: zod.looseObject({}).optional(),
 });
 
+/**
+ * GET /agentcc/internal/mcp/tool-price-rates/.
+ */
+
+export const AgentccInternalMcpToolPriceRatesListResponse = zod.object({
+  schema: zod.string().min(1),
+  generated_at: zod.string().min(1),
+  count: zod.number(),
+  cards: zod.array(
+    zod.object({
+      app_id: zod.string().min(1),
+      tool_name: zod.string(),
+      unit: zod.string().min(1),
+      upstream_micros: zod.number(),
+      billed_micros: zod.number(),
+      markup_micros: zod.number(),
+      markup_bps: zod.number(),
+      free_on_failure: zod.boolean(),
+      max_micros_per_call: zod.number(),
+      vendor_pricing_url: zod.string(),
+      last_verified_at: zod.string().min(1),
+      price_effective_until: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const AgentccManagedToolsSettingsReadQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+});
+
+export const AgentccManagedToolsSettingsReadResponse = zod.object({
+  workspace_id: zod.string().min(1),
+  org_enabled: zod.boolean(),
+  workspace_override: zod.boolean(),
+  enabled: zod.boolean(),
+});
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const AgentccManagedToolsSettingsUpdateQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+});
+
+export const AgentccManagedToolsSettingsUpdateBody = zod.object({
+  enabled: zod.boolean().optional(),
+  workspace_override: zod.boolean().optional(),
+});
+
+export const AgentccManagedToolsSettingsUpdateResponse = zod.object({
+  workspace_id: zod.string().min(1),
+  org_enabled: zod.boolean(),
+  workspace_override: zod.boolean(),
+  enabled: zod.boolean(),
+});
+
+/**
+ * GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.
+ */
+export const AgentccManagedToolsUsageListQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+  from_time: zod.string().optional(),
+  to: zod.string().optional(),
+  cursor: zod.string().optional(),
+  limit: zod.string().optional(),
+});
+
+export const AgentccManagedToolsUsageListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      occurred_at: zod.string().min(1),
+      idempotency_key: zod.string().min(1),
+      workspace_id: zod.string().min(1),
+      capability: zod.string().min(1),
+      vendor: zod.string().min(1),
+      sku: zod.string().min(1),
+      units: zod.string().min(1),
+      unit: zod.string().min(1),
+      cost_usd: zod.string().min(1),
+      cost_source: zod.string().min(1),
+      charge_state: zod.string().min(1),
+      credential_type: zod.string().min(1),
+      status: zod.string().min(1),
+      agent_run_id: zod.string().min(1).optional(),
+      conversation_id: zod.string().min(1).optional(),
+      deployment_id: zod.string().min(1).optional(),
+    }),
+  ),
+  next_cursor: zod.string().min(1),
+});
+
 export const agentccMcpRegistryListQueryLimitMax = 200;
 
 export const AgentccMcpRegistryListQueryParams = zod.object({

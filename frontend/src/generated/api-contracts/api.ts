@@ -237,6 +237,9 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccManagedToolsSettingsReadParams,
+  AgentccManagedToolsSettingsUpdateParams,
+  AgentccManagedToolsUsageListParams,
   AgentccMcpAnalyticsListParams,
   AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
@@ -1122,6 +1125,9 @@ import type {
   MCPToolGroupConfigUpdateApi,
   MCPToolGroupsResponseApi,
   MCPToolListResponseApi,
+  ManagedToolSettingsResponseApi,
+  ManagedToolSettingsUpdateRequestApi,
+  ManagedToolUsageResponseApi,
   ManagementAPIErrorResponseApi,
   ManualDatasetCreateRequestApi,
   ManualDatasetCreateResponseApi,
@@ -2132,6 +2138,7 @@ import type {
   ToggleRequestApi,
   TokenRefreshRequestApi,
   ToolDiscoveryResponseApi,
+  ToolPriceRatesFeedResponseApi,
   ToolsApi,
   TopicCategoriesResponseApi,
   TraceAgentGraphQueryApi,
@@ -18218,6 +18225,234 @@ export const agentccInternalMcpToolPriceCardsList = async (
 ): Promise<agentccInternalMcpToolPriceCardsListResponse> => {
   return apiMutator<agentccInternalMcpToolPriceCardsListResponse>(
     getAgentccInternalMcpToolPriceCardsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccInternalMcpToolPriceRatesListResponse200 = {
+  data: ToolPriceRatesFeedResponseApi;
+  status: 200;
+};
+
+export type agentccInternalMcpToolPriceRatesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccInternalMcpToolPriceRatesListResponseSuccess =
+  agentccInternalMcpToolPriceRatesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccInternalMcpToolPriceRatesListResponseError =
+  agentccInternalMcpToolPriceRatesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccInternalMcpToolPriceRatesListResponse =
+  | agentccInternalMcpToolPriceRatesListResponseSuccess
+  | agentccInternalMcpToolPriceRatesListResponseError;
+
+export const getAgentccInternalMcpToolPriceRatesListUrl = () => {
+  return `/agentcc/internal/mcp/tool-price-rates/`;
+};
+
+/**
+ * GET /agentcc/internal/mcp/tool-price-rates/.
+ */
+export const agentccInternalMcpToolPriceRatesList = async (
+  options?: RequestInit,
+): Promise<agentccInternalMcpToolPriceRatesListResponse> => {
+  return apiMutator<agentccInternalMcpToolPriceRatesListResponse>(
+    getAgentccInternalMcpToolPriceRatesListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedToolsSettingsReadResponse200 = {
+  data: ManagedToolSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsSettingsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsSettingsReadResponseSuccess =
+  agentccManagedToolsSettingsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsSettingsReadResponseError =
+  agentccManagedToolsSettingsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsSettingsReadResponse =
+  | agentccManagedToolsSettingsReadResponseSuccess
+  | agentccManagedToolsSettingsReadResponseError;
+
+export const getAgentccManagedToolsSettingsReadUrl = (
+  params?: AgentccManagedToolsSettingsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/settings/?${stringifiedParams}`
+    : `/agentcc/managed-tools/settings/`;
+};
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const agentccManagedToolsSettingsRead = async (
+  params?: AgentccManagedToolsSettingsReadParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsSettingsReadResponse> => {
+  return apiMutator<agentccManagedToolsSettingsReadResponse>(
+    getAgentccManagedToolsSettingsReadUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedToolsSettingsUpdateResponse200 = {
+  data: ManagedToolSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsSettingsUpdateResponseSuccess =
+  agentccManagedToolsSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsSettingsUpdateResponseError =
+  agentccManagedToolsSettingsUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsSettingsUpdateResponse =
+  | agentccManagedToolsSettingsUpdateResponseSuccess
+  | agentccManagedToolsSettingsUpdateResponseError;
+
+export const getAgentccManagedToolsSettingsUpdateUrl = (
+  params?: AgentccManagedToolsSettingsUpdateParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/settings/?${stringifiedParams}`
+    : `/agentcc/managed-tools/settings/`;
+};
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const agentccManagedToolsSettingsUpdate = async (
+  managedToolSettingsUpdateRequestApi: ManagedToolSettingsUpdateRequestApi,
+  params?: AgentccManagedToolsSettingsUpdateParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsSettingsUpdateResponse> => {
+  return apiMutator<agentccManagedToolsSettingsUpdateResponse>(
+    getAgentccManagedToolsSettingsUpdateUrl(params),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(managedToolSettingsUpdateRequestApi),
+    },
+  );
+};
+
+export type agentccManagedToolsUsageListResponse200 = {
+  data: ManagedToolUsageResponseApi;
+  status: 200;
+};
+
+export type agentccManagedToolsUsageListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccManagedToolsUsageListResponseSuccess =
+  agentccManagedToolsUsageListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedToolsUsageListResponseError =
+  agentccManagedToolsUsageListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccManagedToolsUsageListResponse =
+  | agentccManagedToolsUsageListResponseSuccess
+  | agentccManagedToolsUsageListResponseError;
+
+export const getAgentccManagedToolsUsageListUrl = (
+  params?: AgentccManagedToolsUsageListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/managed-tools/usage/?${stringifiedParams}`
+    : `/agentcc/managed-tools/usage/`;
+};
+
+/**
+ * GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.
+ */
+export const agentccManagedToolsUsageList = async (
+  params?: AgentccManagedToolsUsageListParams,
+  options?: RequestInit,
+): Promise<agentccManagedToolsUsageListResponse> => {
+  return apiMutator<agentccManagedToolsUsageListResponse>(
+    getAgentccManagedToolsUsageListUrl(params),
     {
       ...options,
       method: "GET",
