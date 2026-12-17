@@ -16,6 +16,7 @@ from .processors import (
     add_region_context,
     drop_user_email,
     redact_clickhouse_query_sql,
+    scrub_auth_flow_request_identity,
     scrub_saml_event,
 )
 from .ws_privacy import (
@@ -61,6 +62,7 @@ def get_processors():
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         scrub_saml_event,
+        scrub_auth_flow_request_identity,  # After merge_contextvars + logger name
         add_pid_and_tid,  # Add process/thread IDs
         add_region_context,
         scrub_ws_arguments,
@@ -147,6 +149,7 @@ def get_logging_config(base_dir: str) -> dict:
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         scrub_saml_event,
+        scrub_auth_flow_request_identity,
         add_pid_and_tid,
         add_region_context,
         scrub_ws_arguments,

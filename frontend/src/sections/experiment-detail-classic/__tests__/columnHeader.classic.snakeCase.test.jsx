@@ -63,7 +63,7 @@ describe("Experiment column header reads the rows column_config's snake_case key
     );
     expect(screen.getByTestId("type-icon")).toHaveAttribute(
       "data-icon",
-      "material-symbols:notes",
+      "solar:notes-linear",
     );
     expect(screen.queryByText("Re run")).toBeNull();
   });
