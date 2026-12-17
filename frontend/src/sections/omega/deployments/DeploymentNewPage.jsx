@@ -43,6 +43,7 @@ import {
   normalizeTracing,
 } from "./lib/scalingTracing";
 import { rowsFromEnv, settingsProblems } from "./lib/settingsForm";
+import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
   DeployButton,
@@ -125,7 +126,11 @@ function Wizard({ base, initialBundle = null }) {
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
-  const checks = useMemo(() => settingsProblems(settings), [settings]);
+  const workspacePlan = useDeploymentPlan();
+  const checks = useMemo(
+    () => settingsProblems({ ...settings, plan: workspacePlan }),
+    [settings, workspacePlan],
+  );
   const key = useRequestKey(bundle, settings, checks.env);
   const existing =
     (list.data || []).find((d) => d.name === settings.name) || null;
@@ -259,6 +264,7 @@ function Wizard({ base, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
+            plan={workspacePlan}
             nameLocked={Boolean(base)}
             existing={existing}
             onChange={(next) => {

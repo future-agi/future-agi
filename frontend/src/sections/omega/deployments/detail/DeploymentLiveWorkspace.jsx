@@ -48,6 +48,7 @@ import {
   normalizeTracing,
   warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
@@ -1175,10 +1176,13 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
-export function DeploymentEnvSecretsPane({ deployment }) {
+export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
   const scope = useScope();
+  const workspacePlan = useDeploymentPlan(
+    plan || deployment?.plan || deployment?.planTier,
+  );
 
   const savedScaling = useMemo(
     () => normalizeScaling(deployment.scale ?? deployment.scaling),
@@ -1303,6 +1307,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
+          plan={workspacePlan}
           onChange={setScalingDraft}
           editableReplicaPolicy={false}
           onSave={handleSaveScaling}
@@ -1447,4 +1452,5 @@ export function DeploymentEnvSecretsPane({ deployment }) {
 
 DeploymentEnvSecretsPane.propTypes = {
   deployment: PropTypes.object.isRequired,
+  plan: PropTypes.string,
 };

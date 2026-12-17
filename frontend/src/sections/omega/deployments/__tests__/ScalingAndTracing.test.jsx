@@ -408,14 +408,17 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
       })),
     });
 
-    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={dep} plan="business" />,
+      { api },
+    );
 
     expect(screen.getByTestId("settings-scaling-card")).toBeInTheDocument();
     expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
     // Auto-injected OTLP env vars shown in Environment Variables card
     expect(screen.getAllByText("FI_TRACING_ENABLED").length).toBeGreaterThanOrEqual(1);
 
-    // Edit maxReplicas -> 12 and save
+    // Business tier allows up to 50 replicas: edit maxReplicas -> 12 and save
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
       target: { value: "12" },
     });
