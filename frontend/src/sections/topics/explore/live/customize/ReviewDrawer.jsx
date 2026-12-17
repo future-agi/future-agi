@@ -349,11 +349,17 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
   const ready = items.some((item) => item.id === focusId);
   useEffect(() => {
     if (!focusId || !ready) return undefined;
-    const card = body.current?.querySelector(`[data-review-id="${focusId}"]`);
-    card?.scrollIntoView?.({ block: "nearest" });
+    // The drawer's body mounts in a portal a render later: look then.
+    const look = setTimeout(() => {
+      const card = body.current?.querySelector(`[data-review-id="${focusId}"]`);
+      card?.scrollIntoView?.({ block: "nearest" });
+    }, 0);
     setFlash(focusId);
     const timer = setTimeout(() => setFlash(null), FLASH_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(look);
+      clearTimeout(timer);
+    };
   }, [focusId, ready]);
   const totals = reviewTotals(items);
   let content;

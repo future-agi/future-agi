@@ -140,11 +140,11 @@ describe("Review new topics", () => {
     expect(screen.getByText("All caught up")).toBeVisible();
   });
 
-  it("scrolls to the suggestion it was opened from and marks it", () => {
+  it("scrolls to the suggestion it was opened from and marks it", async () => {
     const scroll = vi.fn();
     window.HTMLElement.prototype.scrollIntoView = scroll;
     setup({ focusId: "r1" });
-    expect(scroll).toHaveBeenCalled();
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
   });
 });
 
