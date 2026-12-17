@@ -44,7 +44,7 @@ func newReauthClearFixture(t *testing.T, tokenSrv *httptest.Server, ids ...strin
 			ID:          id,
 			WorkspaceID: caller.WorkspaceID,
 			OwnerUserID: caller.UserID,
-			Provider:    "openai",
+			Provider:    "azure",
 			Label:       id,
 			AuthType:    AuthTypeOAuth2,
 			Scope:       ScopeWorkspacePool,
@@ -92,7 +92,7 @@ func TestRefreshAccountOAuthClearsReauthRequired(t *testing.T) {
 
 	mgr, caller := newReauthClearFixture(t, tokenSrv, "acct-flagged")
 
-	if _, err := mgr.Select(context.Background(), caller, SelectRequest{Provider: "openai", Model: "gpt-4o-mini"}); err != ErrNoEligibleAccount {
+	if _, err := mgr.Select(context.Background(), caller, SelectRequest{Provider: "azure", Model: "gpt-4o-mini"}); err != ErrNoEligibleAccount {
 		t.Fatalf("Select before refresh err = %v, want ErrNoEligibleAccount", err)
 	}
 
@@ -114,7 +114,7 @@ func TestRefreshAccountOAuthClearsReauthRequired(t *testing.T) {
 		t.Fatalf("stored account still reauth_required after a successful refresh")
 	}
 
-	sel, err := mgr.Select(context.Background(), caller, SelectRequest{Provider: "openai", Model: "gpt-4o-mini"})
+	sel, err := mgr.Select(context.Background(), caller, SelectRequest{Provider: "azure", Model: "gpt-4o-mini"})
 	if err != nil {
 		t.Fatalf("Select after refresh: %v", err)
 	}

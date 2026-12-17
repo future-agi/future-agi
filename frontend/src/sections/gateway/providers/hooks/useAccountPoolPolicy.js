@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
@@ -18,12 +18,5 @@ export default function useAccountPoolPolicy() {
     };
   }, []);
 
-  const setCodexSharing = useCallback(async (allowed) => {
-    await axios.put(apiPath("/agentcc/account-pools/policy/"), {
-      allow_shared_codex_subscriptions: allowed,
-    });
-    setPolicy((prev) => ({ ...prev, allow_shared_codex_subscriptions: allowed }));
-  }, []);
-
-  return { policy, setCodexSharing };
+  return { policy };
 }

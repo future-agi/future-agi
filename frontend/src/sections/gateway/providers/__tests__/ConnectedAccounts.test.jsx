@@ -172,7 +172,7 @@ describe("ConnectedAccountsPage", () => {
   });
 
   describe("durability and honesty", () => {
-    const accountsResponse = (accounts) => {
+    const accountsResponse = (accounts, extra = {}) => {
       const base = axios.get.getMockImplementation();
       axios.get.mockImplementation((url) => {
         const normalized = String(url || "").replace(/\/+$/, "");
@@ -182,6 +182,7 @@ describe("ConnectedAccountsPage", () => {
               accounts,
               policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
               health: { total_accounts: accounts.length, active_accounts: accounts.length },
+              ...extra,
             },
           });
         }
@@ -218,7 +219,7 @@ describe("ConnectedAccountsPage", () => {
         {
           id: "acc_1",
           label: "Mine",
-          provider: "openai-codex",
+          provider: "anthropic",
           auth_type: "oauth",
           scope: "personal",
           paused: false,
@@ -246,17 +247,24 @@ describe("ConnectedAccountsPage", () => {
     });
 
     it("offers Reconnect instead of Refresh for accounts that lost their sign-in", async () => {
-      accountsResponse([
+      accountsResponse(
+        [
+          {
+            id: "acc_lost",
+            label: "Lost",
+            provider: "openai",
+            auth_type: "oauth",
+            scope: "personal",
+            status: "active",
+            needs_reconnect: true,
+          },
+        ],
         {
-          id: "acc_lost",
-          label: "Lost",
-          provider: "openai",
-          auth_type: "oauth",
-          scope: "personal",
-          status: "active",
-          needs_reconnect: true,
+          codex_subscription_enabled: true,
+          codex_oauth_configured: true,
+          oauth_providers: [{ id: "openai-codex" }],
         },
-      ]);
+      );
       renderPage();
       expect(await screen.findByText("Re-auth needed")).toBeTruthy();
       expect(screen.getByTestId("pool-refresh-oauth-btn-acc_lost")).toHaveTextContent(
@@ -267,17 +275,24 @@ describe("ConnectedAccountsPage", () => {
 
     it("preserves scope and label when an admin reconnects a personal account", async () => {
       const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
-      accountsResponse([
+      accountsResponse(
+        [
+          {
+            id: "acc_lost_personal",
+            label: "My Personal Codex",
+            provider: "openai-codex",
+            auth_type: "oauth",
+            scope: "personal",
+            status: "active",
+            needs_reconnect: true,
+          },
+        ],
         {
-          id: "acc_lost_personal",
-          label: "My Personal Codex",
-          provider: "openai-codex",
-          auth_type: "oauth",
-          scope: "personal",
-          status: "active",
-          needs_reconnect: true,
+          codex_subscription_enabled: true,
+          codex_oauth_configured: true,
+          oauth_providers: [{ id: "openai-codex" }],
         },
-      ]);
+      );
       axios.post.mockResolvedValue({
         data: {
           provider: "openai-codex",
@@ -315,17 +330,27 @@ describe("ConnectedAccountsPage", () => {
     });
 
     it("opens the OAuth client form when the provider has no client app", async () => {
-      accountsResponse([]);
-      axios.post.mockRejectedValue({
-        error: {
-          code: "oauth_client_not_configured",
-          message: "No OAuth client app is configured for this provider yet.",
-        },
+      const originalProtocol = window.location.protocol;
+      const locSpy = vi.spyOn(window, "location", "get").mockReturnValue({
+        ...window.location,
+        protocol: "https:",
       });
-      renderPage();
-      fireEvent.click(await screen.findByTestId("featured-oauth-btn-openai"));
-      fireEvent.click(await screen.findByTestId("pool-start-oauth-btn"));
-      expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
+      try {
+        accountsResponse([]);
+        axios.post.mockRejectedValue({
+          error: {
+            code: "oauth_client_not_configured",
+            message: "No OAuth client app is configured for this provider yet.",
+          },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
+        fireEvent.click(await screen.findByTestId("pool-start-oauth-btn"));
+        expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
+      } finally {
+        locSpy.mockRestore();
+        expect(window.location.protocol).toBe(originalProtocol);
+      }
     });
 
     it("disables balancing select and BYOK & Credits fallback while PUT policy is unavailable on dev", async () => {
@@ -379,18 +404,139 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
     });
 
-    it("toggles workspace sharing of Codex subscriptions", async () => {
+    it("hides Codex sign-in and sharing toggle when not configured or disabled", async () => {
       accountsResponse([]);
-      axios.put.mockResolvedValue({ data: {} });
       renderPage();
-      const toggle = await screen.findByTestId("codex-sharing-toggle");
-      fireEvent.click(toggle);
+      await screen.findByTestId("pool-empty-state");
+      expect(
+        screen.queryByText(/Allow sharing one personal Codex/i),
+      ).toBeNull();
+      expect(screen.queryByTestId("codex-sharing-toggle")).toBeNull();
+      expect(screen.queryByTestId("featured-oauth-btn-openai")).toBeNull();
+      expect(screen.getByTestId("featured-oauth-btn-google")).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId("featured-oauth-btn-google"));
+      expect(await screen.findByTestId("add-pool-account-dialog")).toBeTruthy();
+      expect(
+        screen.queryByRole("option", { name: /OpenAI Codex/i }),
+      ).toBeNull();
+    });
+
+    it("hides Codex sign-in when switch is on but OAuth client is unconfigured", async () => {
+      accountsResponse([], {
+        codex_subscription_enabled: true,
+        codex_oauth_configured: false,
+        oauth_providers: [{ id: "gemini" }],
+      });
+      renderPage();
+      await screen.findByTestId("pool-empty-state");
+      expect(screen.queryByTestId("featured-oauth-btn-openai")).toBeNull();
+    });
+
+    it("shows Codex sign-in locked to personal scope only when enabled and configured", async () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      accountsResponse([], {
+        codex_subscription_enabled: true,
+        codex_oauth_configured: true,
+        oauth_providers: [{ id: "openai-codex" }, { id: "gemini" }],
+      });
+      axios.post.mockResolvedValue({
+        data: {
+          provider: "openai-codex",
+          state: "codex-state",
+          authorization_url: "https://auth.openai.com/oauth/authorize?state=codex-state",
+          needs_manual_callback: true,
+        },
+      });
+      renderPage();
+      fireEvent.click(await screen.findByTestId("featured-oauth-btn-openai"));
+      expect(
+        await screen.findByTestId("pool-scope-option-personal"),
+      ).toHaveAttribute("aria-pressed", "true");
+      const teamOption = screen.getByTestId("pool-scope-option-workspace_pool");
+      expect(teamOption).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(teamOption);
+      expect(
+        screen.getByTestId("pool-scope-option-personal"),
+      ).toHaveAttribute("aria-pressed", "true");
+
+      fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
       await waitFor(() =>
-        expect(axios.put).toHaveBeenCalledWith(
-          expect.stringContaining("/agentcc/account-pools/policy"),
-          { allow_shared_codex_subscriptions: true },
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/oauth/start"),
+          expect.objectContaining({
+            provider: "openai-codex",
+            scope: "personal",
+          }),
+          expect.any(Object),
         ),
       );
+      openSpy.mockRestore();
+    });
+
+    it("hides Refresh for Codex rows (including provider=openai with empty oauth_provider) when sign-in is disabled and shows it when enabled", async () => {
+      const mixedRows = [
+        {
+          id: "acc_codex_explicit",
+          label: "Codex Explicit",
+          provider: "openai-codex",
+          oauth_provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          paused: false,
+          status: "active",
+        },
+        {
+          id: "acc_openai_implicit",
+          label: "OpenAI Implicit Codex",
+          provider: "openai",
+          oauth_provider: "",
+          auth_type: "oauth",
+          scope: "workspace",
+          paused: false,
+          status: "active",
+        },
+        {
+          id: "acc_gemini_shared",
+          label: "Gemini Shared",
+          provider: "gemini",
+          oauth_provider: "google-oauth",
+          auth_type: "oauth",
+          scope: "workspace",
+          paused: false,
+          status: "active",
+        },
+      ];
+
+      accountsResponse(mixedRows, {
+        codex_subscription_enabled: false,
+        codex_oauth_configured: false,
+        oauth_providers: [{ id: "gemini" }],
+      });
+      const { unmount } = renderPage();
+      expect(await screen.findByText("Codex Explicit")).toBeTruthy();
+      expect(screen.getByText("OpenAI Implicit Codex")).toBeTruthy();
+      expect(screen.getByText("Gemini Shared")).toBeTruthy();
+
+      expect(screen.queryByTestId("pool-refresh-oauth-btn-acc_codex_explicit")).toBeNull();
+      expect(screen.queryByTestId("pool-refresh-oauth-btn-acc_openai_implicit")).toBeNull();
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_gemini_shared")).toBeTruthy();
+
+      const implicitScope = screen.getByTestId("pool-scope-toggle-acc_openai_implicit");
+      expect(implicitScope).toHaveAttribute("aria-disabled", "true");
+      expect(implicitScope).toHaveTextContent("Only Me");
+      unmount();
+
+      accountsResponse(mixedRows, {
+        codex_subscription_enabled: true,
+        codex_oauth_configured: true,
+        oauth_providers: [{ id: "openai-codex" }, { id: "gemini" }],
+      });
+      renderPage();
+      expect(await screen.findByText("Codex Explicit")).toBeTruthy();
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_codex_explicit")).toBeTruthy();
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_openai_implicit")).toBeTruthy();
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_gemini_shared")).toBeTruthy();
     });
 
     it("displays explicit 'Models unverified' state and dismissible OAuth-only owner notice", async () => {
@@ -427,32 +573,39 @@ describe("ConnectedAccountsPage", () => {
     it("lets members connect and manage personal accounts while gating workspace-pool and policy controls", async () => {
       mockCanEdit = false;
       axios.patch.mockResolvedValue({ data: {} });
-      accountsResponse([
+      accountsResponse(
+        [
+          {
+            id: "acc_ws",
+            label: "Team Claude",
+            provider: "anthropic",
+            auth_type: "oauth",
+            scope: "workspace_pool",
+            paused: false,
+            status: "active",
+          },
+          {
+            id: "acc_me",
+            label: "My Personal Codex",
+            provider: "openai-codex",
+            auth_type: "oauth",
+            scope: "personal",
+            paused: false,
+            status: "active",
+          },
+        ],
         {
-          id: "acc_ws",
-          label: "Team Claude",
-          provider: "anthropic",
-          auth_type: "oauth",
-          scope: "workspace_pool",
-          paused: false,
-          status: "active",
+          codex_subscription_enabled: true,
+          codex_oauth_configured: true,
+          oauth_providers: [{ id: "openai-codex" }],
         },
-        {
-          id: "acc_me",
-          label: "My Personal Codex",
-          provider: "openai-codex",
-          auth_type: "oauth",
-          scope: "personal",
-          paused: false,
-          status: "active",
-        },
-      ]);
+      );
       renderPage();
       expect(await screen.findByText("Team Claude")).toBeTruthy();
 
       // Policy controls are gated on canEdit
       expect(screen.getByTestId("byok-fallback-toggle").disabled).toBe(true);
-      expect(screen.getByTestId("codex-sharing-toggle").disabled).toBe(true);
+      expect(screen.queryByTestId("codex-sharing-toggle")).toBeNull();
       expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
 
       // Workspace-pool account controls & scope toggles stay disabled for members
