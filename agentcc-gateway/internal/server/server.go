@@ -2389,9 +2389,20 @@ type mcpKeyAuth struct {
 // AuthenticateKey returns the key's identity, which owns the MCP sessions it
 // opens, and its tool lists.
 func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
-	key := a.keyStore.Snapshot(a.keyStore.Authenticate(rawKey))
+	grant, valid, _ := a.AuthenticateKeyContext(context.Background(), rawKey)
+	return grant, valid
+}
+
+// AuthenticateKeyContext is AuthenticateKey that reports a key store that
+// could not answer (auth.ErrAuthStoreUnavailable), so MCP answers 503.
+func (a *mcpKeyAuth) AuthenticateKeyContext(ctx context.Context, rawKey string) (mcp.KeyGrant, bool, error) {
+	authed, err := a.keyStore.AuthenticateContext(ctx, rawKey)
+	if err != nil {
+		return mcp.KeyGrant{}, false, err
+	}
+	key := a.keyStore.Snapshot(authed)
 	if key == nil || !key.IsActive() {
-		return mcp.KeyGrant{}, false
+		return mcp.KeyGrant{}, false, nil
 	}
 	id := a.keyStore.Identity(key)
 	// The key's MCP lists: mcp_allowed_tools / mcp_denied_tools,
@@ -2402,7 +2413,7 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
 		OrgID:        id.OrgID,
 		AllowedTools: allowed,
 		DeniedTools:  denied,
-	}, true
+	}, true, nil
 }
 
 // metricsPath is where the Prometheus metrics endpoint is served:
