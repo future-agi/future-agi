@@ -20,6 +20,7 @@ import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import LiveTopicTable from "./live/LiveTopicTable";
 import LiveTimeGrid from "./live/LiveTimeGrid";
+import LiveCrossView from "./live/LiveCrossView";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
@@ -693,7 +694,7 @@ TopicGrid.propTypes = {
   noProblem: PropTypes.object,
 };
 
-export function Results({ lens, releases, ...props }) {
+export function Results({ lens, releases, crossScope = null, ...props }) {
   const { topics, model, view } = props;
   const [limit, setLimit] = useState(pageSize);
   const bars = view === "bars" && !model.splits.length;
@@ -714,7 +715,19 @@ export function Results({ lens, releases, ...props }) {
   // Live Over time is the design's grid of small charts, one per topic.
   const smallMultiples =
     view === "time" && model.source === "live" && !model.splits.length;
-  const heading = (
+  // The live Heatmap is the design's requests × failures, on the two
+  // built-in groupings it crosses.
+  const crossed =
+    view === "matrix" &&
+    model.source === "live" &&
+    !model.splits.length &&
+    Boolean(crossScope) &&
+    ["want", "short"].includes(lens.id);
+  const heading = crossed ? (
+    <Typography component="h2" sx={titleStyle}>
+      Which requests hit which failures
+    </Typography>
+  ) : (
     <Typography component="h2" sx={titleStyle}>
       {title} · {formatCount(topics.length)}{" "}
       {topics.length === 1 ? "topic" : "topics"}
@@ -784,7 +797,7 @@ export function Results({ lens, releases, ...props }) {
             )}
           </Box>
         )}
-        {!bars && view !== "table" && !model.splits.length && (
+        {!bars && !crossed && view !== "table" && !model.splits.length && (
           <Box sx={small}>
             {model.source === "live"
               ? "Daily counts · UTC"
@@ -792,7 +805,15 @@ export function Results({ lens, releases, ...props }) {
           </Box>
         )}
       </Stack>
-      {smallMultiples ? (
+      {crossed ? (
+        <LiveCrossView
+          scope={crossScope}
+          unit={model.unit}
+          units={model.unit_label?.many}
+          labels={model.outcome_labels}
+          topicPath={props.topicPath}
+        />
+      ) : smallMultiples ? (
         <LiveTimeGrid
           topics={topics.slice(0, limit)}
           measure={model.measure}
@@ -811,10 +832,7 @@ export function Results({ lens, releases, ...props }) {
             />
           )}
           {view === "time" && !model.splits.length && byMetric && (
-            <Typography
-              component="h3"
-              sx={{ ...titleStyle, px: 2, py: 1.5 }}
-            >
+            <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
               Sessions per day
             </Typography>
           )}
@@ -839,6 +857,8 @@ Results.propTypes = {
   lens: PropTypes.object.isRequired,
   /** The project's releases in the window, for the Over time chart. */
   releases: PropTypes.array,
+  /** {project_id, start, end, filters}: the live Heatmap's scope. */
+  crossScope: PropTypes.object,
 };
 
 export function ExploreTiles({ topics, onView, views, sectionRef }) {

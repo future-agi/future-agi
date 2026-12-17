@@ -790,8 +790,9 @@ function ReadyDashboard({
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
   };
-  const topicPath = (topic) =>
-    liveTopicPath({ ...scope, basic, cohort }, topic);
+  // A topic's page, or one of its conversations on it.
+  const topicPath = (topic, example) =>
+    liveTopicPath({ ...scope, basic, cohort }, topic, undefined, example);
   // Any filter on, dates included, starts a new explanation instead of
   // opening the saved one; the lead card names its button by the same rule.
   const narrowed = filters.length > 0;
@@ -1034,6 +1035,12 @@ function ReadyDashboard({
           handoffs={handoffs}
           releases={releases}
           noProblem={!query && lensId === "short" ? source?.no_problem : null}
+          crossScope={{
+            project_id: projectId,
+            start: scope.start,
+            end: scope.end,
+            filters: scope.filters,
+          }}
         />
         {view === "bars" && explore}
       </>

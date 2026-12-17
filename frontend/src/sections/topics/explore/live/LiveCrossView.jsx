@@ -1,0 +1,454 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { useQuery } from "@tanstack/react-query";
+import { Link as RouterLink } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import SideDrawer from "src/components/side-drawer";
+import {
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
+import OutcomeBar from "../OutcomeBars";
+import { topicsKeys } from "../api/topicsKeys";
+import { topicRetry } from "../api/topicApi";
+import { topicListName, topicSessionsLink } from "../topicSessionsLink";
+import { Turn } from "../topic/TopicConversations";
+
+// The live Heatmap, as the design draws it: which requests hit which
+// failures. Rows are what users want, columns where the AI fell short; a
+// cell is the share of that request's sessions that fell short that way,
+// darker red for a bigger share and blank under 4%. The three biggest pairs
+// lead as tiles; a cell or tile opens the pair in a drawer (how it ended,
+// three examples, Open topic, Open in Sessions); row and column names open
+// their topics.
+
+const MIN_SHARE = 0.04;
+const CAPTION = `Rows: what users want. Columns: where the AI fell short. Darker red = a bigger part of that request is hurt. Cells under ${Math.round(MIN_SHARE * 100)}% stay blank.`;
+const OUTCOME_WORDS = {
+  resolved: "Resolved",
+  partial: "Partly resolved",
+  escalated: "Escalated",
+  unresolved: "Unresolved",
+  unclear: "Unclear",
+};
+
+const post = (path, body, signal) =>
+  axios
+    .post(apiPath(path), body, { signal })
+    .then((response) => response?.data?.result ?? null);
+
+function useCross(scope, enabled = true) {
+  const body = {
+    project_id: scope.project_id,
+    start: scope.start,
+    end: scope.end,
+    filters: scope.filters ?? [],
+    rows_lens: "want",
+    cols_lens: "short",
+  };
+  return useQuery({
+    queryKey: [
+      ...topicsKeys.cross(scope.project_id),
+      body.start,
+      body.end,
+      JSON.stringify(body.filters),
+    ],
+    queryFn: ({ signal }) => post("/tracer/topics/cross/", body, signal),
+    enabled: Boolean(scope.project_id) && enabled,
+    retry: topicRetry,
+    staleTime: 60 * 1000,
+    meta: { errorHandled: true },
+  });
+}
+
+function useCrossCell(scope, pair) {
+  const body = pair && {
+    project_id: scope.project_id,
+    start: scope.start,
+    end: scope.end,
+    filters: scope.filters ?? [],
+    row_topic_id: pair.row.topic_id,
+    col_topic_id: pair.col.topic_id,
+  };
+  return useQuery({
+    queryKey: [
+      ...topicsKeys.cross(scope.project_id),
+      "cell",
+      pair?.row.topic_id ?? null,
+      pair?.col.topic_id ?? null,
+      scope.start,
+      scope.end,
+    ],
+    queryFn: ({ signal }) => post("/tracer/topics/cross/cell/", body, signal),
+    enabled: Boolean(body),
+    retry: topicRetry,
+    staleTime: 60 * 1000,
+    meta: { errorHandled: true },
+  });
+}
+
+/** One pair, read in a drawer: how it ended, three examples, the ways on. */
+function PairDrawer({ scope, pair, units, unit, topicPath, onClose, labels }) {
+  const query = useCrossCell(scope, pair);
+  const data = query.data;
+  const title = `${pair.row.name} × ${pair.col.name}`;
+  const sessions = topicSessionsLink({
+    projectId: scope.project_id,
+    unit,
+    lens: "want",
+    topicId: pair.row.topic_id,
+    name: pair.row.name,
+    back: topicPath({ id: pair.row.topic_id, lens: "want" }),
+  });
+  const total = data?.sessions ?? pair.sessions;
+  const share = Number.isFinite(pair.share)
+    ? ` · ${formatPercent(pair.share)} of ${pair.row.name}`
+    : "";
+  const subtitle = `${formatCount(total)} ${units}${share}`;
+  return (
+    <SideDrawer
+      open
+      onClose={onClose}
+      PaperProps={{ "aria-label": title, sx: { p: 2.5 } }}
+    >
+      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 2 }}>
+        <Stack sx={{ flex: 1, minWidth: 0 }}>
+          <Typography component="h2" variant="m2">
+            {title}
+          </Typography>
+          <Typography variant="s1" color="text.secondary">
+            {subtitle}
+          </Typography>
+        </Stack>
+        <Button color="inherit" size="small" onClick={onClose}>
+          Close
+        </Button>
+      </Stack>
+      {query.isError ? (
+        <Alert
+          severity="warning"
+          action={<Button onClick={() => query.refetch()}>Retry</Button>}
+        >
+          Could not read this pair.
+        </Alert>
+      ) : query.isLoading || !data ? (
+        <Skeleton variant="rounded" height={200} />
+      ) : (
+        <Stack gap={2}>
+          <Stack gap={1}>
+            <Typography variant="s1" color="text.secondary">
+              How they ended
+            </Typography>
+            <OutcomeBar
+              topic={{
+                name: title,
+                sessions: data.sessions || 1,
+                outcomes: data.outcomes,
+              }}
+              max={data.sessions || 1}
+              labels={labels}
+            />
+          </Stack>
+          <Stack gap={1}>
+            <Typography variant="s1" color="text.secondary">
+              Example conversations
+            </Typography>
+            {(data.examples ?? []).map((item) => (
+              <Stack
+                key={item.unit_id}
+                gap={0.75}
+                sx={{
+                  p: 1.25,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1,
+                }}
+              >
+                <Stack direction="row" alignItems="center" gap={1}>
+                  <Chip
+                    size="small"
+                    label={
+                      labels?.[item.outcome] ||
+                      OUTCOME_WORDS[item.outcome] ||
+                      item.outcome
+                    }
+                  />
+                  <Box sx={{ flex: 1 }} />
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    component={RouterLink}
+                    to={topicPath(
+                      { id: pair.row.topic_id, lens: "want" },
+                      item.unit_id,
+                    )}
+                  >
+                    Open
+                  </Button>
+                </Stack>
+                <Turn who="user" text={item.ask || item.summary || ""} />
+                {item.broke_reply && (
+                  <Turn
+                    who="agent"
+                    text={item.broke_reply}
+                    broke={item.broke_turn != null}
+                  />
+                )}
+              </Stack>
+            ))}
+          </Stack>
+        </Stack>
+      )}
+      <Stack
+        direction="row"
+        justifyContent="flex-end"
+        gap={1}
+        sx={{ mt: "auto", pt: 2 }}
+      >
+        <Button
+          variant="outlined"
+          color="inherit"
+          component={RouterLink}
+          to={topicPath({ id: pair.col.topic_id, lens: "short" })}
+        >
+          Open topic
+        </Button>
+        {sessions && (
+          <Button variant="contained" component={RouterLink} to={sessions}>
+            Open in {topicListName(unit)}
+          </Button>
+        )}
+      </Stack>
+    </SideDrawer>
+  );
+}
+PairDrawer.propTypes = {
+  scope: PropTypes.object.isRequired,
+  pair: PropTypes.object.isRequired,
+  units: PropTypes.string,
+  unit: PropTypes.string,
+  topicPath: PropTypes.func.isRequired,
+  onClose: PropTypes.func.isRequired,
+  labels: PropTypes.object,
+};
+
+export default function LiveCrossView({
+  scope,
+  unit = "sessions",
+  units = "sessions",
+  labels,
+  topicPath,
+}) {
+  const query = useCross(scope);
+  const [pair, setPair] = useState(null);
+  const data = query.data;
+  const rows = data?.rows ?? [];
+  const cols = data?.cols ?? [];
+  const byPair = new Map(
+    (data?.cells ?? []).map((cell) => [`${cell.row}|${cell.col}`, cell]),
+  );
+  const named = (data?.cells ?? []).filter((cell) => cell.row != null);
+  const top = Math.max(0.01, ...named.map((cell) => cell.share_of_row));
+  const rowOf = new Map(rows.map((row) => [row.topic_id, row]));
+  const colOf = new Map(cols.map((col) => [col.topic_id, col]));
+  const open = (cell) =>
+    setPair({
+      row: rowOf.get(cell.row),
+      col: colOf.get(cell.col),
+      sessions: cell.sessions,
+      share: cell.share_of_row,
+    });
+  const quiet = Number(data?.no_standout_rows) || 0;
+  if (query.isError)
+    return (
+      <Alert
+        severity="warning"
+        sx={{ m: 2 }}
+        action={<Button onClick={() => query.refetch()}>Retry</Button>}
+      >
+        Could not read which requests hit which failures.
+      </Alert>
+    );
+  if (query.isLoading || !data)
+    return <Skeleton variant="rounded" height={240} sx={{ m: 2 }} />;
+  if (!rows.length || !cols.length)
+    return (
+      <Typography variant="s1" color="text.secondary" sx={{ p: 2 }}>
+        No requests met a failure in this time range.
+      </Typography>
+    );
+  return (
+    <Stack
+      gap={2}
+      sx={{ p: 2 }}
+      component="section"
+      aria-label="Which requests hit which failures"
+    >
+      <Typography variant="s1" color="text.secondary">
+        {CAPTION}
+      </Typography>
+      {(data.top_pairs ?? []).length > 0 && (
+        <Box
+          sx={{
+            display: "grid",
+            gap: 1.5,
+            gridTemplateColumns: {
+              xs: "1fr",
+              md: "repeat(3,minmax(0,1fr))",
+            },
+          }}
+        >
+          {data.top_pairs.slice(0, 3).map((cell) => (
+            <ButtonBase
+              key={`${cell.row}|${cell.col}`}
+              onClick={() => open(cell)}
+              data-testid="cross-tile"
+              sx={{
+                p: 1.5,
+                display: "block",
+                textAlign: "left",
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "8px",
+                "&:hover,&.Mui-focusVisible": { bgcolor: "action.hover" },
+              }}
+            >
+              <Typography variant="m1" sx={{ fontWeight: 600 }}>
+                {formatCount(cell.sessions)} {units}
+              </Typography>
+              <Typography variant="s1" noWrap>
+                {rowOf.get(cell.row)?.name} × {colOf.get(cell.col)?.name}
+              </Typography>
+              <Typography variant="s1" color="error.main">
+                {formatPercent(cell.share_of_row)}
+              </Typography>
+            </ButtonBase>
+          ))}
+        </Box>
+      )}
+      <Box sx={{ overflowX: "auto" }}>
+        <Box
+          component="table"
+          sx={{ borderCollapse: "separate", borderSpacing: 3, minWidth: 480 }}
+        >
+          <thead>
+            <tr>
+              <Box component="th" />
+              {cols.map((col) => (
+                <Box component="th" key={col.topic_id} sx={{ px: 0.5 }}>
+                  <ButtonBase
+                    component={RouterLink}
+                    to={topicPath({ id: col.topic_id, lens: "short" })}
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    {col.name}
+                  </ButtonBase>
+                </Box>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.topic_id ?? "other"}>
+                <Box
+                  component="th"
+                  scope="row"
+                  sx={{ textAlign: "left", pr: 1, whiteSpace: "nowrap" }}
+                >
+                  {row.topic_id ? (
+                    <ButtonBase
+                      component={RouterLink}
+                      to={topicPath({ id: row.topic_id, lens: "want" })}
+                      sx={{ typography: "s1" }}
+                    >
+                      {row.name}
+                    </ButtonBase>
+                  ) : (
+                    <Typography variant="s1" color="text.secondary">
+                      {row.name}
+                    </Typography>
+                  )}
+                </Box>
+                {cols.map((col) => {
+                  const cell = byPair.get(`${row.topic_id}|${col.topic_id}`);
+                  const shown =
+                    cell && row.topic_id && cell.share_of_row >= MIN_SHARE;
+                  const level = shown
+                    ? Math.pow(cell.share_of_row / top, 0.75)
+                    : 0;
+                  const tip = cell
+                    ? `${row.name} × ${col.name} · ${formatCount(cell.sessions)} ${units} (${formatPercent(cell.share_of_row)} of ${row.name})`
+                    : `${row.name} × ${col.name} · none`;
+                  const tint = (theme) =>
+                    shown
+                      ? alpha(theme.palette.error.main, 0.12 + 0.6 * level)
+                      : theme.palette.action.hover;
+                  return (
+                    <Tooltip key={col.topic_id} title={tip} arrow describeChild>
+                      <Box
+                        component="td"
+                        data-shown={shown ? "true" : undefined}
+                        onClick={shown ? () => open(cell) : undefined}
+                        sx={{
+                          height: 32,
+                          minWidth: 44,
+                          textAlign: "center",
+                          typography: "s3",
+                          borderRadius: "4px",
+                          cursor: shown ? "pointer" : "default",
+                          fontWeight: level > 0.5 ? 600 : 400,
+                          bgcolor: tint,
+                        }}
+                      >
+                        {shown ? formatCount(cell.sessions) : ""}
+                      </Box>
+                    </Tooltip>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </Box>
+      </Box>
+      {quiet > 0 && (
+        <Typography variant="s1" color="text.secondary">
+          {quiet} {quiet === 1 ? "request" : "requests"}: no standout
+        </Typography>
+      )}
+      {pair?.row && pair?.col && (
+        <PairDrawer
+          scope={scope}
+          pair={pair}
+          units={units}
+          unit={unit}
+          topicPath={topicPath}
+          labels={labels}
+          onClose={() => setPair(null)}
+        />
+      )}
+    </Stack>
+  );
+}
+LiveCrossView.propTypes = {
+  // {project_id, start, end, filters}
+  scope: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  units: PropTypes.string,
+  labels: PropTypes.object,
+  // (topic {id, lens}, example?) → its page's address.
+  topicPath: PropTypes.func.isRequired,
+};
