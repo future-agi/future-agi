@@ -57,6 +57,9 @@ class SandboxSlot(BaseModel):
     enqueued_at = models.DateTimeField(default=timezone.now)
     wait_heartbeat_at = models.DateTimeField(null=True, blank=True)
     max_wait_alerted_at = models.DateTimeField(null=True, blank=True)
+    # The heartbeat this row had when the stopped-polling alert for it was sent.
+    # A new heartbeat makes it differ, so a row that dies twice alerts twice.
+    stale_wait_alerted_for = models.DateTimeField(null=True, blank=True)
     retry_after_at = models.DateTimeField(null=True, blank=True)
     acquired_at = models.DateTimeField(null=True, blank=True)
     worker_heartbeat_at = models.DateTimeField(null=True, blank=True)

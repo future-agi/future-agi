@@ -164,6 +164,24 @@ def provider_cooldown_remaining(now: datetime | None = None) -> float:
     return max(0.0, min(remaining, _PROVIDER_COOLDOWN_MAX_SECONDS))
 
 
+def _waiter_heartbeat(row: SandboxSlot) -> datetime:
+    return row.wait_heartbeat_at or row.enqueued_at
+
+
+def _waiter_is_live(row: SandboxSlot, now: datetime) -> bool:
+    """A waiter whose workflow still polls. The one rule for every waiting check."""
+    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
+    return _waiter_heartbeat(row) >= cutoff
+
+
+def _fresh_waiting_q(now: datetime) -> Q:
+    """SQL form of _waiter_is_live."""
+    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
+    return Q(wait_heartbeat_at__gte=cutoff) | Q(
+        wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff
+    )
+
+
 def pre_resolve_waiting_org_limits(
     *, extra_org_id: UUID | str | None = None
 ) -> dict[UUID, int]:
@@ -173,6 +191,7 @@ def pre_resolve_waiting_org_limits(
             kind=SandboxSlot.Kind.HOSTED_JOB,
             state=SandboxSlot.State.WAITING,
         )
+        .filter(_fresh_waiting_q(timezone.now()))
         .values_list("organization_id", flat=True)
         .distinct()
     )
@@ -181,14 +200,22 @@ def pre_resolve_waiting_org_limits(
     return pre_resolve_org_limits(waiting_org_ids, strict_org_id=extra_org_id)
 
 
-def _active_waiting_hosted_slots(now: datetime) -> list[SandboxSlot]:
-    del now
-    return list(
-        SandboxSlot.no_workspace_objects.filter(
-            kind=SandboxSlot.Kind.HOSTED_JOB,
-            state=SandboxSlot.State.WAITING,
-        ).order_by("enqueued_at", "id")
+def _active_waiting_hosted_slots(
+    now: datetime, *, include_stale: bool = False
+) -> list[SandboxSlot]:
+    """WAITING hosted rows in queue order.
+
+    A row whose workflow stopped polling is left out of admission ranking, and
+    kept in the queue summaries (include_stale), so one dead row cannot take
+    the free slot while the position people see does not go blank in an outage.
+    """
+    qs = SandboxSlot.no_workspace_objects.filter(
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        state=SandboxSlot.State.WAITING,
     )
+    if not include_stale:
+        qs = qs.filter(_fresh_waiting_q(now))
+    return list(qs.order_by("enqueued_at", "id"))
 
 
 def _live_slot_counts(
@@ -1312,14 +1339,10 @@ def has_fresh_waiting_slot(
     now: datetime | None = None,
 ) -> bool:
     now = now or timezone.now()
-    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
     qs = SandboxSlot.no_workspace_objects.filter(
         kind=kind,
         state=SandboxSlot.State.WAITING,
-    ).filter(
-        Q(wait_heartbeat_at__gte=cutoff)
-        | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
-    )
+    ).filter(_fresh_waiting_q(now))
     if owner_id is not None:
         qs = qs.filter(owner_id=owner_id)
     elif owner_id_prefix is not None:
@@ -1364,7 +1387,7 @@ def batch_capacity_queue_summaries(
     if not ids:
         return {}
     now = timezone.now()
-    waiting_rows = _active_waiting_hosted_slots(now)
+    waiting_rows = _active_waiting_hosted_slots(now, include_stale=True)
     target_rows = {row.owner_id: row for row in waiting_rows if row.owner_id in ids}
     if not target_rows:
         return {}
@@ -1495,7 +1518,10 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         SandboxCapacityError,
         SandboxNotFoundError,
     )
-    from simulate.services.sandbox_alerts import evaluate_waiting_queue_alerts
+    from simulate.services.sandbox_alerts import (
+        evaluate_stale_waiter_alerts,
+        evaluate_waiting_queue_alerts,
+    )
     from simulate.tasks.harness_agent_versions import (
         DESIGN_READING_DEADLINE_SECONDS,
         schedule_design_reading,
@@ -1615,6 +1641,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
     stale_cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
     design_env_ids: set[str] = set()
     live_waiting_hosted: list[SandboxSlot] = []
+    stale_waiting_hosted: list[SandboxSlot] = []
     for slot in waiting_slots:
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
             waiting_job = (
@@ -1629,8 +1656,10 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 or waiting_job["cancel_requested_at"] is not None
             ):
                 counts["reconciled_waiting"] += release_slot(slot.id, reason="canceled")
-            else:
+            elif _waiter_is_live(slot, now):
                 live_waiting_hosted.append(slot)
+            else:
+                stale_waiting_hosted.append(slot)
         elif slot.kind == SandboxSlot.Kind.CHAT:
             hb = slot.wait_heartbeat_at or slot.enqueued_at
             closed = not HostedHarnessConversation.no_workspace_objects.filter(
@@ -1665,6 +1694,13 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         platform_limit=effective_platform_limit(),
     )
     counts.update(alert_counts)
+    counts.update(
+        evaluate_stale_waiter_alerts(
+            stale_waiting_hosted,
+            now=now,
+            stale_after_seconds=WAIT_STALENESS_SECONDS,
+        )
+    )
 
     # Phase 4 (Priority-ordered bounded provider passes):
     # Pass 1 (dead worker-bound & dead/orphaned owners) -> Pass 2a (HOSTED_JOB/AGENT_FIX)
