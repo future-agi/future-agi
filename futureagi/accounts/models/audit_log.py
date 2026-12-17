@@ -47,9 +47,16 @@ class AuditAction:
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
     DATASET_VERSION_SAVED = "dataset.version_saved"
     DATASET_LABEL_MOVED = "dataset.label_moved"
+    # Read by the dataset audit history (model_hub/services/dataset_audit.py).
+    # Not in CHOICES, so no migration: `action` has no database constraint.
+    DATASET_ROWS_DELETED = "dataset.rows_deleted"
+    EXPERIMENT_RUN_STARTED = "experiment.run_started"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
     WAITLIST_GRANTED = "waitlist.granted"
     WAITLIST_REJECTED = "waitlist.rejected"
+    DATASET_ACCESS_CHANGED = "dataset.access_changed"
+    DATASET_ACCESS_REQUESTED = "dataset.access_requested"
+    WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
 
     # User eval template changes (model_hub/services/eval_template_audit.py).
     EVAL_TEMPLATE_CREATED = "eval_template.created"
