@@ -782,6 +782,42 @@ export interface OrgTwoFactorPolicyApi {
   require_2fa_grace_period_days?: number;
 }
 
+export type OrgTwoFactorAffectedKeysResponseApiStatus =
+  (typeof OrgTwoFactorAffectedKeysResponseApiStatus)[keyof typeof OrgTwoFactorAffectedKeysResponseApiStatus];
+
+export const OrgTwoFactorAffectedKeysResponseApiStatus = {
+  off: "off",
+  grace: "grace",
+  enforced: "enforced",
+} as const;
+
+export interface OrgTwoFactorAffectedKeyApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  user_id: string;
+  user_name: string;
+  /** @minLength 1 */
+  user_email: string;
+}
+
+export interface OrgTwoFactorAffectedKeysResponseApi {
+  require_2fa: boolean;
+  status: OrgTwoFactorAffectedKeysResponseApiStatus;
+  grace_ends_at: string;
+  keys: OrgTwoFactorAffectedKeyApi[];
+}
+
 /**
  * Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).
  */
