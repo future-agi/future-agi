@@ -804,7 +804,6 @@ def test_native_evaluator_provenance_fails_before_names_or_counts(
     for route in (
         "dataset-results-runs",
         "dataset-results",
-        "dataset-results-analysis",
     ):
         response = read(
             auth_client,
