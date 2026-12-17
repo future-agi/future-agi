@@ -535,7 +535,7 @@ class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serial
 
 class TraceSessionListResultSerializer(TraceObserveListResultSerializer):
     metadata = TraceSessionListMetadataSerializer()
-    table = TraceSessionTableRowSerializer(many=True)
+    table = TraceSessionTableRowSerializer(many=True)  # type: ignore[assignment]
 
 
 class TraceSessionListResponseSerializer(serializers.Serializer):
