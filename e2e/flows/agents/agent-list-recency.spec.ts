@@ -17,10 +17,10 @@ const newVersionPath = (agentId: string) => `/simulate/agent-definitions/${agent
 interface AgentRow { id: string; agent_name: string }
 interface AgentList { results: AgentRow[] }
 
-test('AGENT-E2E-020: an agent that gets a new version lists above agents created after it on Connected agents', {
+test('AGENT-E2E-022: an agent that gets a new version lists above agents created after it on Connected agents', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'AGENT-E2E-020',
+    id: 'AGENT-E2E-022',
     area: 'agents',
     userGoal: 'A developer who saves a new version of an agent that is not connected on the Agents page sees it at the top of Connected agents, not buried behind agents created after it',
     steps: [
