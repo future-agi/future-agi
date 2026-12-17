@@ -4616,6 +4616,414 @@ export interface MCPRegistryDeleteResponseApi {
   result: MCPRegistryDeleteResultApi;
 }
 
+export interface MCPCredentialApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  kind: string;
+  header_name: string;
+  /** The header, query parameter or URL variable the key goes in. */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  version: number;
+  label: string;
+  created_at: string;
+  rotated_at: string;
+  last_used_at: string;
+  has_value: boolean;
+  /**
+   * Where the key goes: header, query or url_variable.
+   * @minLength 1
+   */
+  in: string;
+}
+
+export interface MCPCredentialListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: MCPCredentialApi[];
+}
+
+export type MCPCredentialCreateRequestApiKind =
+  (typeof MCPCredentialCreateRequestApiKind)[keyof typeof MCPCredentialCreateRequestApiKind];
+
+export const MCPCredentialCreateRequestApiKind = {
+  bearer: "bearer",
+  api_key: "api_key",
+} as const;
+
+export type MCPCredentialCreateRequestApiScope =
+  (typeof MCPCredentialCreateRequestApiScope)[keyof typeof MCPCredentialCreateRequestApiScope];
+
+export const MCPCredentialCreateRequestApiScope = {
+  shared: "shared",
+} as const;
+
+/**
+ * Where the key goes: header (the default), query or url_variable.
+ */
+export type MCPCredentialCreateRequestApiIn =
+  (typeof MCPCredentialCreateRequestApiIn)[keyof typeof MCPCredentialCreateRequestApiIn];
+
+export const MCPCredentialCreateRequestApiIn = {
+  header: "header",
+  query: "query",
+  url_variable: "url_variable",
+} as const;
+
+export interface MCPCredentialCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id: string;
+  kind: MCPCredentialCreateRequestApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+  /** @maxLength 128 */
+  header_name?: string;
+  /** @maxLength 255 */
+  label?: string;
+  scope?: MCPCredentialCreateRequestApiScope;
+  /** Where the key goes: header (the default), query or url_variable. */
+  in?: MCPCredentialCreateRequestApiIn;
+  /**
+   * The header, query parameter or URL variable the key goes in.
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+}
+
+export interface MCPCredentialWriteResultApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  kind: string;
+  header_name: string;
+  /** The header, query parameter or URL variable the key goes in. */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  version: number;
+  label: string;
+  created_at: string;
+  rotated_at: string;
+  last_used_at: string;
+  has_value: boolean;
+  gateway_synced: boolean;
+  /**
+   * Where the key goes: header, query or url_variable.
+   * @minLength 1
+   */
+  in: string;
+}
+
+export interface MCPCredentialResponseApi {
+  status: boolean;
+  result: MCPCredentialWriteResultApi;
+}
+
+/**
+ * Where the key goes: header (the default), query or url_variable.
+ */
+export type MCPCredentialRotateRequestApiIn =
+  (typeof MCPCredentialRotateRequestApiIn)[keyof typeof MCPCredentialRotateRequestApiIn];
+
+export const MCPCredentialRotateRequestApiIn = {
+  header: "header",
+  query: "query",
+  url_variable: "url_variable",
+} as const;
+
+export interface MCPCredentialRotateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  header_name?: string;
+  /** Where the key goes: header (the default), query or url_variable. */
+  in?: MCPCredentialRotateRequestApiIn;
+  /**
+   * The header, query parameter or URL variable the key goes in.
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+}
+
+export interface MCPUseManagedResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  version: number;
+  revoked: string[];
+  gateway_synced: boolean;
+}
+
+export interface MCPUseManagedResponseApi {
+  status: boolean;
+  result: MCPUseManagedResultApi;
+}
+
+export type MCPProbeRequestApiTransport =
+  (typeof MCPProbeRequestApiTransport)[keyof typeof MCPProbeRequestApiTransport];
+
+export const MCPProbeRequestApiTransport = {
+  http: "http",
+  sse: "sse",
+} as const;
+
+export type MCPProbeAuthApiType =
+  (typeof MCPProbeAuthApiType)[keyof typeof MCPProbeAuthApiType];
+
+export const MCPProbeAuthApiType = {
+  bearer: "bearer",
+  api_key: "api_key",
+} as const;
+
+export interface MCPProbeAuthApi {
+  type: MCPProbeAuthApiType;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  header?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+}
+
+export interface MCPProbeRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  transport?: MCPProbeRequestApiTransport;
+  credential_id?: string;
+  auth?: MCPProbeAuthApi;
+}
+
+export interface MCPProbeServerInfoApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  title?: string;
+  /** @minLength 1 */
+  version?: string;
+}
+
+export interface MCPProbeResultApi {
+  ok: boolean;
+  /** @minLength 1 */
+  era?: string;
+  server_info?: MCPProbeServerInfoApi;
+  /** @minimum 0 */
+  tool_count?: number;
+  /** @minLength 1 */
+  tools_hash?: string;
+  /** @minimum 0 */
+  latency_ms: number;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface MCPProbeResponseApi {
+  status: boolean;
+  result: MCPProbeResultApi;
+}
+
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionApiReason =
+  (typeof MCPRevisionApiReason)[keyof typeof MCPRevisionApiReason];
+
+export const MCPRevisionApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionApiStatus =
+  (typeof MCPRevisionApiStatus)[keyof typeof MCPRevisionApiStatus];
+
+export const MCPRevisionApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiAfter = { [key: string]: unknown };
+
+export interface MCPRevisionDiffApi {
+  /** @minLength 1 */
+  field: string;
+  /** Any valid JSON value. */
+  before?: MCPRevisionDiffApiBefore;
+  /** Any valid JSON value. */
+  after?: MCPRevisionDiffApiAfter;
+}
+
+export type MCPRevisionApiDefinition = { [key: string]: string };
+
+export type MCPRevisionApiPreviousDefinition = { [key: string]: string };
+
+export interface MCPRevisionApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionApiReason;
+  status: MCPRevisionApiStatus;
+  definition: MCPRevisionApiDefinition;
+  previous_definition: MCPRevisionApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+}
+
+export type MCPRevisionListResultApiWarningsItem = { [key: string]: string };
+
+export interface MCPRevisionListResultApi {
+  revisions: MCPRevisionApi[];
+  /** Whether the inventory refresh and any saved baseline were confirmed by the gateway. */
+  gateway_synced: boolean;
+  warnings?: MCPRevisionListResultApiWarningsItem[];
+}
+
+export interface MCPRevisionListResponseApi {
+  status: boolean;
+  result: MCPRevisionListResultApi;
+}
+
+export interface MCPRevisionApproveBaselineRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id: string;
+}
+
+export interface MCPRevisionBaselineResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  approved: MCPRevisionApi[];
+  version: number;
+  gateway_synced: boolean;
+}
+
+export interface MCPRevisionBaselineResponseApi {
+  status: boolean;
+  result: MCPRevisionBaselineResultApi;
+}
+
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionDecisionResultApiReason =
+  (typeof MCPRevisionDecisionResultApiReason)[keyof typeof MCPRevisionDecisionResultApiReason];
+
+export const MCPRevisionDecisionResultApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionDecisionResultApiStatus =
+  (typeof MCPRevisionDecisionResultApiStatus)[keyof typeof MCPRevisionDecisionResultApiStatus];
+
+export const MCPRevisionDecisionResultApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+export type MCPRevisionDecisionResultApiDefinition = { [key: string]: string };
+
+export type MCPRevisionDecisionResultApiPreviousDefinition = {
+  [key: string]: string;
+};
+
+export interface MCPRevisionDecisionResultApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionDecisionResultApiReason;
+  status: MCPRevisionDecisionResultApiStatus;
+  definition: MCPRevisionDecisionResultApiDefinition;
+  previous_definition: MCPRevisionDecisionResultApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+  version?: number;
+  gateway_synced?: boolean;
+}
+
+export interface MCPRevisionDecisionResponseApi {
+  status: boolean;
+  result: MCPRevisionDecisionResultApi;
+}
+
 export interface MCPRunGuardStateApi {
   /** @minLength 1 */
   org_id: string;
@@ -14116,63 +14524,6 @@ export interface DatasetStarResponseApi {
   result: DatasetStarResultApi;
 }
 
-export type DatasetTransferRequestApiMode =
-  (typeof DatasetTransferRequestApiMode)[keyof typeof DatasetTransferRequestApiMode];
-
-export const DatasetTransferRequestApiMode = {
-  copy: "copy",
-  move: "move",
-} as const;
-
-export interface DatasetTransferRequestApi {
-  to_workspace_id: string;
-  mode: DatasetTransferRequestApiMode;
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  new_dataset_name?: string;
-  dry_run?: boolean;
-}
-
-export type DatasetTransferResultApiMode =
-  (typeof DatasetTransferResultApiMode)[keyof typeof DatasetTransferResultApiMode];
-
-export const DatasetTransferResultApiMode = {
-  copy: "copy",
-  move: "move",
-} as const;
-
-export interface DatasetTransferWorkspaceApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-}
-
-export interface DatasetTransferPlanApi {
-  rows: number;
-  columns: number;
-  columns_left_out: number;
-  leaves_folder: boolean;
-}
-
-export interface DatasetTransferResultApi {
-  mode: DatasetTransferResultApiMode;
-  dry_run: boolean;
-  source_dataset_id: string;
-  dataset_id: string;
-  /** @minLength 1 */
-  dataset_name: string;
-  from_workspace: DatasetTransferWorkspaceApi;
-  to_workspace: DatasetTransferWorkspaceApi;
-  plan: DatasetTransferPlanApi;
-}
-
-export interface DatasetTransferResponseApi {
-  status: boolean;
-  result: DatasetTransferResultApi;
-}
-
 export type TaskResultApiRow = { [key: string]: string };
 
 export type TaskResultApiLanesItem = { [key: string]: string };
@@ -14270,6 +14621,63 @@ export interface ReviewWriteApi {
    * @maxLength 41
    */
   undo?: string;
+}
+
+export type DatasetTransferRequestApiMode =
+  (typeof DatasetTransferRequestApiMode)[keyof typeof DatasetTransferRequestApiMode];
+
+export const DatasetTransferRequestApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferRequestApi {
+  to_workspace_id: string;
+  mode: DatasetTransferRequestApiMode;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  new_dataset_name?: string;
+  dry_run?: boolean;
+}
+
+export type DatasetTransferResultApiMode =
+  (typeof DatasetTransferResultApiMode)[keyof typeof DatasetTransferResultApiMode];
+
+export const DatasetTransferResultApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferWorkspaceApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface DatasetTransferPlanApi {
+  rows: number;
+  columns: number;
+  columns_left_out: number;
+  leaves_folder: boolean;
+}
+
+export interface DatasetTransferResultApi {
+  mode: DatasetTransferResultApiMode;
+  dry_run: boolean;
+  source_dataset_id: string;
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  from_workspace: DatasetTransferWorkspaceApi;
+  to_workspace: DatasetTransferWorkspaceApi;
+  plan: DatasetTransferPlanApi;
+}
+
+export interface DatasetTransferResponseApi {
+  status: boolean;
+  result: DatasetTransferResultApi;
 }
 
 /**
@@ -16380,6 +16788,65 @@ export interface CompositeEvalCreateResponseApi {
   result: CompositeEvalCreateResponseResultApi;
 }
 
+export type DagCreateRequestApiOutputType =
+  (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
+
+export const DagCreateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagCreateRequestApiDag = { [key: string]: unknown };
+
+export type DagCreateRequestApiMapping = { [key: string]: string };
+
+export interface DagCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagCreateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag: DagCreateRequestApiDag;
+  mapping?: DagCreateRequestApiMapping;
+  /** @maxLength 255 */
+  model?: string;
+}
+
+export interface DagCreatedApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  eval_type: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagCreateResponseApi {
+  result: DagCreatedApi;
+}
+
+export interface DagErrorResponseApi {
+  status?: boolean;
+  /** @minLength 1 */
+  type?: string;
+  /** @minLength 1 */
+  code?: string;
+  /** @minLength 1 */
+  detail?: string;
+  errors: string[];
+  /** @minLength 1 */
+  error?: string;
+}
+
 export type RemoteAuthApiKind =
   (typeof RemoteAuthApiKind)[keyof typeof RemoteAuthApiKind];
 
@@ -16572,65 +17039,6 @@ export interface RemoteDetailApi {
 
 export interface RemoteDetailResponseApi {
   result: RemoteDetailApi;
-}
-
-export type DagCreateRequestApiOutputType =
-  (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
-
-export const DagCreateRequestApiOutputType = {
-  score: "score",
-  pass_fail: "pass_fail",
-} as const;
-
-export type DagCreateRequestApiDag = { [key: string]: unknown };
-
-export type DagCreateRequestApiMapping = { [key: string]: string };
-
-export interface DagCreateRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  /** @maxLength 1000 */
-  description?: string;
-  output_type?: DagCreateRequestApiOutputType;
-  /**
-   * @minimum 0
-   * @maximum 1
-   */
-  pass_threshold?: number;
-  dag: DagCreateRequestApiDag;
-  mapping?: DagCreateRequestApiMapping;
-  /** @maxLength 255 */
-  model?: string;
-}
-
-export interface DagCreatedApi {
-  id: string;
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  eval_type: string;
-  /** @minLength 1 */
-  version: string;
-}
-
-export interface DagCreateResponseApi {
-  result: DagCreatedApi;
-}
-
-export interface DagErrorResponseApi {
-  status?: boolean;
-  /** @minLength 1 */
-  type?: string;
-  /** @minLength 1 */
-  code?: string;
-  /** @minLength 1 */
-  detail?: string;
-  errors: string[];
-  /** @minLength 1 */
-  error?: string;
 }
 
 export type EvalTemplateCreateV2RequestApiJevMapping = {
@@ -74234,42 +74642,6 @@ export interface TraceSessionListTopicQueryApi {
   topic?: string;
 }
 
-export interface TraceSessionListQueryApi {
-  project_id?: string;
-  user_id?: string;
-  bookmarked?: boolean;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /**
-   * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
-   * @minLength 1
-   * @maxLength 4096
-   */
-  cursor?: string;
-  cursor_mode?: boolean;
-  interval?: string;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
-  allow_sampled?: boolean;
-}
-
 export type TraceSessionDetailResultApiSessionMetadata = {
   [key: string]: unknown;
 };
@@ -74751,33 +75123,6 @@ export interface TraceListTopicQueryApi {
   topic?: string;
 }
 
-export interface TraceListQueryApi {
-  project_version_id: string;
-  trace_ids?: string;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
-  allow_sampled?: boolean;
-}
-
 /**
  * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
  */
@@ -74859,59 +75204,6 @@ export interface TraceObserveListTopicQueryApi {
    * @maxLength 128
    */
   topic?: string;
-}
-
-/**
- * Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
- */
-export type TraceObserveListQueryApiSimulationFilter =
-  (typeof TraceObserveListQueryApiSimulationFilter)[keyof typeof TraceObserveListQueryApiSimulationFilter];
-
-export const TraceObserveListQueryApiSimulationFilter = {
-  exclude: "exclude",
-  include: "include",
-  only: "only",
-} as const;
-
-export interface TraceObserveListQueryApi {
-  include_skill_links?: boolean;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  project_id?: string;
-  project_version_id?: string;
-  session_id?: string;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /**
-   * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
-   * @minLength 1
-   * @maxLength 4096
-   */
-  cursor?: string;
-  cursor_mode?: boolean;
-  /** JSON-encoded list of custom attribute keys to hydrate; only requested keys are returned. Each key resolves to its latest live span value by (start_time, span_id). Comma-separated simple keys remain supported. */
-  attribute_keys?: string;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
-  allow_sampled?: boolean;
-  interval?: string;
-  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
-  simulation_filter?: TraceObserveListQueryApiSimulationFilter;
 }
 
 export type TraceVoiceCallListResponseApiResultsItem = {
@@ -77470,7 +77762,7 @@ export interface WhyMetricApi {
    * @minLength 1
    * @maxLength 64
    */
-  id: string;
+  id?: string;
   task_id?: string;
   config_id?: string;
   /**
@@ -81128,414 +81420,6 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
-/**
- * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
- */
-export type MCPRevisionApiReason =
-  (typeof MCPRevisionApiReason)[keyof typeof MCPRevisionApiReason];
-
-export const MCPRevisionApiReason = {
-  changed: "changed",
-  new: "new",
-} as const;
-
-export type MCPRevisionApiStatus =
-  (typeof MCPRevisionApiStatus)[keyof typeof MCPRevisionApiStatus];
-
-export const MCPRevisionApiStatus = {
-  pending: "pending",
-  approved: "approved",
-  rejected: "rejected",
-  superseded: "superseded",
-} as const;
-
-/**
- * Any valid JSON value.
- */
-export type MCPRevisionDiffApiBefore = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type MCPRevisionDiffApiAfter = { [key: string]: unknown };
-
-export interface MCPRevisionDiffApi {
-  /** @minLength 1 */
-  field: string;
-  /** Any valid JSON value. */
-  before?: MCPRevisionDiffApiBefore;
-  /** Any valid JSON value. */
-  after?: MCPRevisionDiffApiAfter;
-}
-
-export type MCPRevisionApiDefinition = { [key: string]: string };
-
-export type MCPRevisionApiPreviousDefinition = { [key: string]: string };
-
-export interface MCPRevisionApi {
-  id: number;
-  /** @minLength 1 */
-  server_id: string;
-  /** @minLength 1 */
-  tool: string;
-  /**
-   * The sha256 of the tool's canonical definition.
-   * @minLength 1
-   */
-  revision: string;
-  /**
-   * The accepted revision this one would replace.
-   * @minLength 1
-   */
-  previous_revision: string;
-  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
-  reason: MCPRevisionApiReason;
-  status: MCPRevisionApiStatus;
-  definition: MCPRevisionApiDefinition;
-  previous_definition: MCPRevisionApiPreviousDefinition;
-  diff: MCPRevisionDiffApi[];
-  first_seen_at: string;
-  /** @minLength 1 */
-  decided_by: string;
-  decided_at: string;
-}
-
-export type MCPRevisionListResultApiWarningsItem = { [key: string]: string };
-
-export interface MCPRevisionListResultApi {
-  revisions: MCPRevisionApi[];
-  /** Whether the inventory refresh and any saved baseline were confirmed by the gateway. */
-  gateway_synced: boolean;
-  warnings?: MCPRevisionListResultApiWarningsItem[];
-}
-
-export interface MCPRevisionListResponseApi {
-  status: boolean;
-  result: MCPRevisionListResultApi;
-}
-
-export interface MCPRevisionApproveBaselineRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  server_id: string;
-}
-
-export interface MCPRevisionBaselineResultApi {
-  /** @minLength 1 */
-  server_id: string;
-  approved: MCPRevisionApi[];
-  version: number;
-  gateway_synced: boolean;
-}
-
-export interface MCPRevisionBaselineResponseApi {
-  status: boolean;
-  result: MCPRevisionBaselineResultApi;
-}
-
-/**
- * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
- */
-export type MCPRevisionDecisionResultApiReason =
-  (typeof MCPRevisionDecisionResultApiReason)[keyof typeof MCPRevisionDecisionResultApiReason];
-
-export const MCPRevisionDecisionResultApiReason = {
-  changed: "changed",
-  new: "new",
-} as const;
-
-export type MCPRevisionDecisionResultApiStatus =
-  (typeof MCPRevisionDecisionResultApiStatus)[keyof typeof MCPRevisionDecisionResultApiStatus];
-
-export const MCPRevisionDecisionResultApiStatus = {
-  pending: "pending",
-  approved: "approved",
-  rejected: "rejected",
-  superseded: "superseded",
-} as const;
-
-export type MCPRevisionDecisionResultApiDefinition = { [key: string]: string };
-
-export type MCPRevisionDecisionResultApiPreviousDefinition = {
-  [key: string]: string;
-};
-
-export interface MCPRevisionDecisionResultApi {
-  id: number;
-  /** @minLength 1 */
-  server_id: string;
-  /** @minLength 1 */
-  tool: string;
-  /**
-   * The sha256 of the tool's canonical definition.
-   * @minLength 1
-   */
-  revision: string;
-  /**
-   * The accepted revision this one would replace.
-   * @minLength 1
-   */
-  previous_revision: string;
-  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
-  reason: MCPRevisionDecisionResultApiReason;
-  status: MCPRevisionDecisionResultApiStatus;
-  definition: MCPRevisionDecisionResultApiDefinition;
-  previous_definition: MCPRevisionDecisionResultApiPreviousDefinition;
-  diff: MCPRevisionDiffApi[];
-  first_seen_at: string;
-  /** @minLength 1 */
-  decided_by: string;
-  decided_at: string;
-  version?: number;
-  gateway_synced?: boolean;
-}
-
-export interface MCPRevisionDecisionResponseApi {
-  status: boolean;
-  result: MCPRevisionDecisionResultApi;
-}
-
-export interface MCPCredentialApi {
-  id: string;
-  /** @minLength 1 */
-  server_id: string;
-  /** @minLength 1 */
-  scope: string;
-  /** @minLength 1 */
-  kind: string;
-  header_name: string;
-  /** The header, query parameter or URL variable the key goes in. */
-  name: string;
-  /** @minLength 1 */
-  status: string;
-  version: number;
-  label: string;
-  created_at: string;
-  rotated_at: string;
-  last_used_at: string;
-  has_value: boolean;
-  /**
-   * Where the key goes: header, query or url_variable.
-   * @minLength 1
-   */
-  in: string;
-}
-
-export interface MCPCredentialListResponseApi {
-  count: number;
-  /** @minLength 1 */
-  next: string;
-  /** @minLength 1 */
-  previous: string;
-  total_pages: number;
-  current_page: number;
-  results: MCPCredentialApi[];
-}
-
-export type MCPCredentialCreateRequestApiKind =
-  (typeof MCPCredentialCreateRequestApiKind)[keyof typeof MCPCredentialCreateRequestApiKind];
-
-export const MCPCredentialCreateRequestApiKind = {
-  bearer: "bearer",
-  api_key: "api_key",
-} as const;
-
-export type MCPCredentialCreateRequestApiScope =
-  (typeof MCPCredentialCreateRequestApiScope)[keyof typeof MCPCredentialCreateRequestApiScope];
-
-export const MCPCredentialCreateRequestApiScope = {
-  shared: "shared",
-} as const;
-
-/**
- * Where the key goes: header (the default), query or url_variable.
- */
-export type MCPCredentialCreateRequestApiIn =
-  (typeof MCPCredentialCreateRequestApiIn)[keyof typeof MCPCredentialCreateRequestApiIn];
-
-export const MCPCredentialCreateRequestApiIn = {
-  header: "header",
-  query: "query",
-  url_variable: "url_variable",
-} as const;
-
-export interface MCPCredentialCreateRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  server_id: string;
-  kind: MCPCredentialCreateRequestApiKind;
-  /**
-   * @minLength 1
-   * @maxLength 8192
-   */
-  value: string;
-  /** @maxLength 128 */
-  header_name?: string;
-  /** @maxLength 255 */
-  label?: string;
-  scope?: MCPCredentialCreateRequestApiScope;
-  /** Where the key goes: header (the default), query or url_variable. */
-  in?: MCPCredentialCreateRequestApiIn;
-  /**
-   * The header, query parameter or URL variable the key goes in.
-   * @minLength 1
-   * @maxLength 128
-   */
-  name?: string;
-}
-
-export interface MCPCredentialWriteResultApi {
-  id: string;
-  /** @minLength 1 */
-  server_id: string;
-  /** @minLength 1 */
-  scope: string;
-  /** @minLength 1 */
-  kind: string;
-  header_name: string;
-  /** The header, query parameter or URL variable the key goes in. */
-  name: string;
-  /** @minLength 1 */
-  status: string;
-  version: number;
-  label: string;
-  created_at: string;
-  rotated_at: string;
-  last_used_at: string;
-  has_value: boolean;
-  gateway_synced: boolean;
-  /**
-   * Where the key goes: header, query or url_variable.
-   * @minLength 1
-   */
-  in: string;
-}
-
-export interface MCPCredentialResponseApi {
-  status: boolean;
-  result: MCPCredentialWriteResultApi;
-}
-
-/**
- * Where the key goes: header (the default), query or url_variable.
- */
-export type MCPCredentialRotateRequestApiIn =
-  (typeof MCPCredentialRotateRequestApiIn)[keyof typeof MCPCredentialRotateRequestApiIn];
-
-export const MCPCredentialRotateRequestApiIn = {
-  header: "header",
-  query: "query",
-  url_variable: "url_variable",
-} as const;
-
-export interface MCPCredentialRotateRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 8192
-   */
-  value: string;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  header_name?: string;
-  /** Where the key goes: header (the default), query or url_variable. */
-  in?: MCPCredentialRotateRequestApiIn;
-  /**
-   * The header, query parameter or URL variable the key goes in.
-   * @minLength 1
-   * @maxLength 128
-   */
-  name?: string;
-}
-
-export interface MCPUseManagedResultApi {
-  /** @minLength 1 */
-  server_id: string;
-  version: number;
-  revoked: string[];
-  gateway_synced: boolean;
-}
-
-export interface MCPUseManagedResponseApi {
-  status: boolean;
-  result: MCPUseManagedResultApi;
-}
-
-export type MCPProbeRequestApiTransport =
-  (typeof MCPProbeRequestApiTransport)[keyof typeof MCPProbeRequestApiTransport];
-
-export const MCPProbeRequestApiTransport = {
-  http: "http",
-  sse: "sse",
-} as const;
-
-export type MCPProbeAuthApiType =
-  (typeof MCPProbeAuthApiType)[keyof typeof MCPProbeAuthApiType];
-
-export const MCPProbeAuthApiType = {
-  bearer: "bearer",
-  api_key: "api_key",
-} as const;
-
-export interface MCPProbeAuthApi {
-  type: MCPProbeAuthApiType;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  header?: string;
-  /**
-   * @minLength 1
-   * @maxLength 8192
-   */
-  value: string;
-}
-
-export interface MCPProbeRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 2048
-   */
-  url: string;
-  transport?: MCPProbeRequestApiTransport;
-  credential_id?: string;
-  auth?: MCPProbeAuthApi;
-}
-
-export interface MCPProbeServerInfoApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  title?: string;
-  /** @minLength 1 */
-  version?: string;
-}
-
-export interface MCPProbeResultApi {
-  ok: boolean;
-  /** @minLength 1 */
-  era?: string;
-  server_info?: MCPProbeServerInfoApi;
-  /** @minimum 0 */
-  tool_count?: number;
-  /** @minLength 1 */
-  tools_hash?: string;
-  /** @minimum 0 */
-  latency_ms: number;
-  /** @minLength 1 */
-  error: string;
-}
-
-export interface MCPProbeResponseApi {
-  status: boolean;
-  result: MCPProbeResultApi;
-}
-
 export type AttachmentCompletedRecordingImportApiMimeType =
   (typeof AttachmentCompletedRecordingImportApiMimeType)[keyof typeof AttachmentCompletedRecordingImportApiMimeType];
 
@@ -82365,6 +82249,41 @@ export type AgentccMcpAnalyticsListParams = {
   user_id?: string;
   gateway_id?: string;
 };
+
+export type AgentccMcpCredentialsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
+export type AgentccMcpRevisionsListParams = {
+  /**
+   * Which revisions to list: pending (the default), approved, rejected, superseded or all.
+   */
+  status?: AgentccMcpRevisionsListStatus;
+};
+
+export type AgentccMcpRevisionsListStatus =
+  (typeof AgentccMcpRevisionsListStatus)[keyof typeof AgentccMcpRevisionsListStatus];
+
+export const AgentccMcpRevisionsListStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+  all: "all",
+} as const;
 
 export type AgentccOrgConfigsListParams = {
   /**
@@ -91730,14 +91649,6 @@ export type TracerTraceGetEvalNamesParams = {
   project_id: string;
   eval_id?: string;
   name?: string;
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
 };
 
 export type TracerTraceGetGraphMethodsParams = {
@@ -94993,38 +94904,3 @@ export const WorkspaceConfigPlansListStatus = {
   partially_applied: "partially_applied",
   failed: "failed",
 } as const;
-
-export type AgentccMcpRevisionsListParams = {
-  /**
-   * Which revisions to list: pending (the default), approved, rejected, superseded or all.
-   */
-  status?: AgentccMcpRevisionsListStatus;
-};
-
-export type AgentccMcpRevisionsListStatus =
-  (typeof AgentccMcpRevisionsListStatus)[keyof typeof AgentccMcpRevisionsListStatus];
-
-export const AgentccMcpRevisionsListStatus = {
-  pending: "pending",
-  approved: "approved",
-  rejected: "rejected",
-  superseded: "superseded",
-  all: "all",
-} as const;
-
-export type AgentccMcpCredentialsListParams = {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  server_id?: string;
-  /**
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * @minimum 1
-   * @maximum 200
-   */
-  limit?: number;
-};
