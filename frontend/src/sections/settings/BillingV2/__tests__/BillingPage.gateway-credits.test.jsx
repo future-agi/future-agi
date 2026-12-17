@@ -1,6 +1,10 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { render, screen, waitFor } from "src/utils/test-utils";
 
 const state = vi.hoisted(() => ({
@@ -52,7 +56,14 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 });
 
 vi.mock("../gateway-credits/GatewayCreditsSection", () => ({
-  default: () => <div data-testid="gateway-credits-section" />,
+  default: () => {
+    const { isError } = useQuery({
+      queryKey: ["gateway-credits", "summary"],
+      queryFn: () => Promise.resolve(),
+      enabled: false,
+    });
+    return isError ? null : <div data-testid="gateway-credits-section" />;
+  },
 }));
 
 vi.mock("../useCustomBillingSummary", () => ({
@@ -87,11 +98,12 @@ function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <BillingPageV2 />
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 describe("BillingPageV2 managed credits availability", () => {
@@ -144,5 +156,50 @@ describe("BillingPageV2 managed credits availability", () => {
       expect(screen.getByText("Current Period")).toBeInTheDocument();
     });
     expect(screen.queryByTestId("gateway-credits-section")).toBeNull();
+  });
+
+  it("removes the credits spacing when a cached refetch fails", async () => {
+    let managedCreditsRequests = 0;
+    state.get.mockImplementation((url) => {
+      if (String(url).includes("managed-credits")) {
+        managedCreditsRequests += 1;
+        return managedCreditsRequests === 1
+          ? Promise.resolve({
+              data: {
+                result: {
+                  enabled: false,
+                  wallet_enabled: true,
+                  billing_available: true,
+                  available_usd: "0.00",
+                  granted_usd: "0.00",
+                },
+              },
+            })
+          : Promise.reject(new Error("background refetch failed"));
+      }
+      if (String(url).includes("billing-overview")) {
+        return Promise.resolve(billingOverview);
+      }
+      return Promise.resolve({
+        data: { result: { banners: [], invoices: [] } },
+      });
+    });
+
+    const { queryClient } = renderPage();
+    await waitFor(() => {
+      expect(screen.getByTestId("gateway-credits-section")).toBeInTheDocument();
+    });
+    const creditsWrapper = screen.getByTestId(
+      "gateway-credits-section",
+    ).parentElement;
+
+    await queryClient.refetchQueries({
+      queryKey: ["gateway-credits", "summary"],
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("gateway-credits-section")).toBeNull();
+    });
+    expect(creditsWrapper).not.toBeInTheDocument();
   });
 });

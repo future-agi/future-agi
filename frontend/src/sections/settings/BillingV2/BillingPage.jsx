@@ -637,7 +637,7 @@ export function shouldShowOutOfCreditBanner(
 // ── Main Page ──────────────────────────────────────────────────────────────
 
 export default function BillingPageV2() {
-  const { platformWalletAvailable } = useCentralBilling();
+  const { platformWalletAvailable, creditsError } = useCentralBilling();
   const { data: billingData, isLoading } = useQuery({
     queryKey: ["v2-billing-overview"],
     queryFn: () => axios.get(endpoints.settings.v2.billingOverview),
@@ -764,7 +764,7 @@ export default function BillingPageV2() {
       {/* AI Gateway credits are served by the managed-credits API. The
           central billing availability check keeps this section out of builds
           that do not serve that endpoint. */}
-      {platformWalletAvailable && (
+      {platformWalletAvailable && !creditsError && (
         <Box mt={4}>
           <GatewayCreditsSection />
         </Box>
