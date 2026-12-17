@@ -102,25 +102,59 @@ def resolve_org_gateway_log_policy_days(
     return _policy_row_effective_days(row, now=current_time)
 
 
+def _entitlement_gateway_log_days(org_id: str) -> int | None:
+    try:
+        import uuid
+
+        uuid.UUID(str(org_id))
+    except (ValueError, TypeError):
+        return None
+    try:
+        from ee.usage.models.usage import PlanEntitlement
+    except ImportError:
+        return None
+    val = (
+        PlanEntitlement.objects.filter(
+            organization_id=org_id,
+            feature="retention_gateway_logs_days",
+            deleted=False,
+        )
+        .values_list("value_int", flat=True)
+        .first()
+    )
+    return _positive_int(val)
+
+
+_UNSET_ENTITLEMENT = object()
+
+
 def resolve_org_gateway_log_retention_days(
     org_id: str,
-    privacy: Any = None,
     *,
+    privacy: Any = None,
     now: datetime | None = None,
     policy_row: Any = None,
+    entitlement_days: int | None | object = _UNSET_ENTITLEMENT,
 ) -> int | None:
     """Return the effective gateway request-log retention window in days.
 
-    The stricter (shorter) of the organization retention policy (``gateway_logs``)
-    and ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
+    The stricter (shorter) of the organization retention policy (``gateway_logs``),
+    Cloud ``PlanEntitlement`` (``retention_gateway_logs_days``), and
+    ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
     """
-    from ee.usage.services.retention_policy import effective_gateway_log_retention_days
-
+    privacy_days = extract_privacy_request_log_days(privacy)
     org_policy_days = resolve_org_gateway_log_policy_days(
         str(org_id), now=now, policy_row=policy_row
     )
-    privacy_days = extract_privacy_request_log_days(privacy)
-    return effective_gateway_log_retention_days(org_policy_days, privacy_days)
+    ent_days = (
+        _entitlement_gateway_log_days(str(org_id))
+        if entitlement_days is _UNSET_ENTITLEMENT
+        else _positive_int(entitlement_days)
+    )
+    candidates = [
+        d for d in (org_policy_days, ent_days, privacy_days) if d is not None and d > 0
+    ]
+    return min(candidates) if candidates else None
 
 
 def _delete_expired_request_logs_for_org(
@@ -174,8 +208,12 @@ def purge_expired_request_logs(
         privacy_by_org[str(cfg.organization_id)] = cfg.privacy
 
     policy_by_org: dict[str, Any] = {}
+    entitlement_by_org: dict[str, int] = {}
     try:
         from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+        from ee.usage.services.data_retention_enforcement import (
+            plan_entitlement_retention_days_by_org,
+        )
 
         for row in OrganizationRetentionPolicy.objects.filter(
             data_type="gateway_logs",
@@ -187,10 +225,11 @@ def purge_expired_request_logs(
             "pending_effective_at",
         ):
             policy_by_org[str(row.organization_id)] = row
+        entitlement_by_org = plan_entitlement_retention_days_by_org("gateway_logs")
     except ImportError:
         pass
 
-    org_ids = sorted(set(privacy_by_org) | set(policy_by_org))
+    org_ids = sorted(set(privacy_by_org) | set(policy_by_org) | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
     for org_id in org_ids:
         effective_days = resolve_org_gateway_log_retention_days(
@@ -198,6 +237,7 @@ def purge_expired_request_logs(
             privacy=privacy_by_org.get(org_id),
             now=current_time,
             policy_row=policy_by_org.get(org_id),
+            entitlement_days=entitlement_by_org.get(org_id),
         )
         if effective_days is None:
             continue

@@ -79,6 +79,10 @@ FOUR_DP = Decimal("0.0001")
 THIRTY_DAYS = Decimal("30")
 
 
+class RecordingStorageDeleteError(RuntimeError):
+    """Raised when deleting a managed recording object from storage fails."""
+
+
 class RetentionPolicyError(ValueError):
     """Domain validation error raised on invalid retention policy requests."""
 
@@ -636,7 +640,7 @@ def get_org_retention_summary(
     plan_cfg = resolve_org_plan_config(organization)
     policies = _load_org_policies(organization)
     volumes = _get_measured_stored_gb_30d(organization, stored_gb_map=stored_gb_map)
-    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
+    enforcement_available = _retention_deletion_worker_available()
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
     gw_mode = (
@@ -896,7 +900,7 @@ def preview_retention_change(
 
     changes: list[dict[str, Any]] = []
     shortening_streams: list[str] = []
-    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
+    enforcement_available = _retention_deletion_worker_available()
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
     deletes_on_str = grace_at.date().isoformat() if enforcement_available else None
 
@@ -1097,10 +1101,15 @@ def apply_retention_change(
             if target_days < cur_days:
                 shortening_targets.append(target_days)
 
-        if updates and self_hosted and not _retention_deletion_worker_available():
-            raise RetentionPolicyError(
+        if updates and not _retention_deletion_worker_available():
+            detail = (
                 "Configuring data retention windows is not supported on self-hosted "
-                "deployments without a scheduled retention deletion worker.",
+                "deployments without a scheduled retention deletion worker."
+                if self_hosted
+                else "Configuring data retention windows requires an active retention deletion worker."
+            )
+            raise RetentionPolicyError(
+                detail,
                 code="retention_enforcement_unavailable",
                 status_code=409,
             )
@@ -1531,34 +1540,64 @@ def _invoke_recording_delete(
 def scrub_expired_recording_urls(
     call_rows, delete_object_fn=None, *, org_id: str | None = None
 ) -> dict[str, int]:
-    """OME-1590 AC2: Delete stored audio objects and clear recording_url / stereo_recording_url."""
+    """Delete stored audio objects and clear recording_url / stereo_recording_url.
+
+    Fail-safe: if ``delete_object_fn`` raises ``RecordingStorageDeleteError`` for
+    a field, that field URL is preserved so the next retention sweep retries
+    deleting the backing object instead of orphaning it in object storage.
+    """
     scrubbed_rows = 0
     deleted_objects = 0
+    failed_objects = 0
     for row in call_rows:
-        urls = [
-            getattr(row, "recording_url", None),
-            getattr(row, "stereo_recording_url", None),
+        field_names = ["recording_url"]
+        if hasattr(row, "stereo_recording_url"):
+            field_names.append("stereo_recording_url")
+        non_empty_fields = [
+            (field, val)
+            for field in field_names
+            if isinstance((val := getattr(row, field, None)), str) and val.strip()
         ]
-        non_empty = [u for u in urls if isinstance(u, str) and u.strip()]
-        if not non_empty:
+        if not non_empty_fields:
             continue
-        if delete_object_fn is not None:
-            for url in non_empty:
-                result = _invoke_recording_delete(
-                    delete_object_fn, url, row=row, org_id=org_id
-                )
+
+        cleared_fields: list[str] = []
+        for field, url in non_empty_fields:
+            if delete_object_fn is not None:
+                try:
+                    result = _invoke_recording_delete(
+                        delete_object_fn, url, row=row, org_id=org_id
+                    )
+                except RecordingStorageDeleteError:
+                    failed_objects += 1
+                    logger.warning(
+                        "recording_retention_url_preserved_after_storage_error",
+                        row_id=str(getattr(row, "id", "")),
+                        field=field,
+                        org_id=org_id,
+                    )
+                    continue
                 if result is not False:
                     deleted_objects += 1
-        row.recording_url = ""
-        if hasattr(row, "stereo_recording_url"):
-            row.stereo_recording_url = ""
-        if hasattr(row, "save"):
-            update_fields = ["recording_url"]
-            if hasattr(row, "stereo_recording_url"):
-                update_fields.append("stereo_recording_url")
-            row.save(update_fields=update_fields)
-        scrubbed_rows += 1
-    return {"scrubbed_rows": scrubbed_rows, "deleted_objects": deleted_objects}
+            setattr(row, field, "")
+            cleared_fields.append(field)
+
+        if cleared_fields:
+            if hasattr(row, "save"):
+                # Keep historical behavior of saving both recording fields when all
+                # non-empty URLs on the row were cleared without error.
+                save_fields = (
+                    field_names
+                    if len(cleared_fields) == len(non_empty_fields)
+                    else cleared_fields
+                )
+                row.save(update_fields=save_fields)
+            scrubbed_rows += 1
+
+    summary = {"scrubbed_rows": scrubbed_rows, "deleted_objects": deleted_objects}
+    if failed_objects:
+        summary["failed_objects"] = failed_objects
+    return summary
 
 
 def assert_retention_deletion_worker_available() -> None:
