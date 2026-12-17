@@ -28230,6 +28230,148 @@
             },
             "parameters": []
         },
+        "/model-hub/datasets/imports/": {
+            "post": {
+                "operationId": "dataset_imports_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ImportRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportPreviewResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportJobResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/datasets/imports/jobs/{job_id}/": {
+            "get": {
+                "operationId": "dataset_imports_job",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportJobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/add-api-column/": {
             "post": {
                 "operationId": "model-hub_datasets_add-api-column_create",
@@ -29321,6 +29463,379 @@
                 },
                 {
                     "name": "operation_type",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/sources/": {
+            "get": {
+                "operationId": "dataset_import_sources_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 25,
+                        "maximum": 100,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportSourceListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_import_sources_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SourceCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportSourceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/sources/{source_id}/": {
+            "patch": {
+                "operationId": "dataset_import_source_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SourcePatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportSourceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "dataset_import_source_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/Empty"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportSourceDeleteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "source_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/": {
+            "post": {
+                "operationId": "dataset_import_source_refresh",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/Refresh"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetImportJobResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "source_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -159930,7 +160445,8 @@
                         "observation_span",
                         "prototype_run",
                         "call_execution",
-                        "trace_session"
+                        "trace_session",
+                        "pairwise"
                     ]
                 },
                 "source_id": {
@@ -165026,6 +165542,782 @@
                 }
             }
         },
+        "TraceCondition": {
+            "required": [
+                "key",
+                "op"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "=",
+                        "≠",
+                        "contains"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 1000
+                }
+            }
+        },
+        "TraceFilters": {
+            "type": "object",
+            "properties": {
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "24h",
+                        "7d",
+                        "30d"
+                    ]
+                },
+                "conditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TraceCondition"
+                    }
+                }
+            }
+        },
+        "Source": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "dataset",
+                        "traces",
+                        "sessions",
+                        "generate"
+                    ]
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 50
+                },
+                "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "enum": [
+                        "description",
+                        "rows",
+                        "all",
+                        "kb"
+                    ]
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 12000
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 12000
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "keep": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 0
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "kb_refresh"
+                    ]
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "enum": [
+                        "latest"
+                    ]
+                },
+                "column_map": {
+                    "title": "Column map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    }
+                },
+                "project_version": {
+                    "title": "Project version",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filters": {
+                    "$ref": "#/definitions/TraceFilters"
+                }
+            }
+        },
+        "NewTarget": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "Target": {
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "new": {
+                    "$ref": "#/definitions/NewTarget"
+                }
+            }
+        },
+        "MappingFrom": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "title": "Field",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "empty": {
+                    "title": "Empty",
+                    "type": "boolean"
+                }
+            }
+        },
+        "Mapping": {
+            "required": [
+                "target",
+                "from"
+            ],
+            "type": "object",
+            "properties": {
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "from": {
+                    "$ref": "#/definitions/MappingFrom"
+                }
+            }
+        },
+        "Match": {
+            "required": [
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "by": {
+                    "title": "By",
+                    "type": "string",
+                    "enum": [
+                        "metadata",
+                        "input",
+                        "session"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "column": {
+                    "title": "Column",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "ImportRequest": {
+            "required": [
+                "source",
+                "target"
+            ],
+            "type": "object",
+            "properties": {
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "preview",
+                        "commit"
+                    ],
+                    "default": "preview"
+                },
+                "source": {
+                    "$ref": "#/definitions/Source"
+                },
+                "target": {
+                    "$ref": "#/definitions/Target"
+                },
+                "estimate_only": {
+                    "title": "Estimate only",
+                    "type": "boolean",
+                    "default": false
+                },
+                "preview_id": {
+                    "title": "Preview id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "temp_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 100
+                },
+                "edits": {
+                    "title": "Edits",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object"
+                        }
+                    }
+                },
+                "mapping": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Mapping"
+                    }
+                },
+                "expected": {
+                    "title": "Expected",
+                    "type": "string",
+                    "enum": [
+                        "empty",
+                        "production_output"
+                    ],
+                    "default": "empty"
+                },
+                "shape": {
+                    "title": "Shape",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "rows",
+                        "per_trace",
+                        "match_rows"
+                    ]
+                },
+                "match": {
+                    "$ref": "#/definitions/Match"
+                },
+                "max_trials": {
+                    "title": "Max trials",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "granularity": {
+                    "title": "Granularity",
+                    "type": "string",
+                    "enum": [
+                        "per_trace"
+                    ]
+                },
+                "dedupe": {
+                    "title": "Dedupe",
+                    "type": "string",
+                    "enum": [
+                        "none"
+                    ]
+                }
+            }
+        },
+        "DatasetImportColumn": {
+            "required": [
+                "name",
+                "data_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DatasetImportTraceLink": {
+            "required": [
+                "trace_id",
+                "span_id",
+                "project_id",
+                "start_time"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "span_id": {
+                    "title": "Span id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DatasetImportPreviewItem": {
+            "required": [
+                "temp_id",
+                "status",
+                "cells"
+            ],
+            "type": "object",
+            "properties": {
+                "temp_id": {
+                    "title": "Temp id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "new",
+                        "match"
+                    ]
+                },
+                "cells": {
+                    "title": "Cells",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_label": {
+                    "title": "Row label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "traces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetImportTraceLink"
+                    }
+                }
+            }
+        },
+        "DatasetImportUnmatchedItems": {
+            "required": [
+                "count",
+                "listed"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "listed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "DatasetImportPreviewSummary": {
+            "required": [
+                "add",
+                "skip_duplicates",
+                "needs_review",
+                "rejected"
+            ],
+            "type": "object",
+            "properties": {
+                "add": {
+                    "title": "Add",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "skip_duplicates": {
+                    "title": "Skip duplicates",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "needs_review": {
+                    "title": "Needs review",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "rejected": {
+                    "title": "Rejected",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "matched": {
+                    "title": "Matched",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unmatched_rows": {
+                    "title": "Unmatched rows",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unmatched_row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "unmatched_row_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unmatched_items": {
+                    "$ref": "#/definitions/DatasetImportUnmatchedItems"
+                },
+                "rows_with_more_than_trials": {
+                    "title": "Rows with more than trials",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "superseded_traces": {
+                    "title": "Superseded traces",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "DatasetImportNewDataset": {
+            "required": [
+                "name",
+                "rows",
+                "columns",
+                "note"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "columns": {
+                    "title": "Columns",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DatasetImportPreviewResult": {
+            "required": [
+                "columns"
+            ],
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetImportColumn"
+                    }
+                },
+                "preview_id": {
+                    "title": "Preview id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetImportPreviewItem"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "summary": {
+                    "$ref": "#/definitions/DatasetImportPreviewSummary"
+                },
+                "v1": {
+                    "$ref": "#/definitions/DatasetImportNewDataset"
+                },
+                "estimate": {
+                    "title": "Estimate",
+                    "type": "string",
+                    "enum": [
+                        null
+                    ],
+                    "x-nullable": true
+                },
+                "supported_basis": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "description",
+                            "rows",
+                            "all",
+                            "kb"
+                        ]
+                    }
+                }
+            },
+            "description": "An estimate returns columns, estimate (null), and supported_basis. A preview returns columns, preview_id, items, total, and summary."
+        },
+        "DatasetImportPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetImportPreviewResult"
+                }
+            }
+        },
+        "DatasetImportJobResult": {
+            "required": [
+                "job_id",
+                "state",
+                "dataset_id",
+                "done",
+                "total",
+                "result",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "preview",
+                        "queued",
+                        "failed",
+                        "done"
+                    ]
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "result": {
+                    "required": [
+                        "dataset_id",
+                        "rows_created",
+                        "added"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "dataset_id": {
+                            "title": "Dataset id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "rows_created": {
+                            "title": "Rows created",
+                            "type": "integer",
+                            "minimum": 0
+                        },
+                        "added": {
+                            "title": "Added",
+                            "type": "integer",
+                            "minimum": 0
+                        },
+                        "dataset_name": {
+                            "title": "Dataset name",
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "rows_updated": {
+                            "title": "Rows updated",
+                            "type": "integer",
+                            "minimum": 0
+                        },
+                        "matched": {
+                            "title": "Matched",
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetImportJobResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetImportJobResult"
+                }
+            }
+        },
         "AddApiColumnRequest": {
             "required": [
                 "column_name",
@@ -166033,6 +167325,229 @@
                 },
                 "result": {
                     "$ref": "#/definitions/PreviewDatasetOperationResult"
+                }
+            }
+        },
+        "DatasetImportSourceResult": {
+            "required": [
+                "name",
+                "window",
+                "on_refresh",
+                "paused",
+                "id",
+                "import"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "7d"
+                    ]
+                },
+                "on_refresh": {
+                    "title": "On refresh",
+                    "type": "string",
+                    "enum": [
+                        "append"
+                    ]
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "import": {
+                    "$ref": "#/definitions/ImportRequest"
+                }
+            }
+        },
+        "DatasetImportSourceListResult": {
+            "required": [
+                "sources",
+                "total",
+                "page",
+                "page_size"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetImportSourceResult"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                }
+            }
+        },
+        "DatasetImportSourceListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetImportSourceListResult"
+                }
+            }
+        },
+        "SourceCreate": {
+            "required": [
+                "name",
+                "import"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "7d"
+                    ],
+                    "default": "7d"
+                },
+                "on_refresh": {
+                    "title": "On refresh",
+                    "type": "string",
+                    "enum": [
+                        "append"
+                    ],
+                    "default": "append"
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean",
+                    "default": false
+                },
+                "import": {
+                    "$ref": "#/definitions/ImportRequest"
+                }
+            }
+        },
+        "DatasetImportSourceResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetImportSourceResult"
+                }
+            }
+        },
+        "SourcePatch": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string",
+                    "enum": [
+                        "7d"
+                    ]
+                },
+                "on_refresh": {
+                    "title": "On refresh",
+                    "type": "string",
+                    "enum": [
+                        "append"
+                    ]
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                }
+            }
+        },
+        "Empty": {
+            "type": "object",
+            "properties": {}
+        },
+        "DatasetImportSourceDeleteResult": {
+            "required": [
+                "deleted"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "DatasetImportSourceDeleteResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetImportSourceDeleteResult"
+                }
+            }
+        },
+        "Refresh": {
+            "required": [
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "format": "uuid"
                 }
             }
         },
@@ -181323,7 +182838,6 @@
                 "key": {
                     "title": "Key",
                     "type": "string",
-                    "maxLength": 2500,
                     "x-nullable": true
                 },
                 "created_at": {

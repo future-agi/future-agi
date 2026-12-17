@@ -17889,6 +17889,7 @@ export const ModelHubAnnotationQueuesItemsListResponse = zod.object({
         "prototype_run",
         "call_execution",
         "trace_session",
+        "pairwise",
       ]),
       source_id: zod.string().min(1).optional(),
       status: zod
@@ -17962,6 +17963,7 @@ export const ModelHubAnnotationQueuesItemsCreateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18331,6 +18333,7 @@ export const ModelHubAnnotationQueuesItemsReadResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18401,6 +18404,7 @@ export const ModelHubAnnotationQueuesItemsUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18448,6 +18452,7 @@ export const ModelHubAnnotationQueuesItemsUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18520,6 +18525,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateBody = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -18568,6 +18574,7 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateResponse = zod.object({
     "prototype_run",
     "call_execution",
     "trace_session",
+    "pairwise",
   ]),
   source_id: zod.string().min(1).optional(),
   status: zod
@@ -21961,6 +21968,362 @@ export const ModelHubDatasetsHuggingfaceListCreateResponse = zod.object({
   }),
 });
 
+export const datasetImportsCreateBodyOpDefault = `preview`;
+export const datasetImportsCreateBodySourceTraceIdsMax = 100;
+
+export const datasetImportsCreateBodySourceRowIdsMax = 50;
+
+export const datasetImportsCreateBodySourceSessionIdsItemMax = 255;
+
+export const datasetImportsCreateBodySourceSessionIdsMax = 200;
+
+export const datasetImportsCreateBodySourceDescriptionMax = 12000;
+
+export const datasetImportsCreateBodySourceInstructionsMax = 12000;
+
+export const datasetImportsCreateBodySourceModelMax = 255;
+
+export const datasetImportsCreateBodySourceNMax = 100;
+
+export const datasetImportsCreateBodySourceKeepMax = 0;
+
+export const datasetImportsCreateBodySourceColumnMapMaxOne = 200;
+
+export const datasetImportsCreateBodySourceFiltersConditionsItemKeyMax = 200;
+
+export const datasetImportsCreateBodySourceFiltersConditionsItemValueMax = 1000;
+
+export const datasetImportsCreateBodyTargetNewNameMax = 200;
+
+export const datasetImportsCreateBodyEstimateOnlyDefault = false;
+export const datasetImportsCreateBodyTempIdsItemMax = 64;
+
+export const datasetImportsCreateBodyTempIdsMax = 100;
+
+export const datasetImportsCreateBodyMappingItemTargetMax = 200;
+
+export const datasetImportsCreateBodyMappingItemFromFieldMax = 200;
+
+export const datasetImportsCreateBodyExpectedDefault = `empty`;
+export const datasetImportsCreateBodyMatchKeyMax = 200;
+
+export const datasetImportsCreateBodyMatchColumnMax = 200;
+
+export const datasetImportsCreateBodyMaxTrialsMax = 100;
+
+export const DatasetImportsCreateBody = zod.object({
+  op: zod
+    .enum(["preview", "commit"])
+    .default(datasetImportsCreateBodyOpDefault),
+  source: zod.object({
+    kind: zod.enum(["dataset", "traces", "sessions", "generate"]),
+    dataset_id: zod.guid().optional(),
+    project_id: zod.guid().optional(),
+    trace_ids: zod
+      .array(zod.guid())
+      .max(datasetImportsCreateBodySourceTraceIdsMax)
+      .optional(),
+    row_ids: zod
+      .array(zod.guid())
+      .max(datasetImportsCreateBodySourceRowIdsMax)
+      .optional(),
+    session_ids: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(datasetImportsCreateBodySourceSessionIdsItemMax),
+      )
+      .max(datasetImportsCreateBodySourceSessionIdsMax)
+      .optional(),
+    basis: zod.enum(["description", "rows", "all", "kb"]).optional(),
+    description: zod
+      .string()
+      .max(datasetImportsCreateBodySourceDescriptionMax)
+      .optional(),
+    instructions: zod
+      .string()
+      .max(datasetImportsCreateBodySourceInstructionsMax)
+      .optional(),
+    model: zod.string().max(datasetImportsCreateBodySourceModelMax).optional(),
+    n: zod.number().min(1).max(datasetImportsCreateBodySourceNMax).optional(),
+    kb_id: zod.guid().optional(),
+    keep: zod
+      .array(zod.string().min(1))
+      .max(datasetImportsCreateBodySourceKeepMax)
+      .optional(),
+    mode: zod.enum(["kb_refresh"]).optional(),
+    version: zod.enum(["latest"]).optional(),
+    column_map: zod
+      .record(
+        zod.string(),
+        zod.string().min(1).max(datasetImportsCreateBodySourceColumnMapMaxOne),
+      )
+      .optional(),
+    project_version: zod.guid().optional(),
+    filters: zod
+      .object({
+        window: zod.enum(["24h", "7d", "30d"]).optional(),
+        conditions: zod
+          .array(
+            zod.object({
+              key: zod
+                .string()
+                .min(1)
+                .max(datasetImportsCreateBodySourceFiltersConditionsItemKeyMax),
+              op: zod.enum(["=", "≠", "contains"]),
+              value: zod
+                .string()
+                .max(
+                  datasetImportsCreateBodySourceFiltersConditionsItemValueMax,
+                )
+                .optional(),
+            }),
+          )
+          .optional(),
+      })
+      .optional(),
+  }),
+  target: zod.object({
+    dataset_id: zod.guid().optional(),
+    new: zod
+      .object({
+        name: zod.string().min(1).max(datasetImportsCreateBodyTargetNewNameMax),
+      })
+      .optional(),
+  }),
+  estimate_only: zod
+    .boolean()
+    .default(datasetImportsCreateBodyEstimateOnlyDefault),
+  preview_id: zod.guid().optional(),
+  idempotency_key: zod.guid().optional(),
+  temp_ids: zod
+    .array(zod.string().min(1).max(datasetImportsCreateBodyTempIdsItemMax))
+    .max(datasetImportsCreateBodyTempIdsMax)
+    .optional(),
+  edits: zod
+    .record(zod.string(), zod.record(zod.string(), zod.looseObject({})))
+    .optional(),
+  mapping: zod
+    .array(
+      zod.object({
+        target: zod
+          .string()
+          .min(1)
+          .max(datasetImportsCreateBodyMappingItemTargetMax),
+        from: zod.object({
+          field: zod
+            .string()
+            .min(1)
+            .max(datasetImportsCreateBodyMappingItemFromFieldMax)
+            .optional(),
+          empty: zod.boolean().optional(),
+        }),
+      }),
+    )
+    .optional(),
+  expected: zod
+    .enum(["empty", "production_output"])
+    .default(datasetImportsCreateBodyExpectedDefault),
+  shape: zod.enum(["row", "rows", "per_trace", "match_rows"]).optional(),
+  match: zod
+    .object({
+      by: zod.enum(["metadata", "input", "session"]),
+      key: zod
+        .string()
+        .min(1)
+        .max(datasetImportsCreateBodyMatchKeyMax)
+        .optional(),
+      column: zod
+        .string()
+        .min(1)
+        .max(datasetImportsCreateBodyMatchColumnMax)
+        .optional(),
+    })
+    .optional(),
+  max_trials: zod
+    .number()
+    .min(1)
+    .max(datasetImportsCreateBodyMaxTrialsMax)
+    .optional(),
+  granularity: zod.enum(["per_trace"]).optional(),
+  dedupe: zod.enum(["none"]).optional(),
+});
+
+export const datasetImportsCreateResponseResultTotalMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryAddMin = 0;
+
+export const datasetImportsCreateResponseResultSummarySkipDuplicatesMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryNeedsReviewMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryRejectedMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryMatchedMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryUnmatchedRowsMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryUnmatchedItemsCountMin = 0;
+
+export const datasetImportsCreateResponseResultSummaryRowsWithMoreThanTrialsMin = 0;
+
+export const datasetImportsCreateResponseResultSummarySupersededTracesMin = 0;
+
+export const datasetImportsCreateResponseResultV1RowsMin = 0;
+
+export const datasetImportsCreateResponseResultV1ColumnsMin = 0;
+
+export const DatasetImportsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod
+    .object({
+      columns: zod.array(
+        zod.object({
+          id: zod.guid().optional(),
+          name: zod.string().min(1),
+          data_type: zod.string().min(1),
+        }),
+      ),
+      preview_id: zod.guid().optional(),
+      items: zod
+        .array(
+          zod.object({
+            temp_id: zod.string().min(1),
+            status: zod.enum(["new", "match"]),
+            cells: zod.record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            ),
+            row_id: zod.guid().optional(),
+            row_label: zod.string().min(1).optional(),
+            traces: zod
+              .array(
+                zod.object({
+                  trace_id: zod.string().min(1),
+                  span_id: zod.string().min(1),
+                  project_id: zod.guid(),
+                  start_time: zod.string().min(1),
+                }),
+              )
+              .optional(),
+          }),
+        )
+        .optional(),
+      total: zod
+        .number()
+        .min(datasetImportsCreateResponseResultTotalMin)
+        .optional(),
+      summary: zod
+        .object({
+          add: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummaryAddMin),
+          skip_duplicates: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummarySkipDuplicatesMin),
+          needs_review: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummaryNeedsReviewMin),
+          rejected: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummaryRejectedMin),
+          matched: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummaryMatchedMin)
+            .optional(),
+          unmatched_rows: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummaryUnmatchedRowsMin)
+            .optional(),
+          unmatched_row_ids: zod.array(zod.guid()).optional(),
+          unmatched_row_labels: zod.array(zod.string().min(1)).optional(),
+          unmatched_items: zod
+            .object({
+              count: zod
+                .number()
+                .min(
+                  datasetImportsCreateResponseResultSummaryUnmatchedItemsCountMin,
+                ),
+              listed: zod.array(zod.string().min(1)),
+            })
+            .optional(),
+          rows_with_more_than_trials: zod
+            .number()
+            .min(
+              datasetImportsCreateResponseResultSummaryRowsWithMoreThanTrialsMin,
+            )
+            .optional(),
+          superseded_traces: zod
+            .number()
+            .min(datasetImportsCreateResponseResultSummarySupersededTracesMin)
+            .optional(),
+        })
+        .optional(),
+      v1: zod
+        .object({
+          name: zod.string().min(1),
+          rows: zod.number().min(datasetImportsCreateResponseResultV1RowsMin),
+          columns: zod
+            .number()
+            .min(datasetImportsCreateResponseResultV1ColumnsMin),
+          note: zod.string().min(1),
+        })
+        .optional(),
+      estimate: zod.literal(null).optional(),
+      supported_basis: zod
+        .array(zod.enum(["description", "rows", "all", "kb"]))
+        .optional(),
+    })
+    .describe(
+      "An estimate returns columns, estimate (null), and supported_basis. A preview returns columns, preview_id, items, total, and summary.",
+    ),
+});
+
+export const DatasetImportsJobParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const datasetImportsJobResponseResultDoneMin = 0;
+
+export const datasetImportsJobResponseResultTotalMin = 0;
+
+export const datasetImportsJobResponseResultResultRowsCreatedMin = 0;
+
+export const datasetImportsJobResponseResultResultAddedMin = 0;
+
+export const datasetImportsJobResponseResultResultRowsUpdatedMin = 0;
+
+export const datasetImportsJobResponseResultResultMatchedMin = 0;
+
+export const DatasetImportsJobResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    job_id: zod.guid(),
+    state: zod.enum(["preview", "queued", "failed", "done"]),
+    dataset_id: zod.guid(),
+    done: zod.number().min(datasetImportsJobResponseResultDoneMin),
+    total: zod.number().min(datasetImportsJobResponseResultTotalMin),
+    result: zod.object({
+      dataset_id: zod.guid(),
+      rows_created: zod
+        .number()
+        .min(datasetImportsJobResponseResultResultRowsCreatedMin),
+      added: zod.number().min(datasetImportsJobResponseResultResultAddedMin),
+      dataset_name: zod.string().min(1).optional(),
+      rows_updated: zod
+        .number()
+        .min(datasetImportsJobResponseResultResultRowsUpdatedMin)
+        .optional(),
+      matched: zod
+        .number()
+        .min(datasetImportsJobResponseResultResultMatchedMin)
+        .optional(),
+    }),
+    error: zod.string().min(1),
+  }),
+});
+
 export const ModelHubDatasetsAddApiColumnCreateParams = zod.object({
   dataset_id: zod.string(),
 });
@@ -22432,6 +22795,802 @@ export const ModelHubDatasetsPreviewCreateResponse = zod.object({
     ),
     sample_size: zod.number(),
   }),
+});
+
+export const DatasetImportSourcesListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetImportSourcesListQueryPageDefault = 0;
+export const datasetImportSourcesListQueryPageMin = 0;
+export const datasetImportSourcesListQueryPageMax = 1000000;
+
+export const datasetImportSourcesListQueryPageSizeDefault = 25;
+export const datasetImportSourcesListQueryPageSizeMax = 100;
+
+export const DatasetImportSourcesListQueryParams = zod.object({
+  page: zod
+    .number()
+    .min(datasetImportSourcesListQueryPageMin)
+    .max(datasetImportSourcesListQueryPageMax)
+    .default(datasetImportSourcesListQueryPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(datasetImportSourcesListQueryPageSizeMax)
+    .default(datasetImportSourcesListQueryPageSizeDefault),
+});
+
+export const datasetImportSourcesListResponseResultSourcesItemNameMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportOpDefault = `preview`;
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceTraceIdsMax = 100;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceRowIdsMax = 50;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceSessionIdsItemMax = 255;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceSessionIdsMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceDescriptionMax = 12000;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceInstructionsMax = 12000;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceModelMax = 255;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceNMax = 100;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceKeepMax = 0;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceColumnMapMaxOne = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceFiltersConditionsItemKeyMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportSourceFiltersConditionsItemValueMax = 1000;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportTargetNewNameMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportEstimateOnlyDefault =
+  false;
+export const datasetImportSourcesListResponseResultSourcesItemImportTempIdsItemMax = 64;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportTempIdsMax = 100;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportMappingItemTargetMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportMappingItemFromFieldMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportExpectedDefault = `empty`;
+export const datasetImportSourcesListResponseResultSourcesItemImportMatchKeyMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportMatchColumnMax = 200;
+
+export const datasetImportSourcesListResponseResultSourcesItemImportMaxTrialsMax = 100;
+
+export const datasetImportSourcesListResponseResultTotalMin = 0;
+
+export const datasetImportSourcesListResponseResultPageMin = 0;
+
+export const datasetImportSourcesListResponseResultPageSizeMax = 100;
+
+export const DatasetImportSourcesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    sources: zod.array(
+      zod.object({
+        name: zod
+          .string()
+          .min(1)
+          .max(datasetImportSourcesListResponseResultSourcesItemNameMax),
+        window: zod.enum(["7d"]),
+        on_refresh: zod.enum(["append"]),
+        paused: zod.boolean(),
+        id: zod.guid(),
+        import: zod.object({
+          op: zod
+            .enum(["preview", "commit"])
+            .default(
+              datasetImportSourcesListResponseResultSourcesItemImportOpDefault,
+            ),
+          source: zod.object({
+            kind: zod.enum(["dataset", "traces", "sessions", "generate"]),
+            dataset_id: zod.guid().optional(),
+            project_id: zod.guid().optional(),
+            trace_ids: zod
+              .array(zod.guid())
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceTraceIdsMax,
+              )
+              .optional(),
+            row_ids: zod
+              .array(zod.guid())
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceRowIdsMax,
+              )
+              .optional(),
+            session_ids: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesListResponseResultSourcesItemImportSourceSessionIdsItemMax,
+                  ),
+              )
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceSessionIdsMax,
+              )
+              .optional(),
+            basis: zod.enum(["description", "rows", "all", "kb"]).optional(),
+            description: zod
+              .string()
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceDescriptionMax,
+              )
+              .optional(),
+            instructions: zod
+              .string()
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceInstructionsMax,
+              )
+              .optional(),
+            model: zod
+              .string()
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceModelMax,
+              )
+              .optional(),
+            n: zod
+              .number()
+              .min(1)
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceNMax,
+              )
+              .optional(),
+            kb_id: zod.guid().optional(),
+            keep: zod
+              .array(zod.string().min(1))
+              .max(
+                datasetImportSourcesListResponseResultSourcesItemImportSourceKeepMax,
+              )
+              .optional(),
+            mode: zod.enum(["kb_refresh"]).optional(),
+            version: zod.enum(["latest"]).optional(),
+            column_map: zod
+              .record(
+                zod.string(),
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesListResponseResultSourcesItemImportSourceColumnMapMaxOne,
+                  ),
+              )
+              .optional(),
+            project_version: zod.guid().optional(),
+            filters: zod
+              .object({
+                window: zod.enum(["24h", "7d", "30d"]).optional(),
+                conditions: zod
+                  .array(
+                    zod.object({
+                      key: zod
+                        .string()
+                        .min(1)
+                        .max(
+                          datasetImportSourcesListResponseResultSourcesItemImportSourceFiltersConditionsItemKeyMax,
+                        ),
+                      op: zod.enum(["=", "≠", "contains"]),
+                      value: zod
+                        .string()
+                        .max(
+                          datasetImportSourcesListResponseResultSourcesItemImportSourceFiltersConditionsItemValueMax,
+                        )
+                        .optional(),
+                    }),
+                  )
+                  .optional(),
+              })
+              .optional(),
+          }),
+          target: zod.object({
+            dataset_id: zod.guid().optional(),
+            new: zod
+              .object({
+                name: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesListResponseResultSourcesItemImportTargetNewNameMax,
+                  ),
+              })
+              .optional(),
+          }),
+          estimate_only: zod
+            .boolean()
+            .default(
+              datasetImportSourcesListResponseResultSourcesItemImportEstimateOnlyDefault,
+            ),
+          preview_id: zod.guid().optional(),
+          idempotency_key: zod.guid().optional(),
+          temp_ids: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  datasetImportSourcesListResponseResultSourcesItemImportTempIdsItemMax,
+                ),
+            )
+            .max(
+              datasetImportSourcesListResponseResultSourcesItemImportTempIdsMax,
+            )
+            .optional(),
+          edits: zod
+            .record(zod.string(), zod.record(zod.string(), zod.looseObject({})))
+            .optional(),
+          mapping: zod
+            .array(
+              zod.object({
+                target: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesListResponseResultSourcesItemImportMappingItemTargetMax,
+                  ),
+                from: zod.object({
+                  field: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      datasetImportSourcesListResponseResultSourcesItemImportMappingItemFromFieldMax,
+                    )
+                    .optional(),
+                  empty: zod.boolean().optional(),
+                }),
+              }),
+            )
+            .optional(),
+          expected: zod
+            .enum(["empty", "production_output"])
+            .default(
+              datasetImportSourcesListResponseResultSourcesItemImportExpectedDefault,
+            ),
+          shape: zod
+            .enum(["row", "rows", "per_trace", "match_rows"])
+            .optional(),
+          match: zod
+            .object({
+              by: zod.enum(["metadata", "input", "session"]),
+              key: zod
+                .string()
+                .min(1)
+                .max(
+                  datasetImportSourcesListResponseResultSourcesItemImportMatchKeyMax,
+                )
+                .optional(),
+              column: zod
+                .string()
+                .min(1)
+                .max(
+                  datasetImportSourcesListResponseResultSourcesItemImportMatchColumnMax,
+                )
+                .optional(),
+            })
+            .optional(),
+          max_trials: zod
+            .number()
+            .min(1)
+            .max(
+              datasetImportSourcesListResponseResultSourcesItemImportMaxTrialsMax,
+            )
+            .optional(),
+          granularity: zod.enum(["per_trace"]).optional(),
+          dedupe: zod.enum(["none"]).optional(),
+        }),
+      }),
+    ),
+    total: zod.number().min(datasetImportSourcesListResponseResultTotalMin),
+    page: zod.number().min(datasetImportSourcesListResponseResultPageMin),
+    page_size: zod
+      .number()
+      .min(1)
+      .max(datasetImportSourcesListResponseResultPageSizeMax),
+  }),
+});
+
+export const DatasetImportSourcesCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetImportSourcesCreateBodyNameMax = 200;
+
+export const datasetImportSourcesCreateBodyWindowDefault = `7d`;
+export const datasetImportSourcesCreateBodyOnRefreshDefault = `append`;
+export const datasetImportSourcesCreateBodyPausedDefault = false;
+export const datasetImportSourcesCreateBodyImportOpDefault = `preview`;
+export const datasetImportSourcesCreateBodyImportSourceTraceIdsMax = 100;
+
+export const datasetImportSourcesCreateBodyImportSourceRowIdsMax = 50;
+
+export const datasetImportSourcesCreateBodyImportSourceSessionIdsItemMax = 255;
+
+export const datasetImportSourcesCreateBodyImportSourceSessionIdsMax = 200;
+
+export const datasetImportSourcesCreateBodyImportSourceDescriptionMax = 12000;
+
+export const datasetImportSourcesCreateBodyImportSourceInstructionsMax = 12000;
+
+export const datasetImportSourcesCreateBodyImportSourceModelMax = 255;
+
+export const datasetImportSourcesCreateBodyImportSourceNMax = 100;
+
+export const datasetImportSourcesCreateBodyImportSourceKeepMax = 0;
+
+export const datasetImportSourcesCreateBodyImportSourceColumnMapMaxOne = 200;
+
+export const datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemKeyMax = 200;
+
+export const datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemValueMax = 1000;
+
+export const datasetImportSourcesCreateBodyImportTargetNewNameMax = 200;
+
+export const datasetImportSourcesCreateBodyImportEstimateOnlyDefault = false;
+export const datasetImportSourcesCreateBodyImportTempIdsItemMax = 64;
+
+export const datasetImportSourcesCreateBodyImportTempIdsMax = 100;
+
+export const datasetImportSourcesCreateBodyImportMappingItemTargetMax = 200;
+
+export const datasetImportSourcesCreateBodyImportMappingItemFromFieldMax = 200;
+
+export const datasetImportSourcesCreateBodyImportExpectedDefault = `empty`;
+export const datasetImportSourcesCreateBodyImportMatchKeyMax = 200;
+
+export const datasetImportSourcesCreateBodyImportMatchColumnMax = 200;
+
+export const datasetImportSourcesCreateBodyImportMaxTrialsMax = 100;
+
+export const DatasetImportSourcesCreateBody = zod.object({
+  name: zod.string().min(1).max(datasetImportSourcesCreateBodyNameMax),
+  window: zod.enum(["7d"]).default(datasetImportSourcesCreateBodyWindowDefault),
+  on_refresh: zod
+    .enum(["append"])
+    .default(datasetImportSourcesCreateBodyOnRefreshDefault),
+  paused: zod.boolean().default(datasetImportSourcesCreateBodyPausedDefault),
+  import: zod.object({
+    op: zod
+      .enum(["preview", "commit"])
+      .default(datasetImportSourcesCreateBodyImportOpDefault),
+    source: zod.object({
+      kind: zod.enum(["dataset", "traces", "sessions", "generate"]),
+      dataset_id: zod.guid().optional(),
+      project_id: zod.guid().optional(),
+      trace_ids: zod
+        .array(zod.guid())
+        .max(datasetImportSourcesCreateBodyImportSourceTraceIdsMax)
+        .optional(),
+      row_ids: zod
+        .array(zod.guid())
+        .max(datasetImportSourcesCreateBodyImportSourceRowIdsMax)
+        .optional(),
+      session_ids: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(datasetImportSourcesCreateBodyImportSourceSessionIdsItemMax),
+        )
+        .max(datasetImportSourcesCreateBodyImportSourceSessionIdsMax)
+        .optional(),
+      basis: zod.enum(["description", "rows", "all", "kb"]).optional(),
+      description: zod
+        .string()
+        .max(datasetImportSourcesCreateBodyImportSourceDescriptionMax)
+        .optional(),
+      instructions: zod
+        .string()
+        .max(datasetImportSourcesCreateBodyImportSourceInstructionsMax)
+        .optional(),
+      model: zod
+        .string()
+        .max(datasetImportSourcesCreateBodyImportSourceModelMax)
+        .optional(),
+      n: zod
+        .number()
+        .min(1)
+        .max(datasetImportSourcesCreateBodyImportSourceNMax)
+        .optional(),
+      kb_id: zod.guid().optional(),
+      keep: zod
+        .array(zod.string().min(1))
+        .max(datasetImportSourcesCreateBodyImportSourceKeepMax)
+        .optional(),
+      mode: zod.enum(["kb_refresh"]).optional(),
+      version: zod.enum(["latest"]).optional(),
+      column_map: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(datasetImportSourcesCreateBodyImportSourceColumnMapMaxOne),
+        )
+        .optional(),
+      project_version: zod.guid().optional(),
+      filters: zod
+        .object({
+          window: zod.enum(["24h", "7d", "30d"]).optional(),
+          conditions: zod
+            .array(
+              zod.object({
+                key: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemKeyMax,
+                  ),
+                op: zod.enum(["=", "≠", "contains"]),
+                value: zod
+                  .string()
+                  .max(
+                    datasetImportSourcesCreateBodyImportSourceFiltersConditionsItemValueMax,
+                  )
+                  .optional(),
+              }),
+            )
+            .optional(),
+        })
+        .optional(),
+    }),
+    target: zod.object({
+      dataset_id: zod.guid().optional(),
+      new: zod
+        .object({
+          name: zod
+            .string()
+            .min(1)
+            .max(datasetImportSourcesCreateBodyImportTargetNewNameMax),
+        })
+        .optional(),
+    }),
+    estimate_only: zod
+      .boolean()
+      .default(datasetImportSourcesCreateBodyImportEstimateOnlyDefault),
+    preview_id: zod.guid().optional(),
+    idempotency_key: zod.guid().optional(),
+    temp_ids: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(datasetImportSourcesCreateBodyImportTempIdsItemMax),
+      )
+      .max(datasetImportSourcesCreateBodyImportTempIdsMax)
+      .optional(),
+    edits: zod
+      .record(zod.string(), zod.record(zod.string(), zod.looseObject({})))
+      .optional(),
+    mapping: zod
+      .array(
+        zod.object({
+          target: zod
+            .string()
+            .min(1)
+            .max(datasetImportSourcesCreateBodyImportMappingItemTargetMax),
+          from: zod.object({
+            field: zod
+              .string()
+              .min(1)
+              .max(datasetImportSourcesCreateBodyImportMappingItemFromFieldMax)
+              .optional(),
+            empty: zod.boolean().optional(),
+          }),
+        }),
+      )
+      .optional(),
+    expected: zod
+      .enum(["empty", "production_output"])
+      .default(datasetImportSourcesCreateBodyImportExpectedDefault),
+    shape: zod.enum(["row", "rows", "per_trace", "match_rows"]).optional(),
+    match: zod
+      .object({
+        by: zod.enum(["metadata", "input", "session"]),
+        key: zod
+          .string()
+          .min(1)
+          .max(datasetImportSourcesCreateBodyImportMatchKeyMax)
+          .optional(),
+        column: zod
+          .string()
+          .min(1)
+          .max(datasetImportSourcesCreateBodyImportMatchColumnMax)
+          .optional(),
+      })
+      .optional(),
+    max_trials: zod
+      .number()
+      .min(1)
+      .max(datasetImportSourcesCreateBodyImportMaxTrialsMax)
+      .optional(),
+    granularity: zod.enum(["per_trace"]).optional(),
+    dedupe: zod.enum(["none"]).optional(),
+  }),
+});
+
+export const DatasetImportSourceUpdateParams = zod.object({
+  dataset_id: zod.string(),
+  source_id: zod.string(),
+});
+
+export const datasetImportSourceUpdateBodyNameMax = 200;
+
+export const DatasetImportSourceUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(datasetImportSourceUpdateBodyNameMax)
+    .optional(),
+  window: zod.enum(["7d"]).optional(),
+  on_refresh: zod.enum(["append"]).optional(),
+  paused: zod.boolean().optional(),
+});
+
+export const datasetImportSourceUpdateResponseResultNameMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportOpDefault = `preview`;
+export const datasetImportSourceUpdateResponseResultImportSourceTraceIdsMax = 100;
+
+export const datasetImportSourceUpdateResponseResultImportSourceRowIdsMax = 50;
+
+export const datasetImportSourceUpdateResponseResultImportSourceSessionIdsItemMax = 255;
+
+export const datasetImportSourceUpdateResponseResultImportSourceSessionIdsMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportSourceDescriptionMax = 12000;
+
+export const datasetImportSourceUpdateResponseResultImportSourceInstructionsMax = 12000;
+
+export const datasetImportSourceUpdateResponseResultImportSourceModelMax = 255;
+
+export const datasetImportSourceUpdateResponseResultImportSourceNMax = 100;
+
+export const datasetImportSourceUpdateResponseResultImportSourceKeepMax = 0;
+
+export const datasetImportSourceUpdateResponseResultImportSourceColumnMapMaxOne = 200;
+
+export const datasetImportSourceUpdateResponseResultImportSourceFiltersConditionsItemKeyMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportSourceFiltersConditionsItemValueMax = 1000;
+
+export const datasetImportSourceUpdateResponseResultImportTargetNewNameMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportEstimateOnlyDefault =
+  false;
+export const datasetImportSourceUpdateResponseResultImportTempIdsItemMax = 64;
+
+export const datasetImportSourceUpdateResponseResultImportTempIdsMax = 100;
+
+export const datasetImportSourceUpdateResponseResultImportMappingItemTargetMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportMappingItemFromFieldMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportExpectedDefault = `empty`;
+export const datasetImportSourceUpdateResponseResultImportMatchKeyMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportMatchColumnMax = 200;
+
+export const datasetImportSourceUpdateResponseResultImportMaxTrialsMax = 100;
+
+export const DatasetImportSourceUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    name: zod
+      .string()
+      .min(1)
+      .max(datasetImportSourceUpdateResponseResultNameMax),
+    window: zod.enum(["7d"]),
+    on_refresh: zod.enum(["append"]),
+    paused: zod.boolean(),
+    id: zod.guid(),
+    import: zod.object({
+      op: zod
+        .enum(["preview", "commit"])
+        .default(datasetImportSourceUpdateResponseResultImportOpDefault),
+      source: zod.object({
+        kind: zod.enum(["dataset", "traces", "sessions", "generate"]),
+        dataset_id: zod.guid().optional(),
+        project_id: zod.guid().optional(),
+        trace_ids: zod
+          .array(zod.guid())
+          .max(datasetImportSourceUpdateResponseResultImportSourceTraceIdsMax)
+          .optional(),
+        row_ids: zod
+          .array(zod.guid())
+          .max(datasetImportSourceUpdateResponseResultImportSourceRowIdsMax)
+          .optional(),
+        session_ids: zod
+          .array(
+            zod
+              .string()
+              .min(1)
+              .max(
+                datasetImportSourceUpdateResponseResultImportSourceSessionIdsItemMax,
+              ),
+          )
+          .max(datasetImportSourceUpdateResponseResultImportSourceSessionIdsMax)
+          .optional(),
+        basis: zod.enum(["description", "rows", "all", "kb"]).optional(),
+        description: zod
+          .string()
+          .max(
+            datasetImportSourceUpdateResponseResultImportSourceDescriptionMax,
+          )
+          .optional(),
+        instructions: zod
+          .string()
+          .max(
+            datasetImportSourceUpdateResponseResultImportSourceInstructionsMax,
+          )
+          .optional(),
+        model: zod
+          .string()
+          .max(datasetImportSourceUpdateResponseResultImportSourceModelMax)
+          .optional(),
+        n: zod
+          .number()
+          .min(1)
+          .max(datasetImportSourceUpdateResponseResultImportSourceNMax)
+          .optional(),
+        kb_id: zod.guid().optional(),
+        keep: zod
+          .array(zod.string().min(1))
+          .max(datasetImportSourceUpdateResponseResultImportSourceKeepMax)
+          .optional(),
+        mode: zod.enum(["kb_refresh"]).optional(),
+        version: zod.enum(["latest"]).optional(),
+        column_map: zod
+          .record(
+            zod.string(),
+            zod
+              .string()
+              .min(1)
+              .max(
+                datasetImportSourceUpdateResponseResultImportSourceColumnMapMaxOne,
+              ),
+          )
+          .optional(),
+        project_version: zod.guid().optional(),
+        filters: zod
+          .object({
+            window: zod.enum(["24h", "7d", "30d"]).optional(),
+            conditions: zod
+              .array(
+                zod.object({
+                  key: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      datasetImportSourceUpdateResponseResultImportSourceFiltersConditionsItemKeyMax,
+                    ),
+                  op: zod.enum(["=", "≠", "contains"]),
+                  value: zod
+                    .string()
+                    .max(
+                      datasetImportSourceUpdateResponseResultImportSourceFiltersConditionsItemValueMax,
+                    )
+                    .optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
+      }),
+      target: zod.object({
+        dataset_id: zod.guid().optional(),
+        new: zod
+          .object({
+            name: zod
+              .string()
+              .min(1)
+              .max(
+                datasetImportSourceUpdateResponseResultImportTargetNewNameMax,
+              ),
+          })
+          .optional(),
+      }),
+      estimate_only: zod
+        .boolean()
+        .default(
+          datasetImportSourceUpdateResponseResultImportEstimateOnlyDefault,
+        ),
+      preview_id: zod.guid().optional(),
+      idempotency_key: zod.guid().optional(),
+      temp_ids: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(datasetImportSourceUpdateResponseResultImportTempIdsItemMax),
+        )
+        .max(datasetImportSourceUpdateResponseResultImportTempIdsMax)
+        .optional(),
+      edits: zod
+        .record(zod.string(), zod.record(zod.string(), zod.looseObject({})))
+        .optional(),
+      mapping: zod
+        .array(
+          zod.object({
+            target: zod
+              .string()
+              .min(1)
+              .max(
+                datasetImportSourceUpdateResponseResultImportMappingItemTargetMax,
+              ),
+            from: zod.object({
+              field: zod
+                .string()
+                .min(1)
+                .max(
+                  datasetImportSourceUpdateResponseResultImportMappingItemFromFieldMax,
+                )
+                .optional(),
+              empty: zod.boolean().optional(),
+            }),
+          }),
+        )
+        .optional(),
+      expected: zod
+        .enum(["empty", "production_output"])
+        .default(datasetImportSourceUpdateResponseResultImportExpectedDefault),
+      shape: zod.enum(["row", "rows", "per_trace", "match_rows"]).optional(),
+      match: zod
+        .object({
+          by: zod.enum(["metadata", "input", "session"]),
+          key: zod
+            .string()
+            .min(1)
+            .max(datasetImportSourceUpdateResponseResultImportMatchKeyMax)
+            .optional(),
+          column: zod
+            .string()
+            .min(1)
+            .max(datasetImportSourceUpdateResponseResultImportMatchColumnMax)
+            .optional(),
+        })
+        .optional(),
+      max_trials: zod
+        .number()
+        .min(1)
+        .max(datasetImportSourceUpdateResponseResultImportMaxTrialsMax)
+        .optional(),
+      granularity: zod.enum(["per_trace"]).optional(),
+      dedupe: zod.enum(["none"]).optional(),
+    }),
+  }),
+});
+
+export const DatasetImportSourceDeleteParams = zod.object({
+  dataset_id: zod.string(),
+  source_id: zod.string(),
+});
+
+export const DatasetImportSourceDeleteBody = zod.looseObject({});
+
+export const DatasetImportSourceDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.boolean(),
+  }),
+});
+
+export const DatasetImportSourceRefreshParams = zod.object({
+  dataset_id: zod.string(),
+  source_id: zod.string(),
+});
+
+export const DatasetImportSourceRefreshBody = zod.object({
+  idempotency_key: zod.guid(),
 });
 
 export const ModelHubDeleteEvalTemplateCreateBody = zod.object({
@@ -33430,8 +34589,6 @@ export const ModelHubSecretsListQueryParams = zod.object({
 
 export const modelHubSecretsListResponseResultsItemNameMax = 255;
 
-export const modelHubSecretsListResponseResultsItemKeyMax = 2500;
-
 export const ModelHubSecretsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -33448,10 +34605,7 @@ export const ModelHubSecretsListResponse = zod.object({
         .enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"])
         .optional(),
       secret_type_display: zod.string().min(1).optional(),
-      key: zod
-        .string()
-        .max(modelHubSecretsListResponseResultsItemKeyMax)
-        .optional(),
+      key: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -33464,13 +34618,11 @@ Provides CRUD operations with organization-level isolation.
  */
 export const modelHubSecretsCreateBodyNameMax = 255;
 
-export const modelHubSecretsCreateBodyKeyMax = 2500;
-
 export const ModelHubSecretsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsCreateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsCreateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 /**
@@ -33483,15 +34635,13 @@ export const ModelHubSecretsReadParams = zod.object({
 
 export const modelHubSecretsReadResponseNameMax = 255;
 
-export const modelHubSecretsReadResponseKeyMax = 2500;
-
 export const ModelHubSecretsReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(modelHubSecretsReadResponseNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsReadResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33506,18 +34656,14 @@ export const ModelHubSecretsUpdateParams = zod.object({
 
 export const modelHubSecretsUpdateBodyNameMax = 255;
 
-export const modelHubSecretsUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsUpdateResponseNameMax = 255;
-
-export const modelHubSecretsUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33525,7 +34671,7 @@ export const ModelHubSecretsUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -33540,18 +34686,14 @@ export const ModelHubSecretsPartialUpdateParams = zod.object({
 
 export const modelHubSecretsPartialUpdateBodyNameMax = 255;
 
-export const modelHubSecretsPartialUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsPartialUpdateResponseNameMax = 255;
-
-export const modelHubSecretsPartialUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -33559,7 +34701,7 @@ export const ModelHubSecretsPartialUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });

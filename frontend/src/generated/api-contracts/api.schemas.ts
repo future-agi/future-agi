@@ -8434,6 +8434,7 @@ export const QueueItemApiSourceType = {
   prototype_run: "prototype_run",
   call_execution: "call_execution",
   trace_session: "trace_session",
+  pairwise: "pairwise",
 } as const;
 
 export type QueueItemApiStatus =
@@ -10432,6 +10433,383 @@ export interface HuggingFaceDatasetListResponseApi {
   result: HuggingFaceDatasetListResponseResultApi;
 }
 
+export type ImportRequestApiOp =
+  (typeof ImportRequestApiOp)[keyof typeof ImportRequestApiOp];
+
+export const ImportRequestApiOp = {
+  preview: "preview",
+  commit: "commit",
+} as const;
+
+export type ImportRequestApiEdits = {
+  [key: string]: { [key: string]: { [key: string]: unknown } };
+};
+
+export type ImportRequestApiExpected =
+  (typeof ImportRequestApiExpected)[keyof typeof ImportRequestApiExpected];
+
+export const ImportRequestApiExpected = {
+  empty: "empty",
+  production_output: "production_output",
+} as const;
+
+export type ImportRequestApiShape =
+  (typeof ImportRequestApiShape)[keyof typeof ImportRequestApiShape];
+
+export const ImportRequestApiShape = {
+  row: "row",
+  rows: "rows",
+  per_trace: "per_trace",
+  match_rows: "match_rows",
+} as const;
+
+export type ImportRequestApiGranularity =
+  (typeof ImportRequestApiGranularity)[keyof typeof ImportRequestApiGranularity];
+
+export const ImportRequestApiGranularity = {
+  per_trace: "per_trace",
+} as const;
+
+export type ImportRequestApiDedupe =
+  (typeof ImportRequestApiDedupe)[keyof typeof ImportRequestApiDedupe];
+
+export const ImportRequestApiDedupe = {
+  none: "none",
+} as const;
+
+export type SourceApiKind = (typeof SourceApiKind)[keyof typeof SourceApiKind];
+
+export const SourceApiKind = {
+  dataset: "dataset",
+  traces: "traces",
+  sessions: "sessions",
+  generate: "generate",
+} as const;
+
+export type SourceApiBasis =
+  (typeof SourceApiBasis)[keyof typeof SourceApiBasis];
+
+export const SourceApiBasis = {
+  description: "description",
+  rows: "rows",
+  all: "all",
+  kb: "kb",
+} as const;
+
+export type SourceApiMode = (typeof SourceApiMode)[keyof typeof SourceApiMode];
+
+export const SourceApiMode = {
+  kb_refresh: "kb_refresh",
+} as const;
+
+export type SourceApiVersion =
+  (typeof SourceApiVersion)[keyof typeof SourceApiVersion];
+
+export const SourceApiVersion = {
+  latest: "latest",
+} as const;
+
+export type TraceFiltersApiWindow =
+  (typeof TraceFiltersApiWindow)[keyof typeof TraceFiltersApiWindow];
+
+export const TraceFiltersApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+} as const;
+
+export type TraceConditionApiOp =
+  (typeof TraceConditionApiOp)[keyof typeof TraceConditionApiOp];
+
+export const TraceConditionApiOp = {
+  "=": "=",
+  "≠": "≠",
+  contains: "contains",
+} as const;
+
+export interface TraceConditionApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  key: string;
+  op: TraceConditionApiOp;
+  /** @maxLength 1000 */
+  value?: string;
+}
+
+export interface TraceFiltersApi {
+  window?: TraceFiltersApiWindow;
+  conditions?: TraceConditionApi[];
+}
+
+export type SourceApiColumnMap = { [key: string]: string };
+
+export interface SourceApi {
+  kind: SourceApiKind;
+  dataset_id?: string;
+  project_id?: string;
+  /** @maxItems 100 */
+  trace_ids?: string[];
+  /** @maxItems 50 */
+  row_ids?: string[];
+  /** @maxItems 200 */
+  session_ids?: string[];
+  basis?: SourceApiBasis;
+  /** @maxLength 12000 */
+  description?: string;
+  /** @maxLength 12000 */
+  instructions?: string;
+  /** @maxLength 255 */
+  model?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  n?: number;
+  kb_id?: string;
+  /** @maxItems 0 */
+  keep?: string[];
+  mode?: SourceApiMode;
+  version?: SourceApiVersion;
+  column_map?: SourceApiColumnMap;
+  project_version?: string;
+  filters?: TraceFiltersApi;
+}
+
+export interface NewTargetApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+}
+
+export interface TargetApi {
+  dataset_id?: string;
+  new?: NewTargetApi;
+}
+
+export interface MappingFromApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  field?: string;
+  empty?: boolean;
+}
+
+export interface MappingApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  target: string;
+  from: MappingFromApi;
+}
+
+export type MatchApiBy = (typeof MatchApiBy)[keyof typeof MatchApiBy];
+
+export const MatchApiBy = {
+  metadata: "metadata",
+  input: "input",
+  session: "session",
+} as const;
+
+export interface MatchApi {
+  by: MatchApiBy;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  key?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  column?: string;
+}
+
+export interface ImportRequestApi {
+  op?: ImportRequestApiOp;
+  source: SourceApi;
+  target: TargetApi;
+  estimate_only?: boolean;
+  preview_id?: string;
+  idempotency_key?: string;
+  /** @maxItems 100 */
+  temp_ids?: string[];
+  edits?: ImportRequestApiEdits;
+  mapping?: MappingApi[];
+  expected?: ImportRequestApiExpected;
+  shape?: ImportRequestApiShape;
+  match?: MatchApi;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  max_trials?: number;
+  granularity?: ImportRequestApiGranularity;
+  dedupe?: ImportRequestApiDedupe;
+}
+
+export interface DatasetImportColumnApi {
+  id?: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  data_type: string;
+}
+
+export type DatasetImportPreviewItemApiStatus =
+  (typeof DatasetImportPreviewItemApiStatus)[keyof typeof DatasetImportPreviewItemApiStatus];
+
+export const DatasetImportPreviewItemApiStatus = {
+  new: "new",
+  match: "match",
+} as const;
+
+export interface DatasetImportTraceLinkApi {
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  span_id: string;
+  project_id: string;
+  /** @minLength 1 */
+  start_time: string;
+}
+
+export type DatasetImportPreviewItemApiCells = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface DatasetImportPreviewItemApi {
+  /** @minLength 1 */
+  temp_id: string;
+  status: DatasetImportPreviewItemApiStatus;
+  cells: DatasetImportPreviewItemApiCells;
+  row_id?: string;
+  /** @minLength 1 */
+  row_label?: string;
+  traces?: DatasetImportTraceLinkApi[];
+}
+
+export interface DatasetImportUnmatchedItemsApi {
+  /** @minimum 0 */
+  count: number;
+  listed: string[];
+}
+
+export interface DatasetImportPreviewSummaryApi {
+  /** @minimum 0 */
+  add: number;
+  /** @minimum 0 */
+  skip_duplicates: number;
+  /** @minimum 0 */
+  needs_review: number;
+  /** @minimum 0 */
+  rejected: number;
+  /** @minimum 0 */
+  matched?: number;
+  /** @minimum 0 */
+  unmatched_rows?: number;
+  unmatched_row_ids?: string[];
+  unmatched_row_labels?: string[];
+  unmatched_items?: DatasetImportUnmatchedItemsApi;
+  /** @minimum 0 */
+  rows_with_more_than_trials?: number;
+  /** @minimum 0 */
+  superseded_traces?: number;
+}
+
+export interface DatasetImportNewDatasetApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minimum 0 */
+  rows: number;
+  /** @minimum 0 */
+  columns: number;
+  /** @minLength 1 */
+  note: string;
+}
+
+export type DatasetImportPreviewResultApiEstimate =
+  (typeof DatasetImportPreviewResultApiEstimate)[keyof typeof DatasetImportPreviewResultApiEstimate];
+
+export const DatasetImportPreviewResultApiEstimate = {} as const;
+
+export type DatasetImportPreviewResultApiSupportedBasisItem =
+  (typeof DatasetImportPreviewResultApiSupportedBasisItem)[keyof typeof DatasetImportPreviewResultApiSupportedBasisItem];
+
+export const DatasetImportPreviewResultApiSupportedBasisItem = {
+  description: "description",
+  rows: "rows",
+  all: "all",
+  kb: "kb",
+} as const;
+
+/**
+ * An estimate returns columns, estimate (null), and supported_basis. A preview returns columns, preview_id, items, total, and summary.
+ */
+export interface DatasetImportPreviewResultApi {
+  columns: DatasetImportColumnApi[];
+  preview_id?: string;
+  items?: DatasetImportPreviewItemApi[];
+  /** @minimum 0 */
+  total?: number;
+  summary?: DatasetImportPreviewSummaryApi;
+  v1?: DatasetImportNewDatasetApi;
+  estimate?: DatasetImportPreviewResultApiEstimate;
+  supported_basis?: DatasetImportPreviewResultApiSupportedBasisItem[];
+}
+
+export interface DatasetImportPreviewResponseApi {
+  status: boolean;
+  result: DatasetImportPreviewResultApi;
+}
+
+export type DatasetImportJobResultApiState =
+  (typeof DatasetImportJobResultApiState)[keyof typeof DatasetImportJobResultApiState];
+
+export const DatasetImportJobResultApiState = {
+  preview: "preview",
+  queued: "queued",
+  failed: "failed",
+  done: "done",
+} as const;
+
+export type DatasetImportJobResultApiResult = {
+  dataset_id: string;
+  /** @minimum 0 */
+  rows_created: number;
+  /** @minimum 0 */
+  added: number;
+  /** @minLength 1 */
+  dataset_name?: string;
+  /** @minimum 0 */
+  rows_updated?: number;
+  /** @minimum 0 */
+  matched?: number;
+};
+
+export interface DatasetImportJobResultApi {
+  job_id: string;
+  state: DatasetImportJobResultApiState;
+  dataset_id: string;
+  /** @minimum 0 */
+  done: number;
+  /** @minimum 0 */
+  total: number;
+  result: DatasetImportJobResultApiResult;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface DatasetImportJobResponseApi {
+  status: boolean;
+  result: DatasetImportJobResultApi;
+}
+
 export type AddApiColumnRequestApiConfig = { [key: string]: unknown };
 
 export interface AddApiColumnRequestApi {
@@ -10796,6 +11174,124 @@ export interface PreviewDatasetOperationResultApi {
 export interface PreviewDatasetOperationResponseApi {
   status: boolean;
   result: PreviewDatasetOperationResultApi;
+}
+
+export type DatasetImportSourceResultApiWindow =
+  (typeof DatasetImportSourceResultApiWindow)[keyof typeof DatasetImportSourceResultApiWindow];
+
+export const DatasetImportSourceResultApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type DatasetImportSourceResultApiOnRefresh =
+  (typeof DatasetImportSourceResultApiOnRefresh)[keyof typeof DatasetImportSourceResultApiOnRefresh];
+
+export const DatasetImportSourceResultApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface DatasetImportSourceResultApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  window: DatasetImportSourceResultApiWindow;
+  on_refresh: DatasetImportSourceResultApiOnRefresh;
+  paused: boolean;
+  id: string;
+  import: ImportRequestApi;
+}
+
+export interface DatasetImportSourceListResultApi {
+  sources: DatasetImportSourceResultApi[];
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  page: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size: number;
+}
+
+export interface DatasetImportSourceListResponseApi {
+  status: boolean;
+  result: DatasetImportSourceListResultApi;
+}
+
+export type SourceCreateApiWindow =
+  (typeof SourceCreateApiWindow)[keyof typeof SourceCreateApiWindow];
+
+export const SourceCreateApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type SourceCreateApiOnRefresh =
+  (typeof SourceCreateApiOnRefresh)[keyof typeof SourceCreateApiOnRefresh];
+
+export const SourceCreateApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface SourceCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  window?: SourceCreateApiWindow;
+  on_refresh?: SourceCreateApiOnRefresh;
+  paused?: boolean;
+  import: ImportRequestApi;
+}
+
+export interface DatasetImportSourceResponseApi {
+  status: boolean;
+  result: DatasetImportSourceResultApi;
+}
+
+export type SourcePatchApiWindow =
+  (typeof SourcePatchApiWindow)[keyof typeof SourcePatchApiWindow];
+
+export const SourcePatchApiWindow = {
+  "7d": "7d",
+} as const;
+
+export type SourcePatchApiOnRefresh =
+  (typeof SourcePatchApiOnRefresh)[keyof typeof SourcePatchApiOnRefresh];
+
+export const SourcePatchApiOnRefresh = {
+  append: "append",
+} as const;
+
+export interface SourcePatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name?: string;
+  window?: SourcePatchApiWindow;
+  on_refresh?: SourcePatchApiOnRefresh;
+  paused?: boolean;
+}
+
+export interface EmptyApi {
+  [key: string]: unknown;
+}
+
+export interface DatasetImportSourceDeleteResultApi {
+  deleted: boolean;
+}
+
+export interface DatasetImportSourceDeleteResponseApi {
+  status: boolean;
+  result: DatasetImportSourceDeleteResultApi;
+}
+
+export interface RefreshApi {
+  idempotency_key: string;
 }
 
 export interface DeleteEvalTemplateApi {
@@ -16787,7 +17283,6 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
-  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -68777,6 +69272,19 @@ export type ModelHubDatasetOptimizationList200 = {
   next?: string;
   previous?: string;
   results: DatasetOptimizationListApi[];
+};
+
+export type DatasetImportSourcesListParams = {
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
 };
 
 export type ModelHubDevelopsGetDatasetsListParams = {

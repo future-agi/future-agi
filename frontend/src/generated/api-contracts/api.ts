@@ -461,6 +461,12 @@ import type {
   DatasetDerivedVariablesResponseApi,
   DatasetEvalStatsResponseApi,
   DatasetExplanationSummaryResponseApi,
+  DatasetImportJobResponseApi,
+  DatasetImportPreviewResponseApi,
+  DatasetImportSourceDeleteResponseApi,
+  DatasetImportSourceListResponseApi,
+  DatasetImportSourceResponseApi,
+  DatasetImportSourcesListParams,
   DatasetJsonSchemaResponseApi,
   DatasetLimitCheckFailedErrorApi,
   DatasetListResponseApi,
@@ -538,6 +544,7 @@ import type {
   EmailUnsubscribeRequestApi,
   EmbeddingProjectionApiResponseApi,
   EmbeddingsResponseApi,
+  EmptyApi,
   EmptyRequestApi,
   EndpointCreateRequestApi,
   EndpointUpdateRequestApi,
@@ -949,6 +956,7 @@ import type {
   HuggingFaceDatasetListResponseApi,
   ImagineAnalysisResponseApi,
   ImportAnnotationsApi,
+  ImportRequestApi,
   ImportedSourcesResponseApi,
   InsightAskApi,
   InsightAskResponseApi,
@@ -1486,6 +1494,7 @@ import type {
   RecoveryCodesRegenerateApi,
   RecoveryCodesRegenerateResponseApi,
   RecoveryCodesRemainingResponseApi,
+  RefreshApi,
   ReliabilityApi,
   RenewGroupingFeatureApi,
   ReplaySessionApi,
@@ -2003,6 +2012,8 @@ import type {
   SlackInstallResponseApi,
   SnoozeRequestApi,
   SourceBranchesResponseApi,
+  SourceCreateApi,
+  SourcePatchApi,
   SourceRepositoriesResponseApi,
   SpanAttributeDetailResponseApi,
   SpanAttributeKeysResponseApi,
@@ -35037,6 +35048,162 @@ export const modelHubDatasetsHuggingfaceListCreate = async (
   );
 };
 
+export type datasetImportsCreateResponse200 = {
+  data: DatasetImportPreviewResponseApi;
+  status: 200;
+};
+
+export type datasetImportsCreateResponse202 = {
+  data: DatasetImportJobResponseApi;
+  status: 202;
+};
+
+export type datasetImportsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportsCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetImportsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 202 | 400 | 403 | 404 | 409 | 429 | 500
+  >;
+};
+
+export type datasetImportsCreateResponseSuccess = (
+  | datasetImportsCreateResponse200
+  | datasetImportsCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type datasetImportsCreateResponseError = (
+  | datasetImportsCreateResponse400
+  | datasetImportsCreateResponse403
+  | datasetImportsCreateResponse404
+  | datasetImportsCreateResponse409
+  | datasetImportsCreateResponse429
+  | datasetImportsCreateResponse500
+  | datasetImportsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportsCreateResponse =
+  | datasetImportsCreateResponseSuccess
+  | datasetImportsCreateResponseError;
+
+export const getDatasetImportsCreateUrl = () => {
+  return `/model-hub/datasets/imports/`;
+};
+
+export const datasetImportsCreate = async (
+  importRequestApi: ImportRequestApi,
+  options?: RequestInit,
+): Promise<datasetImportsCreateResponse> => {
+  return apiMutator<datasetImportsCreateResponse>(
+    getDatasetImportsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(importRequestApi),
+    },
+  );
+};
+
+export type datasetImportsJobResponse200 = {
+  data: DatasetImportJobResponseApi;
+  status: 200;
+};
+
+export type datasetImportsJobResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportsJobResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportsJobResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportsJobResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportsJobResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportsJobResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetImportsJobResponseSuccess = datasetImportsJobResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type datasetImportsJobResponseError = (
+  | datasetImportsJobResponse400
+  | datasetImportsJobResponse403
+  | datasetImportsJobResponse404
+  | datasetImportsJobResponse409
+  | datasetImportsJobResponse500
+  | datasetImportsJobResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportsJobResponse =
+  | datasetImportsJobResponseSuccess
+  | datasetImportsJobResponseError;
+
+export const getDatasetImportsJobUrl = (jobId: string) => {
+  return `/model-hub/datasets/imports/jobs/${jobId}/`;
+};
+
+export const datasetImportsJob = async (
+  jobId: string,
+  options?: RequestInit,
+): Promise<datasetImportsJobResponse> => {
+  return apiMutator<datasetImportsJobResponse>(getDatasetImportsJobUrl(jobId), {
+    ...options,
+    method: "GET",
+  });
+};
+
 export type modelHubDatasetsAddApiColumnCreateResponse200 = {
   data: DynamicColumnCreateResponseApi;
   status: 200;
@@ -36179,6 +36346,411 @@ export const modelHubDatasetsPreviewCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(previewDatasetOperationRequestApi),
+    },
+  );
+};
+
+export type datasetImportSourcesListResponse200 = {
+  data: DatasetImportSourceListResponseApi;
+  status: 200;
+};
+
+export type datasetImportSourcesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportSourcesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportSourcesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportSourcesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportSourcesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportSourcesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetImportSourcesListResponseSuccess =
+  datasetImportSourcesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetImportSourcesListResponseError = (
+  | datasetImportSourcesListResponse400
+  | datasetImportSourcesListResponse403
+  | datasetImportSourcesListResponse404
+  | datasetImportSourcesListResponse409
+  | datasetImportSourcesListResponse500
+  | datasetImportSourcesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportSourcesListResponse =
+  | datasetImportSourcesListResponseSuccess
+  | datasetImportSourcesListResponseError;
+
+export const getDatasetImportSourcesListUrl = (
+  datasetId: string,
+  params?: DatasetImportSourcesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/sources/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/sources/`;
+};
+
+export const datasetImportSourcesList = async (
+  datasetId: string,
+  params?: DatasetImportSourcesListParams,
+  options?: RequestInit,
+): Promise<datasetImportSourcesListResponse> => {
+  return apiMutator<datasetImportSourcesListResponse>(
+    getDatasetImportSourcesListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetImportSourcesCreateResponse201 = {
+  data: DatasetImportSourceResponseApi;
+  status: 201;
+};
+
+export type datasetImportSourcesCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportSourcesCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportSourcesCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportSourcesCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportSourcesCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportSourcesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetImportSourcesCreateResponseSuccess =
+  datasetImportSourcesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetImportSourcesCreateResponseError = (
+  | datasetImportSourcesCreateResponse400
+  | datasetImportSourcesCreateResponse403
+  | datasetImportSourcesCreateResponse404
+  | datasetImportSourcesCreateResponse409
+  | datasetImportSourcesCreateResponse500
+  | datasetImportSourcesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportSourcesCreateResponse =
+  | datasetImportSourcesCreateResponseSuccess
+  | datasetImportSourcesCreateResponseError;
+
+export const getDatasetImportSourcesCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/sources/`;
+};
+
+export const datasetImportSourcesCreate = async (
+  datasetId: string,
+  sourceCreateApi: SourceCreateApi,
+  options?: RequestInit,
+): Promise<datasetImportSourcesCreateResponse> => {
+  return apiMutator<datasetImportSourcesCreateResponse>(
+    getDatasetImportSourcesCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sourceCreateApi),
+    },
+  );
+};
+
+export type datasetImportSourceUpdateResponse200 = {
+  data: DatasetImportSourceResponseApi;
+  status: 200;
+};
+
+export type datasetImportSourceUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportSourceUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportSourceUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportSourceUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportSourceUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportSourceUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetImportSourceUpdateResponseSuccess =
+  datasetImportSourceUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetImportSourceUpdateResponseError = (
+  | datasetImportSourceUpdateResponse400
+  | datasetImportSourceUpdateResponse403
+  | datasetImportSourceUpdateResponse404
+  | datasetImportSourceUpdateResponse409
+  | datasetImportSourceUpdateResponse500
+  | datasetImportSourceUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportSourceUpdateResponse =
+  | datasetImportSourceUpdateResponseSuccess
+  | datasetImportSourceUpdateResponseError;
+
+export const getDatasetImportSourceUpdateUrl = (
+  datasetId: string,
+  sourceId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/sources/${sourceId}/`;
+};
+
+export const datasetImportSourceUpdate = async (
+  datasetId: string,
+  sourceId: string,
+  sourcePatchApi: SourcePatchApi,
+  options?: RequestInit,
+): Promise<datasetImportSourceUpdateResponse> => {
+  return apiMutator<datasetImportSourceUpdateResponse>(
+    getDatasetImportSourceUpdateUrl(datasetId, sourceId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(sourcePatchApi),
+    },
+  );
+};
+
+export type datasetImportSourceDeleteResponse200 = {
+  data: DatasetImportSourceDeleteResponseApi;
+  status: 200;
+};
+
+export type datasetImportSourceDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportSourceDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportSourceDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportSourceDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportSourceDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportSourceDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetImportSourceDeleteResponseSuccess =
+  datasetImportSourceDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetImportSourceDeleteResponseError = (
+  | datasetImportSourceDeleteResponse400
+  | datasetImportSourceDeleteResponse403
+  | datasetImportSourceDeleteResponse404
+  | datasetImportSourceDeleteResponse409
+  | datasetImportSourceDeleteResponse500
+  | datasetImportSourceDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportSourceDeleteResponse =
+  | datasetImportSourceDeleteResponseSuccess
+  | datasetImportSourceDeleteResponseError;
+
+export const getDatasetImportSourceDeleteUrl = (
+  datasetId: string,
+  sourceId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/sources/${sourceId}/`;
+};
+
+export const datasetImportSourceDelete = async (
+  datasetId: string,
+  sourceId: string,
+  emptyApi: EmptyApi,
+  options?: RequestInit,
+): Promise<datasetImportSourceDeleteResponse> => {
+  return apiMutator<datasetImportSourceDeleteResponse>(
+    getDatasetImportSourceDeleteUrl(datasetId, sourceId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyApi),
+    },
+  );
+};
+
+export type datasetImportSourceRefreshResponse202 = {
+  data: DatasetImportJobResponseApi;
+  status: 202;
+};
+
+export type datasetImportSourceRefreshResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetImportSourceRefreshResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetImportSourceRefreshResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetImportSourceRefreshResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetImportSourceRefreshResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetImportSourceRefreshResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetImportSourceRefreshResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 429 | 500>;
+};
+
+export type datasetImportSourceRefreshResponseSuccess =
+  datasetImportSourceRefreshResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetImportSourceRefreshResponseError = (
+  | datasetImportSourceRefreshResponse400
+  | datasetImportSourceRefreshResponse403
+  | datasetImportSourceRefreshResponse404
+  | datasetImportSourceRefreshResponse409
+  | datasetImportSourceRefreshResponse429
+  | datasetImportSourceRefreshResponse500
+  | datasetImportSourceRefreshResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetImportSourceRefreshResponse =
+  | datasetImportSourceRefreshResponseSuccess
+  | datasetImportSourceRefreshResponseError;
+
+export const getDatasetImportSourceRefreshUrl = (
+  datasetId: string,
+  sourceId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/sources/${sourceId}/refresh/`;
+};
+
+export const datasetImportSourceRefresh = async (
+  datasetId: string,
+  sourceId: string,
+  refreshApi: RefreshApi,
+  options?: RequestInit,
+): Promise<datasetImportSourceRefreshResponse> => {
+  return apiMutator<datasetImportSourceRefreshResponse>(
+    getDatasetImportSourceRefreshUrl(datasetId, sourceId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(refreshApi),
     },
   );
 };
