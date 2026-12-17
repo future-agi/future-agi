@@ -43,10 +43,10 @@ interface OrgAuditListEnvelope {
   };
 }
 
-test('SET-E2E-014: org admin views gateway key audit history via deep link, filters categories, and opens workspace audit tabs', {
+test('SET-E2E-015: org admin views gateway key audit history via deep link, filters categories, and opens workspace audit tabs', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-014',
+    id: 'SET-E2E-015',
     area: 'settings',
     userGoal: 'An organization owner creates keys, follows the View key audit history link on Gateway API keys to the Organization audit log pre-filtered to gateway keys, switches audit categories, and accesses the Organization tab from Workspace audit log.',
     steps: [
