@@ -87,6 +87,10 @@ def story(observe_project, organization, user, workspace):
             attrs = {
                 "prompt_version": "v2" if on_new else "v1",
                 "model": "gpt-5.1-mini" if i % 4 < 2 else "claude-haiku-5-5",
+                # Email sessions carry the drop; the language does not.
+                "channel": "web" if i % 2 == 0 else "email",
+                "language": "en" if i % 3 else "es",
+                "session_id": f"s-{day}-{i}",
             }
             outcome = "resolved" if resolved else "unresolved"
             _fact(project, refunds, at, outcome, attrs, cost=0.02 if on_new else 0.01)
@@ -322,6 +326,74 @@ def test_a_topic_with_no_closed_reading_says_why(
     verdict = explanation.result["verdict"]
     assert verdict["headline"] == headline
     assert words in verdict["sentence"]
+
+
+def test_a_topic_change_is_split_by_the_attribute_it_moved_most_unevenly_across(
+    story,
+):
+    found = topic_compare.auto_split(
+        story["project"],
+        story["metric"],
+        (DAY, ONSET),
+        (ONSET, END),
+        topic_compare.OWN_KEYS["prompt"],
+    )
+    assert found["reason"] is None
+    assert found["segment_key"] == "attr:channel"
+    split = found["split"]
+    assert split["even"] is False and split["worst"] == "email"
+    assert split["unit"] == "%"
+    rows = {row["key"]: row for row in split["segments"]}
+    assert rows["email"]["change"] < -60 < rows["web"]["change"]
+    # The whole change, as the headline reads it over the same days.
+    assert split["delta"] == pytest.approx(61.57 - 91.07, abs=0.2)
+    keys = [item["key"] for item in found["scored"]]
+    assert keys[0] == "attr:channel"
+    assert set(keys) == {"attr:channel", "attr:language", "attr:model"}
+    # Neither the change's own attribute nor an id is split by.
+    assert "attr:prompt_version" not in keys and "attr:session_id" not in keys
+    assert set(found["splits"]) == set(keys)
+
+
+def test_a_topic_with_no_attribute_to_split_by_says_so(story):
+    skip = topic_compare.OWN_KEYS["prompt"] | {"model", "channel", "language"}
+    found = topic_compare.auto_split(
+        story["project"], story["metric"], (DAY, ONSET), (ONSET, END), skip
+    )
+    assert found["segment_key"] is None and found["split"] is None
+    assert found["reason"] == topic_compare.NO_SEGMENTS
+
+
+def test_the_split_reads_the_same_days_as_the_headline():
+    change = {
+        "segments": [
+            {"start": DAY, "end": ONSET - timedelta(days=1)},
+            {"start": ONSET, "end": END - timedelta(days=1)},
+        ]
+    }
+    onset = {"t": ONSET}
+    later = END + timedelta(days=3)
+    assert explanations.split_windows(change, onset, DAY, later, "day") == (
+        (DAY, ONSET),
+        (ONSET, END),
+    )
+    # With no segments, a before window as long as the after one.
+    assert explanations.split_windows({}, onset, DAY, END, "day") == (
+        (DAY, ONSET),
+        (ONSET, END),
+    )
+
+
+def test_the_split_stage_keeps_the_topics_auto_split(story):
+    event = _prompt_event(story["new"])
+    explanation = _stored(story, event)
+    explanations.compare_candidates(str(explanation.id))
+    explanations.split_change(str(explanation.id))
+    explanation.refresh_from_db()
+    saved = explanation.result["decompose"]
+    assert saved["segment_key"] == "attr:channel"
+    assert saved["split"]["worst"] == "email"
+    assert saved["scored"][0]["key"] == "attr:channel"
 
 
 def test_sessions_are_sorted_into_groups_by_what_they_ran():

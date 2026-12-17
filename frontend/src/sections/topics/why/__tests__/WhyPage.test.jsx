@@ -140,6 +140,7 @@ import {
   explanation,
   rampDay,
   scopedExplanation,
+  serviceSplit,
 } from "./whyFixtures";
 import { behaviour } from "./whyBehaviourFixtures";
 
@@ -1666,6 +1667,38 @@ describe("A topic's filters and groups", () => {
       /^1 Topics filter$/,
     );
     expect(screen.queryByText("Status is ERROR")).toBeNull();
+  });
+
+  it("splits a topic's change by another attribute the run kept, with no read", () => {
+    const base = topicExplanation();
+    const channel = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    state.query = loaded({
+      ...base,
+      result: {
+        ...base.result,
+        decompose: {
+          ...channel,
+          scored: [
+            { key: "attr:channel", score: 40, even: false },
+            { key: "attr:plan", score: 2, even: true },
+          ],
+          splits: { "attr:channel": channel.split, "attr:plan": plan.split },
+        },
+      },
+    });
+    renderPage();
+    expect(screen.getByTestId("why-where-more-even")).toHaveTextContent(
+      /^1 more split: even$/,
+    );
+    fireEvent.click(screen.getByTestId("why-where-kept-picker"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "plan" }));
+    expect(screen.getByTestId("why-where-answer")).toHaveTextContent(
+      "Even across plans · −31 overall",
+    );
+    expect(screen.getByTestId("why-where-kept-picker")).toHaveTextContent(
+      "Split by: plan",
+    );
   });
 
   it("counts a topic's groups in its own unit in the bars' tooltip", async () => {

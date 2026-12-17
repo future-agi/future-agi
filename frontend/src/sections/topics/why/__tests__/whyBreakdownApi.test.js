@@ -14,6 +14,7 @@ import {
   formatPartSize,
   formatSpan,
   httpLink,
+  keptWhereModel,
   largestRemainder,
   notItReason,
   partDigits,
@@ -27,6 +28,7 @@ import {
   roundLikeHeadline,
   ruledOutRows,
   scopeText,
+  segmentPlural,
   segmentWord,
   sourceTip,
   versionSplit,
@@ -1336,6 +1338,55 @@ describe("whereModel", () => {
     expect(segmentWord("service_name")).toBe("service");
     expect(segmentWord("attr:plan")).toBe("plan");
     expect(segmentWord(null)).toBe("");
+  });
+
+  it("names an attribute's values when the split is even", () => {
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          { even: true, worst: null },
+          { segment_key: "attr:channel" },
+        ),
+      }),
+    );
+    expect(where.answer).toBe("Even across channels · −31 overall");
+    expect(segmentPlural("service_name")).toBe("services");
+    expect(segmentPlural("attr:plans")).toBe("plans");
+    expect(segmentPlural("attr: odd ")).toBe("values");
+  });
+
+  it("leaves out a split with one value, and says when there were none", () => {
+    const one = serviceSplit({
+      segments: [
+        { key: "coding-agent", kind: "value", r0: 1, r1: 3, change: 2 },
+      ],
+    });
+    expect(whereModel(resultWith({ decompose: one }))).toBeNull();
+    const none = whereModel(resultWith({ decompose: unsplit("no_segments") }));
+    expect(none.answer).toBe("No values to split by in these windows");
+    expect(none.rows).toEqual([]);
+  });
+
+  it("offers the splits the run kept, and counts those that were even", () => {
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan", score: 2, even: true },
+        { key: "attr:language", score: 1, even: true },
+      ],
+      splits: { "attr:channel": base.split, "attr:plan": plan.split },
+    };
+    const result = resultWith({ decompose });
+    const where = whereModel(result);
+    expect(where.options).toEqual(["attr:channel", "attr:plan"]);
+    expect(where.moreEven).toBe(2);
+    const picked = keptWhereModel(result, "attr:plan");
+    expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
+    expect(picked.answer).toBe("Even across plans · −31 overall");
+    expect(keptWhereModel(result, "attr:language")).toBeNull();
   });
 });
 

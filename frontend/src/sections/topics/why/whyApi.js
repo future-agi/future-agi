@@ -2703,7 +2703,20 @@ const WHERE_ROWS = 4;
 const SPLIT_REASONS = {
   unavailable: "Could not be read for this window",
   too_many_segments: "Too many values to split by",
+  no_segments: "No values to split by in these windows",
 };
+
+/**
+ * The segment key's values in words, for "Even across …": "services", an
+ * attribute's own name made plural ("channels"), or "values" for a name
+ * that cannot be written plainly.
+ */
+export function segmentPlural(key) {
+  if (key === SERVICE_NAME) return "services";
+  const word = segmentWord(key);
+  if (!word || word.startsWith("Attribute ")) return "values";
+  return /s$/i.test(word) ? word : `${word}s`;
+}
 
 /** The segment key in words: "service", or the attribute's own name. */
 export function segmentWord(key) {
@@ -2760,8 +2773,11 @@ export function whereModel(result, saved = result?.decompose) {
   const segments = listOf(split?.segments).filter(
     (row) => isRow(row) && row.kind !== "other",
   );
-  if (!segments.length) {
-    const reason = SPLIT_REASONS[saved.reason];
+  // A split needs two values to compare across: with one, "Even across
+  // services" over a single row would say nothing, so the section goes.
+  const values = segments.filter((row) => row.kind !== "not_set").length;
+  if (values < 2) {
+    const reason = values === 0 ? SPLIT_REASONS[saved.reason] : null;
     return reason
       ? { title, key, by, answer: reason, rows: [], even: null, unit }
       : null;
@@ -2800,14 +2816,48 @@ export function whereModel(result, saved = result?.decompose) {
     digits,
   );
   const worst = rows.find((row) => row.worst);
-  const across = key === SERVICE_NAME ? "services" : "values";
   let answer = `${overall} overall`;
   if (worst) {
     answer = `${worst.label} ${worst.changeText} · overall ${overall}`;
   } else if (even === true) {
-    answer = `Even across ${across} · ${overall} overall`;
+    answer = `Even across ${segmentPlural(key)} · ${overall} overall`;
   }
-  return { title, key, by, answer, rows, even, unit };
+  // The other attributes the run scored, which the page can show without a
+  // read, and how many of them split evenly.
+  const scored = listOf(saved.scored).filter(
+    (item) => isRow(item) && isText(item.key) && item.key !== key,
+  );
+  const splits = isRow(saved.splits) ? saved.splits : {};
+  return {
+    title,
+    key,
+    by,
+    answer,
+    rows,
+    even,
+    unit,
+    moreEven: scored.filter((item) => item.even === true).length,
+    options: [key, ...scored.map((item) => item.key)].filter(
+      (option) => option === key || isRow(splits[option]),
+    ),
+  };
+}
+
+/**
+ * Another split the run kept for the explanation (`decompose.splits`),
+ * picked on the page, as whereModel draws it; null when it kept none for
+ * that key.
+ */
+export function keptWhereModel(result, segmentKey) {
+  const saved = result?.decompose;
+  const split = isRow(saved?.splits) ? saved.splits[segmentKey] : null;
+  if (!isRow(split)) return null;
+  return whereModel(result, {
+    ...saved,
+    segment_key: segmentKey,
+    split,
+    reason: null,
+  });
 }
 
 // ---------------------------------------------------------------- cost split

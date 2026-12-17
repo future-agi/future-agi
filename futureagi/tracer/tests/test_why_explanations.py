@@ -247,7 +247,9 @@ def services(monkeypatch):
 
     def split(project, metric, before, after, segment_key, top=4, run=None):
         calls["decompose"].append((before, after, segment_key))
-        return {"unit": "%", "delta": 20.0, "even": True, "segments": []}
+        # Two services, so the split has values to compare across.
+        rows = [{"kind": "value", "key": name} for name in ("checkout", "search")]
+        return {"unit": "%", "delta": 20.0, "even": True, "segments": rows}
 
     def summarise(project, start, end, candidate, run=None):
         calls["behaviour"].append((start, end, candidate))

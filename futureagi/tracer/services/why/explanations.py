@@ -97,6 +97,9 @@ NOT_FOUND = "not_found"
 SESSIONS_ONLY = "sessions_only"
 UNAVAILABLE = "unavailable"
 TOO_MANY_SEGMENTS = "too_many_segments"
+# A split with no value of its key in the windows, or one value only.
+NO_SEGMENTS = "no_segments"
+ONE_SEGMENT = "one_segment"
 NO_LEAD = "no_lead"
 # The compare, decompose and behaviour reads cover the whole project, so a
 # question asked inside scope filters leaves them out rather than set
@@ -865,12 +868,20 @@ def split_change(explanation_id: str) -> None:
     windows of the same length where the window allows. Cost is split into
     its two factors instead, and keeps no segment key."""
     explanation = _begin(explanation_id, DECOMPOSE)
-    start, end, _ = _window(explanation)
+    start, end, bucket = _window(explanation)
     metric = explanation.request["metric"]
-    onset = _onset(_change_back(explanation.result.get("change") or {}))
+    change = _change_back(explanation.result.get("change") or {})
+    onset = _onset(change)
     split: dict | None = None
     reason: str | None = None
-    if scope_filters(explanation.request) or metric["type"] == topic_series.TYPE:
+    if metric["type"] == topic_series.TYPE:
+        _keep(
+            explanation,
+            DECOMPOSE,
+            decompose=_topic_split(explanation, metric, change, onset, bucket),
+        )
+        return
+    if scope_filters(explanation.request):
         _keep(
             explanation,
             DECOMPOSE,
@@ -892,21 +903,87 @@ def split_change(explanation_id: str) -> None:
     ):
         reason = METRIC_NOT_SUPPORTED
     else:
-        at = lanes.utc(onset["t"])
-        before = (max(start, at - (end - at)), at)
+        before, after = split_windows(change, onset, start, end, bucket)
         try:
-            split = module.build(explanation.project, metric, before, (at, end), key)
+            split = module.build(explanation.project, metric, before, after, key)
         except module.TooManySegments:
             reason = TOO_MANY_SEGMENTS
         except Exception as exc:
             if not _unavailable(exc):
                 raise
             reason = UNAVAILABLE
+        if split is not None and not cost:
+            reason = _too_few_values(split) or reason
     _keep(
         explanation,
         DECOMPOSE,
         decompose={"segment_key": key, "split": split, "reason": reason},
     )
+
+
+def split_windows(change: dict, onset: dict, start, end, bucket: str):
+    """``(before, after)``: the windows the change is split over, the same
+    days the headline's change reads its two levels from (the change point's
+    segment before the onset and the one after it), so the split's
+    "overall" is the headline's change and not that of a window of another
+    length. Without those segments, a before window as long as the after
+    one."""
+    at = lanes.utc(onset["t"])
+    segments = change.get("segments") or []
+    first = next((s for s in segments if lanes.utc(s["end"]) < at), None)
+    later = next((s for s in segments if lanes.utc(s["start"]) >= at), None)
+    lo = max(start, lanes.utc(first["start"])) if first else max(start, at - (end - at))
+    hi = min(end, lanes.utc(later["end"]) + explain.STEP[bucket]) if later else end
+    return (lo, at), (at, max(at, hi))
+
+
+def _too_few_values(split: dict) -> str | None:
+    """Why a split has nothing to show: no value of the key in the windows,
+    or one only, which has nothing to compare across."""
+    values = sum(1 for row in split.get("segments") or [] if row["kind"] == "value")
+    if values == 0:
+        return NO_SEGMENTS
+    return ONE_SEGMENT if values == 1 else None
+
+
+def _topic_split(explanation, metric, change, onset, bucket) -> dict:
+    """A topic's change split by the attribute its sessions moved most
+    unevenly across (``topic_compare.auto_split``), over the same windows as
+    the headline. The attributes a compared change is itself a value of are
+    left out: a split by one would only draw the change again. A report's
+    sample and a percentile are not split."""
+    from tracer.services.why import topic_compare
+
+    empty = {"segment_key": None, "split": None}
+    if metric.get("run_id"):
+        return {**empty, "reason": SCOPE_NOT_SUPPORTED}
+    if onset is None:
+        return {**empty, "reason": NO_CHANGE}
+    if not topic_compare.supported(metric):
+        return {**empty, "reason": METRIC_NOT_SUPPORTED}
+    start, end, _ = _window(explanation)
+    as_of = (explanation.result.get("series") or {}).get("as_of")
+    if as_of:
+        end = min(end, _at(as_of))
+    before, after = split_windows(change, onset, start, end, bucket)
+    found = _events_back(explanation.result.get("events") or [])
+    compared = explanation.result.get("comparisons") or {}
+    skip: set[str] = set()
+    for event in found:
+        if event["id"] in compared:
+            skip |= topic_compare.OWN_KEYS.get(event["kind"], frozenset())
+    topic = _topic_metric(explanation, metric)
+    try:
+        return topic_compare.auto_split(
+            explanation.project, topic, before, after, frozenset(skip)
+        )
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return {**empty, "reason": UNAVAILABLE}
+    except Exception as exc:
+        if not _unavailable(exc):
+            raise
+        return {**empty, "reason": UNAVAILABLE}
 
 
 def decide(explanation_id: str) -> None:

@@ -29,7 +29,18 @@ from __future__ import annotations
 from datetime import UTC
 from uuid import UUID
 
-from django.db.models import Case, Count, F, FloatField, Sum, Value, When
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    F,
+    FloatField,
+    Func,
+    IntegerField,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, TruncDay
 
@@ -249,6 +260,158 @@ def also_moved(project, metric, start, end, kind, got, other, days) -> list[dict
             }
         )
     return found
+
+
+# ─── Where it moved: the topic's change split by one attribute ──────────────
+# A split shows at most this many values; the rest are one Other row.
+MAX_VALUES = 12
+# An attribute with more values than this in the windows is free text or an
+# id, not a group of sessions: it is not split by.
+MAX_LEVELS = 40
+# At most this many attributes are read for the auto-pick, and kept to pick
+# from on the page.
+MAX_KEYS = 8
+KEPT_SPLITS = 6
+# Attributes that are never a group of sessions: ids and the user.
+NOT_SPLIT = frozenset(
+    {"user_id", "session_id", "trace_id", "span_id", "conversation_id", "status"}
+)
+# The attributes a change on each lane is itself a value of: a split by one
+# would only draw the change again.
+OWN_KEYS = {
+    PROMPT: frozenset({"prompt_version", "llm.prompt_template.version"}),
+    MODEL: frozenset({"model", "provider", "gen_ai.request.model"}),
+}
+ATTRIBUTE_PREFIX = "attr:"
+NO_SEGMENTS = "no_segments"
+ONE_SEGMENT = "one_segment"
+
+
+def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
+    """The attributes the topic's sessions in ``[start, end)`` carry that can
+    group them, at most MAX_KEYS, in name order: not ids, not the user, and
+    not those in ``skip``."""
+    from tracer.services.topics import split as topic_split
+
+    keys = (
+        topic_series._facts(project, metric, start, end)
+        .annotate(
+            attr_key=Func(
+                F("attrs"), function="jsonb_object_keys", output_field=CharField()
+            )
+        )
+        .order_by("attr_key")
+        .values_list("attr_key", flat=True)
+        .distinct()[: 4 * MAX_KEYS]
+    )
+    kept = []
+    for key in keys:
+        if key in NOT_SPLIT or key in skip or key in topic_split.ID_KEYS:
+            continue
+        if topic_split.ID_RE.search(key):
+            continue
+        kept.append(key)
+    return kept[:MAX_KEYS]
+
+
+def split_by(project, metric, before, after, key) -> dict | None:
+    """``decompose.split`` of the topic's change between the ``before`` and
+    ``after`` windows by the attribute ``key``: each session one unit. None
+    when the attribute has more than MAX_LEVELS values in the windows."""
+    from tracer.services.why import decompose
+
+    at = before[1]
+    rows = (
+        topic_series._facts(project, metric, before[0], after[1])
+        .annotate(
+            level=KeyTextTransform(key, "attrs"),
+            side=Case(
+                When(started_at__lt=at, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            reading=_reading(metric),
+        )
+        .values("level", "side")
+        .annotate(
+            n=Count("reading"),
+            total=Sum("reading"),
+            squares=Sum(F("reading") * F("reading")),
+        )
+        .order_by()
+    )
+    scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
+    sums: dict[str | None, list[float]] = {}
+    for row in rows:
+        level = row["level"] if row["level"] not in (None, "") else None
+        cell = sums.setdefault(level, [0, 0.0, 0.0, 0, 0.0, 0.0])
+        at_side = 3 * int(row["side"])
+        cell[at_side] += int(row["n"] or 0)
+        cell[at_side + 1] += float(row["total"] or 0.0) * scale
+        cell[at_side + 2] += float(row["squares"] or 0.0) * scale * scale
+    if len(sums) > MAX_LEVELS:
+        return None
+    named = sorted(
+        (level for level in sums if level is not None),
+        key=lambda level: (-(sums[level][0] + sums[level][3]), level),
+    )
+    segments = [
+        decompose.Segment(level, decompose.VALUE, *sums[level])
+        for level in named[: MAX_VALUES - 1]
+    ]
+    rest = named[MAX_VALUES - 1 :]
+    if rest:
+        pooled = [sum(sums[level][i] for level in rest) for i in range(6)]
+        segments.append(decompose.Segment(None, decompose.OTHER, *pooled))
+    if None in sums:
+        segments.append(decompose.Segment(None, decompose.NOT_SET, *sums[None]))
+    found = decompose.split(segments, rate=scale == 100.0)
+    return {**found, "unit": topic_series.unit_of(metric)}
+
+
+def _values(split: dict) -> int:
+    return sum(1 for row in split.get("segments") or [] if row["kind"] == "value")
+
+
+def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
+    """The topic's change split by the attribute it moved most unevenly
+    across: ``{segment_key, split, reason, scored, splits}``. Each attribute
+    the sessions carry (``split_keys``, but those in ``skip``) is split and
+    scored by how far its values' changes sit from the typical change
+    (``decompose.split``'s ``score``); the highest is the split shown. A
+    split needs two values at least. ``scored`` lists every attribute read,
+    highest first, with whether it was even, and ``splits`` keeps the
+    KEPT_SPLITS highest so the page can show another without a read.
+    ``reason`` says why there is none: no attribute to split by, or only
+    one value of each."""
+    scored = []
+    for key in split_keys(project, metric, before[0], after[1], skip):
+        found = split_by(project, metric, before, after, key)
+        if found is None or found["delta"] is None or _values(found) < 2:
+            continue
+        scored.append((float(found["score"] or 0.0), key, found))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    if not scored:
+        return {
+            "segment_key": None,
+            "split": None,
+            "reason": NO_SEGMENTS,
+            "scored": [],
+            "splits": {},
+        }
+    _, key, best = scored[0]
+    return {
+        "segment_key": ATTRIBUTE_PREFIX + key,
+        "split": best,
+        "reason": None,
+        "scored": [
+            {"key": ATTRIBUTE_PREFIX + name, "score": score, "even": split["even"]}
+            for score, name, split in scored
+        ],
+        "splits": {
+            ATTRIBUTE_PREFIX + name: split for _, name, split in scored[:KEPT_SPLITS]
+        },
+    }
 
 
 def compare_change(project, metric, start, end, event, peers=None) -> dict | None:
