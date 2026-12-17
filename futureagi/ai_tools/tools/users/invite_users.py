@@ -603,15 +603,14 @@ class InviteUsersTool(BaseTool):
                     )
                     invite.refresh_expiration()
                     if target_user is not None:
+                        # Leave the invite pending for both active and inactive
+                        # accounts until the user explicitly accepts via their
+                        # invite link.
                         if target_user.is_active:
-                            invite.accept(target_user, restore_removed=True)
+                            send_invite_email(email, org, inviter, offer=invite)
                         else:
-                            # As a Members page resend does (its invite create
-                            # does not refresh the expiry): a fresh expiry
-                            # (above) and the invite email with the link.
-                            # Accepting there adds the memberships.
                             send_invite_email(email, org, inviter)
-                            status = "pending"
+                        status = "pending"
 
                     # What was written: the organization level and each
                     # workspace seat, merged and kept as above.

@@ -15,6 +15,7 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_verify_token,
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
+from accounts.views.invite_accept import ExistingUserInviteAcceptAPIView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
 from accounts.views.omega_session import OmegaSessionExchangeView
 from accounts.views.organization_selection import (
@@ -235,6 +236,11 @@ rbac_urls = [
         "organization/invite/cancel/",
         InviteCancelAPIView.as_view(),
         name="rbac_invite_cancel",
+    ),
+    path(
+        "organization/invite/accept/",
+        ExistingUserInviteAcceptAPIView.as_view(),
+        name="rbac_invite_accept",
     ),
     path(
         "organization/members/",

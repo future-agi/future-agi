@@ -34,6 +34,7 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "switch_organization",
         # Accepting an invite (the link check and the join).
         "accept_invitation_email",
+        "rbac_invite_accept",
         # The first-sign-in profile step an accepted invite leads to. It reads
         # and writes the caller's own role and goals, and creates no
         # organization, workspace or membership.
@@ -75,6 +76,7 @@ NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES = frozenset(
         "organization_selection",
         # Accepting an invite.
         "accept_invitation_email",
+        "rbac_invite_accept",
         # The caller's own first-sign-in profile step and name.
         "user-onboarding",
         "update-user-full-name",

@@ -143,7 +143,7 @@ def _mint(
 def issue_tokens(
     user,
     *,
-    accept_invites=True,
+    accept_invites=False,
     access_cache_seconds=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
     refresh_cache_seconds=REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
 ):
