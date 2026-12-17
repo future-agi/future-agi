@@ -12,7 +12,7 @@ import traceback
 import uuid
 from datetime import timedelta
 from io import BytesIO
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import numpy as np
 from tfc.utils.lazy_extras import av
@@ -26,7 +26,7 @@ from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
 
 logger = structlog.get_logger(__name__)
-from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
+from tfc.settings.settings import UPLOAD_BUCKET_NAME  # noqa: E402
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage_client import (
@@ -35,6 +35,10 @@ from tfc.utils.storage_client import (
     get_object_url,
     get_presigned_object_url,
     get_storage_client,
+    names_valid_port,
+    on_own_storage_host,
+    own_bucket_path,
+    storage_endpoint_address,
 )
 
 MAX_VIDEO_FILE_SIZE = 200 * 1024 * 1024
@@ -55,74 +59,321 @@ def upload_key_prefix(org_id=None) -> str:
     return f"{UPLOAD_KEY_PREFIX}/{org_id}" if org_id else UPLOAD_KEY_PREFIX
 
 
-def is_own_storage_url(value, bucket_name):
-    """True if the URL is a well-formed reference to our own S3/GCS/MinIO
-    bucket.
+# The first segment of a key that names its owner in the second: an upload
+# under its organization (``tempcust/<organization>/<uuid>.<ext>``), audio
+# under its organization (``tempaudio/<organization>/...``), and a rehosted
+# call recording under its project
+# (``call-recordings/<project>/<provider>/<call>/<kind>.<ext>``).
+_KEY_OWNER_SEGMENTS: dict[str, str] = {
+    "tempcust": "organization",
+    "tempaudio": "organization",
+    "call-recordings": "project",
+}
 
-    Matches only the URL shapes produced by :func:`get_object_url` (AWS S3
-    virtual-hosted, GCS path-style, or path-style on the configured MinIO
-    endpoint). Attacker-controlled hostnames that merely contain the bucket
-    name as a substring (e.g. ``https://<bucket>.attacker.com/x`` or
-    ``https://evil.com/<bucket>/x``) do NOT match.
-    """
-    if not isinstance(value, str) or not bucket_name:
-        return False
+
+def _canonical_uuid(value: object) -> str | None:
     try:
-        parsed = urlparse(value)
-    except Exception:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def own_storage_key_in_scope(
+    object_key: str,
+    *,
+    organization_id: str | uuid.UUID | None,
+    project_id: str | uuid.UUID | None = None,
+) -> bool:
+    """Whether a platform-storage object may be read for ``organization_id``:
+    an upload or audio under that organization, or a call recording under
+    ``project_id`` when a project is given. Nothing is in scope without an
+    organization. A key that names no owner is refused: an upload without an
+    organization (``tempcust/<uuid>.<ext>``), audio without one
+    (``tempaudio/<uuid>``), a recording kept under its call
+    (``call-recordings/<call>/...``, ``alk-sim/recordings/<call>/...``), and
+    every other feature's file."""
+    owners: dict[str, str | None] = {
+        "organization": _canonical_uuid(organization_id),
+        "project": _canonical_uuid(project_id),
+    }
+    key: str = str(object_key or "")
+    if owners["organization"] is None or "%" in key or "\\" in key:
         return False
-    if parsed.scheme not in ("http", "https"):
+    parts: list[str] = key.split("/")
+    if len(parts) < 3 or any(part in ("", ".", "..") for part in parts):
         return False
-    host = (parsed.hostname or "").lower()
-    path = parsed.path or ""
-    bucket = bucket_name.lower()
-    bucket_path = "/" + bucket
+    owner_id: str | None = owners.get(_KEY_OWNER_SEGMENTS.get(parts[0], ""))
+    return owner_id is not None and parts[1] == owner_id
 
-    # AWS S3 virtual-hosted style: `<bucket>.s3.<region?>.amazonaws.com`.
-    # Parent MUST be amazonaws.com — matching arbitrary parents lets
-    # `<bucket>.attacker.com` spoof.
-    if host == bucket + ".s3.amazonaws.com":
-        return True
-    if host.startswith(bucket + ".s3.") and host.endswith(".amazonaws.com"):
-        return True
 
-    # GCS path style on the fixed googleapis.com host.
-    if host == "storage.googleapis.com" and (
-        path.startswith(bucket_path + "/") or path == bucket_path
-    ):
-        return True
+# A rehosted call recording is kept at exactly five segments,
+# ``call-recordings/<project>/<provider>/<call>/<kind>.<ext>``, with
+# ``unknown-project`` when the call had no project
+# (``simulate.temporal.utils.async_storage``). A recording kept under its call
+# has three, ``call-recordings/<call>/<file>`` (the LiveKit and Vapi writers).
+_PROJECT_RECORDING_SEGMENTS: int = 5
+_NO_PROJECT_SEGMENT: str = "unknown-project"
 
-    # MinIO / custom S3-compatible endpoints: trust only the explicitly
-    # configured browser-facing and server-facing endpoints. Stored artifact
-    # URLs can use either form (for example ``localhost:9005`` outside Docker
-    # and ``minio:9000`` between services).
-    configured_endpoints = (MINIO_URL, os.getenv("S3_ENDPOINT_URL", ""))
-    for endpoint in configured_endpoints:
-        try:
-            own_host = (urlparse(endpoint).hostname or "").lower()
-        except Exception:
-            own_host = ""
-        if (
-            own_host
-            and host == own_host
-            and (path.startswith(bucket_path + "/") or path == bucket_path)
-        ):
+
+def _organization_of_project(project_id: str | None) -> str | None:
+    """The organization of the project ``project_id``, counting deleted and
+    simulation projects, or None when no project has that id."""
+    if project_id is None:
+        return None
+    from tracer.models.project import Project
+
+    organization_id: uuid.UUID | None = (
+        Project.with_simulation.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return str(organization_id) if organization_id else None
+
+
+def _organization_of_dataset(dataset_id: str | None) -> str | None:
+    """The organization of the dataset ``dataset_id``, counting deleted
+    datasets and every workspace, or None when no dataset has that id."""
+    if dataset_id is None:
+        return None
+    from model_hub.models.develop_dataset import Dataset
+
+    organization_id: uuid.UUID | None = (
+        Dataset._base_manager.filter(id=dataset_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    return str(organization_id) if organization_id else None
+
+
+def _organization_of_call(call_id: str | None) -> str | None:
+    """The organization of the simulated call ``call_id``, through its test
+    run, counting deleted calls, or None when no call has that id."""
+    if call_id is None:
+        return None
+    from simulate.models.test_execution import CallExecution
+
+    organization_id: uuid.UUID | None = (
+        CallExecution._base_manager.filter(id=call_id)
+        .values_list("test_execution__run_test__organization_id", flat=True)
+        .first()
+    )
+    return str(organization_id) if organization_id else None
+
+
+# The namespaces of the upload bucket that the audio readers
+# (``audio_bytes_from_url_or_base64``) take as input, by their leading
+# segments, each with the kind of owner its next segment names:
+#   tempcust/<organization>/...           uploads (upload_key_prefix)
+#   tempaudio/<organization>/...          audio cut for evaluations
+#   call-recordings/<project>/...         call recordings
+#   alk-harness/<organization>/<job>/...  hosted harness call recordings
+#   alk-sim/recordings/<call>/...         recordings an SDK run uploads
+#   audio/<dataset>/<uuid>                a dataset's audio cells
+# No other namespace is read by them: the private ones
+# (``tfc.utils.storage_client.PRIVATE_PREFIXES``), the files of other features
+# (documents, images, knowledge bases, dataset files, comparisons, Falcon
+# attachments, harness archives and contracts), and any prefix not listed.
+_MEDIA_NAMESPACES: dict[tuple[str, ...], str] = {
+    ("tempcust",): "organization",
+    ("tempaudio",): "organization",
+    ("call-recordings",): "project",
+    ("alk-harness",): "organization",
+    ("alk-sim", "recordings"): "call",
+    ("audio",): "dataset",
+}
+# Media namespaces written before their keys named an owner, so a key there
+# may name none: ``tempcust/<uuid>.<ext>``, ``tempaudio/<uuid>``,
+# ``call-recordings/<call>/<file>``. In the others every key names its owner.
+_UNOWNED_KEY_NAMESPACES: frozenset[tuple[str, ...]] = frozenset(
+    {("tempcust",), ("tempaudio",), ("call-recordings",)}
+)
+
+
+def _media_namespace(parts: list[str]) -> tuple[tuple[str, ...], str] | None:
+    """The media namespace of a key split into segments, with the kind of
+    owner it names, or None when the key is in no media namespace. A key is in
+    a namespace only with a segment after it: an object named ``tempcust`` or
+    ``alk-sim/recordings`` at the bucket's root is in none."""
+    for prefix, owner_kind in _MEDIA_NAMESPACES.items():
+        if len(parts) > len(prefix) and tuple(parts[: len(prefix)]) == prefix:
+            return prefix, owner_kind
+    return None
+
+
+def _organization_of_owner(owner_kind: str, owner: str | None) -> str | None:
+    """The organization an owner segment of ``owner_kind`` belongs to."""
+    if owner_kind == "project":
+        return _organization_of_project(owner)
+    if owner_kind == "dataset":
+        return _organization_of_dataset(owner)
+    if owner_kind == "call":
+        return _organization_of_call(owner)
+    return owner
+
+
+def own_storage_key_of_other_org(
+    object_key: str, organization_id: str | uuid.UUID | None
+) -> bool:
+    """Whether a platform-storage key in a media namespace names an owner
+    other than ``organization_id``.
+
+    In ``tempcust/``, ``tempaudio/`` and ``call-recordings/`` that is an
+    upload or audio under another organization, or a call recording under a
+    project of another organization. The second segment of
+    ``call-recordings/<id>/...`` is a project when a project has that id.
+    When none does, it is a call in any form but the rehosted one, and in the
+    rehosted (five-segment) form a project that does not exist, counted as
+    another organization's unless it is ``unknown-project``. Keys there that
+    name no owner are not another organization's: ``tempcust/<uuid>.<ext>``,
+    ``tempaudio/<uuid>``, ``call-recordings/<call>/<file>``.
+
+    In ``alk-harness/``, ``alk-sim/recordings/`` and ``audio/`` every key is
+    written under its owner (an organization, a simulated call, a dataset),
+    so a key is another organization's unless its owner is found and belongs
+    to ``organization_id``.
+
+    False for a key in no media namespace (``own_storage_audio_refused``
+    refuses those) and when ``organization_id`` is not an organization id."""
+    organization: str | None = _canonical_uuid(organization_id)
+    if organization is None:
+        return False
+    parts: list[str] = str(object_key or "").split("/")
+    namespace: tuple[tuple[str, ...], str] | None = _media_namespace(parts)
+    if namespace is None:
+        return False
+    prefix, owner_kind = namespace
+    rest: list[str] = parts[len(prefix) :]
+    owner: str | None = _canonical_uuid(rest[0]) if len(rest) > 1 else None
+    if prefix not in _UNOWNED_KEY_NAMESPACES:
+        if owner is None:
             return True
+        return _organization_of_owner(owner_kind, owner) != organization
+    if len(parts) < 3:
+        return False
+    if owner_kind == "organization":
+        return owner is not None and owner != organization
+    project_organization: str | None = _organization_of_project(owner)
+    if project_organization is not None:
+        return project_organization != organization
+    if len(parts) != _PROJECT_RECORDING_SEGMENTS:
+        return False
+    return parts[1] != _NO_PROJECT_SEGMENT
 
-    return False
+
+def reader_organization_id(organization: object) -> str | None:
+    """The canonical id of the organization an audio reader was given: an id
+    (a UUID or its text in any spelling), or an ``Organization`` given as
+    itself, by its primary key. None for anything else, which is not an
+    organization (an organization's name, an empty string, another model)."""
+    from accounts.models.organization import Organization
+
+    if isinstance(organization, Organization):
+        return _canonical_uuid(organization.pk)
+    if isinstance(organization, str | uuid.UUID):
+        return _canonical_uuid(organization)
+    return None
 
 
-def _ssrf_safe_get(url, *, headers=None, timeout=20, max_bytes=None):
+def own_storage_audio_refused(object_key: str, organization_id: object) -> bool:
+    """Whether the audio readers must not read this platform-storage key.
+
+    A key outside the media namespaces (``_MEDIA_NAMESPACES``) is refused
+    whether or not an organization is known. Without an organization
+    (``None``), a key in a media namespace is read as before. Any other
+    ``organization_id`` is read by ``reader_organization_id``: the key is
+    allowed only when ``own_storage_key_organization`` resolves its owner to
+    that exact organization, so keys naming another organization or no
+    resolvable owner are refused."""
+    parts: list[str] = str(object_key or "").split("/")
+    if _media_namespace(parts) is None:
+        return True
+    if organization_id is None:
+        return False
+    organization: str | None = reader_organization_id(organization_id)
+    if organization is None:
+        return True
+    return own_storage_key_organization(object_key) != organization
+
+
+def own_storage_key_organization(object_key: str) -> str | None:
+    """The organization that owns a platform-storage key in a media
+    namespace, or None when no owner resolves.
+
+    The owner is the segment after the namespace: an organization, or a
+    project, call or dataset looked up to its organization. A recording kept
+    as ``call-recordings/<id>/...`` belongs to the project with that id or,
+    when no project has it, to the simulated call with that id (the LiveKit
+    and Vapi writers keep recordings under the call). None for a key in no
+    media namespace, a key that names no owner (``tempcust/<uuid>.<ext>``,
+    ``call-recordings/unknown-project/...``), and an owner that does not
+    exist. Unlike ``own_storage_key_of_other_org``, a key whose owner does
+    not resolve is never counted as the reader's."""
+    parts: list[str] = str(object_key or "").split("/")
+    namespace: tuple[tuple[str, ...], str] | None = _media_namespace(parts)
+    if namespace is None:
+        return None
+    prefix, owner_kind = namespace
+    rest: list[str] = parts[len(prefix) :]
+    owner: str | None = _canonical_uuid(rest[0]) if len(rest) > 1 else None
+    if owner is None:
+        return None
+    found: str | None
+    if prefix == ("call-recordings",):
+        found = _organization_of_project(owner)
+        if found is None:
+            found = _organization_of_call(owner)
+    else:
+        found = _organization_of_owner(owner_kind, owner)
+    return _canonical_uuid(found)
+
+
+def is_own_storage_url(value, bucket_name):
+    """True if the URL names our own S3/GCS/MinIO bucket.
+
+    The URL is read by ``tfc.utils.storage_client.own_bucket_path``, the same
+    reading ``extract_object_key`` takes keys from: an S3 host
+    ``<bucket>.s3.<...>.amazonaws.com``, GCS ``storage.googleapis.com/<bucket>``,
+    or a configured MinIO / S3-compatible endpoint (MINIO_URL, S3_ENDPOINT_URL,
+    S3_ENDPOINT) with the same host, IDNA applied, on any port, the bucket
+    first in the path or after the endpoint's own path prefix. A URL on
+    another port of that host names the bucket too, so it is not downloaded
+    as an external file; ``extract_object_key`` gives no key for it. Stored
+    artifact URLs can use either endpoint (for example ``localhost:9005``
+    outside Docker and ``minio:9000`` between services). A host that only
+    contains the bucket
+    name (``https://<bucket>.example.net/x``, ``https://example.net/<bucket>/x``)
+    does not match.
+    """
+    return own_bucket_path(value, bucket_name, any_port=True) is not None
+
+
+def _ssrf_safe_get(
+    url,
+    *,
+    headers=None,
+    timeout=20,
+    max_bytes=None,
+    follow_redirects=True,
+    refuse_storage=False,
+):
     """SSRF-guarded GET.
 
     SsrfBlocked (permanent rejection: private IP, bad scheme, blocked redirect)
     propagates unchanged so retry loops can catch it and fail fast. Other
     ValueErrors from safe_fetch (transient network / body-size / bad redirect)
     become RequestException so existing retry blocks treat them as transient.
+    Without ``follow_redirects`` a 3xx response comes back as it is. With
+    ``refuse_storage`` no hop connects to an address and port a configured
+    storage endpoint listens on
+    (``tfc.utils.storage_client.storage_endpoint_address``): SsrfBlocked.
     """
     kwargs = {"method": "GET", "timeout": timeout, "headers": headers}
     if max_bytes is not None:
         kwargs["max_bytes"] = max_bytes
+    if not follow_redirects:
+        kwargs["follow_redirects"] = False
+    if refuse_storage:
+        kwargs["refuse_address"] = storage_endpoint_address
     try:
         return safe_fetch(url, **kwargs)
     except SsrfBlocked:
@@ -150,6 +401,7 @@ _FORMAT_TO_MIME = {
     "mpeg": "audio/mpeg",
     "wav": "audio/wav",
     "ogg": "audio/ogg",
+    "opus": "audio/opus",
     "flac": "audio/flac",
     "aac": "audio/aac",
     "m4a": "audio/mp4",
@@ -170,6 +422,7 @@ _MIME_TO_EXT = {
     "audio/wav": "wav",
     "audio/x-wav": "wav",
     "audio/ogg": "ogg",
+    "audio/opus": "opus",
     "audio/flac": "flac",
     "audio/aac": "aac",
     "audio/mp4": "m4a",
@@ -609,7 +862,7 @@ def upload_image_to_s3(
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     object_key=None,
     org_id=None,
-    key_prefix=UPLOAD_KEY_PREFIX,
+    key_prefix: str | None = None,
 ):
     try:
         # Supported image formats
@@ -683,7 +936,10 @@ def upload_image_to_s3(
             format_detected = "jpeg"
 
         if _generated_object_key:
-            object_key = f"{key_prefix}/{uuid.uuid4()}.{format_detected}"
+            # Under the uploader's organization when it is known
+            # (upload_key_prefix), unless the caller names the prefix.
+            prefix: str = key_prefix or upload_key_prefix(org_id)
+            object_key = f"{prefix}/{uuid.uuid4()}.{format_detected}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -762,6 +1018,16 @@ def detect_audio_format(audio_bytes):
             format_name = line.split(",")[1].strip().split(" ")[-1]
             break
 
+    if format_name == "ogg" and (
+        "Audio: opus" in output
+        or (
+            isinstance(audio_bytes, (bytes, bytearray))
+            and audio_bytes.startswith(b"OggS")
+            and b"OpusHead" in audio_bytes[:64]
+        )
+    ):
+        return "opus"
+
     return format_name
 
 
@@ -818,7 +1084,7 @@ def upload_audio_to_s3_duration(
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
         audio_format = None
-        supported_formats = {"mp3", "wav", "mpeg"}
+        supported_formats = {"mp3", "wav", "mpeg", "opus"}
         if audio_base64_str in (None, "", "None"):
             raise ValueError(get_storage_error_message("EMPTY_AUDIO_DATA"))
         if isinstance(audio_base64_str, dict):
@@ -848,13 +1114,33 @@ def upload_audio_to_s3_duration(
             if is_own_storage_url(audio_base64_str, bucket_name):
                 if not duration_seconds:
                     if is_valid_url(audio_base64_str):
-                        audio_bytes = download_audio_from_url(audio_base64_str)
+                        # A key that parses is read with the storage client,
+                        # after the organization check the audio readers use.
+                        # Any other URL on our host is downloaded, and no hop
+                        # connects to a storage endpoint's address.
+                        own_key = extract_object_key(audio_base64_str, bucket_name)
+                        if not own_key:
+                            if not on_own_storage_host(audio_base64_str, bucket_name):
+                                audio_bytes = _read_own_storage_object(
+                                    audio_base64_str,
+                                    bucket_name,
+                                    organization_id=org_id,
+                                )
+                            else:
+                                audio_bytes = download_audio_from_url(audio_base64_str)
+                        elif own_storage_audio_refused(own_key, org_id):
+                            raise OwnStorageAudioRefused(
+                                "Audio file is not available to this organization"
+                            )
+                        else:
+                            audio_bytes = _read_own_storage_object(
+                                audio_base64_str,
+                                bucket_name,
+                                organization_id=org_id,
+                            )
 
-                        # Get duration using the new utility function
-                        duration_seconds = get_audio_duration(audio_bytes)
-
-                    else:
-                        raise ValueError(get_storage_error_message("INVALID_URL"))
+                    # Get duration using the new utility function
+                    duration_seconds = get_audio_duration(audio_bytes)
                 return audio_base64_str, float(duration_seconds)
 
             # Check if the input is already a URL
@@ -1550,14 +1836,16 @@ def audio_bytes_from_url_or_base64(
     pad_silence: bool = True,
     timeout: int = 60,
     *,
-    organization_id: str | None = None,
+    organization_id: str | uuid.UUID | None = None,
 ):
     """
     Opens an audio file from a URL, a base64-encoded string, or a dict payload,
-    with validation for format and size.
+    with validation for format and size. A URL into the platform's own bucket
+    is read only for a key in a media namespace and, with ``organization_id``,
+    not naming another organization: see ``own_storage_audio_refused``.
     """
     audio_bytes = None
-    supported_formats = {"mp3", "wav", "ogg", "m4a", "mpeg"}
+    supported_formats = {"mp3", "wav", "ogg", "opus", "m4a", "mpeg"}
 
     try:
         if isinstance(audio_input, dict):
@@ -1652,13 +1940,40 @@ def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None
                 return
         except (ValueError, TypeError):
             logger.debug("Invalid project identifier in storage object key.")
+    if parts[0] == "audio":
+        try:
+            from model_hub.models.develop_dataset import Dataset
+
+            if Dataset.objects.filter(id=parts[1], organization_id=org_str).exists():
+                return
+        except (ValueError, TypeError):
+            logger.debug("Invalid dataset identifier in storage object key.")
     raise PermissionError(
         "Storage object does not belong to the caller's organization."
     )
 
 
+_DEFAULT_OWN_STORAGE_READ_TIMEOUT_SECONDS = 30.0
+
+
+def _apply_response_socket_timeout(response, remaining: float) -> None:
+    """Propagate remaining read budget to an underlying urllib3/HTTPResponse socket."""
+    fp = getattr(response, "_fp", None)
+    raw = getattr(fp, "fp", None)
+    sock = getattr(raw, "_sock", None) or getattr(
+        getattr(response, "_connection", None), "sock", None
+    )
+    settimeout = getattr(sock, "settimeout", None)
+    if callable(settimeout):
+        settimeout(remaining)
+
+
 def _read_own_storage_object(
-    file_url: str, bucket_name: str, *, organization_id: str | None = None
+    file_url: str,
+    bucket_name: str,
+    *,
+    organization_id: str | None = None,
+    total_timeout: float = _DEFAULT_OWN_STORAGE_READ_TIMEOUT_SECONDS,
 ) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
@@ -1670,6 +1985,8 @@ def _read_own_storage_object(
     """
     if not is_own_storage_url(file_url, bucket_name):
         raise ValueError("URL is not a trusted platform storage URL")
+    if total_timeout <= 0:
+        raise ValueError("total_timeout must be positive")
 
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
@@ -1677,14 +1994,21 @@ def _read_own_storage_object(
     if organization_id is not None:
         _verify_own_storage_key_owner(object_key, organization_id)
 
+    deadline = time.monotonic() + total_timeout
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
     total = 0
     try:
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Storage media read time budget exceeded.")
+            _apply_response_socket_timeout(response, remaining)
             chunk = response.read(8192)
             if not chunk:
                 break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Storage media read time budget exceeded.")
             total += len(chunk)
             if total > MAX_AUDIO_FILE_SIZE:
                 raise ValueError(
@@ -1699,24 +2023,170 @@ def _read_own_storage_object(
     return b"".join(chunks)
 
 
+class OwnStorageAudioRefused(ValueError):
+    """Audio at a URL into the platform's own bucket that the audio readers do
+    not read: its key does not parse, is in no media namespace, or names
+    another organization. The message names no key."""
+
+
+def names_own_storage(url: str) -> bool:
+    """Whether ``url`` points into the platform's own upload bucket, on any
+    port or as a proxy may serve it (``on_own_storage_host``)."""
+    return on_own_storage_host(url, UPLOAD_BUCKET_NAME)
+
+
+def read_own_storage_media(url: str, organization_id: object) -> bytes:
+    """Media at a URL into the platform's own upload bucket, read by key with
+    the storage client, never over HTTP. It is read only when the key's owner
+    resolves to the reader's organization (``own_storage_key_organization``):
+    it is refused before any read (``OwnStorageAudioRefused``) when no
+    organization is given, when the key does not parse, when it is in no media
+    namespace, when its owner does not resolve, or when the owner is another
+    organization."""
+    object_key: str = extract_object_key(url, UPLOAD_BUCKET_NAME) or ""
+    reader: str | None = reader_organization_id(organization_id)
+    if (
+        reader is None
+        or not object_key
+        or own_storage_key_organization(object_key) != reader
+    ):
+        raise OwnStorageAudioRefused("Media file is not available to this organization")
+    return _read_own_storage_object(url, UPLOAD_BUCKET_NAME)
+
+
+def _is_mp3_bytes(audio_bytes: bytes) -> bool:
+    """Probe raw audio bytes via PyAV to determine whether they are MP3."""
+    if not audio_bytes:
+        return False
+    audio_input = BytesIO(audio_bytes)
+    try:
+        container = av.open(audio_input)
+        try:
+            return container.format.name == "mp3" or bool(
+                container.streams.audio
+                and container.streams.audio[0].codec_context.name in ("mp3", "mp3float")
+            )
+        finally:
+            container.close()
+    except Exception:
+        return False
+    finally:
+        audio_input.close()
+
+
+def read_own_storage_audio(
+    file_url: str,
+    bucket_name: str = UPLOAD_BUCKET_NAME,
+    *,
+    organization_id: object = None,
+    min_duration_seconds: float | None = None,
+    pad_silence: bool = False,
+    convert_non_mp3: bool = True,
+) -> bytes:
+    """Read an own-bucket audio object, verify org ownership on the upload
+    bucket, and probe its bytes via PyAV before skipping MP3 conversion."""
+    if bucket_name == UPLOAD_BUCKET_NAME:
+        audio_bytes: bytes = read_own_storage_media(file_url, organization_id)
+    else:
+        audio_bytes = _read_own_storage_object(
+            file_url,
+            bucket_name,
+            organization_id=reader_organization_id(organization_id),
+        )
+    if convert_non_mp3 and not _is_mp3_bytes(audio_bytes):
+        audio_bytes, _ = convert_to_mp3(audio_bytes)
+    if min_duration_seconds and pad_silence:
+        audio_bytes = _ensure_min_duration(audio_bytes, float(min_duration_seconds))
+    return audio_bytes
+
+
 def _audio_bytes_from_url(
     audio_url: str,
     *,
     min_duration_seconds: float | None,
     pad_silence: bool,
     timeout: int,
-    organization_id: str | None = None,
+    organization_id: str | uuid.UUID | None = None,
 ) -> bytes:
-    if is_own_storage_url(audio_url, UPLOAD_BUCKET_NAME):
-        return _read_own_storage_object(
-            audio_url, UPLOAD_BUCKET_NAME, organization_id=organization_id
-        )
+    """Audio at ``audio_url``. A URL naming a port that is not one (0, above
+    65535, not a number) is refused first. A URL into the platform's own
+    bucket on any port, also once its path is read as a proxy may serve it
+    (``on_own_storage_host``), is read with the storage client, never
+    downloaded over HTTP. It is refused before any read
+    (``OwnStorageAudioRefused``) when its key does not parse, when the key is
+    in no media namespace, or, with ``organization_id``, when the key names
+    another organization (``own_storage_audio_refused``). Any other URL is
+    downloaded with every redirect hop checked the same way and no hop
+    connecting to a storage endpoint's address (``download_audio_from_url``
+    with ``refuse_own_storage``)."""
+    if not names_valid_port(audio_url):
+        raise ValueError("Audio URL does not name a valid port")
+    if on_own_storage_host(audio_url, UPLOAD_BUCKET_NAME):
+        object_key: str = extract_object_key(audio_url, UPLOAD_BUCKET_NAME) or ""
+        if not object_key:
+            raise OwnStorageAudioRefused("Storage URL does not contain an object key")
+        if own_storage_audio_refused(object_key, organization_id):
+            raise OwnStorageAudioRefused(
+                "Audio file is not available to this organization"
+            )
+        return _read_own_storage_object(audio_url, UPLOAD_BUCKET_NAME)
     return download_audio_from_url(
         audio_url=audio_url,
         min_duration_seconds=min_duration_seconds,
         pad_silence=pad_silence,
         timeout=timeout,
+        refuse_own_storage=True,
     )
+
+
+# Redirect statuses the audio reader follows one hop at a time
+# (_audio_response), and how many hops it follows.
+_REDIRECT_STATUSES: frozenset[int] = frozenset({301, 302, 303, 307, 308})
+_AUDIO_REDIRECT_HOPS: int = 5
+
+
+def _audio_response(
+    audio_url: str,
+    *,
+    timeout: int,
+    refuse_own_storage: bool,
+    allow_storage_address: bool = False,
+):
+    """The SSRF-guarded GET of ``audio_url``. No hop connects to a storage
+    endpoint's address (``refuse_storage``) unless ``allow_storage_address``
+    is given without ``refuse_own_storage``: only the usage helper's download
+    of the URL its own upload returned (``process_audio`` in
+    ``ee.usage.utils.usage_entries``) passes it. With ``refuse_own_storage``
+    redirects are followed here, one hop at a
+    time: a hop into the platform's own bucket (``on_own_storage_host``) is
+    refused before it is requested (``OwnStorageAudioRefused``), and every
+    other hop gets the same checks as the first URL. Without it,
+    ``safe_fetch`` follows them."""
+    if not refuse_own_storage:
+        return _ssrf_safe_get(
+            audio_url,
+            timeout=timeout,
+            max_bytes=MAX_AUDIO_FILE_SIZE,
+            refuse_storage=not allow_storage_address,
+        )
+    url: str = audio_url
+    for _ in range(_AUDIO_REDIRECT_HOPS + 1):
+        response = _ssrf_safe_get(
+            url,
+            timeout=timeout,
+            max_bytes=MAX_AUDIO_FILE_SIZE,
+            follow_redirects=False,
+            refuse_storage=True,
+        )
+        location = response.headers.get("Location")
+        if response.status_code not in _REDIRECT_STATUSES or not location:
+            return response
+        url = urljoin(url, str(location))
+        if on_own_storage_host(url, UPLOAD_BUCKET_NAME):
+            raise OwnStorageAudioRefused(
+                "Audio file is not available to this organization"
+            )
+    raise RequestException("Too many redirects.")
 
 
 def download_audio_from_url(
@@ -1730,8 +2200,17 @@ def download_audio_from_url(
     api_key: str | None = None,
     call_id: str | None = None,
     artifact_type: str | None = None,
+    refuse_own_storage: bool = False,
+    allow_storage_address: bool = False,
 ):
-    """Download an audio file and return MP3 bytes; routes Vapi through the auth endpoint."""
+    """Download an audio file and return MP3 bytes; routes Vapi through the auth endpoint.
+
+    No hop connects to a storage endpoint's address (``_audio_response``).
+    ``allow_storage_address`` lifts that for the URL ``upload_audio_to_s3``
+    returned to the usage helper (``process_audio``) and for no other caller;
+    it has no effect with ``refuse_own_storage``. With
+    ``refuse_own_storage`` (the audio readers' path) redirects are followed
+    one hop at a time with the same checks as the first URL."""
     from tracer.utils.vapi_recording import (
         VapiArtifactNotReadyError,
         VapiAuthError,
@@ -1764,8 +2243,11 @@ def download_audio_from_url(
     for attempt in range(max_retries):
         audio_data = b""  # Reset audio_data for each attempt
         try:
-            with _ssrf_safe_get(
-                audio_url, timeout=timeout, max_bytes=MAX_AUDIO_FILE_SIZE
+            with _audio_response(
+                audio_url,
+                timeout=timeout,
+                refuse_own_storage=refuse_own_storage,
+                allow_storage_address=allow_storage_address,
             ) as response:
                 if response.status_code == 200:
                     # Stream the content in chunks to handle large files and avoid IncompleteRead errors
@@ -1793,51 +2275,15 @@ def download_audio_from_url(
                             f"Connection error during streaming: {safe_err}"
                         ) from None
 
-                    # Check if the file is already in MP3 format
-                    is_mp3 = False
-                    try:
-                        # Create a temporary file-like object in memory
-                        audio_input = BytesIO(audio_data)
-                        # Check if it's already an MP3 file
-                        if (
-                            audio_url.lower().endswith(".mp3")
-                            or response.headers.get("Content-Type", "").lower()
-                            == "audio/mpeg"
-                        ):
-                            # Verify it's a valid MP3 file
-                            try:
-                                audio_input.seek(0)  # Reset position
-
-                                # Use PyAV to check format
-                                container = av.open(audio_input)
-
-                                # Check if format is MP3
-                                is_mp3 = container.format.name == "mp3" or (
-                                    container.streams.audio
-                                    and container.streams.audio[0].codec_context.name
-                                    in ["mp3", "mp3float"]
-                                )
-
-                                container.close()
-                                audio_input.seek(0)  # Reset for later use
-
-                                if is_mp3:
-                                    logger.debug(
-                                        "audio_already_mp3",
-                                        audio_url=redacted_url,
-                                        content_type=response.headers.get(
-                                            "Content-Type"
-                                        ),
-                                    )
-
-                            except Exception:
-                                is_mp3 = False
-                    except Exception as e:
-                        logger.error(f"Error checking audio format: {e}")
-                        is_mp3 = False
-
-                        if "audio_input" in locals():
-                            audio_input.close()
+                    # Probe the downloaded bytes rather than trusting the URL extension.
+                    audio_input = BytesIO(audio_data)
+                    is_mp3 = _is_mp3_bytes(audio_data)
+                    if is_mp3:
+                        logger.debug(
+                            "audio_already_mp3",
+                            audio_url=redacted_url,
+                            content_type=response.headers.get("Content-Type"),
+                        )
 
                     # If it's already MP3, potentially validate duration
                     if is_mp3:
@@ -2084,7 +2530,16 @@ def upload_audio_to_s3(
             # Handle local file paths - simplified to only check exact path
             elif "." in str(audio_data) and os.path.splitext(str(audio_data))[
                 1
-            ].lower() in [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".wma"]:
+            ].lower() in [
+                ".mp3",
+                ".wav",
+                ".ogg",
+                ".opus",
+                ".m4a",
+                ".aac",
+                ".flac",
+                ".wma",
+            ]:
                 file_path = str(audio_data)
 
                 # Check if file exists
@@ -2159,7 +2614,7 @@ def upload_audio_to_s3(
 
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or "mp3"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{upload_key_prefix(org_id)}/{uuid.uuid4()}.{ext}"
 
         minio_client = get_storage_client()
         logger.info(
@@ -2377,9 +2832,12 @@ def upload_video_to_s3(
             except (binascii.Error, TypeError):
                 raise ValueError("Invalid video data provided.")  # noqa: B904
 
+        # Generated keys, the thumbnail's too, sit under the uploader's
+        # organization when it is known (upload_key_prefix).
+        prefix: str = upload_key_prefix(org_id)
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or "mp4"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{prefix}/{uuid.uuid4()}.{ext}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -2397,7 +2855,7 @@ def upload_video_to_s3(
         if thumbnail:
             try:
                 thumbnail_bytes = extract_video_thumbnail(video_bytes)
-                thumbnail_object_key = f"tempcust/{uuid.uuid4()}.jpg"
+                thumbnail_object_key = f"{prefix}/{uuid.uuid4()}.jpg"
 
                 minio_client.put_object(
                     bucket_name=bucket_name,

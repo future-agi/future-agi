@@ -40,16 +40,53 @@ RECONCILE_TIMEOUT_SECONDS = 30
 # An hour covers twelve missed checks; after that the verdict is unknown again, never stale.
 STATUS_CACHE_KEY = "omega_hub:storage-status"
 STATUS_TTL = 3600
+NOT_READY_LOG_KEY_PREFIX = "omega_hub:storage-not-ready-logged"
+NOT_READY_LOG_COOLDOWN_SECONDS = 3600
 
 
 class StorageNotProvisioned(ImproperlyConfigured):
     """The bucket is missing something the Hub needs and this process cannot add it."""
 
 
+def _not_ready_log_key(bucket: str) -> str:
+    return f"{NOT_READY_LOG_KEY_PREFIX}:{bucket}"
+
+
+def _should_log_not_ready(bucket: str) -> bool:
+    from django.core.cache import cache
+
+    try:
+        return bool(
+            cache.add(
+                _not_ready_log_key(bucket),
+                True,
+                timeout=NOT_READY_LOG_COOLDOWN_SECONDS,
+            )
+        )
+    except Exception:  # noqa: BLE001 - a cache outage must never fail reconcile
+        return True
+
+
+def _clear_not_ready_log(bucket: str) -> None:
+    from django.core.cache import cache
+
+    try:
+        cache.delete(_not_ready_log_key(bucket))
+    except Exception:  # noqa: BLE001 - best-effort cooldown reset on recovery
+        logger.debug(
+            "omega_hub_storage_not_ready_cache_clear_failed",
+            bucket=bucket,
+        )
+
+
 def remember(result: dict[str, Any]) -> None:
     from django.core.cache import cache
 
-    cache.set(STATUS_CACHE_KEY, bool(result.get("ready")), timeout=STATUS_TTL)
+    ready = bool(result.get("ready"))
+    cache.set(STATUS_CACHE_KEY, ready, timeout=STATUS_TTL)
+    bucket = result.get("bucket")
+    if ready and isinstance(bucket, str) and bucket:
+        _clear_not_ready_log(bucket)
 
 
 def known_unready() -> bool:
@@ -249,6 +286,7 @@ def reconcile(
                 lambda c=client: provision(c, bucket),
                 max(deadline - time.monotonic(), 0.1),
             )
+            _clear_not_ready_log(bucket)
             return {"kind": kind, **result}
         except Exception as exc:  # noqa: BLE001 - every failure is reported as "not ready"
             if (
@@ -264,9 +302,12 @@ def reconcile(
                 problem = str(exc)
             else:
                 problem = f"{_code(exc)}: {exc}"
-            logger.error(
-                "omega_hub_storage_not_ready", bucket=bucket, problem=problem[:500]
-            )
+            if _should_log_not_ready(bucket):
+                logger.warning(
+                    "omega_hub_storage_not_ready",
+                    bucket=bucket,
+                    problem=problem[:500],
+                )
             return {
                 "ready": False,
                 "kind": kind,
@@ -283,7 +324,11 @@ def provision_after_migrate(sender=None, **kwargs) -> dict[str, Any] | None:
     """
     from django.conf import settings
 
-    if getattr(settings, "TESTING", False) or conf.storage_kind() != "object":
+    if (
+        getattr(settings, "TESTING", False)
+        or not conf.profile_enabled()
+        or conf.storage_kind() != "object"
+    ):
         # The test settings provision nothing at test-database creation; tests call this directly.
         return None
     result = reconcile(timeout=BOOTSTRAP_TIMEOUT_SECONDS, wait_for_storage=True)
