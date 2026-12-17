@@ -948,7 +948,14 @@ function ReadyDashboard({
   // views by their pictures and questions, the measures by group, and the
   // sorts named by the measure and the compare.
   const groupings = lensOptions(lenses, config);
-  const views = viewMenu(options, counted, counted.many === "calls");
+  // The live Heatmap crosses requests with failures on the two built-in
+  // groupings, as Results draws it.
+  const views = viewMenu(
+    options,
+    counted,
+    counted.many === "calls",
+    ["want", "short"].includes(lensId) && crossesLenses(lenses, scope),
+  );
   const measureEntries = measureMenu(
     choices.isError ? null : choices.data,
     basic,

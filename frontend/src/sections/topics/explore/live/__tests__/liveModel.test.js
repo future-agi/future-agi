@@ -785,6 +785,15 @@ describe("the toolbar's menus", () => {
     ]);
   });
 
+  it("describes the Heatmap as requests against failures where it crosses them", () => {
+    const options = [{ id: "matrix", label: "Heatmap" }];
+    const words = { one: "session", many: "sessions" };
+    const [, plain] = viewMenu(options, words);
+    expect(plain.detail).toBe("Sessions per topic, day by day");
+    const [, crossed] = viewMenu(options, words, false, true);
+    expect(crossed.detail).toBe("Which requests hit which failures");
+  });
+
   it("lists the views under See your topics and Explore, by card title", () => {
     const menu = viewMenu(
       [

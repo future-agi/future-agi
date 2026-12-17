@@ -21,7 +21,7 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import OutcomeBar from "../OutcomeBars";
+import OutcomeBar, { OutcomeLegend } from "../OutcomeBars";
 import { topicsKeys } from "../api/topicsKeys";
 import { topicRetry } from "../api/topicApi";
 import { topicListName, topicSessionsLink } from "../topicSessionsLink";
@@ -44,6 +44,15 @@ const OUTCOME_WORDS = {
   unresolved: "Unresolved",
   unclear: "Unclear",
 };
+
+const isOther = (item) =>
+  !item?.topic_id || String(item?.name ?? "").trim().toLowerCase() === "other";
+
+/** The items in their order, the catch-all Other moved last. */
+const lastOther = (items) => [
+  ...items.filter((item) => !isOther(item)),
+  ...items.filter(isOther),
+];
 
 const post = (path, body, signal) =>
   axios
@@ -161,6 +170,17 @@ function PairDrawer({ scope, pair, units, unit, topicPath, onClose, labels }) {
               max={data.sessions || 1}
               labels={labels}
             />
+            <OutcomeLegend
+              topics={[
+                {
+                  name: title,
+                  sessions: data.sessions || 0,
+                  outcomes: data.outcomes,
+                },
+              ]}
+              live
+              labels={labels}
+            />
           </Stack>
           <Stack gap={1}>
             <Typography variant="s1" color="text.secondary">
@@ -256,11 +276,20 @@ export default function LiveCrossView({
   const query = useCross(scope);
   const [pair, setPair] = useState(null);
   const data = query.data;
-  const rows = data?.rows ?? [];
-  const cols = data?.cols ?? [];
   const byPair = new Map(
     (data?.cells ?? []).map((cell) => [`${cell.row}|${cell.col}`, cell]),
   );
+  // A request with no cell over the floor is counted in the footer ("N
+  // requests: no standout"), not drawn as an empty row. The catch-all Other
+  // sits last on both axes.
+  const standsOut = (row) =>
+    (data?.cells ?? []).some(
+      (cell) => cell.row === row.topic_id && cell.share_of_row >= MIN_SHARE,
+    );
+  const rows = lastOther(
+    (data?.rows ?? []).filter((row) => row.topic_id && standsOut(row)),
+  );
+  const cols = lastOther(data?.cols ?? []);
   const named = (data?.cells ?? []).filter((cell) => cell.row != null);
   const top = Math.max(0.01, ...named.map((cell) => cell.share_of_row));
   const rowOf = new Map(rows.map((row) => [row.topic_id, row]));
@@ -298,9 +327,37 @@ export default function LiveCrossView({
       component="section"
       aria-label="Which requests hit which failures"
     >
-      <Typography variant="s1" color="text.secondary">
-        {CAPTION}
-      </Typography>
+      <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
+        <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
+          {CAPTION}
+        </Typography>
+        {/* How dark a cell is: a small part of the request to a big one. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.75}
+          data-testid="cross-legend"
+        >
+          <Typography variant="s3" color="text.secondary">
+            Small
+          </Typography>
+          {[0.15, 0.4, 0.72].map((strength) => (
+            <Box
+              key={strength}
+              aria-hidden="true"
+              sx={{
+                width: 14,
+                height: 10,
+                borderRadius: "2px",
+                bgcolor: (theme) => alpha(theme.palette.error.main, strength),
+              }}
+            />
+          ))}
+          <Typography variant="s3" color="text.secondary">
+            Big
+          </Typography>
+        </Stack>
+      </Stack>
       {(data.top_pairs ?? []).length > 0 && (
         <Box
           sx={{
@@ -312,32 +369,73 @@ export default function LiveCrossView({
             },
           }}
         >
-          {data.top_pairs.slice(0, 3).map((cell) => (
-            <ButtonBase
-              key={`${cell.row}|${cell.col}`}
-              onClick={() => open(cell)}
-              data-testid="cross-tile"
-              sx={{
-                p: 1.5,
-                display: "block",
-                textAlign: "left",
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: "8px",
-                "&:hover,&.Mui-focusVisible": { bgcolor: "action.hover" },
-              }}
-            >
-              <Typography variant="m1" sx={{ fontWeight: 600 }}>
-                {formatCount(cell.sessions)} {units}
-              </Typography>
-              <Typography variant="s1" noWrap>
-                {rowOf.get(cell.row)?.name} × {colOf.get(cell.col)?.name}
-              </Typography>
-              <Typography variant="s1" color="error.main">
-                {formatPercent(cell.share_of_row)}
-              </Typography>
-            </ButtonBase>
-          ))}
+          {data.top_pairs.slice(0, 3).map((cell) => {
+            const name = `${rowOf.get(cell.row)?.name} × ${colOf.get(cell.col)?.name}`;
+            const share = Math.max(0, Math.min(1, cell.share_of_row || 0));
+            return (
+              <ButtonBase
+                key={`${cell.row}|${cell.col}`}
+                onClick={() => open(cell)}
+                data-testid="cross-tile"
+                sx={{
+                  p: 1.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 0.75,
+                  textAlign: "left",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "8px",
+                  "&:hover,&.Mui-focusVisible": { bgcolor: "action.hover" },
+                }}
+              >
+                <Stack direction="row" alignItems="baseline" gap={0.5}>
+                  <Typography
+                    component="span"
+                    variant="m1"
+                    sx={{ fontWeight: 600 }}
+                  >
+                    {formatCount(cell.sessions)}
+                  </Typography>
+                  <Typography
+                    component="span"
+                    variant="s3"
+                    color="text.secondary"
+                  >
+                    {units}
+                  </Typography>
+                </Stack>
+                <Typography component="div" variant="s1" noWrap title={name}>
+                  {name}
+                </Typography>
+                <Stack direction="row" alignItems="center" gap={1}>
+                  <Box
+                    aria-hidden="true"
+                    sx={{
+                      flex: 1,
+                      height: 6,
+                      borderRadius: "3px",
+                      bgcolor: "action.hover",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <Box
+                      data-testid="cross-tile-bar"
+                      sx={{
+                        width: `${Math.round(share * 1000) / 10}%`,
+                        height: "100%",
+                        bgcolor: "error.main",
+                      }}
+                    />
+                  </Box>
+                  <Typography component="span" variant="s3" color="error.main">
+                    {formatPercent(cell.share_of_row)}
+                  </Typography>
+                </Stack>
+              </ButtonBase>
+            );
+          })}
         </Box>
       )}
       <Box sx={{ overflowX: "auto" }}>

@@ -164,14 +164,22 @@ export function overviewCall(params, host = "") {
 /**
  * The View menu: "See your topics" (each picture with its icon and what it
  * shows), then "Explore" (each view by its card's title). `options` are the
- * views the page offers; `voice` names Spend by call time.
+ * views the page offers; `voice` names Spend by call time; `crossed` says
+ * the Heatmap draws requests against failures on this grouping.
  */
-export function viewMenu(options, words = { many: "sessions" }, voice = false) {
+export function viewMenu(
+  options,
+  words = { many: "sessions" },
+  voice = false,
+  crossed = false,
+) {
   const explore = new Map(DIAGNOSTICS.map((d) => [d.id, d]));
   const pictures = options.filter((o) => !explore.has(o.id));
   const views = options.filter((o) => explore.has(o.id));
   const line = (o) => {
     const [icon, detail] = VIEW_LINES[o.id] ?? [];
+    if (crossed && o.id === "matrix")
+      return { ...o, icon, detail: "Which requests hit which failures" };
     return { ...o, icon, detail: detail ? inWords(detail, words) : o.detail };
   };
   const card = (o) => {
