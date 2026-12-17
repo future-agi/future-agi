@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "e086236dfa7edb925309b5824933e56dfa3eb2300872033dd2b1d73abe4a73f5",
-      "after_sha256": "116ba5edcd428a984057aa0b0ef06de8d53f1da25ddb1da858382664274f8c7a",
+      "before_sha256": "116ba5edcd428a984057aa0b0ef06de8d53f1da25ddb1da858382664274f8c7a",
+      "after_sha256": "ce3fa91251564761afd36b9cbf315629a23f7929a64cb8cee67689987d16c2d6",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,9 +725,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No statement changes; the single DROP DATABASE statement is untouched. migrate_and_seed returns no fingerprint when an advisory step fails so the next boot reruns migrate and seeds, and a known-migrations check runs first. No ClickHouse schema or data change.",
+        "mitigation": "No ClickHouse schema or step change. Only adds startup_detail() and phase_message(): on an ImproperlyConfigured failure the retrying phase of the /health/ placeholder and status.json carry the refusal's first line, capped at 300 characters with environment values redacted. Rollback: revert file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "review": "https://github.com/future-agi/future-agi/pull/10098#discussion_r4926959859",
         "large_volume_rehearsal": true
       }
     },

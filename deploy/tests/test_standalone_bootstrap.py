@@ -118,6 +118,10 @@ class BaseCommand:
     """Django's, for bootstrap_install's Command."""
 
 
+class ImproperlyConfigured(Exception):
+    """Django's; settings raise it to refuse a configuration."""
+
+
 class FakeStack:
     """Postgres (through Django), ClickHouse and Temporal as the bootstrap
     sees them. ``log`` is the ordered record of what the bootstrap did."""
@@ -352,6 +356,9 @@ class FakeStack:
                 post_migrate=SimpleNamespace(connect=self.post_migrate_connect),
             ),
             "django.core": package("django.core"),
+            "django.core.exceptions": package(
+                "django.core.exceptions", ImproperlyConfigured=ImproperlyConfigured
+            ),
             "django.core.management": package(
                 "django.core.management", call_command=self.call_command
             ),
@@ -1172,6 +1179,34 @@ class EntryPointTest(unittest.TestCase):
     def test_an_unexpected_error_prints_its_traceback_and_retries(self):
         self.stack.setup_error = KeyError("SECRET_KEY")
         self.assert_retried_with_a_traceback("KeyError: 'SECRET_KEY'")
+        # Only a configuration refusal is shown; other errors stay in the log.
+        self.assertEqual(self.status()["message"], bootstrap.PHASES["retrying"])
+
+    def test_a_refused_configuration_is_named_on_the_starting_status(self):
+        # Stripe billing on, the mode's webhook signing secret missing: the
+        # settings refusal names the variable to set.
+        key = "sk_test_" + "planted0value0for0the0redaction0check"
+        refusal = (
+            "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
+            "Stripe webhook events cannot be verified without the signing "
+            "secret for the key's mode"
+        )
+        self.env["STRIPE_SECRET_KEY"] = key
+        self.stack.setup_error = ImproperlyConfigured(f"{refusal} (got {key})")
+
+        code, out, err = self.run_script()
+
+        self.assertEqual(code, 1)
+        self.assertIn("Traceback (most recent call last)", err)
+        self.assertEqual(out.splitlines()[-1], "[bootstrap] retrying in 30s")
+        status = self.status()
+        self.assertEqual(status["phase"], "retrying")
+        self.assertIn(bootstrap.PHASES["retrying"], status["message"])
+        self.assertIn(f"Configuration error: {refusal}", status["message"])
+        self.assertIn("(got [redacted])", status["message"])
+        self.assertNotIn(key, status["message"])
+        self.assertFalse((self.data / ".bootstrap-ok").exists())
+        self.execv.assert_not_called()
 
     def test_a_step_calling_sys_exit_is_a_failed_attempt_not_an_exit(self):
         self.stack.command_errors["migrate"] = SystemExit(0)
