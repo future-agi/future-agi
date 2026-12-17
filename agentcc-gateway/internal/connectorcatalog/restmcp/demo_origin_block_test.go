@@ -214,15 +214,24 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 
-	// Active spec-backed REST apps with host_selector compile with their declared host header.
+	// Active REST apps with host_selector (spec-backed and hand-curated) compile
+	// with their declared host header.
 	for slug, wantHeader := range map[string]string{
 		"activecampaign": "X-ActiveCampaign-URL",
+		"auth0":          "X-Auth0-Tenant-URL",
+		"confluence":     "X-Confluence-Site-URL",
+		"elasticsearch":  "X-Elasticsearch-URL",
+		"ghost-cms":      "X-Ghost-Site-URL",
+		"jira":           "X-Jira-Site-URL",
 		"mailgun":        "X-Mailgun-API-URL",
+		"metabase":       "X-Metabase-URL",
+		"okta":           "X-Okta-Domain-URL",
 		"shopify":        "X-Shopify-Shop-URL",
+		"woocommerce":    "X-WooCommerce-Store-URL",
 	} {
 		compiled := byID[slug]
 		if compiled == nil {
-			t.Fatalf("missing compiled spec-backed REST app %s", slug)
+			t.Fatalf("missing compiled active REST app %s", slug)
 		}
 		if compiled.cred == nil || compiled.cred.host == nil {
 			t.Fatalf("%s: expected host_selector on compiled credentialSpec", slug)
@@ -231,14 +240,17 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 			t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, wantHeader)
 		}
 	}
+	if byID["azure-devops"] == nil {
+		t.Fatalf("missing compiled active REST app azure-devops")
+	}
 
-	// Unbacked template REST apps are sunset and excluded from compiled active REST apps.
+	// All 18 unbacked template REST apps are sunset and excluded from compiled active REST apps.
 	for _, slug := range []string{
-		"harbor-registry", "prometheus-api", "backstage-spotify",
-		"orthanc-dicom", "moodle-lms", "akeneo",
-		"jenkins", "discourse", "coder-workspaces", "forgejo",
-		"finix", "marqeta",
-		"brave-search", "openweather", "sec-edgar", "serper",
+		"akeneo", "argocd", "backstage-spotify", "coder-workspaces",
+		"dev-to", "discourse", "finix", "forgejo", "gitea",
+		"harbor-registry", "jenkins", "marqeta", "moodle-lms",
+		"openweather", "orthanc-dicom", "prometheus-api",
+		"sec-edgar", "worldpay",
 	} {
 		if byID[slug] != nil {
 			t.Errorf("sunset unbacked template REST app %s must not be compiled as active", slug)
@@ -265,75 +277,39 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 
-	// Managed bearer fallback maps Authorization: Bearer <platform_key> to the REST
-	// provider's API-key header when an active managed sibling provider is present.
-	managedCat := &manifest.Catalog{
-		Apps: []*manifest.App{{
-			ID:     "acme-search",
-			Name:   "Acme Search",
-			Vendor: manifest.Vendor{Name: "Acme", Domains: []string{"acme.test"}},
-			Providers: []*manifest.Provider{
-				{
-					App:       "acme-search",
-					ID:        "futureagi-rest",
-					Kind:      manifest.KindREST,
-					Transport: manifest.Transport{Kind: "http", URL: "https://{connectorsHost}/acme-search/mcp", Variant: "streamable"},
-					Lifecycle: manifest.ProviderLifecycle{Status: "active"},
-					Auth: manifest.Auth{
-						Kind: manifest.AuthAPIKey,
-						CredentialParts: []manifest.CredentialPart{
-							{In: "header", Name: "X-API-Key", Secret: true},
-						},
-					},
-					Tools: manifest.Tools{
-						Source: manifest.ToolsOperations,
-						Items: []manifest.Tool{{
-							Name:        "search",
-							Title:       "Search",
-							Description: "Search Acme.",
-							Operation:   &manifest.Operation{Method: "GET", Path: "/v1/search"},
-							InputSchema: []byte(`{"type":"object","x-origin":"https://api.acme.test","properties":{},"additionalProperties":false}`),
-						}},
-					},
-				},
-				{
-					App:       "acme-search",
-					ID:        "managed",
-					Kind:      manifest.KindREST,
-					Transport: manifest.Transport{Kind: "http", URL: "https://{connectorsHost}/acme-search/mcp", Variant: "streamable"},
-					Lifecycle: manifest.ProviderLifecycle{Status: "active"},
-					Auth: manifest.Auth{
-						Kind:   manifest.AuthManagedVendor,
-						Verify: &manifest.Verify{Tool: "search"},
-					},
-					Tools: manifest.Tools{
-						Source: manifest.ToolsOperations,
-						Items: []manifest.Tool{{
-							Name:        "search",
-							Title:       "Search",
-							Description: "Search Acme.",
-							Operation:   &manifest.Operation{Method: "GET", Path: "/v1/search"},
-							InputSchema: []byte(`{"type":"object","x-origin":"https://api.acme.test","properties":{},"additionalProperties":false}`),
-						}},
-					},
-				},
-			},
-		}},
-	}
-	managedApps, err := Compile(managedCat)
-	if err != nil || len(managedApps) != 1 {
-		t.Fatalf("Compile(managedCat) = (%d apps, %v), want 1 app", len(managedApps), err)
-	}
-	if !managedApps[0].cred.managedBearerFallback {
-		t.Fatalf("compiled acme-search missing managedBearerFallback")
-	}
-	req := httptest.NewRequest(http.MethodPost, "https://connectors.test/acme-search/mcp", nil)
-	req.Header.Set("Authorization", "Bearer fagi-platform-key-fixture")
-	cred, ch := managedApps[0].cred.extract(req)
-	if ch != nil || cred == nil {
-		t.Fatalf("acme-search managed bearer extract failed: ch=%+v", ch)
-	}
-	if got := cred.header.Get("X-API-Key"); got != "fagi-platform-key-fixture" {
-		t.Errorf("acme-search mapped managed bearer to X-API-Key=%q, want platform key", got)
+	// Active REST managed providers (brave-search/managed@1.0.1 and serper/managed@1.0.1)
+	// compile from the embedded catalog and map Authorization: Bearer <platform_key>
+	// to the REST provider's API-key header.
+	for slug, want := range map[string]struct {
+		header     string
+		verifyTool string
+	}{
+		"brave-search": {header: "X-Subscription-Token", verifyTool: "web_search"},
+		"serper":       {header: "X-API-KEY", verifyTool: "search_google_web"},
+	} {
+		appRec := cat.Records.App(slug)
+		if appRec == nil || appRec.Provider("managed") == nil {
+			t.Fatalf("embedded catalog missing %s/managed provider", slug)
+		}
+		mp := appRec.Provider("managed")
+		if mp.Lifecycle.Status != "active" || mp.Version != "1.0.1" {
+			t.Fatalf("embedded catalog %s/managed = (%s, %s), want (active, 1.0.1)", slug, mp.Lifecycle.Status, mp.Version)
+		}
+		if mp.Auth.Verify == nil || mp.Auth.Verify.Tool != want.verifyTool {
+			t.Fatalf("embedded catalog %s/managed verify.tool = %+v, want %q", slug, mp.Auth.Verify, want.verifyTool)
+		}
+		compiled := byID[slug]
+		if compiled == nil || !compiled.cred.managedBearerFallback {
+			t.Fatalf("compiled %s missing managedBearerFallback", slug)
+		}
+		req := httptest.NewRequest(http.MethodPost, "https://connectors.test/"+slug+"/mcp", nil)
+		req.Header.Set("Authorization", "Bearer fagi-platform-key-fixture")
+		cred, ch := compiled.cred.extract(req)
+		if ch != nil || cred == nil {
+			t.Fatalf("%s managed bearer extract failed: ch=%+v", slug, ch)
+		}
+		if got := cred.header.Get(want.header); got != "fagi-platform-key-fixture" {
+			t.Errorf("%s mapped managed bearer to %s=%q, want platform key", slug, want.header, got)
+		}
 	}
 }

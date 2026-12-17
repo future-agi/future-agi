@@ -697,6 +697,9 @@ def test_rest_connectors_report_runtime_reason_and_unlock_with_env(
 @pytest.mark.parametrize(
     ("app_id", "tenant_label"),
     [
+        ("okta", "Okta domain URL"),
+        ("jira", "Jira site URL"),
+        ("confluence", "Confluence site URL"),
         ("activecampaign", "API URL"),
         ("mailgun", "Region"),
         ("shopify", "Shop domain"),
@@ -737,11 +740,11 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
 @pytest.mark.parametrize(
     "sunset_app_id",
     [
-        "okta",
-        "jira",
-        "confluence",
-        "brave-search",
         "harbor-registry",
+        "openweather",
+        "sec-edgar",
+        "akeneo",
+        "finix",
         "abacum",
     ],
 )

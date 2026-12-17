@@ -58,8 +58,8 @@ func TestAll2235Tools_SchemaValidityAndUniqueness(t *testing.T) {
 	if cat.Bundle.ConnectorCount < 2048 {
 		t.Fatalf("ConnectorCount = %d, want >= 2048", cat.Bundle.ConnectorCount)
 	}
-	if cat.Bundle.ToolCount < 350 || len(cat.tools) != cat.Bundle.ToolCount {
-		t.Fatalf("tool count = %d (bundle %d), want >= 350 spec-backed tools and exact match", len(cat.tools), cat.Bundle.ToolCount)
+	if cat.Bundle.ToolCount < 500 || len(cat.tools) != cat.Bundle.ToolCount {
+		t.Fatalf("tool count = %d (bundle %d), want >= 500 validated tools and exact match", len(cat.tools), cat.Bundle.ToolCount)
 	}
 
 	seenFullNames := make(map[string]bool, len(cat.tools))
@@ -232,8 +232,8 @@ func TestAll2235Tools_ZeroClonedTemplatesJaccard(t *testing.T) {
 		sets = append(sets, connToolSet{slug: conn.Slug, ids: ids})
 	}
 
-	if len(sets) < 25 {
-		t.Fatalf("native-API connectors with tools = %d, want >= 25 spec-backed REST connectors", len(sets))
+	if len(sets) < 35 {
+		t.Fatalf("native-API connectors with tools = %d, want >= 35 validated REST connectors", len(sets))
 	}
 
 	maxJaccard := 0.0
@@ -317,8 +317,8 @@ func TestAll2235Tools_BM25SearchDiscoverability(t *testing.T) {
 		if res.TokenReductionPct < minReduction {
 			minReduction = res.TokenReductionPct
 		}
-		if res.TokenReductionPct < 85.0 {
-			t.Errorf("tool %q BM25 TokenReductionPct = %.4f%%, want >= 85.0%%", it.FullName, res.TokenReductionPct)
+		if res.TokenReductionPct < 88.0 {
+			t.Errorf("tool %q BM25 TokenReductionPct = %.4f%%, want >= 88.0%%", it.FullName, res.TokenReductionPct)
 		}
 		found := false
 		for idx, hit := range res.Results {
@@ -373,10 +373,11 @@ func TestAll2235Tools_BM25SearchDiscoverability(t *testing.T) {
 		{"google calendar list events", "google-calendar", ""},
 		{"google drive list files", "google-drive", ""},
 		{"spotify search tracks playlists", "spotify", ""},
+		{"okta list users", "okta", ""},
+		{"jira issue project", "jira", ""},
+		{"woocommerce list products", "woocommerce", ""},
+		{"brave search web", "brave-search", ""},
 		{"activecampaign list contacts", "activecampaign", ""},
-		{"clockify list workspaces projects", "clockify", ""},
-		{"printify list shops products", "printify", ""},
-		{"shipengine list carriers rates", "shipengine", ""},
 	}
 	for _, tc := range curated {
 		res := cat.SearchTools(SearchRequest{Query: tc.intent, TopK: 5})

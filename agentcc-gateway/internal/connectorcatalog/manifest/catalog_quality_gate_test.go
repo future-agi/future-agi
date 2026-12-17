@@ -52,8 +52,8 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 			}
 		}
 	}
-	if activeREST < 25 {
-		t.Fatalf("expected >= 25 spec-backed active REST providers, got %d", activeREST)
+	if activeREST < 39 {
+		t.Fatalf("expected >= 39 active REST providers (26 spec-backed + 13 hand-curated), got %d", activeREST)
 	}
 
 	for _, mustBeSunset := range []string{
@@ -69,32 +69,21 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 		"adobe-workfront",
 		"akeneo",
 		"argocd",
-		"auth0",
-		"azure-devops",
 		"backstage-spotify",
-		"brave-search",
 		"coder-workspaces",
-		"confluence",
 		"dev-to",
 		"discourse",
-		"elasticsearch",
 		"finix",
 		"forgejo",
-		"ghost-cms",
 		"gitea",
 		"harbor-registry",
 		"jenkins",
-		"jira",
 		"marqeta",
-		"metabase",
 		"moodle-lms",
-		"okta",
 		"openweather",
 		"orthanc-dicom",
 		"prometheus-api",
 		"sec-edgar",
-		"serper",
-		"woocommerce",
 		"worldpay",
 	} {
 		app := cat.Records.App(mustBeSunset)
@@ -112,17 +101,29 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 	}
 
 	for _, mustBeActive := range []string{
-		"activecampaign", "adyen", "clockify", "discord",
+		"activecampaign", "adyen", "auth0", "azure-devops", "brave-search",
+		"clockify", "confluence", "discord", "elasticsearch", "ghost-cms",
 		"gmail", "google-calendar", "google-docs", "google-drive",
 		"google-meet", "google-sheets", "google-slides", "google-tasks",
-		"line", "mailgun", "mailjet",
+		"jira", "line", "mailgun", "mailjet", "metabase",
 		"microsoft-excel", "microsoft-onedrive", "microsoft-outlook",
 		"microsoft-sharepoint", "microsoft-teams",
-		"openai", "printify", "sendgrid", "shipengine", "shopify", "spotify",
+		"okta", "openai", "printify", "sendgrid", "serper",
+		"shipengine", "shopify", "spotify", "woocommerce",
 	} {
 		app := cat.Records.App(mustBeActive)
 		if app == nil || app.Lifecycle.Status != "active" {
-			t.Errorf("expected spec-backed app %q to be active in shipped catalog", mustBeActive)
+			t.Errorf("expected REST app %q to be active in shipped catalog", mustBeActive)
+		}
+	}
+	for _, managedApp := range []string{"brave-search", "serper"} {
+		app := cat.Records.App(managedApp)
+		if app == nil {
+			t.Fatalf("missing managed app %q in shipped catalog", managedApp)
+		}
+		mp := app.Provider("managed")
+		if mp == nil || mp.Lifecycle.Status != "active" || mp.Version != "1.0.1" {
+			t.Errorf("expected %s/managed@1.0.1 to remain active, got %+v", managedApp, mp)
 		}
 	}
 
@@ -144,8 +145,8 @@ func TestShippedCatalogRESTProvidersSatisfyHostKindSpecAndLivenessGates(t *testi
 				if p.Kind != manifest.KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == manifest.StatusTest {
 					continue
 				}
-				if !p.HasSpecFixture() {
-					t.Errorf("active REST provider %s/%s lacks a pinned spec under fixtures/spec/", app.ID, p.ID)
+				if !p.HasSpecBacking() {
+					t.Errorf("active REST provider %s/%s lacks a tools.yaml overlay or pinned spec under fixtures/spec/", app.ID, p.ID)
 				}
 				if p.Tools.Generated != "" && !p.HasToolsOverlay() {
 					t.Errorf("active REST provider %s/%s declares tools.generated without tools.yaml", app.ID, p.ID)
