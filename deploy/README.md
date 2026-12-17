@@ -867,6 +867,10 @@ them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 (on) or `0`/`false` (off). They turn the Omega pages and the **Agent
 infrastructure** sidebar group on or off.
 
+## Omega product rollout admission
+
+Self-hosted installs that customize per-organization Omega product admission (`console`, `sandboxes`, `deployments`, `studio_tab`, `hub`) use the shell-free `omega_rollout` workflow (`grant-operator`, `resolve-org --email`, and `allow ... --cohort staff --reason`) documented in [`INSTALLATION.md`](../INSTALLATION.md#sandboxes-on-omega-ee-optional).
+
 ## Resource sizing
 
 | Service         | RAM        | CPU           |
