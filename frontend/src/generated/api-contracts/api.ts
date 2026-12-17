@@ -274,6 +274,9 @@ import type {
   AgentccShadowResultsList200,
   AgentccShadowResultsListParams,
   AgentccSpendSummaryListParams,
+  AgentccToolCallDetailResponseApi,
+  AgentccToolCallExportResponseApi,
+  AgentccToolCallListResponseApi,
   AgentccWebhookApi,
   AgentccWebhookEventApi,
   AgentccWebhookEventsList200,
@@ -1186,6 +1189,8 @@ import type {
   MCPRegistryListResponseApi,
   MCPRegistryPatchRequestApi,
   MCPRegistryResponseApi,
+  MCPRunGuardStateApi,
+  MCPRunStopRequestApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -19060,6 +19065,419 @@ export const agentccMcpAnalyticsList = async (
 ): Promise<agentccMcpAnalyticsListResponse> => {
   return apiMutator<agentccMcpAnalyticsListResponse>(
     getAgentccMcpAnalyticsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRunsGuardListResponse200 = {
+  data: MCPRunGuardStateApi;
+  status: 200;
+};
+
+export type agentccMcpRunsGuardListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRunsGuardListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRunsGuardListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRunsGuardListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpRunsGuardListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 502>;
+};
+
+export type agentccMcpRunsGuardListResponseSuccess =
+  agentccMcpRunsGuardListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRunsGuardListResponseError = (
+  | agentccMcpRunsGuardListResponse400
+  | agentccMcpRunsGuardListResponse403
+  | agentccMcpRunsGuardListResponse404
+  | agentccMcpRunsGuardListResponse502
+  | agentccMcpRunsGuardListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRunsGuardListResponse =
+  | agentccMcpRunsGuardListResponseSuccess
+  | agentccMcpRunsGuardListResponseError;
+
+export const getAgentccMcpRunsGuardListUrl = (runId: string) => {
+  return `/agentcc/mcp/runs/${runId}/guard/`;
+};
+
+export const agentccMcpRunsGuardList = async (
+  runId: string,
+  options?: RequestInit,
+): Promise<agentccMcpRunsGuardListResponse> => {
+  return apiMutator<agentccMcpRunsGuardListResponse>(
+    getAgentccMcpRunsGuardListUrl(runId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRunsResumeCreateResponse200 = {
+  data: MCPRunGuardStateApi;
+  status: 200;
+};
+
+export type agentccMcpRunsResumeCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRunsResumeCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRunsResumeCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRunsResumeCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpRunsResumeCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpRunsResumeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 502 | 503>;
+};
+
+export type agentccMcpRunsResumeCreateResponseSuccess =
+  agentccMcpRunsResumeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRunsResumeCreateResponseError = (
+  | agentccMcpRunsResumeCreateResponse400
+  | agentccMcpRunsResumeCreateResponse403
+  | agentccMcpRunsResumeCreateResponse404
+  | agentccMcpRunsResumeCreateResponse502
+  | agentccMcpRunsResumeCreateResponse503
+  | agentccMcpRunsResumeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRunsResumeCreateResponse =
+  | agentccMcpRunsResumeCreateResponseSuccess
+  | agentccMcpRunsResumeCreateResponseError;
+
+export const getAgentccMcpRunsResumeCreateUrl = (runId: string) => {
+  return `/agentcc/mcp/runs/${runId}/resume/`;
+};
+
+export const agentccMcpRunsResumeCreate = async (
+  runId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRunsResumeCreateResponse> => {
+  return apiMutator<agentccMcpRunsResumeCreateResponse>(
+    getAgentccMcpRunsResumeCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRunsStopCreateResponse200 = {
+  data: MCPRunGuardStateApi;
+  status: 200;
+};
+
+export type agentccMcpRunsStopCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRunsStopCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRunsStopCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRunsStopCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccMcpRunsStopCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpRunsStopCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 502 | 503>;
+};
+
+export type agentccMcpRunsStopCreateResponseSuccess =
+  agentccMcpRunsStopCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRunsStopCreateResponseError = (
+  | agentccMcpRunsStopCreateResponse400
+  | agentccMcpRunsStopCreateResponse403
+  | agentccMcpRunsStopCreateResponse404
+  | agentccMcpRunsStopCreateResponse502
+  | agentccMcpRunsStopCreateResponse503
+  | agentccMcpRunsStopCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRunsStopCreateResponse =
+  | agentccMcpRunsStopCreateResponseSuccess
+  | agentccMcpRunsStopCreateResponseError;
+
+export const getAgentccMcpRunsStopCreateUrl = (runId: string) => {
+  return `/agentcc/mcp/runs/${runId}/stop/`;
+};
+
+export const agentccMcpRunsStopCreate = async (
+  runId: string,
+  mCPRunStopRequestApi: MCPRunStopRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRunsStopCreateResponse> => {
+  return apiMutator<agentccMcpRunsStopCreateResponse>(
+    getAgentccMcpRunsStopCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPRunStopRequestApi),
+    },
+  );
+};
+
+export type agentccMcpToolCallsListResponse200 = {
+  data: AgentccToolCallListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpToolCallsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpToolCallsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpToolCallsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpToolCallsListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpToolCallsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 503>;
+};
+
+export type agentccMcpToolCallsListResponseSuccess =
+  agentccMcpToolCallsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpToolCallsListResponseError = (
+  | agentccMcpToolCallsListResponse400
+  | agentccMcpToolCallsListResponse403
+  | agentccMcpToolCallsListResponse404
+  | agentccMcpToolCallsListResponse503
+  | agentccMcpToolCallsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpToolCallsListResponse =
+  | agentccMcpToolCallsListResponseSuccess
+  | agentccMcpToolCallsListResponseError;
+
+export const getAgentccMcpToolCallsListUrl = () => {
+  return `/agentcc/mcp/tool-calls/`;
+};
+
+export const agentccMcpToolCallsList = async (
+  options?: RequestInit,
+): Promise<agentccMcpToolCallsListResponse> => {
+  return apiMutator<agentccMcpToolCallsListResponse>(
+    getAgentccMcpToolCallsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpToolCallsExportListResponse200 = {
+  data: AgentccToolCallExportResponseApi;
+  status: 200;
+};
+
+export type agentccMcpToolCallsExportListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpToolCallsExportListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpToolCallsExportListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpToolCallsExportListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpToolCallsExportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 503>;
+};
+
+export type agentccMcpToolCallsExportListResponseSuccess =
+  agentccMcpToolCallsExportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpToolCallsExportListResponseError = (
+  | agentccMcpToolCallsExportListResponse400
+  | agentccMcpToolCallsExportListResponse403
+  | agentccMcpToolCallsExportListResponse404
+  | agentccMcpToolCallsExportListResponse503
+  | agentccMcpToolCallsExportListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpToolCallsExportListResponse =
+  | agentccMcpToolCallsExportListResponseSuccess
+  | agentccMcpToolCallsExportListResponseError;
+
+export const getAgentccMcpToolCallsExportListUrl = () => {
+  return `/agentcc/mcp/tool-calls/export/`;
+};
+
+/**
+ * The filters are the list's. Its columns are closed metadata
+(mcp_tool_call_export); an empty view answers 400 export_empty, a larger
+one export_too_large unless max_rows asks for the newest rows. The
+download is audited before it streams.
+ * @summary The filtered view as CSV or NDJSON, at most MAX_EXPORT_ROWS rows.
+ */
+export const agentccMcpToolCallsExportList = async (
+  options?: RequestInit,
+): Promise<agentccMcpToolCallsExportListResponse> => {
+  return apiMutator<agentccMcpToolCallsExportListResponse>(
+    getAgentccMcpToolCallsExportListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpToolCallsReadResponse200 = {
+  data: AgentccToolCallDetailResponseApi;
+  status: 200;
+};
+
+export type agentccMcpToolCallsReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpToolCallsReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpToolCallsReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpToolCallsReadResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpToolCallsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 503>;
+};
+
+export type agentccMcpToolCallsReadResponseSuccess =
+  agentccMcpToolCallsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpToolCallsReadResponseError = (
+  | agentccMcpToolCallsReadResponse400
+  | agentccMcpToolCallsReadResponse403
+  | agentccMcpToolCallsReadResponse404
+  | agentccMcpToolCallsReadResponse503
+  | agentccMcpToolCallsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpToolCallsReadResponse =
+  | agentccMcpToolCallsReadResponseSuccess
+  | agentccMcpToolCallsReadResponseError;
+
+export const getAgentccMcpToolCallsReadUrl = (id: string) => {
+  return `/agentcc/mcp/tool-calls/${id}/`;
+};
+
+export const agentccMcpToolCallsRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<agentccMcpToolCallsReadResponse> => {
+  return apiMutator<agentccMcpToolCallsReadResponse>(
+    getAgentccMcpToolCallsReadUrl(id),
     {
       ...options,
       method: "GET",

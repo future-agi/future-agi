@@ -376,6 +376,30 @@ class GatewayClient:
             },
         )
 
+    def get_run_guard(self, org_id: str, run_id: str):
+        """Read run-guard state for ``run_id`` under ``org_id``."""
+        return self._request(
+            "GET",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/guard",
+        )
+
+    def stop_run(self, org_id: str, run_id: str, *, reason: str | None = None):
+        """Stop ``run_id`` under ``org_id`` with an optional operator reason."""
+        body = {"reason": reason} if reason is not None else {}
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/stop",
+            json_body=body,
+        )
+
+    def resume_run(self, org_id: str, run_id: str):
+        """Resume ``run_id`` under ``org_id`` with a fresh tool-call allowance."""
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/resume",
+            json_body={},
+        )
+
     # --- Account Pools (Connected Accounts) ---
 
     def account_pools_request(

@@ -4497,6 +4497,277 @@ export interface MCPRegistryDeleteResponseApi {
   result: MCPRegistryDeleteResultApi;
 }
 
+export interface MCPRunGuardStateApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+}
+
+export interface MCPRunStopRequestApi {
+  /**
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9_.:-]{1,64}$
+   */
+  reason?: string;
+}
+
+export type AgentccToolCallApiGuardrail = { [key: string]: unknown };
+
+export type AgentccToolCallApiEvidence = { [key: string]: unknown };
+
+export interface AgentccToolCallApi {
+  readonly id?: number;
+  readonly organization?: string;
+  /** @minLength 1 */
+  readonly event_id?: string;
+  /** @minLength 1 */
+  readonly tool_call_id?: string;
+  /** @minLength 1 */
+  readonly request_id?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly ts_ms?: number;
+  readonly started_at?: string;
+  /** @minLength 1 */
+  readonly api_key_id?: string;
+  /** @minLength 1 */
+  readonly principal_kind?: string;
+  /** @minLength 1 */
+  readonly user_id?: string;
+  /** @minLength 1 */
+  readonly client_id?: string;
+  /** @minLength 1 */
+  readonly virtual_server_id?: string;
+  /** @minLength 1 */
+  readonly server_id?: string;
+  /** @minLength 1 */
+  readonly tool?: string;
+  /** @minLength 1 */
+  readonly upstream_tool?: string;
+  /** @minLength 1 */
+  readonly tool_revision?: string;
+  /** @minLength 1 */
+  readonly via?: string;
+  /** @minLength 1 */
+  readonly era?: string;
+  /** @minLength 1 */
+  readonly protocol_version?: string;
+  /** @minLength 1 */
+  readonly session_hash?: string;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_version?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_task_id?: string;
+  /** @minLength 1 */
+  readonly agent_trace_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  readonly agent_turn?: number;
+  /** @minLength 1 */
+  readonly agent_identity_source?: string;
+  /** @minLength 1 */
+  readonly session_id?: string;
+  /** @minLength 1 */
+  readonly outcome?: string;
+  /** @minLength 1 */
+  readonly denied_by?: string;
+  readonly is_error?: boolean;
+  /** @minLength 1 */
+  readonly error_class?: string;
+  /** @minLength 1 */
+  readonly error_origin?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_message?: string;
+  /** @minLength 1 */
+  readonly approval_id?: string;
+  readonly guardrail?: AgentccToolCallApiGuardrail;
+  readonly latency_ms?: number;
+  readonly upstream_latency_ms?: number;
+  readonly gateway_overhead_ms?: number;
+  readonly bytes_in?: number;
+  readonly bytes_out?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly credential_source?: string;
+  /** @minLength 1 */
+  readonly fallback_from?: string;
+  readonly upstream_cost_micros?: number;
+  readonly billed_cost_micros?: number;
+  readonly markup_micros?: number;
+  readonly markup_bps?: number;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  readonly dispatched?: boolean;
+  /** @minLength 1 */
+  readonly budget_scope?: string;
+  /** @minLength 1 */
+  readonly content_mode?: string;
+  readonly evidence?: AgentccToolCallApiEvidence;
+  readonly outcomes?: string;
+}
+
+export interface AgentccToolCallListResponseApi {
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  results: AgentccToolCallApi[];
+}
+
+export interface AgentccToolCallExportResponseApi {
+  /** @minLength 1 */
+  detail?: string;
+}
+
+export type AgentccToolCallDetailApiGuardrail = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiEvidence = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiArguments = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiResult = { [key: string]: unknown };
+
+export interface AgentccToolCallDetailApi {
+  readonly id?: number;
+  readonly organization?: string;
+  /** @minLength 1 */
+  readonly event_id?: string;
+  /** @minLength 1 */
+  readonly tool_call_id?: string;
+  /** @minLength 1 */
+  readonly request_id?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly ts_ms?: number;
+  readonly started_at?: string;
+  /** @minLength 1 */
+  readonly api_key_id?: string;
+  /** @minLength 1 */
+  readonly principal_kind?: string;
+  /** @minLength 1 */
+  readonly user_id?: string;
+  /** @minLength 1 */
+  readonly client_id?: string;
+  /** @minLength 1 */
+  readonly virtual_server_id?: string;
+  /** @minLength 1 */
+  readonly server_id?: string;
+  /** @minLength 1 */
+  readonly tool?: string;
+  /** @minLength 1 */
+  readonly upstream_tool?: string;
+  /** @minLength 1 */
+  readonly tool_revision?: string;
+  /** @minLength 1 */
+  readonly via?: string;
+  /** @minLength 1 */
+  readonly era?: string;
+  /** @minLength 1 */
+  readonly protocol_version?: string;
+  /** @minLength 1 */
+  readonly session_hash?: string;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_version?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_task_id?: string;
+  /** @minLength 1 */
+  readonly agent_trace_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  readonly agent_turn?: number;
+  /** @minLength 1 */
+  readonly agent_identity_source?: string;
+  /** @minLength 1 */
+  readonly session_id?: string;
+  /** @minLength 1 */
+  readonly outcome?: string;
+  /** @minLength 1 */
+  readonly denied_by?: string;
+  readonly is_error?: boolean;
+  /** @minLength 1 */
+  readonly error_class?: string;
+  /** @minLength 1 */
+  readonly error_origin?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_message?: string;
+  /** @minLength 1 */
+  readonly approval_id?: string;
+  readonly guardrail?: AgentccToolCallDetailApiGuardrail;
+  readonly latency_ms?: number;
+  readonly upstream_latency_ms?: number;
+  readonly gateway_overhead_ms?: number;
+  readonly bytes_in?: number;
+  readonly bytes_out?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly credential_source?: string;
+  /** @minLength 1 */
+  readonly fallback_from?: string;
+  readonly upstream_cost_micros?: number;
+  readonly billed_cost_micros?: number;
+  readonly markup_micros?: number;
+  readonly markup_bps?: number;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  readonly dispatched?: boolean;
+  /** @minLength 1 */
+  readonly budget_scope?: string;
+  /** @minLength 1 */
+  readonly content_mode?: string;
+  readonly evidence?: AgentccToolCallDetailApiEvidence;
+  readonly outcomes?: string;
+  readonly arguments?: AgentccToolCallDetailApiArguments;
+  readonly result?: AgentccToolCallDetailApiResult;
+}
+
+export interface AgentccToolCallDetailResponseApi {
+  status: boolean;
+  result: AgentccToolCallDetailApi;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
