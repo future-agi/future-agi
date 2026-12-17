@@ -143,7 +143,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showOpenComments",
             group: "Rows",
             label: "Show rows with open comments",
-            icon: "mdi:comment-outline",
+            icon: "solar:chat-round-line-linear",
             keywords: ["comments", "threads", "discussion"],
             run: showOpen,
             when: () => open > 0,
@@ -152,7 +152,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showMentions",
             group: "Rows",
             label: "Show rows that mention you",
-            icon: "mdi:at",
+            icon: "solar:user-id-linear",
             keywords: ["mentions", "@"],
             run: showMentions,
             when: () => mentions > 0,
@@ -161,7 +161,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showAssignedToMe",
             group: "Rows",
             label: "Show rows assigned to me",
-            icon: "mdi:account-arrow-right-outline",
+            icon: "solar:user-check-linear",
             keywords: ["assigned", "todo", "mine"],
             run: () => showAssigned("me", ASSIGNED_VIEW.me),
             when: () => (mine.data?.counts?.open ?? 0) > 0,
@@ -170,7 +170,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.assignSelected",
             group: "Rows",
             label: `Assign ${selected.toLocaleString("en-US")} selected row${selected === 1 ? "" : "s"}…`,
-            icon: "mdi:account-plus-outline",
+            icon: "solar:user-plus-linear",
             keywords: ["assign", "teammate", "due"],
             run: assignSelected,
             when: () => canAssign && selected > 0,
@@ -243,7 +243,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
         sx={{ ...linkSx, display: "inline-flex", alignItems: "center" }}
       >
         Assigned
-        <Iconify icon="eva:chevron-down-fill" width={14} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={14} />
       </Link>,
     );
 

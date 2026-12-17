@@ -62,7 +62,7 @@ export default function InputOutputSearch({ value, onChange }) {
                 onChange("");
               }}
             >
-              <Iconify icon="mingcute:close-line" width={14} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </InputAdornment>
         ) : undefined,
