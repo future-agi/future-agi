@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
 from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlpatterns
 from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
+from agentcc.urls_mcp_vendors import urlpatterns as mcp_vendors_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
@@ -112,6 +113,7 @@ urlpatterns = [
     ),
     *mcp_registry_urlpatterns,
     *connector_catalog_urlpatterns,
+    *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
     *router.urls,
 ]

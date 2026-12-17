@@ -688,6 +688,8 @@ type MCPServerOrgConfig struct {
 	CatalogRef           *string               `json:"catalog_ref,omitempty"`
 	URLVariables         map[string]string     `json:"url_variables,omitempty"`
 	PartValues           map[string]string     `json:"part_values,omitempty"`
+	ManagedByPlatform    *bool                 `json:"managed_by_platform,omitempty"`
+	BillingMode          *string               `json:"billing_mode,omitempty"`
 }
 
 type MCPGuardrailOrgConfig struct {

@@ -2497,6 +2497,18 @@
             "maxLength": 253,
             "pattern": "^[!-~]+$"
           }
+        },
+        "managed_by_platform": {
+          "type": "boolean",
+          "description": "Marks a platform-managed (Instant Managed) connector pushed by the control plane so the gateway supplies the platform vendor key and enforces managed tool credit billing."
+        },
+        "billing_mode": {
+          "type": "string",
+          "enum": [
+            "managed",
+            "byok"
+          ],
+          "description": "Billing mode for this MCP server (managed or byok)."
         }
       }
     },
@@ -4542,7 +4554,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "metadata_schema": {"$ref": "#/$defs/MetadataSchema"},
+        "metadata_schema": {
+          "$ref": "#/$defs/MetadataSchema"
+        },
         "providers": {
           "type": "object",
           "additionalProperties": {

@@ -712,6 +712,8 @@ class MCPServerOrgConfig(GatewayAdminContractModel):
     catalog_ref: str | None = Field(None, validation_alias=AliasChoices('catalog_ref', 'catalogRef'))
     url_variables: dict[str, Annotated[str, Field(min_length=1, max_length=253)]] | None = Field(None, validation_alias=AliasChoices('url_variables', 'urlVariables'))
     part_values: dict[str, Annotated[str, Field(min_length=1, max_length=253)]] | None = Field(None, validation_alias=AliasChoices('part_values', 'partValues'))
+    managed_by_platform: bool | None = Field(None, validation_alias=AliasChoices('managed_by_platform', 'managedByPlatform'))
+    billing_mode: Literal["managed", "byok"] | None = Field(None, validation_alias=AliasChoices('billing_mode', 'billingMode'))
 
 
 class MCPGuardrailOrgConfig(GatewayAdminContractModel):

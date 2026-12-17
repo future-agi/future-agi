@@ -327,6 +327,10 @@ class GatewayClient:
         params = {"org_id": str(org_id)} if org_id else None
         return self._request("GET", "/-/mcp/status", params=params)
 
+    def mcp_probe(self, payload):
+        """Probe an upstream MCP server through the gateway egress guard."""
+        return self._request("POST", "/-/mcp/probe", json_body=payload)
+
     def mcp_tools(self, org_id=None, vs=None):
         """Get registered MCP tools for an organization and optional virtual server."""
         params = {}
