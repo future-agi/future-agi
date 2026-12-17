@@ -899,7 +899,7 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover = table[last_index_processed or 0:]
+        leftover = table[last_index_processed or 0 :]
         leftover_compare_json = {
             "column_config": column_config,
             "table": leftover,
@@ -15142,7 +15142,7 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover = table[last_index_processed or 0:]
+            leftover = table[last_index_processed or 0 :]
             leftover_compare_json = {
                 "column_config": column_config,
                 "table": leftover,
