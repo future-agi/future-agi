@@ -47,7 +47,7 @@ def test_bootstrap_dataset_status_and_failure_reason_fields(
         failure_reason="Synthetic data generation failed.",
     )
     assert query(
-        f"SELECT status, failure_reason FROM {DATASET_TABLE} WHERE id = %s",
+        "SELECT status, failure_reason FROM model_hub_dataset WHERE id = %s",
         [dataset.id],
     ) == [("Failed", "Synthetic data generation failed.")]
 

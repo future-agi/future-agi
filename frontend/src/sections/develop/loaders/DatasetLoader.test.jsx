@@ -20,7 +20,7 @@ describe("DatasetLoader", () => {
 
     expect(
       screen.getByText(
-        "Something went wrong while generating synthetic data. Please click on configure rto re-generate or edit configuration",
+        "Something went wrong while generating synthetic data. Please click on configure to re-generate or edit configuration.",
       ),
     ).toBeInTheDocument();
   });
@@ -30,7 +30,7 @@ describe("DatasetLoader", () => {
 
     expect(
       screen.getByText(
-        "Something went wrong while generating synthetic data. Please click on configure rto re-generate or edit configuration",
+        "Something went wrong while generating synthetic data. Please click on configure to re-generate or edit configuration.",
       ),
     ).toBeInTheDocument();
   });
@@ -41,7 +41,7 @@ describe("DatasetLoader", () => {
     // Empty string is falsy, so fallback should be shown
     expect(
       screen.getByText(
-        "Something went wrong while generating synthetic data. Please click on configure rto re-generate or edit configuration",
+        "Something went wrong while generating synthetic data. Please click on configure to re-generate or edit configuration.",
       ),
     ).toBeInTheDocument();
   });
