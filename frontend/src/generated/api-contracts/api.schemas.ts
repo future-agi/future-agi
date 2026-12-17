@@ -4631,6 +4631,139 @@ export interface MCPProbeResponseApi {
   result: MCPProbeResultApi;
 }
 
+export type VendorBindingRequestApiVendor =
+  (typeof VendorBindingRequestApiVendor)[keyof typeof VendorBindingRequestApiVendor];
+
+export const VendorBindingRequestApiVendor = {
+  pipedream: "pipedream",
+  composio: "composio",
+} as const;
+
+export type VendorBindingRequestApiIdentityPolicy =
+  (typeof VendorBindingRequestApiIdentityPolicy)[keyof typeof VendorBindingRequestApiIdentityPolicy];
+
+export const VendorBindingRequestApiIdentityPolicy = {
+  member: "member",
+  member_or_asserted: "member_or_asserted",
+} as const;
+
+export type VendorBindingRequestApiEnvironment =
+  (typeof VendorBindingRequestApiEnvironment)[keyof typeof VendorBindingRequestApiEnvironment];
+
+export const VendorBindingRequestApiEnvironment = {
+  development: "development",
+  production: "production",
+} as const;
+
+export type VendorBindingRequestApiTools = { [key: string]: string[] };
+
+export interface VendorBindingRequestApi {
+  /**
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
+   */
+  server_id: string;
+  vendor: VendorBindingRequestApiVendor;
+  credential_id: string;
+  identity_policy?: VendorBindingRequestApiIdentityPolicy;
+  /** @pattern ^[A-Za-z0-9_-]{1,128}$ */
+  project_id?: string;
+  environment?: VendorBindingRequestApiEnvironment;
+  /** @pattern ^[a-z0-9_-]{1,100}$ */
+  app_slug?: string;
+  /** @maxItems 1 */
+  toolkits?: string[];
+  tools?: VendorBindingRequestApiTools;
+  enabled?: boolean;
+}
+
+export type VendorBindingResponseApiVendor =
+  (typeof VendorBindingResponseApiVendor)[keyof typeof VendorBindingResponseApiVendor];
+
+export const VendorBindingResponseApiVendor = {
+  pipedream: "pipedream",
+  composio: "composio",
+} as const;
+
+export interface VendorBindingResponseApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  vendor: VendorBindingResponseApiVendor;
+  enabled: boolean;
+}
+
+export interface VendorErrorResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message?: string;
+}
+
+export interface VendorBindingDisableRequestApi {
+  enabled: false;
+}
+
+export interface VendorBindingDisabledResponseApi {
+  id: string;
+  enabled: false;
+}
+
+export type VendorConnectionResponseApiSource =
+  (typeof VendorConnectionResponseApiSource)[keyof typeof VendorConnectionResponseApiSource];
+
+export const VendorConnectionResponseApiSource = {
+  member: "member",
+  asserted: "asserted",
+} as const;
+
+export type VendorConnectionResponseApiStatus =
+  (typeof VendorConnectionResponseApiStatus)[keyof typeof VendorConnectionResponseApiStatus];
+
+export const VendorConnectionResponseApiStatus = {
+  pending: "pending",
+  active: "active",
+  revoked: "revoked",
+  needs_reauth: "needs_reauth",
+} as const;
+
+export interface VendorConnectionResponseApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  vendor: string;
+  source: VendorConnectionResponseApiSource;
+  status?: VendorConnectionResponseApiStatus;
+  gateway_purge_pending?: boolean;
+  vendor_revoke_pending?: boolean;
+  /** @maxLength 16 */
+  vendor_revoke_outcome?: string;
+  readonly created_at?: string;
+}
+
+export interface VendorConnectionsListResponseApi {
+  connections: VendorConnectionResponseApi[];
+}
+
+export interface VendorConnectRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  binding?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  asserted_id?: string;
+}
+
+export interface VendorConnectResponseApi {
+  /** @minLength 1 */
+  connect_url: string;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -70571,6 +70704,26 @@ export type AgentccMcpCredentialsListParams = {
    * @maximum 200
    */
   limit?: number;
+};
+
+export type AgentccMcpVendorConnectionsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  connection_id?: string;
+  user_id?: string;
+};
+
+export type AgentccMcpVendorConnectionsDeleteParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  connection_id?: string;
+  user_id?: string;
 };
 
 export type AgentccOrgConfigsListParams = {

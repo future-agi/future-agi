@@ -8,3 +8,6 @@ class AgentccConfig(AppConfig):
     # rows (recorded pre-rename) keep matching without a data migration.
     # Python import path is agentcc; Django's internal app_label stays prism.
     label = "prism"
+
+    def ready(self) -> None:
+        from agentcc import mcp_vendor_signals  # noqa: F401
