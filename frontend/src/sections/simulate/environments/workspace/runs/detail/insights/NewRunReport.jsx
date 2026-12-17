@@ -172,12 +172,11 @@ export default function NewRunReport({
       previewRunReport({ executionId, draft }, signal),
     );
   const run = () =>
-    starting.run(async () => {
-      const created = await startRunReport({
-        executionId,
-        draft,
-        configId: rerunOf,
-      });
+    starting.run(async (signal) => {
+      const created = await startRunReport(
+        { executionId, draft, configId: rerunOf },
+        signal,
+      );
       // The list and each report under it: a rerun's report must show its
       // new run (Reading), not the last one. The price read before is stale.
       queryClient.invalidateQueries({
@@ -186,7 +185,9 @@ export default function NewRunReport({
       queryClient.invalidateQueries({
         queryKey: runInsightsKeys.cost(executionId),
       });
-      onStarted(created.config_id, created.run_id);
+      // The report was made, so it is kept; a person who cancelled or switched away while
+      // it started has left, and the page stays where they went.
+      if (!signal.aborted) onStarted(created.config_id, created.run_id);
       return created;
     });
 
@@ -330,9 +331,26 @@ export default function NewRunReport({
                 .join(" · ")}
           </Typography>
         </Stack>
+        {cost.isError && (
+          <Box>
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => cost.refetch()}
+            >
+              Retry
+            </Button>
+          </Box>
+        )}
         {credits?.limited && (
           <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
-            <ErrorText message={credits.message} billing />
+            <ErrorText
+              message={
+                credits.message || "Your credits don’t cover this report."
+              }
+              billing={!credits.unavailable}
+            />
           </Typography>
         )}
         {startState.status === "error" && (

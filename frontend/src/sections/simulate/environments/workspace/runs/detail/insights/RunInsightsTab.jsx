@@ -33,6 +33,9 @@ export default function RunInsightsTab({
   const calls = useRunCallIndex(executionId);
   const list = configs.data || [];
   const [picked, setPicked] = useState(null);
+  // The run a report was just started on: its view opens on it at once, not on the last run
+  // the list still names until it refetches. {configId, runId}.
+  const [started, setStarted] = useState(null);
   // {templateId, question?, configId?}: the builder, open only when the
   // person asks for it.
   const [building, setBuilding] = useState(null);
@@ -61,7 +64,10 @@ export default function RunInsightsTab({
         initial={building}
         disabledReason={disabledReason}
         onCancel={() => setBuilding(null)}
-        onStarted={(configId) => open(configId)}
+        onStarted={(configId, runId) => {
+          setStarted({ configId, runId });
+          open(configId);
+        }}
       />
     );
   else if (configs.isLoading)
@@ -94,6 +100,7 @@ export default function RunInsightsTab({
       <RunReportView
         key={openId}
         configId={openId}
+        startedRunId={started?.configId === openId ? started.runId : null}
         executionId={executionId}
         runLabel={runLabel}
         calls={calls}

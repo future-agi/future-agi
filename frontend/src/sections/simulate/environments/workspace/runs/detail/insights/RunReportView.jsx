@@ -142,6 +142,7 @@ FindingActions.propTypes = {
 
 export default function RunReportView({
   configId,
+  startedRunId = null,
   executionId,
   runLabel,
   calls,
@@ -155,7 +156,10 @@ export default function RunReportView({
   const queryClient = useQueryClient();
   const configQuery = useRunInsightsConfig(executionId, configId);
   const config = configQuery.data;
-  const runQuery = useRunReport(executionId, config?.latest_run?.id);
+  const runQuery = useRunReport(
+    executionId,
+    startedRunId || config?.latest_run?.id,
+  );
   const run = runQuery.data;
   const completed = run?.status === "completed";
   const model = useReportModel(config, completed ? run : null);
@@ -216,7 +220,7 @@ export default function RunReportView({
   const title = config.name || config.question;
   const runAgain = () => onRunAgain(config);
 
-  if (!config.latest_run)
+  if (!config.latest_run && !startedRunId)
     return (
       <Alert
         severity="info"
@@ -394,6 +398,7 @@ export default function RunReportView({
 
 RunReportView.propTypes = {
   configId: PropTypes.string.isRequired,
+  startedRunId: PropTypes.string,
   executionId: PropTypes.string.isRequired,
   runLabel: PropTypes.string.isRequired,
   calls: PropTypes.shape({ byId: PropTypes.instanceOf(Map) }),

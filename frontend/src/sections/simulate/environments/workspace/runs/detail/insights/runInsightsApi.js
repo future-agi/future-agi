@@ -144,11 +144,13 @@ export function useRunReport(executionId, runId) {
  * builder's draft, or (with `configId`) another run of a saved one.
  * Resolves to {run_id, config_id}.
  */
-export async function startRunReport({ executionId, draft, configId }) {
+export async function startRunReport({ executionId, draft, configId }, signal) {
   const body = configId
     ? { config_id: configId }
     : { config: runConfigBody(draft) };
-  return result(await axios.post(routes.insightRuns(executionId), body));
+  return result(
+    await axios.post(routes.insightRuns(executionId), body, { signal }),
+  );
 }
 
 /** How three of the run's finished calls (the server picks them) are read. */
