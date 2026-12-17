@@ -15,6 +15,7 @@ from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
+    CodeEvalUserScriptError,
     MediaNotAccessibleError,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
@@ -124,6 +125,8 @@ def failed_evaluation_reason(error: BaseException) -> str:
     jev_message = jev_error_message(error)
     if jev_message is not None:
         return jev_message
+    if isinstance(error, CodeEvalUserScriptError):
+        return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
     if isinstance(error, ProviderRequestRefusalError):
@@ -405,6 +408,8 @@ def run_eval_func(
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -441,6 +446,8 @@ def run_eval_func(
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
             # Set on the instance, not passed in the run's keywords, which reach the
@@ -767,7 +774,8 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(eval_cost, model=model)
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -776,7 +784,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = ""
+            _pricing_source = eval_cost.get("pricing_source", "")
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -789,9 +797,12 @@ def run_eval_func(
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _pricing_source = _fallback.get("pricing_source", "")
+                if not _pricing_source:
+                    _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -840,6 +851,17 @@ def run_eval_func(
                 )
                 if billed is None:
                     billed = credits
+                    event_props = {
+                        "source": source,
+                        "source_id": str(template.id),
+                        **cost_properties,
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if cost_unknown:
+                        event_props.setdefault("pricing_source", "unknown")
                     emit(
                         UsageEvent(
                             org_id=str(org.id),
@@ -847,13 +869,7 @@ def run_eval_func(
                                 api_call_type, model, evaluator=eval_instance
                             ),
                             amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
             if on_billed is not None:
@@ -938,6 +954,13 @@ def run_eval_func(
         ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
+            )
+        elif isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
             )
         else:
             logger.error(
@@ -1192,11 +1215,19 @@ def process_eval_for_single_row(
             api_call_log_row.save()
         except Exception:
             pass
-        logger.error(
-            "evaluation_row_run_failed",
-            error_type=type(e).__name__,
-            exception_traceback=sanitized_exception_traceback(e),
-        )
+        if isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_row_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
+            )
+        else:
+            logger.error(
+                "evaluation_row_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
@@ -1267,7 +1298,9 @@ def run_eval_func_task(
         if workspace_id:
             from accounts.models.workspace import Workspace
 
-            workspace = Workspace.objects.filter(id=workspace_id).first()
+            workspace = Workspace.objects.filter(
+                id=workspace_id, organization=org
+            ).first()
 
         # The call the logged run was checked against, so the new log names
         # it too and feedback on it is checked the same way. Read before the
@@ -1297,6 +1330,13 @@ def run_eval_func_task(
     except EvaluationDenied as denial:
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
+    except CodeEvalUserScriptError as e:
+        logger.warning(
+            "feedback_evaluation_user_code_failed",
+            error_type=type(e).__name__,
+            fault_category=e.fault_category,
+            language=e.language,
+        )
     except Exception as e:
         if log_lookup_failed:
             raise

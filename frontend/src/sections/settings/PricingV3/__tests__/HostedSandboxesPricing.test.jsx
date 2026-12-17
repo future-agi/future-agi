@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import HostedSandboxesPricingSection from "../HostedSandboxesPricingSection";
+import hostedSandboxPricingSource from "../hostedSandboxPricing.js?raw";
+import * as hostedSandboxPricing from "../hostedSandboxPricing";
 import {
   COMPETITOR_PRICING_BENCHMARKS,
   DEPLOYMENT_AND_STATE_RATES,
@@ -21,6 +23,15 @@ import {
 } from "../hostedSandboxPricing";
 
 describe("Unified Master Pricing V2 constants", () => {
+  it("never names an Omega 2.x version (Omega is 1.x)", () => {
+    expect(hostedSandboxPricingSource).not.toMatch(/Omega\s*2(\.\d+)?/i);
+    expect(JSON.stringify(hostedSandboxPricing)).not.toMatch(/Omega\s*2/i);
+    expect(COMPETITOR_PRICING_BENCHMARKS.omega.name).toBe("Omega (Future AGI)");
+    expect(HOSTED_SANDBOX_COPY.sectionDescription).toContain(
+      "across Future AGI & Omega surfaces",
+    );
+  });
+
   it("defines the 4-plan $0/seat ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00001333);

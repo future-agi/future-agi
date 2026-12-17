@@ -82,12 +82,36 @@ vi.mock("../settings/SettingsPanel", () => ({
 }));
 
 // No fixes unless an Improvements case says otherwise.
+vi.mock("../rl/RlTrainingView", () => ({
+  default: () => <div>rl-training-body</div>,
+}));
+vi.mock("../rl/RlTrainingTabBar", () => ({
+  default: () => <div>rl-tab-bar</div>,
+}));
+const rlAccess = vi.hoisted(() => ({ value: {} }));
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => rlAccess.value,
+}));
+const trainingRuns = vi.hoisted(() =>
+  vi.fn(() => ({ data: { count: 6, namedCount: 5 } })),
+);
+vi.mock("src/api/rl-training/trainingRuns", () => ({
+  useTrainingRuns: trainingRuns,
+  RUNS_PAGE_SIZE: 10,
+}));
+const earlierLocks = vi.hoisted(() => ({ value: {} }));
+vi.mock("src/api/rl-training/support", () => ({
+  useEarlierLocks: () => earlierLocks.value,
+}));
+
 const NO_FIXES = { fixes: [], count: 0, isLoading: false };
 const fixRuns = vi.hoisted(() => ({ value: null }));
 vi.mock("src/api/simulate-environments/fixRuns", () => ({
   useEnvironmentFixRuns: () => fixRuns.value,
 }));
 beforeEach(() => {
+  rlAccess.value = {};
+  earlierLocks.value = {};
   fixRuns.value = NO_FIXES;
 });
 
@@ -160,9 +184,13 @@ describe("WorkspacePanels", () => {
   it("groups the rail as Overview, World, Scenarios, Evaluations and Runs once a run exists, with Settings as a gear", () => {
     renderPanels({ envState: baseEnvState({ runs: [{ id: "r1" }] }) });
     expect(
-      screen.getAllByRole("tab").map((tab) => tab.textContent.replace(/\d+/g, "")),
+      screen
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent.replace(/\d+/g, "")),
     ).toEqual(["Overview", "World", "Scenarios", "Evaluations", "Runs"]);
-    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
   });
 
   it("lists a group's views in a second row, and only for the open group", () => {
@@ -197,10 +225,9 @@ describe("WorkspacePanels", () => {
     expect(screen.getByText("scenarios-body")).toBeInTheDocument();
     expect(onTabChange).not.toHaveBeenCalled();
     // The open drawer is modal, so the page behind it is hidden from queries.
-    expect(screen.getByRole("button", { name: "Settings", hidden: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: "Settings", hidden: true }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens an old ?tab=settings link as the drawer over the Overview, and drops it on close", async () => {
@@ -318,6 +345,76 @@ describe("WorkspacePanels", () => {
     );
   });
 
+  describe("Training runs", () => {
+    const RL_ENV = { ...ENV, surface: "chat", buildStatus: "ready" };
+    const locked = { data: { locked: true, sessions: [] } };
+
+    it("joins Simulations under Runs once RL is in use, with its own line and a live dot", () => {
+      rlAccess.value = {
+        data: { locked: true, sessions: [{ status: "running" }] },
+      };
+      runsApi.useEnvironmentRuns.mockReturnValue({ runs: [{}], count: 2 });
+      renderPanels({
+        env: RL_ENV,
+        rlTraining: true,
+        tab: "rl-training",
+        counts: { scenarios: 0, evals: 0 },
+      });
+      const views = screen.getByRole("tablist", { name: "Runs views" });
+      expect(
+        within(views)
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Simulations2", "Training runs5"]);
+      // The group leaves the counting to its views.
+      expect(screen.getByRole("tab", { name: "Runs" })).toBeInTheDocument();
+      expect(
+        within(views).getByRole("img", { name: "Training run live" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("rl-training-body")).toBeInTheDocument();
+      expect(screen.getByText("rl-tab-bar")).toBeInTheDocument();
+    });
+
+    it("keeps Training runs after Unlock while earlier locks hold runs", () => {
+      rlAccess.value = { data: { locked: false, sessions: [] } };
+      earlierLocks.value = { data: [{ id: "lock-1" }] };
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "rl-training" });
+      expect(screen.getByText("rl-training-body")).toBeInTheDocument();
+    });
+
+    it("reads training runs only while the Runs group is open", () => {
+      rlAccess.value = locked;
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "overview" });
+      expect(trainingRuns).toHaveBeenLastCalledWith(RL_ENV.id, {
+        enabled: false,
+      });
+    });
+
+    it("keeps the Simulations row as it was", () => {
+      rlAccess.value = locked;
+      runsApi.useEnvironmentRuns.mockReturnValue({ runs: [{}], count: 2 });
+      renderPanels({ env: RL_ENV, rlTraining: true, tab: "runs" });
+      expect(screen.getByText("runs-body")).toBeInTheDocument();
+      expect(screen.queryByText("rl-tab-bar")).toBeNull();
+    });
+
+    it("stays hidden until rl-access says locked or has sessions, or where RL is off", () => {
+      rlAccess.value = { data: { locked: false, sessions: [] } };
+      const { unmount } = renderPanels({
+        env: RL_ENV,
+        rlTraining: true,
+        tab: "rl-training",
+      });
+      expect(screen.getByTestId("tab-unavailable")).toHaveTextContent(
+        "Training runs opens once RL training is set up here.",
+      );
+      unmount();
+      rlAccess.value = locked;
+      renderPanels({ env: RL_ENV, tab: "rl-training" });
+      expect(screen.queryByText("rl-training-body")).toBeNull();
+    });
+  });
+
   it("shows no notice on a tab that is there", () => {
     renderPanels({ tab: "scenarios" });
     expect(screen.queryByTestId("tab-unavailable")).toBeNull();
@@ -336,12 +433,23 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
   });
 
-  it.each([undefined, { runs: 4 }])("keeps the requested Runs tab after a cold history failure (%j)", (overviewCounts) => {
-    runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], count: null, error: new Error("offline"), isLoading: false });
-    renderPanels({ tab: "runs", overviewCounts });
-    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("runs-body")).toBeInTheDocument();
-  });
+  it.each([undefined, { runs: 4 }])(
+    "keeps the requested Runs tab after a cold history failure (%j)",
+    (overviewCounts) => {
+      runsApi.useEnvironmentRuns.mockReturnValue({
+        runs: [],
+        count: null,
+        error: new Error("offline"),
+        isLoading: false,
+      });
+      renderPanels({ tab: "runs", overviewCounts });
+      expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.getByText("runs-body")).toBeInTheDocument();
+    },
+  );
 
   it("does not show the Runs tab on other tabs while the runs are loading", () => {
     runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], isLoading: true });

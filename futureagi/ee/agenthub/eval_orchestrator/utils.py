@@ -9,9 +9,11 @@ Utility functions for the EvalOrchestrator.
 
 import json
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -549,6 +551,28 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def default_feedback_vectors(
+    organization_id: str, eval_template_id: str, workspace_id: str
+):
+    """Select default and legacy feedback before vector ranking.
+
+    Playground vectors carry feedback_id but omit workspace_id. Dropping the
+    workspace predicate alone would include sibling feedback on shared templates.
+    """
+    from django.db.models import Q
+
+    from model_hub.models.evals_metric import Feedback
+    from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+
+    feedback_ids = Feedback.no_workspace_objects.filter(
+        Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
+        organization_id=organization_id,
+        eval_template_id=UUID(str(eval_template_id)),
+        deleted=False,
+    ).values_list("id", flat=True)
+    return DatasetFeedbackVectorDB(feedback_ids)
+
+
 def resolve_mcp_workspace_id(
     organization_id: Any,
     workspace: Any = None,
@@ -625,6 +649,8 @@ def gather_available_resources(
     kb_id: str | None = None,
     user: Any = None,
     workspace: Any = None,
+    workspace_id: str | None = None,
+    workspace_is_default: bool = False,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -636,6 +662,8 @@ def gather_available_resources(
         kb_id:            KnowledgeBaseFile UUID, or None.
         user:             Caller User instance from request context, or None.
         workspace:        Workspace instance from request context, or None.
+        workspace_id:     Workspace UUID from request context, or None.
+        workspace_is_default: Include workspace-less feedback in the default workspace.
 
     Returns:
         {
@@ -673,22 +701,34 @@ def gather_available_resources(
             )
 
     # Feedback examples count
-    if eval_template_id:
+    if eval_template_id and organization_id:
         try:
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
-            em = EmbeddingManager()
-            try:
-                count = em.get_feedback_count(
-                    eval_id=eval_template_id,
-                    organization_id=organization_id,
-                    workspace_id=None,
-                )
-                resources["feedback_count"] = count or 0
-            except AttributeError:
-                resources["feedback_count"] = 0
-            finally:
-                em.close()
+            fb_workspace_id = workspace_id or (
+                str(workspace.id)
+                if workspace is not None and getattr(workspace, "id", None) is not None
+                else None
+            )
+            fb_is_default = workspace_is_default or bool(
+                workspace is not None and getattr(workspace, "is_default", False)
+            )
+            if fb_workspace_id and fb_is_default:
+                with closing(
+                    default_feedback_vectors(
+                        organization_id, eval_template_id, fb_workspace_id
+                    )
+                ) as db:
+                    count = len(db.feedback_vector_ids(eval_template_id))
+            else:
+                with closing(EmbeddingManager()) as em:
+                    scope = {"workspace_id": fb_workspace_id} if fb_workspace_id else {}
+                    count = em.get_feedback_count(
+                        eval_id=eval_template_id,
+                        organization_id=organization_id,
+                        **scope,
+                    )
+            resources["feedback_count"] = count or 0
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
@@ -709,12 +749,12 @@ def gather_available_resources(
             from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
             from ee.falcon_ai.models import MCPConnector
 
-            workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
+            mcp_workspace_id = resolve_mcp_workspace_id(organization_id, workspace)
             mcp_tools: list[dict[str, Any]] = []
-            if workspace_id is not None:
+            if mcp_workspace_id is not None:
                 connectors = MCPConnector.no_workspace_objects.filter(
                     organization_id=organization_id,
-                    workspace_id=workspace_id,
+                    workspace_id=mcp_workspace_id,
                     is_active=True,
                     is_verified=True,
                 ).select_related("organization")

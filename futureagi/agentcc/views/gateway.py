@@ -89,7 +89,6 @@ from agentcc.serializers.contracts import (
 from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
-    futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
@@ -178,6 +177,10 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
+from model_hub.services.gateway_provider_keys import (
+    DISCOVERY_EXTRA_CONFIG_KEYS,
+    clear_discovery_result,
+)
 from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
@@ -371,45 +374,31 @@ def _guardrail_rule_slot(
     checks = guardrails.get("checks")
     raw_rules = guardrails.get("rules")
     rules: list[dict[str, Any]] = raw_rules if isinstance(raw_rules, list) else []
-    has_checks_list = isinstance(checks, list) and bool(checks)
-    field: str
-    rows: list[dict[str, Any]]
-    if isinstance(checks, list) and checks:
-        field, rows = "checks", checks
-    else:
-        field, rows = "rules", rules
     canonical = canonical_check_name(name)
-    # Both list projections keep the last matching name, regardless of provider.
-    # A row under an accepted alias is the same check, so it is found, not
-    # shadowed by an appended second row.
-    for i in reversed(range(len(rows))):
-        old = rows[i]
-        if (
-            isinstance(old, dict)
-            and isinstance(old.get("name"), str)
-            and canonical_check_name(old["name"]) == canonical
-        ):
-            if futureagi_check_config(name, old, rule=True) is not None:
-                return field, rows, i
-            # Checks merge; a rules update replaces, and a toggle keeps the row.
-            changes = {**old, **changes} if field == "checks" else changes or old
-            break
-    else:
+    if isinstance(checks, list) and checks:
+        # Push runs only this list while it is non-empty and ignores rules[],
+        # so every provider's edit goes here when listed. Like push, which keys
+        # rows by canonical registry name, the last matching row wins.
+        for i in reversed(range(len(checks))):
+            entry = checks[i]
+            row_name = entry.get("name") if isinstance(entry, dict) else None
+            if (
+                isinstance(row_name, str)
+                and canonical_check_name(row_name) == canonical
+            ):
+                return "checks", checks, i
         # When policy checks live in `checks` alongside standalone `rules`,
-        # an existing rule in `rules` (including a futureagi-provider rule)
-        # must be updated in place in `rules` rather than copied into `checks`.
-        if has_checks_list:
-            for r_idx in reversed(range(len(rules))):
-                old_rule = rules[r_idx]
-                if (
-                    isinstance(old_rule, dict)
-                    and isinstance(old_rule.get("name"), str)
-                    and canonical_check_name(old_rule["name"]) == canonical
-                ):
-                    return "rules", rules, r_idx
-        i = len(rows)
-    if futureagi_check_config(name, changes, rule=True) is not None:
-        return field, rows, i
+        # an existing rule in `rules` (not in `checks`) is updated in place in
+        # `rules` rather than copied into `checks`.
+        for r_idx in reversed(range(len(rules))):
+            old_rule = rules[r_idx]
+            if (
+                isinstance(old_rule, dict)
+                and isinstance(old_rule.get("name"), str)
+                and canonical_check_name(old_rule["name"]) == canonical
+            ):
+                return "rules", rules, r_idx
+        return "checks", checks, len(checks)
     # Use the last matching rule in `rules` so editor, update-guardrail, and
     # config push agree on the same entry when legacy duplicates exist.
     for r_idx in reversed(range(len(rules))):
@@ -1596,6 +1585,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 or provider_name,
             }
             # What is left is stored, and read back, in plain text.
+            # The model-discovery keys are written by the server only.
+            defaults["extra_config"] = clear_discovery_result(defaults["extra_config"])
             if secret_keys := secret_keys_in(defaults["extra_config"]):
                 return self._gm.bad_request(
                     "config cannot hold a key or other secret outside the "
@@ -1743,6 +1734,20 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     )
                     credentials.update(migrated)
                     defaults["extra_config"] = {**kept, **defaults["extra_config"]}
+                if not moves and cred is not None:
+                    # A save that keeps the destination keeps the stored
+                    # model listing; a move drops it.
+                    stored = (
+                        cred.extra_config if isinstance(cred.extra_config, dict) else {}
+                    )
+                    defaults["extra_config"] = {
+                        **defaults["extra_config"],
+                        **{
+                            k: v
+                            for k, v in stored.items()
+                            if k in DISCOVERY_EXTRA_CONFIG_KEYS
+                        },
+                    }
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )

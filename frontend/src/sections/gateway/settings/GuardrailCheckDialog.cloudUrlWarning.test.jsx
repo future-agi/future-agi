@@ -14,7 +14,7 @@ const FUTUREAGI_META = {
       key: "base_url",
       label: "Base URL",
       type: "text",
-      placeholder: "https://api.futureagi.com",
+      placeholder: "Leave empty to use this platform",
       helperText:
         "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
     },
@@ -44,7 +44,7 @@ describe("GuardrailCheckDialog selfhost cloud Base URL warning", () => {
       />,
     );
 
-    const input = screen.getByPlaceholderText("https://api.futureagi.com");
+    const input = screen.getByPlaceholderText("Leave empty to use this platform");
     expect(input.value).toBe("");
     expect(
       screen.queryByTestId("selfhost-cloud-base-url-warning"),
@@ -85,7 +85,7 @@ describe("GuardrailCheckDialog selfhost cloud Base URL warning", () => {
       />,
     );
 
-    const input = screen.getByPlaceholderText("https://api.futureagi.com");
+    const input = screen.getByPlaceholderText("Leave empty to use this platform");
     fireEvent.change(input, { target: { value: "https://api.futureagi.com" } });
     expect(
       screen.queryByTestId("selfhost-cloud-base-url-warning"),

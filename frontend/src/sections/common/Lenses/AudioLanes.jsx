@@ -395,20 +395,14 @@ export default function AudioLanes({
           state === "text" ? (
             <LaneNotice
               phone={phone}
-              icon={
-                phone
-                  ? "solar:chat-round-line-linear"
-                  : "mdi:message-text-outline"
-              }
+              icon="solar:chat-round-line-linear"
               text="Text only · not comparable on latency"
               tip="This run played the scenario as text, so there is no recording and no response gap to measure. Its transcript still lines up below."
             />
           ) : state === "missing" ? (
             <LaneNotice
               phone={phone}
-              icon={
-                phone ? "solar:danger-triangle-linear" : "mdi:alert-outline"
-              }
+              icon="solar:danger-triangle-linear"
               color="warning"
               text={`Recording missing${call?.latency_source === "provider" ? " · latency reported by the provider" : ""}`}
               tip="The provider kept no recording for this call. The other lanes still play; this lane's latency comes from the provider's own numbers."
