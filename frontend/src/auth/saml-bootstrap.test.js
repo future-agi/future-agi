@@ -62,8 +62,54 @@ describe("SAML bootstrap barrier", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("bootstraps a SAML session from URL fragment parameters", () => {
+    localStorage.setItem("refreshToken", "old-refresh");
+    sessionStorage.setItem("organizationId", "org-b");
+    window.history.replaceState(
+      null,
+      "",
+      "/#sso_token=saml-fragment-token&auth=saml&next=%2Fdashboard%2Fdevelop%2Fruns",
+    );
+
+    expect(bootstrapSamlSession()).toBe(true);
+
+    expect(localStorage.getItem("accessToken")).toBe("saml-fragment-token");
+    expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(sessionStorage.getItem("organizationId")).toBeNull();
+    expect(sessionStorage.getItem("fai_saml_next")).toBe(
+      "/dashboard/develop/runs",
+    );
+    expect(axios.defaults.headers.common).toEqual({
+      Authorization: "Bearer saml-fragment-token",
+    });
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("");
+  });
+
+  it("prefers fragment parameters over query parameters and clears both", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?sso_token=query-token&auth=saml&next=%2Fdashboard%2Fold#sso_token=hash-token&auth=saml&next=%2Fdashboard%2Fnew",
+    );
+
+    expect(bootstrapSamlSession()).toBe(true);
+
+    expect(localStorage.getItem("accessToken")).toBe("hash-token");
+    expect(sessionStorage.getItem("fai_saml_next")).toBe("/dashboard/new");
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("");
+  });
+
   it("does not treat OAuth redirects as a SAML bootstrap", () => {
     window.history.replaceState(null, "", "/?sso_token=oauth-token");
+
+    expect(bootstrapSamlSession()).toBe(false);
+    expect(localStorage.getItem("accessToken")).toBeNull();
+  });
+
+  it("does not treat OAuth fragment redirects as a SAML bootstrap", () => {
+    window.history.replaceState(null, "", "/#sso_token=oauth-token");
 
     expect(bootstrapSamlSession()).toBe(false);
     expect(localStorage.getItem("accessToken")).toBeNull();

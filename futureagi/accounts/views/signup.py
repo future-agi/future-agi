@@ -738,8 +738,9 @@ def user_signup(request):
         # An existing account reserves its mailbox, including a legacy spelling.
         # Return a uniform response without confirming account existence.
         if User.objects.using("default").filter(email__iexact=email).exists():
-            _refund_signup_slots(reserved_slots)
             uniform_response = oss_open_mode or not oss_mode
+            if not uniform_response:
+                _refund_signup_slots(reserved_slots)
             logger.info(
                 "signup_rejected",
                 reason="existing_email",
@@ -753,7 +754,7 @@ def user_signup(request):
             )
             if uniform_response:
                 # Open-mode OSS and Cloud return the exact same response for known
-                # and unknown emails so public sign-up cannot enumerate accounts.
+                # and unknown emails and retain reserved slots consistently.
                 return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             return _gm.bad_request(
                 "Unable to complete sign-up with the provided details."
