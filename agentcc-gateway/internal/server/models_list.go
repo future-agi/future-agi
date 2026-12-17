@@ -59,8 +59,9 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 		}
 		if db != nil {
 			table := quote(m)
-			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, table)); ok {
-				enrichModelObject(&em, info)
+			key := db.PriceKey(m.ID, m.OwnedBy, table)
+			if info, ok := db.Get(key); ok {
+				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
 			}
 		}
 		enriched = append(enriched, em)
@@ -200,12 +201,16 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 					if key != nil {
 						orgID = key.Metadata["org_id"]
 					}
-					if table := h.priceTableName(orgID, owner); table != "" {
-						base, _ = db.Get(db.PriceKey(m, owner, table))
+					table := h.priceTableName(orgID, owner)
+					priceKey := db.PriceKey(m, owner, table)
+					if table != "" {
+						base, _ = db.Get(priceKey)
 					}
 					if base == nil {
+						priceKey = db.PriceKey(m, owner, "")
 						base, _ = db.ForProvider(owner, m)
 					}
+					base = db.WithSourcedPricing(base, priceKey, m, owner, table)
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
@@ -366,8 +371,10 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			OwnedBy: m.OwnedBy,
 		}
 		if db != nil {
-			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, quote(m))); ok {
-				enrichModelObject(&em, info)
+			table := quote(m)
+			key := db.PriceKey(m.ID, m.OwnedBy, table)
+			if info, ok := db.Get(key); ok {
+				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
 			}
 		}
 		return em
