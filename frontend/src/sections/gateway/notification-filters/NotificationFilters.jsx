@@ -36,7 +36,15 @@ function ValuesField({ label, value, options, onChange, helperText, testId }) {
       renderTags={(tags, getTagProps) =>
         tags.map((tag, index) => {
           const { key, ...tagProps } = getTagProps({ index });
-          return <Chip key={key} size="small" label={tag} {...tagProps} />;
+          return (
+            <Chip
+              key={key}
+              size="small"
+              variant="outlined"
+              label={tag}
+              {...tagProps}
+            />
+          );
         })
       }
       renderInput={(params) => (
