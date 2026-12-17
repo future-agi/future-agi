@@ -40,8 +40,11 @@ COMPARE_EARLIER = {"prev7": " last week", "prev30": ", 30 days before"}
 RELEASE_PREFIX = "release:"
 RELEASE_LOOKBACK = timedelta(days=30)
 DAILY_DAYS = 14
-OVERVIEW_CACHE_S = 30
-OVERVIEW_CACHE_PREFIX = "topics-ov"
+# A copy is keyed by the newest read and the topics (``topics_stamp``), so
+# its life only bounds what neither catches; the page says counts update
+# about every 10 minutes.
+OVERVIEW_CACHE_S = 600
+OVERVIEW_CACHE_PREFIX = "topics-ov:v2"
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -76,7 +79,7 @@ ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "fro
 
 SIGNAL_KEYS = measures.SIGNALS
 FEELING_KEYS = measures.FEELINGS
-SORTS = ("sessions", "measure", "change", "name", "position")
+SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 
 
 class CompareError(ValueError):
@@ -229,19 +232,26 @@ def resolved_measure(project, measure_id: str, window) -> str | None:
 
 
 # ── Grouped reads ───────────────────────────────────────────────────────────
-def _annotations(measure_id: str | None) -> dict:
+def _annotations(measure_id: str | None, with_users: bool = True) -> dict:
+    """The grouped read's aggregates. ``with_users`` adds the distinct users:
+    a distinct count makes the database sort every joined row by user, which
+    costs more than the rest of the read, so a read whose users nobody shows
+    (the compare window's) leaves it out."""
     prefix = "fact__"
     count_if = measures.count_if
     cost = measures.json_number("cost_usd", "fact__metrics")
     annotations = {
         "n": Count("id"),
-        "users": Count("fact__user_id", distinct=True, filter=~Q(fact__user_id="")),
         "no_tool": count_if(Q(fact__no_tool=True)),
         "silent": count_if(Q(fact__silent_failure=True)),
         "errored": count_if(Q(fact__metrics__error_count__gt=0)),
         "cost_sum": Sum(cost),
         "cost_n": Count(cost),
     }
+    if with_users:
+        annotations["users"] = Count(
+            "fact__user_id", distinct=True, filter=~Q(fact__user_id="")
+        )
     for bucket, outcomes in measures.OUTCOME_BUCKETS.items():
         annotations[f"o_{bucket}"] = count_if(Q(fact__outcome__in=list(outcomes)))
     for feeling in FEELING_KEYS:
@@ -303,17 +313,22 @@ def topic_aggregates(
     unit_ids,
     measure_id: str | None,
     topic_ids=None,
+    with_users: bool = True,
 ) -> dict:
     """{topic_id | None: counts} over the lens's assignments in the window:
-    units, users, the five outcome buckets, the four feelings, no-tool,
-    silent, errored, the four signals, cost, and the measure's aggregates
-    (with its ``value``). Merged topics count under the topic they went
-    into; hidden topics count as Other (None)."""
+    units, users (unless ``with_users`` is False), the five outcome buckets,
+    the four feelings, no-tool, silent, errored, the four signals, cost, and
+    the measure's aggregates (with its ``value``). Merged topics count under
+    the topic they went into; hidden topics count as Other (None)."""
     store = _store()
     qs = store.assignments(
         project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
     )
-    rows = list(qs.order_by().values("topic_id").annotate(**_annotations(measure_id)))
+    rows = list(
+        qs.order_by()
+        .values("topic_id")
+        .annotate(**_annotations(measure_id, with_users=with_users))
+    )
     raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
     alias = _merge_targets(project, lens, raw_ids)
     hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
@@ -606,6 +621,7 @@ def topic_rows(
             prior_ids = _prev_unit_ids(project, config, filters, prior)
             if prior_ids is None:
                 prior_ids = set()
+        # No row shows the compare window's users.
         prev = topic_aggregates(
             project,
             lens,
@@ -613,6 +629,7 @@ def topic_rows(
             unit_ids=prior_ids,
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
+            with_users=False,
         )
 
     matched = (_context or {}).get("matched")
@@ -634,11 +651,15 @@ def topic_rows(
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
     # The sparkline spans 14 days: the filters are read over that span, not
-    # the window's units alone, so its first days don't read as zero.
+    # the window's units alone, so its first days don't read as zero. It
+    # counts units a day, which the assignments alone hold; a caller that
+    # draws the measure a day too (the topic page) asks for it through
+    # ``_context["daily_measure"]`` and finds the series in its context.
     series_ids = unit_ids
     if unit_ids is not None and filters:
         span = (end - timedelta(days=DAILY_DAYS), end)
         series_ids = _prev_unit_ids(project, config, filters, span)
+    with_measure = bool((_context or {}).get("daily_measure"))
     series = (
         daily(
             project,
@@ -647,6 +668,7 @@ def topic_rows(
             window=window,
             measure_id=measure_id,
             unit_ids=series_ids,
+            with_measure=with_measure,
         )
         if ids
         else {}
@@ -732,6 +754,7 @@ def topic_rows(
                 "compare": compared,
                 "agg_measure": agg_measure,
                 "matched": matched,
+                "series": series if with_measure else None,
             }
         )
     return rows
@@ -762,7 +785,16 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
             return (1, 0.0)
         return (0, value if ascending else -value)
 
-    if sort == "measure":
+    if sort == "unresolved":
+        # Most units left unresolved first: a count, not a rate.
+        ordered = sorted(
+            rows,
+            key=lambda r: (
+                -int((r.get("outcomes") or {}).get("unresolved") or 0),
+                by_sessions(r),
+            ),
+        )
+    elif sort == "measure":
         ordered = sorted(
             rows, key=lambda r: (number(r["measure"]["value"], hib), by_sessions(r))
         )
@@ -816,10 +848,82 @@ def _taxonomy_version(project, lens: str) -> int:
     return versions.aggregate(latest=Max("version"))["latest"] or 0
 
 
+def topics_stamp(project, lens: str) -> str:
+    """A digest of everything about the lens's topics a cached read shows:
+    each topic's name, status, parent, merge, position, hand-off, origin,
+    first seen and sorting progress, plus the newest edit (a session moved
+    by hand changes no topic row), the project's settings and its releases
+    (a compare names one). It is read from the rows, so it catches changes
+    however they were written, queryset.update() included."""
+    from tracer.models.topics import Topic, TopicConfig, TopicEdit
+    from tracer.models.why import ChangeMarker
+
+    digest = hashlib.sha1(usedforsecurity=False)
+    rows = (
+        Topic.objects.filter(project=project, lens=lens)
+        .order_by("id")
+        .values_list(
+            "id",
+            "name",
+            "status",
+            "parent_id",
+            "merged_into_id",
+            "position",
+            "expected_handoff",
+            "origin",
+            "first_seen_at",
+            "sort_progress",
+        )
+    )
+    for row in rows:
+        digest.update(json.dumps(row, sort_keys=True, default=str).encode())
+        digest.update(b"\x1e")
+    edit = (
+        TopicEdit.no_workspace_objects.filter(project=project, lens=lens)
+        .order_by("-at")
+        .values_list("id", "at")
+        .first()
+    )
+    config = (
+        TopicConfig.objects.filter(project=project)
+        .values_list("updated_at", flat=True)
+        .first()
+    )
+    releases = ChangeMarker.no_workspace_objects.filter(project=project).aggregate(
+        n=Count("id"), at=Max("updated_at")
+    )
+    digest.update(json.dumps([edit, config, releases], default=str).encode())
+    return digest.hexdigest()
+
+
 def _cache_key(project, lens, payload, last_sorted_at) -> str:
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
     return f"{OVERVIEW_CACHE_PREFIX}:{project.id}:{lens}:{digest}:{last_sorted_at}"
+
+
+def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
+    """One read of the window's facts for the overview's totals: how many
+    units, the measure over all of them, the units the falls-short lens
+    found no problem in, and how many felt each way (lens feel). The same
+    numbers ``facts.count()``, ``measures.value`` and the two grouped reads
+    gave, in one pass."""
+    count_if = measures.count_if
+    annotations: dict = {"_units": Count("id")}
+    if agg_measure:
+        annotations.update(measures.aggregates(agg_measure, ""))
+    if lens == "short":
+        annotations["_clean"] = count_if(Q(lens_readings__short__answer=""))
+    if lens == "feel":
+        for feeling in FEELING_KEYS:
+            annotations[f"_feel_{feeling}"] = count_if(Q(feeling=feeling))
+    row = facts.order_by().aggregate(**annotations)
+    return {
+        "matched": int(row.get("_units") or 0),
+        "measure": measures.from_aggregates(agg_measure, row) if agg_measure else None,
+        "clean": int(row.get("_clean") or 0),
+        "feelings": {f: int(row.get(f"_feel_{f}") or 0) for f in FEELING_KEYS},
+    }
 
 
 def overview(
@@ -836,7 +940,14 @@ def overview(
 ) -> dict:
     """E07: the lens's topics with the measure and its change, Other, the
     no-problem share (lens short), the feelings (lens feel), totals, the
-    filters in words and the sorting progress. Cached 30 seconds."""
+    filters in words and the sorting progress.
+
+    Cached OVERVIEW_CACHE_S per exact window, keyed by the newest read, the
+    taxonomy version and ``topics_stamp`` (so a new batch, a rename, a hide,
+    a merge or a moved session reads again at once). The page asks for
+    windows that end on the hour, so its reads within an hour share one
+    copy. Why links are looked up on every read, outside the copy, so an
+    explanation saved a minute ago links at once."""
     measure_id = measures.parse_id(measure_id)
     last_sorted_at = _latest_read(project)
     version = _taxonomy_version(project, lens)
@@ -856,8 +967,8 @@ def overview(
             "measure": measure_id,
             "ids": ids_digest,
             "sort": sort,
-            "why": bool(with_why),
             "taxonomy_version": version,
+            "topics": topics_stamp(project, lens),
             "filters": filters or [],
         },
         last_sorted_at,
@@ -866,14 +977,58 @@ def overview(
         cached: dict | None = cache.get(key)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         cached = None
-    if cached is not None:
-        return cached
+    if not isinstance(cached, dict) or "result" not in cached:
+        result, order = _overview_body(
+            project,
+            lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            sort=sort,
+            filters=filters,
+            version=version,
+            last_sorted_at=last_sorted_at,
+        )
+        cached = {"result": result, "order": order}
+        try:
+            cache.set(key, cached, OVERVIEW_CACHE_S)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            logger.warning("topics_overview_cache_unwritable", exc_info=True)
+    result = cached["result"]
+    if with_why and result["topics"]:
+        # Looked up in the topics' own order, as the rows were read, so the
+        # lookup's cap picks the same rows whatever the sort.
+        by_id = {row["id"]: row for row in result["topics"]}
+        ordered = [by_id[i] for i in cached["order"] if i in by_id]
+        refs = why_refs(project, lens, ordered, window, measure_id)
+        for row in result["topics"]:
+            row["why"] = refs.get(row["id"])
+    return result
 
+
+def _overview_body(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    sort: str | None,
+    filters: list | None,
+    version: int,
+    last_sorted_at,
+) -> tuple[dict, list[str]]:
+    """The overview's result without its why links (``overview``), and its
+    topics' ids in the order they were read."""
     store = _store()
     config = _config(project)
     unit = _unit(config)
     facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    matched = facts.count()
+    agg_measure = resolved_measure(project, measure_id, window)
+    totals = _fact_totals(facts, agg_measure, lens)
+    matched = totals["matched"]
     all_units = (
         matched
         if unit_ids is None
@@ -887,7 +1042,6 @@ def overview(
         compare=compare,
         measure_id=measure_id,
         unit_ids=unit_ids,
-        with_why=with_why,
         filters=filters,
         _context=context,
     )
@@ -899,17 +1053,11 @@ def overview(
     other_units = int((now.get(None) or {}).get("n") or 0)
     no_problem = None
     if lens == "short":
-        clean = facts.filter(lens_readings__short__answer="").count()
+        clean = totals["clean"]
         no_problem = {"sessions": clean, "share": _ratio(clean, matched) or 0.0}
-    feelings = None
-    if lens == "feel":
-        counts = {
-            row["feeling"]: row["n"]
-            for row in facts.order_by().values("feeling").annotate(n=Count("id"))
-        }
-        feelings = {f: int(counts.get(f) or 0) for f in FEELING_KEYS}
+    feelings = totals["feelings"] if lens == "feel" else None
 
-    total_now = measures.value(agg_measure, facts) if agg_measure else None
+    total_now = totals["measure"]
     total_prev = None
     if compared["start"] is not None and agg_measure:
         prior = (compared["start"], compared["end"])
@@ -975,11 +1123,7 @@ def overview(
         or store.sorting_progress(project, config),
         "updated_at": _iso(last_sorted_at),
     }
-    try:
-        cache.set(key, result, OVERVIEW_CACHE_S)
-    except Exception:  # noqa: BLE001 - a cache outage only costs a read
-        logger.warning("topics_overview_cache_unwritable", exc_info=True)
-    return result
+    return result, [row["id"] for row in rows]
 
 
 # ── Daily ───────────────────────────────────────────────────────────────────
@@ -996,17 +1140,21 @@ def daily(
     window,
     measure_id: str,
     unit_ids,
+    with_measure: bool = True,
 ) -> dict[str, list[dict]]:
     """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
     at the window's end, zero-filled (a day with no units has measure
-    None). Merged topics count under the topic they went into."""
+    None). Merged topics count under the topic they went into.
+
+    ``with_measure=False`` counts the units only (every measure None): the
+    assignments hold that alone, so the read never joins the facts."""
     if not topic_ids:
         return {}
     store = _store()
     end = window[1]
     span = (end - timedelta(days=DAILY_DAYS), end)
     measure_id = measures.parse_id(measure_id)
-    agg_measure = resolved_measure(project, measure_id, span)
+    agg_measure = resolved_measure(project, measure_id, span) if with_measure else None
     qs = store.assignments(
         project, lens, window=span, unit_ids=unit_ids, topic_ids=topic_ids
     )

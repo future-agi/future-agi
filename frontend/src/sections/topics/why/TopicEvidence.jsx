@@ -1,7 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
-import { Link as RouterLink, useLocation } from "react-router-dom";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
@@ -15,9 +16,12 @@ const DIMENSIONS = {
   model: "Model",
   service_version: "Service version",
 };
+const PICK_TOPIC =
+  "This number covers every topic. Pick a topic in Topics to open its fix plan.";
 
 export default function TopicEvidence({ explanation }) {
   const canRun = useCanStartRuns();
+  const navigate = useNavigate();
   const { state } = useLocation();
   const scoped = Boolean(explanation.request?.scope?.filter_count);
   const cohort =
@@ -31,7 +35,38 @@ export default function TopicEvidence({ explanation }) {
         selection.filters.length === explanation.request.scope.filter_count,
     );
   const metric = explanation.request?.metric;
-  if (metric?.type !== "topic_measure") return null;
+  // A number over every topic has no one fix plan: the button says to pick
+  // a topic first (whypage.js:848-852). This page's Scope is fixed for a
+  // project's number, so the topic is picked in Topics.
+  if (metric?.type !== "topic_measure") {
+    if (!canRun) return null;
+    const pickTopic = () =>
+      enqueueSnackbar(PICK_TOPIC, {
+        variant: "info",
+        action: () => (
+          <Button
+            color="inherit"
+            size="small"
+            onClick={() =>
+              navigate(
+                paths.dashboard.insightsHub.overview(explanation.project_id),
+              )
+            }
+          >
+            Open Topics
+          </Button>
+        ),
+      });
+    return (
+      <Stack direction="row" justifyContent="flex-end" sx={{ py: 1 }}>
+        <Tooltip title={PICK_TOPIC} arrow describeChild>
+          <Button size="small" variant="outlined" onClick={pickTopic}>
+            Open fix plan
+          </Button>
+        </Tooltip>
+      </Stack>
+    );
+  }
   const { topic_id: topicId, lens, run_id: runId } = metric;
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];

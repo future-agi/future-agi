@@ -14,15 +14,19 @@ import {
   MenuItem,
   Skeleton,
   Stack,
+  TextField,
   Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { seriesColor } from "src/theme/data-colors";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
 import {
   formatCount,
@@ -41,7 +45,12 @@ import {
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
 import { useLiveRead } from "./liveApi";
-import { DIAGNOSTICS, compactCount } from "./liveModel";
+import {
+  CHIP_TIPS,
+  DIAGNOSTICS,
+  compactCount,
+  featureRequest,
+} from "./liveModel";
 
 const row = {
   direction: "row",
@@ -57,8 +66,23 @@ const SIGNALS = [
   { id: "left_mid", label: "Left mid-conversation" },
   { id: "asked_human", label: "Asked for a human" },
 ];
-const PAGE = 12;
-const TRENDS_PAGE = 20;
+// How to read each view: the title's tooltip, with its scope and week.
+const VIEW_HOW = {
+  moved:
+    "Each bar is one topic's share of the change, from the number before to the number now. Red was served worse, green better, grey is more or fewer asking.",
+  trends:
+    "One small chart per topic: 14 days of volume, last week in grey and this week in colour.",
+  hurt: "Each row is one group of a topic against the rest of that topic: the bar is the group, the tick everyone else. Only clear gaps are listed.",
+  evals: "Each topic: what your eval says against what users got.",
+  fixfirst:
+    "Topics ranked by what they did not serve: ended unresolved, or escalated with no tool for it. Cumulative adds up from the top.",
+  silent:
+    "Errors logged on the left, what users did on the right. The dashed lines are the project's averages.",
+  spend:
+    "Each topic's share of spend against its share of sessions; the darker part was spent on sessions left unresolved.",
+};
+// The topic folded into "+N more" while steady.
+const QUIET_TRENDS = new Set(["steady"]);
 // The most attributes one "Who is hit hardest" request may name.
 const MAX_ATTRIBUTES = 12;
 const CHART_HEIGHT = 168;
@@ -137,9 +161,55 @@ const rowDivider = {
   color: "text.secondary",
 };
 
+// Hovering one row (or bar) of a list fades the others, so the one under the
+// pointer stands out; focus does the same for the keyboard.
+const fadeOthers = {
+  "& > *": { transition: "opacity 120ms" },
+  "&:hover > *:not(:hover), &:focus-within > *:not(:focus-within)": {
+    opacity: 0.45,
+  },
+};
+
+/**
+ * A row's tooltip: what it holds, line by line, and last where a click goes
+ * ("Click to open Refund status").
+ */
+function RowTip({ lines, go, children }) {
+  const shown = (lines ?? []).filter(Boolean);
+  return (
+    <Tooltip
+      arrow
+      describeChild
+      placement="top"
+      title={
+        <Box sx={{ typography: "s1" }}>
+          {shown.map((line, i) => (
+            <Box key={i} sx={i === 0 ? { fontWeight: 500 } : undefined}>
+              {line}
+            </Box>
+          ))}
+          {go && <Box sx={{ mt: 0.5, opacity: 0.8 }}>{go}</Box>}
+        </Box>
+      }
+    >
+      {children}
+    </Tooltip>
+  );
+}
+RowTip.propTypes = {
+  lines: PropTypes.array,
+  go: PropTypes.string,
+  children: PropTypes.element.isRequired,
+};
+
+const openGo = (name) => `Click to open ${name}`;
+const pct1 = (value) =>
+  Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "–";
+
 function Swatch({ color, variant = "box" }) {
   const shape = {
     box: { width: 8, height: 8, borderRadius: "2px", bgcolor: color },
+    line: { width: 12, borderTop: "2px solid", borderColor: color },
     dashed: { width: 12, borderTop: "1px dashed", borderColor: color },
     tick: { width: 2, height: 10, borderRadius: "1px", bgcolor: color },
   };
@@ -147,7 +217,7 @@ function Swatch({ color, variant = "box" }) {
 }
 Swatch.propTypes = {
   color: PropTypes.string.isRequired,
-  variant: PropTypes.oneOf(["box", "dashed", "tick"]),
+  variant: PropTypes.oneOf(["box", "line", "dashed", "tick"]),
 };
 
 function Legend({ items }) {
@@ -268,7 +338,6 @@ const TONE_WORDS = {
   volume: "more or fewer asked",
 };
 const STEP_UNITS = { points: "pp", usd: "$", ms: "ms" };
-const SMALL_COLUMNS = "minmax(0,1fr) 96px";
 
 function movedCaption(model) {
   const unit = STEP_UNITS[model.unit];
@@ -288,13 +357,23 @@ function movedCaption(model) {
   return `${what}${unit ? ` (${unit})` : ""} · ${span}`;
 }
 
-function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
+function WaterfallColumn({
+  column,
+  unit,
+  color,
+  onClick,
+  expanded,
+  onWhy,
+  tip,
+}) {
   const anchor = column.from === undefined;
   const text = anchor
     ? anchorText(column.value, unit)
     : stepText(column.value, unit);
   const tone = TONE_WORDS[column.tone];
   const cause = column.item?.why?.cause;
+  // A topic handed to a person by design is drawn faded and says so.
+  const expected = Boolean(column.item?.expected_handoff);
   const content = (
     <>
       <Box
@@ -304,6 +383,7 @@ function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
           height: CHART_HEIGHT,
           borderBottom: "1px solid",
           borderColor: "divider",
+          opacity: expected ? 0.5 : 1,
         }}
       >
         <Box
@@ -344,6 +424,11 @@ function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
       >
         {column.name}
       </Typography>
+      {expected && (
+        <Box sx={{ alignSelf: "center", mt: 0.25 }}>
+          <TopicChip id="expected_here" dense />
+        </Box>
+      )}
       {cause && !onWhy && (
         <Typography
           variant="s2"
@@ -375,11 +460,14 @@ function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
     );
   // A cause that opens its explanation sits under the step's button.
   const stacked = Boolean(cause && onWhy);
-  const button = (
+  const plain = (
     <ButtonBase
       onClick={onClick}
       aria-label={label}
       aria-expanded={expanded}
+      aria-haspopup={
+        column.kind === "start" || column.kind === "end" ? "menu" : undefined
+      }
       sx={{
         ...sx,
         ...(stacked && { flex: "0 0 auto", minWidth: 0, maxWidth: "none" }),
@@ -392,6 +480,13 @@ function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
     >
       {content}
     </ButtonBase>
+  );
+  const button = tip ? (
+    <RowTip lines={tip.lines} go={tip.go}>
+      {plain}
+    </RowTip>
+  ) : (
+    plain
   );
   if (!stacked) return button;
   // The cause opens its explanation, beside the step's own way to the
@@ -432,14 +527,95 @@ WaterfallColumn.propTypes = {
   expanded: PropTypes.bool,
   /** Opens the explanation of the step's change, named under it. */
   onWhy: PropTypes.func,
+  /** {lines, go}: the column's tooltip. */
+  tip: PropTypes.object,
 };
 
-function MovedView({ data, open }) {
+// A step's tooltip: its change split into how the topic was served and how
+// many asked, then where a click goes.
+function stepTip(column, unit, mode) {
+  const item = column.item ?? {};
+  if (column.kind === "others") {
+    const names = item.childNames ?? [];
+    return {
+      lines: [
+        `${column.name}: ${stepText(column.value, unit)}`,
+        names.length
+          ? `${names.slice(0, 6).join(", ")}${names.length > 6 ? "…" : ""}`
+          : null,
+      ],
+      go: column.expandable ? "Click to show each as its own step" : null,
+    };
+  }
+  const parts = item.parts;
+  const lines = [`${column.name}: ${stepText(column.value, unit)}`];
+  if (mode === "pull")
+    lines.push(
+      column.value < 0 ? "Pulls the number down" : "Pulls the number up",
+    );
+  else if (item.is_new) lines.push("A new kind of request");
+  else if (parts) {
+    lines.push(`Got worse or better: ${stepText(parts.rate, unit)}`);
+    lines.push(
+      `${(parts.volume ?? 0) < 0 ? "Fewer" : "More"} people asked: ${stepText(parts.volume, unit)}`,
+    );
+  }
+  if (item.expected_handoff) lines.push("Handing over is expected here");
+  return { lines, go: openGo(column.name) };
+}
+
+// What the anchor columns compare: clicking one picks another compare.
+function ComparePicker({ anchor, side, compares, value, onPick, onClose }) {
+  return (
+    <Menu
+      anchorEl={anchor}
+      open={Boolean(anchor)}
+      onClose={onClose}
+      MenuListProps={{ "aria-label": "Compare with" }}
+    >
+      <Typography
+        variant="s3"
+        color="text.secondary"
+        component="div"
+        sx={{ px: 2, pt: 0.5, pb: 1, maxWidth: 300 }}
+      >
+        {side === "end"
+          ? "The right column is this period. Pick what to compare it with."
+          : "The left column is this number. Pick what to compare with."}
+      </Typography>
+      {compares.map((option) => (
+        <MenuItem
+          key={option.id}
+          selected={option.id === value}
+          onClick={() => {
+            onClose();
+            onPick(option.id);
+          }}
+        >
+          <ListItemText
+            primary={option.label}
+            secondary={option.count}
+            primaryTypographyProps={{ variant: "s1" }}
+            secondaryTypographyProps={{ variant: "s3" }}
+          />
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+ComparePicker.propTypes = {
+  anchor: PropTypes.object,
+  side: PropTypes.string,
+  compares: PropTypes.array.isRequired,
+  value: PropTypes.string,
+  onPick: PropTypes.func.isRequired,
+  onClose: PropTypes.func.isRequired,
+};
+
+function MovedView({ data, open, compare }) {
   const theme = useTheme();
   const [more, setMore] = useState(false);
-  const model = waterfall(data.items, data.extra);
-  if (!model) return null;
-  const colors = toneColors(theme);
+  const [picker, setPicker] = useState(null);
   const all = data.items ?? [];
   const folded = new Set(
     all.find((item) => item.kind === "others")?.children ?? [],
@@ -447,21 +623,33 @@ function MovedView({ data, open }) {
   const smaller = all.filter(
     (item) => item.topic_id && folded.has(item.topic_id),
   );
+  const names = new Map(all.map((item) => [item.topic_id, item.name]));
+  // Others opens into its biggest topics' own steps, in the chart.
+  const model = waterfall(data.items, data.extra, { expand: more });
+  if (!model) return null;
+  const colors = toneColors(theme);
+  const pull = model.mode === "pull";
   const tones = new Set(model.columns.map((column) => column.tone));
   const toggle = () => setMore(!more);
+  // The step folded topics stepped out of, to fold them back.
+  const opened = more ? model.columns.filter((c) => folded.has(c.key)) : [];
   return (
     <>
       <Legend
         items={[
           tones.has("worse") && {
             color: colors.worse,
-            label: "Worse",
-            tip: "The topic was served worse",
+            label: pull ? "Down" : "Worse",
+            tip: pull
+              ? "Pulls the number below the average"
+              : "The topic was served worse",
           },
           tones.has("better") && {
             color: colors.better,
-            label: "Better",
-            tip: "The topic was served better",
+            label: pull ? "Up" : "Better",
+            tip: pull
+              ? "Pulls the number above the average"
+              : "The topic was served better",
           },
           tones.has("volume") && {
             color: colors.volume,
@@ -480,61 +668,91 @@ function MovedView({ data, open }) {
           overflowX: "auto",
           pt: 3,
           pb: 0.5,
+          ...fadeOthers,
         }}
       >
         {model.columns.map((column) => {
+          const anchorColumn = column.kind === "start" || column.kind === "end";
           const onClick =
             column.kind === "step"
               ? () => open(column.item)
               : column.kind === "others" && smaller.length
                 ? toggle
-                : undefined;
+                : anchorColumn && compare
+                  ? (event) =>
+                      setPicker({
+                        anchor: event.currentTarget,
+                        side: column.kind,
+                      })
+                  : undefined;
           // A step whose change is explained, or fits a change by timing,
           // names its cause as a way into the explanation.
           const onWhy =
             column.kind === "step" && refOpens(column.item?.why)
               ? () => open(column.item, "why")
               : undefined;
+          const shown = {
+            ...column,
+            expandable: column.kind === "others" && smaller.length > 0,
+            item:
+              column.kind === "others"
+                ? {
+                    ...column.item,
+                    childNames: (column.item?.children ?? [])
+                      .filter((id) => !opened.some((c) => c.key === id))
+                      .map((id) => names.get(id))
+                      .filter(Boolean),
+                  }
+                : column.item,
+          };
           return (
             <WaterfallColumn
               key={column.key}
-              column={column}
+              column={shown}
               unit={model.unit}
               color={colors[column.tone]}
               onClick={onClick}
               expanded={column.kind === "others" ? more : undefined}
               onWhy={onWhy}
+              tip={
+                anchorColumn
+                  ? compare
+                    ? {
+                        lines: [
+                          `${column.name}: ${anchorText(column.value, model.unit)}`,
+                        ],
+                        go: "Click to pick what to compare with",
+                      }
+                    : undefined
+                  : stepTip(shown, model.unit, model.mode)
+              }
             />
           );
         })}
       </Box>
-      {smaller.length > 0 && (
+      {more && opened.length > 0 && (
         <Button size="small" color="inherit" onClick={toggle}>
-          {more
-            ? "Hide smaller changes"
-            : `Show ${smaller.length} smaller ${smaller.length === 1 ? "change" : "changes"}`}
+          {`Fold the ${opened.length} smaller ${opened.length === 1 ? "change" : "changes"} back`}
         </Button>
       )}
-      {more &&
-        smaller.map((item) => (
-          <ButtonBase
-            key={item.topic_id}
-            onClick={() => open(item)}
-            aria-label={`${item.name}: ${stepText(item.value, model.unit)}`}
-            sx={rowStyle(SMALL_COLUMNS)}
-          >
-            <NameCell name={item.name} />
-            <Box sx={{ textAlign: "right", color: "text.secondary" }}>
-              {stepText(item.value, model.unit)}
-            </Box>
-          </ButtonBase>
-        ))}
+      {compare && (
+        <ComparePicker
+          anchor={picker?.anchor}
+          side={picker?.side}
+          compares={compare.options}
+          value={compare.value}
+          onPick={compare.onPick}
+          onClose={() => setPicker(null)}
+        />
+      )}
     </>
   );
 }
 MovedView.propTypes = {
   data: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
+  // {options, value, onPick}: the anchors pick what to compare with.
+  compare: PropTypes.object,
 };
 
 // ---- New, growing or fading: one small chart per topic -------------------
@@ -642,12 +860,18 @@ TrendTile.propTypes = {
   onOpen: PropTypes.func.isRequired,
 };
 
-function TrendsView({ data, items, limit, open }) {
+function TrendsView({ data, items, open }) {
+  const [all, setAll] = useState(false);
   const short = data.extra?.row_lens === "short";
   const days = data.extra?.days ?? [];
   const moving = short ? "status.danger.solid" : "status.info.solid";
   const calm = "status.info.border";
   const before = "status.neutral.border";
+  // Steady topics fold into "+N more · Show all"; what moved leads.
+  const moved = items.filter((item) => !QUIET_TRENDS.has(item.kind));
+  const steady = items.filter((item) => QUIET_TRENDS.has(item.kind));
+  const shown = all || !moved.length ? items : moved;
+  const hidden = items.length - shown.length;
   return (
     <>
       <Legend
@@ -672,7 +896,7 @@ function TrendsView({ data, items, limit, open }) {
           gap: 1,
         }}
       >
-        {items.slice(0, limit).map((item) => (
+        {shown.map((item) => (
           <TrendTile
             key={item.topic_id}
             item={item}
@@ -684,13 +908,24 @@ function TrendsView({ data, items, limit, open }) {
           />
         ))}
       </Box>
+      {steady.length > 0 && moved.length > 0 && (
+        <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
+          {hidden > 0 && (
+            <Typography variant="s1" color="text.secondary">
+              {`+${formatCount(hidden)} more · steady`}
+            </Typography>
+          )}
+          <Button size="small" color="inherit" onClick={() => setAll(!all)}>
+            {all ? "Show what moved" : "Show all"}
+          </Button>
+        </Stack>
+      )}
     </>
   );
 }
 TrendsView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
-  limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
 };
 
@@ -718,6 +953,7 @@ const flip = (list, key) =>
 function AttributePicker({ catalog, checked, defaults, onApply }) {
   const [anchor, setAnchor] = useState(null);
   const [picked, setPicked] = useState(checked);
+  const [text, setText] = useState("");
   const toggle = (key) => setPicked((now) => flip(now, key));
   const isDefault = sameKeys(picked, defaults);
   const tooMany = !isDefault && picked.length > MAX_ATTRIBUTES;
@@ -725,6 +961,12 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
     setAnchor(null);
     onApply(isDefault ? null : picked);
   };
+  const wanted = text.trim().toLowerCase();
+  const listed = catalog.filter(
+    (entry) =>
+      !wanted ||
+      `${entry.label ?? ""} ${entry.key}`.toLowerCase().includes(wanted),
+  );
   return (
     <>
       <ButtonBase
@@ -753,9 +995,30 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
         anchorEl={anchor}
         open={Boolean(anchor)}
         onClose={() => setAnchor(null)}
-        MenuListProps={{ "aria-label": "Attributes to compare", dense: true }}
+        MenuListProps={{
+          "aria-label": "Attributes to compare",
+          dense: true,
+          autoFocusItem: false,
+        }}
       >
-        {catalog.map((entry) => {
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <TextField
+            size="small"
+            fullWidth
+            autoFocus
+            value={text}
+            placeholder="Search attributes"
+            inputProps={{ "aria-label": "Search attributes" }}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                !["Escape", "ArrowDown", "ArrowUp", "Tab"].includes(event.key)
+              )
+                event.stopPropagation();
+            }}
+          />
+        </Box>
+        {listed.map((entry) => {
           const on = picked.includes(entry.key);
           return (
             <MenuItem
@@ -803,6 +1066,13 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
           >
             Default
           </Button>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setPicked(catalog.map((entry) => entry.key))}
+          >
+            All
+          </Button>
           <Button size="small" color="inherit" onClick={() => setPicked([])}>
             None
           </Button>
@@ -827,13 +1097,26 @@ AttributePicker.propTypes = {
 };
 
 // Every topic against every group of the attributes with a gap: the grid
-// behind "Show all pairs". Topics with no worse group fold into one line.
-const worseCell = {
-  bgcolor: "status.danger.bg",
+// behind "Show all pairs". Topics with no worse group fold into one line. A
+// worse cell is tinted by how much worse (its severity), "All" is a bar,
+// and a topic or a cell opens the topic.
+const worseCell = (theme, sev) => ({
+  bgcolor: alpha(
+    theme.palette.status.danger.solid,
+    0.12 + 0.4 * Math.min(1, Math.max(0, Number(sev) || 0)),
+  ),
   color: "status.danger.fg",
   fontWeight: 600,
+});
+const cellButton = {
+  font: "inherit",
+  color: "inherit",
+  width: "100%",
+  justifyContent: "flex-end",
+  "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "border.focus" },
 };
-function PairsGrid({ grid }) {
+function PairsGrid({ grid, open }) {
+  const theme = useTheme();
   const ratio = grid.mode === "ratio";
   const columns = grid.columns ?? [];
   const rows = (grid.rows ?? []).filter((topic) => !topic.quiet);
@@ -843,11 +1126,24 @@ function PairsGrid({ grid }) {
         No group in these topics is clearly worse than the rest of its topic.
       </Typography>
     );
+  // How often on falls short: the rate, and how many times as often only
+  // where the group is worse.
   const cellText = (cell) => {
     if (!cell || cell.too_few) return "–";
-    if (!ratio) return formatPercent(cell.value);
-    return Number.isFinite(cell.ratio) ? `${cell.ratio.toFixed(1)}x` : "–";
+    if (ratio && cell.worse && Number.isFinite(cell.ratio))
+      return `${cell.ratio.toFixed(1)}x`;
+    return ratio ? pct1(cell.value) : formatPercent(cell.value);
   };
+  const cellTip = (topic, column, cell) =>
+    !cell || cell.too_few
+      ? `${topic.name} · ${column.key_label} · ${column.label}: too few ${cell?.sessions ? `(${formatCount(cell.sessions)})` : ""} to compare`
+      : [
+          `${topic.name} · ${column.key_label} · ${column.label}`,
+          `${ratio ? pct1(cell.value) : formatPercent(cell.value)} vs ${ratio ? pct1(cell.rest) : formatPercent(cell.rest)} for the rest`,
+          `${formatCount(cell.sessions)} sessions`,
+          openGo(topic.name),
+        ].join(" · ");
+  const allTop = Math.max(0.0001, ...rows.map((t) => t.all ?? 0));
   return (
     <Box sx={{ overflowX: "auto", mt: 1 }}>
       <Box
@@ -883,15 +1179,56 @@ function PairsGrid({ grid }) {
         <tbody>
           {rows.map((topic) => (
             <tr key={topic.topic_id}>
-              <th scope="row">{topic.name}</th>
-              <td>{formatPercent(topic.all)}</td>
+              <th scope="row">
+                <Link
+                  component="button"
+                  type="button"
+                  variant="s1"
+                  color="inherit"
+                  underline="hover"
+                  onClick={() => open(topic)}
+                >
+                  {topic.name}
+                </Link>
+              </th>
+              <td>
+                <Stack direction="row" alignItems="center" gap={0.75}>
+                  <Box
+                    aria-hidden="true"
+                    sx={{
+                      flex: 1,
+                      minWidth: 32,
+                      height: 8,
+                      borderRadius: "2px",
+                      bgcolor: "action.hover",
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        height: 8,
+                        borderRadius: "2px",
+                        width: `${(100 * (topic.all ?? 0)) / (ratio ? allTop : 1)}%`,
+                        bgcolor: "text.disabled",
+                      }}
+                    />
+                  </Box>
+                  {ratio ? pct1(topic.all) : formatPercent(topic.all)}
+                </Stack>
+              </td>
               {(topic.cells ?? []).map((cell, j) => (
                 <Box
                   component="td"
                   key={j}
-                  sx={cell?.worse ? worseCell : undefined}
+                  sx={cell?.worse ? worseCell(theme, cell.sev) : undefined}
                 >
-                  {cellText(cell)}
+                  <ButtonBase
+                    sx={cellButton}
+                    title={cellTip(topic, columns[j] ?? {}, cell)}
+                    aria-label={cellTip(topic, columns[j] ?? {}, cell)}
+                    onClick={() => open(topic)}
+                  >
+                    {cellText(cell)}
+                  </ButtonBase>
                 </Box>
               ))}
             </tr>
@@ -908,9 +1245,10 @@ function PairsGrid({ grid }) {
 }
 PairsGrid.propTypes = {
   grid: PropTypes.object.isRequired,
+  open: PropTypes.func.isRequired,
 };
 
-function PairsPanel({ query }) {
+function PairsPanel({ query, open }) {
   if (query.isLoading)
     return <Skeleton aria-label="Loading every pair" height={120} />;
   if (query.isError || failedView(query.data))
@@ -929,14 +1267,13 @@ function PairsPanel({ query }) {
         No shared grid for these attributes.
       </Typography>
     );
-  return <PairsGrid grid={grid} />;
+  return <PairsGrid grid={grid} open={open} />;
 }
 PairsPanel.propTypes = {
   query: PropTypes.object.isRequired,
+  open: PropTypes.func.isRequired,
 };
 
-const pct1 = (value) =>
-  Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "–";
 // The group a row is about: the server's own words ("Prompt v2.4"), else
 // the attribute and its value.
 function groupOf(item) {
@@ -960,7 +1297,31 @@ function gapPoints(item) {
   return `${diff < 0 ? "−" : "+"}${points}`;
 }
 
-function HurtView({ data, items, limit, open, pairs }) {
+// A Who is hit hardest row's hover: the group's sessions and share of its
+// topic, the 95% range of its rate and what closing the gap would mean.
+function hurtLines(item, short) {
+  const n = item.sessions;
+  const share =
+    Number.isFinite(n) && item.topic_sessions
+      ? ` · ${formatPercent(n / item.topic_sessions)} of the topic`
+      : "";
+  const [lo, hi] = Array.isArray(item.ci95) ? item.ci95 : [];
+  const fmt = short ? pct1 : formatPercent;
+  return [
+    `${item.name} · ${groupOf(item)}`,
+    Number.isFinite(n) ? `${formatCount(n)} sessions${share}` : null,
+    Number.isFinite(lo) && Number.isFinite(hi)
+      ? `95% range: ${fmt(lo)}–${fmt(hi)}`
+      : null,
+    Number.isFinite(item.about_more) && item.about_more > 0
+      ? short
+        ? `About ${formatCount(item.about_more)} more than if it hit them as often as the rest`
+        : `About ${formatCount(item.about_more)} more not resolved than if it matched the rest`
+      : null,
+  ];
+}
+
+function HurtView({ data, items, open, pairs, explain }) {
   const short = data.extra?.row_lens === "short";
   // A rate sits on a fixed 0-100% scale, so a gap looks as big as it is;
   // how often a group hits a problem is a small share, so it fits the data.
@@ -1010,78 +1371,110 @@ function HurtView({ data, items, limit, open, pairs }) {
           },
         ]}
       />
-      {items.slice(0, limit).map((item, i) => {
-        const group = groupOf(item);
-        const value = short ? pct1(item.value) : formatPercent(item.value);
-        const rest = short ? pct1(item.rest) : formatPercent(item.rest);
-        const gap = short
-          ? `${Number(item.ratio ?? 0).toFixed(1)}x`
-          : gapPoints(item);
-        const marked = item === worst;
-        return (
-          <ButtonBase
-            key={`${item.topic_id}-${i}`}
-            onClick={() => open(item)}
-            aria-label={`${item.name}, ${group}: ${value} vs ${rest} for the rest`}
-            sx={rowStyle(HURT_COLUMNS)}
-          >
-            <NameCell name={item.name} detail={group} />
+      <Box sx={fadeOthers}>
+        {items.map((item, i) => {
+          const group = groupOf(item);
+          const value = short ? pct1(item.value) : formatPercent(item.value);
+          const rest = short ? pct1(item.rest) : formatPercent(item.rest);
+          const gap = short
+            ? `${Number(item.ratio ?? 0).toFixed(1)}x`
+            : gapPoints(item);
+          const marked = item === worst;
+          return (
             <Box
+              key={`${item.topic_id}-${i}`}
               sx={{
-                ...trackCell,
-                position: "relative",
-                height: 16,
                 display: "flex",
                 alignItems: "center",
+                gap: 1,
+                "& .row-action": { opacity: 0 },
+                "&:hover .row-action, & .row-action:focus-visible": {
+                  opacity: 1,
+                },
               }}
             >
-              <Box
-                sx={{
-                  position: "absolute",
-                  left: 0,
-                  right: 0,
-                  height: 10,
-                  borderRadius: "2px",
-                  bgcolor: "action.hover",
-                }}
-              />
-              <Box
-                sx={{
-                  position: "relative",
-                  height: 10,
-                  minWidth: 2,
-                  width: at(item.value),
-                  borderRadius: "2px",
-                  bgcolor: marked ? "status.danger.solid" : "text.disabled",
-                }}
-              />
-              <Box
-                title={`Rest of the topic: ${rest}`}
-                sx={{
-                  position: "absolute",
-                  top: 0,
-                  bottom: 0,
-                  left: at(item.rest),
-                  width: 2,
-                  ml: "-1px",
-                  borderRadius: "1px",
-                  bgcolor: "text.secondary",
-                }}
-              />
+              <RowTip lines={hurtLines(item, short)} go={openGo(item.name)}>
+                <ButtonBase
+                  onClick={() => open(item)}
+                  aria-label={`${item.name}, ${group}: ${value} vs ${rest} for the rest`}
+                  sx={{ ...rowStyle(HURT_COLUMNS), flex: 1, minWidth: 0 }}
+                >
+                  <NameCell name={item.name} detail={group} />
+                  <Box
+                    sx={{
+                      ...trackCell,
+                      position: "relative",
+                      height: 16,
+                      display: "flex",
+                      alignItems: "center",
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        height: 10,
+                        borderRadius: "2px",
+                        bgcolor: "action.hover",
+                      }}
+                    />
+                    <Box
+                      sx={{
+                        position: "relative",
+                        height: 10,
+                        minWidth: 2,
+                        width: at(item.value),
+                        borderRadius: "2px",
+                        bgcolor: marked
+                          ? "status.danger.solid"
+                          : "text.disabled",
+                      }}
+                    />
+                    <Box
+                      title={`Rest of the topic: ${rest}`}
+                      sx={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        left: at(item.rest),
+                        width: 2,
+                        ml: "-1px",
+                        borderRadius: "1px",
+                        bgcolor: "text.secondary",
+                      }}
+                    />
+                  </Box>
+                  <Box sx={{ textAlign: "right", fontWeight: 600 }}>
+                    {value}
+                  </Box>
+                  <Box
+                    sx={{
+                      textAlign: "right",
+                      color: marked ? "status.danger.fg" : "text.secondary",
+                      fontWeight: marked ? 600 : 400,
+                    }}
+                  >
+                    {gap}
+                  </Box>
+                </ButtonBase>
+              </RowTip>
+              {explain && item.topic_id && (
+                <Button
+                  size="small"
+                  color="inherit"
+                  className="row-action"
+                  onClick={() => explain(item, group)}
+                  aria-label={`Explain in Reports: why is ${item.name} worse on ${group}`}
+                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                >
+                  Explain in Reports
+                </Button>
+              )}
             </Box>
-            <Box sx={{ textAlign: "right", fontWeight: 600 }}>{value}</Box>
-            <Box
-              sx={{
-                textAlign: "right",
-                color: marked ? "status.danger.fg" : "text.secondary",
-                fontWeight: marked ? 600 : 400,
-              }}
-            >
-              {gap}
-            </Box>
-          </ButtonBase>
-        );
-      })}
+          );
+        })}
+      </Box>
       {pairs && (
         <Button
           size="small"
@@ -1094,16 +1487,17 @@ function HurtView({ data, items, limit, open, pairs }) {
           {pairs.open ? "Hide all pairs" : "Show all pairs"}
         </Button>
       )}
-      {pairs?.open && <PairsPanel query={pairs.query} />}
+      {pairs?.open && <PairsPanel query={pairs.query} open={open} />}
     </>
   );
 }
 HurtView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
-  limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
   pairs: PropTypes.object,
+  // Starts a report asking why the topic is worse for the group.
+  explain: PropTypes.func,
 };
 
 // ---- What to fix first: topics by sessions lost --------------------------
@@ -1113,65 +1507,151 @@ const FIX_COLUMNS = "minmax(200px,1.3fr) minmax(160px,2fr) 88px";
 const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
 
-// One Fix first row: the topic, what it lost and the running share. A topic
-// failing with no error raised (a silent failure, whose action the server
-// names "ask") can be asked about directly, beside its row.
-function FixRow({ item, peak, worse, open, ask }) {
-  const silent =
-    item.action?.id === "ask" || (item.chips ?? []).includes("silent_failure");
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-      <ButtonBase
-        onClick={() => open(item, "fix")}
-        aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
-        sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
+// The one action a Fix first row offers, by the kind of fix: Simulate fix
+// for a topic that got worse, Copy feature request for one with no tool,
+// Ask these sessions for one failing with no error, else Open topic.
+function FixAction({ item, open, ask }) {
+  const id = item.action?.id;
+  const silent = id === "ask" || (item.chips ?? []).includes("silent_failure");
+  const sx = { flexShrink: 0, whiteSpace: "nowrap" };
+  if (silent)
+    return ask && item.topic_id ? (
+      <AskTopicButton item={item} ask={ask} className="row-action" />
+    ) : null;
+  if (id === "simulate_fix")
+    return (
+      <Button
+        size="small"
+        color="inherit"
+        className="row-action"
+        onClick={() => open(item, "simulate")}
+        aria-label={`Simulate fix: ${item.name}`}
+        sx={sx}
       >
-        <NameCell name={item.name} chips={fixChips(item)} />
-        <Box
-          sx={{
-            ...trackCell,
-            display: "flex",
-            alignItems: "center",
-            gap: 0.75,
-          }}
+        Simulate fix
+      </Button>
+    );
+  if (id === "copy_request")
+    return (
+      <Button
+        size="small"
+        color="inherit"
+        className="row-action"
+        onClick={async () => {
+          const copied = await copyToClipboard(featureRequest(item));
+          enqueueSnackbar(
+            copied
+              ? `Copied a feature request for ${item.name}`
+              : "Could not copy the feature request.",
+            { variant: copied ? "success" : "error" },
+          );
+        }}
+        aria-label={`Copy feature request: ${item.name}`}
+        sx={sx}
+      >
+        Copy feature request
+      </Button>
+    );
+  return (
+    <Button
+      size="small"
+      color="inherit"
+      className="row-action"
+      onClick={() => open(item)}
+      aria-label={`Open topic: ${item.name}`}
+      sx={sx}
+    >
+      {item.chips?.includes("new") ? "Open new topic" : "Open topic"}
+    </Button>
+  );
+}
+FixAction.propTypes = {
+  item: PropTypes.object.isRequired,
+  open: PropTypes.func.isRequired,
+  ask: PropTypes.func,
+};
+
+// What a Fix first row's kind of fix means, for its hover.
+const FIX_WHY = {
+  new: "First seen in this period",
+  no_tool: "Users ask for it, but the agent has no tool that can do it",
+  got_worse: "Its number dropped 5 points or more, or it grew 1.5x",
+  always_low: "Below the project average every week: not a new drop",
+  high_volume: "Served about as well as average; it is here because it is big",
+};
+
+// One Fix first row: the topic, what it lost and the running share, and
+// beside it the one action its kind of fix calls for.
+function FixRow({ item, peak, worse, open, ask }) {
+  const kind = (item.chips ?? []).find((id) => FIX_WHY[id]);
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        "& .row-action": { opacity: 0 },
+        "&:hover .row-action, & .row-action:focus-visible": { opacity: 1 },
+      }}
+    >
+      <RowTip
+        lines={[
+          item.name,
+          `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
+          kind ? FIX_WHY[kind] : null,
+        ]}
+        go={openGo(item.name)}
+      >
+        <ButtonBase
+          onClick={() => open(item, "fix")}
+          aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
+          sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
         >
+          <NameCell name={item.name} chips={fixChips(item)} />
           <Box
             sx={{
+              ...trackCell,
               display: "flex",
-              flexShrink: 0,
-              height: 10,
-              minWidth: 2,
-              width: `${(80 * (item.lost ?? 0)) / peak}%`,
-              borderRadius: "2px",
-              overflow: "hidden",
+              alignItems: "center",
+              gap: 0.75,
             }}
           >
             <Box
               sx={{
-                flex: item.unresolved ?? item.lost ?? 1,
-                bgcolor: worse ? "status.danger.solid" : "border.strong",
+                display: "flex",
+                flexShrink: 0,
+                height: 10,
+                minWidth: 2,
+                width: `${(80 * (item.lost ?? 0)) / peak}%`,
+                borderRadius: "2px",
+                overflow: "hidden",
               }}
-            />
-            {item.no_tool_escalated > 0 && (
+            >
               <Box
                 sx={{
-                  flex: item.no_tool_escalated,
-                  bgcolor: "status.neutral.solid",
+                  flex: item.unresolved ?? item.lost ?? 1,
+                  bgcolor: worse ? "status.danger.solid" : "border.strong",
                 }}
               />
-            )}
+              {item.no_tool_escalated > 0 && (
+                <Box
+                  sx={{
+                    flex: item.no_tool_escalated,
+                    bgcolor: "status.neutral.solid",
+                  }}
+                />
+              )}
+            </Box>
+            <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+              {compactCount(item.lost)}
+            </Box>
           </Box>
-          <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-            {compactCount(item.lost)}
+          <Box sx={{ textAlign: "right", color: "text.secondary" }}>
+            {formatPercent(item.running_share)}
           </Box>
-        </Box>
-        <Box sx={{ textAlign: "right", color: "text.secondary" }}>
-          {formatPercent(item.running_share)}
-        </Box>
-      </ButtonBase>
-      {ask && silent && item.topic_id && (
-        <AskTopicButton item={item} ask={ask} />
-      )}
+        </ButtonBase>
+      </RowTip>
+      <FixAction item={item} open={open} ask={ask} />
     </Box>
   );
 }
@@ -1183,14 +1663,17 @@ FixRow.propTypes = {
   ask: PropTypes.func,
 };
 
-function FixFirstView({ data, items, limit, open, ask }) {
+function FixFirstView({ data, items, open, ask, onSort }) {
   const extra = data.extra ?? {};
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
     extra.not_ranked ?? items.filter((item) => item.ranked === false);
-  const peak = Math.max(1, ...ranked.map((item) => item.lost ?? 0));
+  // Hidden topics' lost sessions add up in one "Others (N)" row.
+  const hiddenLost = Number(extra.hidden_lost ?? 0);
+  const hiddenCount = Number(extra.hidden_count ?? 0);
+  const peak = Math.max(1, hiddenLost, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
-  const shown = ranked.slice(0, limit);
+  const shown = ranked;
   // The server words both notes; an answer without them gets the same facts.
   const names = notRanked.map((topic) => topic.name).join(", ");
   const notRankedNote =
@@ -1229,22 +1712,72 @@ function FixFirstView({ data, items, limit, open, ask }) {
           },
         ]}
       />
-      {shown.map((item, i) => (
-        <React.Fragment key={item.topic_id}>
-          <FixRow
-            item={item}
-            peak={peak}
-            worse={worse(item)}
-            open={open}
-            ask={ask}
-          />
-          {i === 2 && shown.length > 3 && (
-            <Box sx={rowDivider}>
-              Top 3 · {formatPercent(extra.top3_share)} of everything lost
-            </Box>
-          )}
-        </React.Fragment>
-      ))}
+      <Box sx={fadeOthers}>
+        {shown.map((item, i) => (
+          <React.Fragment key={item.topic_id}>
+            <FixRow
+              item={item}
+              peak={peak}
+              worse={worse(item)}
+              open={open}
+              ask={ask}
+            />
+            {i === 2 && shown.length > 3 && (
+              <Box sx={rowDivider}>
+                Top 3 · {formatPercent(extra.top3_share)} of everything lost
+              </Box>
+            )}
+          </React.Fragment>
+        ))}
+        {hiddenLost > 0 && (
+          <RowTip
+            lines={[
+              `Others (${formatCount(hiddenCount)})`,
+              `${formatCount(hiddenLost)} lost, added up across hidden topics`,
+            ]}
+            go={
+              onSort
+                ? "Click to open the Outcome bars by most unresolved"
+                : null
+            }
+          >
+            <ButtonBase
+              onClick={onSort}
+              disabled={!onSort}
+              aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} lost in hidden topics`}
+              sx={rowStyle(FIX_COLUMNS)}
+            >
+              <NameCell name={`Others (${formatCount(hiddenCount)})`} />
+              <Box
+                sx={{
+                  ...trackCell,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 0.75,
+                }}
+              >
+                <Box
+                  sx={{
+                    flexShrink: 0,
+                    height: 10,
+                    minWidth: 2,
+                    width: `${(80 * hiddenLost) / peak}%`,
+                    borderRadius: "2px",
+                    border: "1px dashed",
+                    borderColor: "border.strong",
+                  }}
+                />
+                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                  {compactCount(hiddenLost)}
+                </Box>
+              </Box>
+              <Box sx={{ textAlign: "right", color: "text.secondary" }}>
+                100%
+              </Box>
+            </ButtonBase>
+          </RowTip>
+        )}
+      </Box>
       {extra.lost_note && shown.length > 0 && (
         <Typography
           variant="s1"
@@ -1255,26 +1788,25 @@ function FixFirstView({ data, items, limit, open, ask }) {
           {extra.lost_note}
         </Typography>
       )}
-      {extra.hidden_lost > 0 && (
-        <Typography variant="s1" color="text.secondary" display="block">
-          {`The total also counts ${formatCount(extra.hidden_lost)} lost in hidden topics.`}
-        </Typography>
-      )}
       {notRankedNote && (
-        <Tooltip
-          title="Handing these to a person is expected, so they are not counted as lost."
-          arrow
-          describeChild
-        >
-          <Typography
-            variant="s1"
-            color="text.secondary"
-            display="block"
-            sx={{ mt: 1 }}
-          >
+        <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 1 }}>
+          <Typography variant="s1" color="text.secondary">
             {notRankedNote}
           </Typography>
-        </Tooltip>
+          <Tooltip
+            title="Handing these to a person is expected, so they are not counted as lost."
+            arrow
+          >
+            <Box
+              component="span"
+              tabIndex={0}
+              aria-label="Why these are not ranked"
+              sx={{ display: "inline-flex", color: "text.secondary" }}
+            >
+              <Iconify icon="solar:info-circle-linear" width={14} />
+            </Box>
+          </Tooltip>
+        </Stack>
       )}
     </>
   );
@@ -1282,10 +1814,11 @@ function FixFirstView({ data, items, limit, open, ask }) {
 FixFirstView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
-  limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
   // Ask these sessions for a topic, or null (filters are applied).
   ask: PropTypes.func,
+  // Opens the Outcome bars by most unresolved (the Others row).
+  onSort: PropTypes.func,
 };
 
 // ---- Where the money goes ------------------------------------------------
@@ -1321,7 +1854,26 @@ Total.propTypes = {
   share: PropTypes.string,
 };
 
-function SpendView({ data, items, limit, open }) {
+// A Where the money goes row's chips: its overspend ("Costs 3x its
+// traffic"), a cheaper model that would do, and the most escalated topic on
+// a voice project.
+function spendChips(item, mostEscalated) {
+  const chips = [];
+  if (item.overspend && Number.isFinite(item.ratio))
+    chips.push({
+      id: "overspend",
+      label:
+        item.ratio >= 2
+          ? `Costs ${Math.round(item.ratio)}x its traffic`
+          : "Overspend",
+    });
+  if (item.could_run_cheaper) chips.push({ id: "cheaper" });
+  if (mostEscalated && mostEscalated === item.topic_id)
+    chips.push({ id: "most_escalated" });
+  return chips.slice(0, 2);
+}
+
+function SpendView({ data, items, open }) {
   const extra = data.extra ?? {};
   const voice = Boolean(extra.voice);
   const spendOf = (item) => (voice ? item.call_hours : item.spend_usd);
@@ -1330,6 +1882,7 @@ function SpendView({ data, items, limit, open }) {
   const amount = (value) => (voice ? hours(value) : compactUsd(value));
   const peak = Math.max(0.0001, ...items.map((item) => item.spend_share ?? 0));
   const what = voice ? "call time" : "spend";
+  const escalated = extra.most_escalated;
   return (
     <>
       <Stack direction="row" gap={4} sx={{ mb: 1.5 }}>
@@ -1346,6 +1899,17 @@ function SpendView({ data, items, limit, open }) {
                 : compactUsd(extra.unresolved_spend_usd)
             }
             share={voice ? undefined : formatPercent(extra.unresolved_share)}
+          />
+        )}
+        {voice && escalated?.name && (
+          <Total
+            label="Most escalated"
+            value={escalated.name}
+            share={
+              Number.isFinite(escalated.rate)
+                ? `${formatPercent(escalated.rate)} handed to a person`
+                : undefined
+            }
           />
         )}
       </Stack>
@@ -1375,73 +1939,105 @@ function SpendView({ data, items, limit, open }) {
           { text: voice ? "Call time" : "Spend", align: "right" },
         ]}
       />
-      {items.slice(0, limit).map((item) => {
-        const spend = spendOf(item) ?? 0;
-        const unserved = Math.min(spend, unservedOf(item) ?? 0);
-        return (
-          <ButtonBase
-            key={item.topic_id}
-            onClick={() => open(item)}
-            aria-label={`${item.name}: ${amount(spendOf(item))}, ${formatPercent(item.spend_share)} of ${what} for ${formatPercent(item.session_share)} of sessions`}
-            sx={rowStyle(SPEND_COLUMNS)}
-          >
-            <NameCell name={item.name} />
-            <Box
-              sx={{
-                ...trackCell,
-                display: "flex",
-                alignItems: "center",
-                gap: 0.75,
-              }}
+      <Box sx={fadeOthers}>
+        {items.map((item) => {
+          const spend = spendOf(item) ?? 0;
+          const unserved = Math.min(spend, unservedOf(item) ?? 0);
+          const chips = spendChips(item, escalated?.topic_id);
+          return (
+            <RowTip
+              key={item.topic_id}
+              lines={[
+                item.name,
+                `${formatPercent(item.spend_share)} of ${what} for ${formatPercent(item.session_share)} of sessions`,
+                `${amount(unservedOf(item))} on sessions left unresolved`,
+                ...chips.map((chip) => CHIP_TIPS[chip.id] ?? null),
+              ]}
+              go={openGo(item.name)}
             >
-              <Box
-                sx={{
-                  display: "flex",
-                  flexShrink: 0,
-                  height: 10,
-                  minWidth: 2,
-                  width: `${(80 * (item.spend_share ?? 0)) / peak}%`,
-                  borderRadius: "2px",
-                  overflow: "hidden",
-                }}
+              <ButtonBase
+                // Could run cheaper opens the topic's plan at its Cheaper
+                // model step (topic.js:1494).
+                onClick={() =>
+                  open(item, item.could_run_cheaper ? "route" : undefined)
+                }
+                aria-label={`${item.name}: ${amount(spendOf(item))}, ${formatPercent(item.spend_share)} of ${what} for ${formatPercent(item.session_share)} of sessions`}
+                sx={rowStyle(SPEND_COLUMNS)}
               >
-                {item.overspend ? (
-                  <Box sx={{ flex: 1, bgcolor: "status.danger.solid" }} />
-                ) : (
-                  <>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={0.75}
+                  sx={{ minWidth: 0 }}
+                >
+                  <NameCell name={item.name} />
+                  {chips.map((chip) =>
+                    chip.label ? (
+                      <Pill key={chip.id} tone="bad">
+                        {chip.label}
+                      </Pill>
+                    ) : (
+                      <TopicChip key={chip.id} id={chip.id} dense live />
+                    ),
+                  )}
+                </Stack>
+                <Box
+                  sx={{
+                    ...trackCell,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.75,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexShrink: 0,
+                      height: 10,
+                      minWidth: 2,
+                      width: `${(80 * (item.spend_share ?? 0)) / peak}%`,
+                      borderRadius: "2px",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {/* Red where it costs well past its traffic; the darker
+                        part was spent on sessions left unresolved. */}
                     <Box
                       sx={{
                         flex: Math.max(0, spend - unserved),
-                        bgcolor: "status.info.border",
+                        bgcolor: item.overspend
+                          ? "status.danger.border"
+                          : "status.info.border",
                       }}
                     />
                     <Box
                       sx={{
                         flex: unserved,
-                        bgcolor: "status.info.solid",
+                        bgcolor: item.overspend
+                          ? "status.danger.solid"
+                          : "status.info.solid",
                       }}
                     />
-                  </>
-                )}
-              </Box>
-              <Box
-                component="span"
-                sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
-              >
-                {formatPercent(item.spend_share)}
-              </Box>
-            </Box>
-            <Box sx={{ textAlign: "right" }}>{amount(spendOf(item))}</Box>
-          </ButtonBase>
-        );
-      })}
+                  </Box>
+                  <Box
+                    component="span"
+                    sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                  >
+                    {formatPercent(item.spend_share)}
+                  </Box>
+                </Box>
+                <Box sx={{ textAlign: "right" }}>{amount(spendOf(item))}</Box>
+              </ButtonBase>
+            </RowTip>
+          );
+        })}
+      </Box>
     </>
   );
 }
 SpendView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
-  limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
 };
 
@@ -1450,19 +2046,26 @@ SpendView.propTypes = {
 const SILENT_COLUMNS =
   "minmax(180px,1.2fr) minmax(100px,1fr) minmax(140px,1.4fr) 56px";
 
-function SilentView({ data, items, limit, open, signals, ask }) {
+function SilentView({ data, items, open, signals, ask, onLens }) {
+  const navigate = useNavigate();
   const extra = data.extra ?? {};
   const signal =
     signals.find((option) => option.id === extra.signal)?.label ?? "Signal";
   const average = extra.avg_signal_rate;
+  const errorAverage = extra.avg_error_rate;
   const peak = Math.max(
     0.0001,
     Number.isFinite(average) ? average : 0,
+    Number.isFinite(errorAverage) ? errorAverage : 0,
     ...items.flatMap((item) => [item.error_rate ?? 0, item.signal_rate ?? 0]),
   );
   const at = (value, room) =>
     `${(room * (Number.isFinite(value) ? value : 0)) / peak}%`;
-  const shown = items.slice(0, limit);
+  const shown = items;
+  // Nothing fails quietly on the grouping asked for: the rows come from the
+  // other one, or another signal there is worth a look.
+  const borrowed = extra.borrowed_from_lens;
+  const see = extra.see_topic;
   // The quiet topics lead; the rest go under the server's own heading.
   const divideAt =
     extra.others_label && shown.length > extra.silent_count
@@ -1470,13 +2073,41 @@ function SilentView({ data, items, limit, open, signals, ask }) {
       : -1;
   return (
     <>
+      {borrowed && (
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          display="block"
+          sx={{ mb: 1 }}
+        >
+          {`Nothing fails quietly in ${extra.requested_lens === "short" ? "Where AI falls short" : "What users want"}, so these rows are from ${borrowed === "short" ? "Where AI falls short" : "What users want"}.`}
+        </Typography>
+      )}
+      {see?.topic_id && (
+        <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1 }}>
+          <Typography variant="s1" color="text.secondary">
+            {`${see.name} shows ${formatPercent(see.rate)} ${String(see.signal_label ?? "").toLowerCase()} in ${see.lens_name}.`}
+          </Typography>
+          {onLens && (
+            <Link
+              component="button"
+              type="button"
+              variant="s1"
+              underline="hover"
+              onClick={() => onLens(see.lens)}
+            >
+              {`See ${see.name} →`}
+            </Link>
+          )}
+        </Stack>
+      )}
       <Legend
         items={[
           Number.isFinite(average) && {
             color: "text.secondary",
             variant: "dashed",
             label: "Average",
-            tip: `${formatPercent(average)} across the project`,
+            tip: `${formatPercent(average)} ${signal.toLowerCase()} and ${formatPercent(errorAverage)} with an error across the project`,
           },
         ]}
       />
@@ -1484,122 +2115,628 @@ function SilentView({ data, items, limit, open, signals, ask }) {
         columns={SILENT_COLUMNS}
         labels={["", { text: "Errors", align: "right" }, signal, ""]}
       />
-      {shown.map((item, i) => {
-        const chip = item.expected
-          ? "expected_handoff"
-          : item.silent
-            ? "no_errors"
-            : null;
-        // A quiet topic (not one where a handover is expected) can be
-        // asked about directly.
-        const askable = ask && item.topic_id && !item.expected;
-        const row = (
-          <ButtonBase
-            onClick={() => open(item)}
-            aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
-            sx={{ ...rowStyle(SILENT_COLUMNS), flex: 1, minWidth: 0 }}
-          >
-            <NameCell name={item.name} chips={chip ? [chip] : []} />
+      <Box sx={fadeOthers}>
+        {shown.map((item, i) => {
+          const chip = item.expected
+            ? "expected_handoff"
+            : item.silent
+              ? "no_errors"
+              : null;
+          // A quiet topic (not one where a handover is expected) can be
+          // asked about directly.
+          const askable = ask && item.topic_id && !item.expected;
+          const cell = {
+            minWidth: 0,
+            borderRadius: "4px",
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          };
+          // The name and the signal open the topic and its sessions; the
+          // errors open Error Feed, where errors are read.
+          const row = (
             <Box
               sx={{
-                ...trackCell,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                gap: 0.75,
+                ...rowStyle(SILENT_COLUMNS),
+                flex: 1,
+                minWidth: 0,
+                "&:hover": { bgcolor: "action.hover" },
               }}
             >
-              <Box
-                component="span"
-                sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+              <ButtonBase
+                onClick={() => open(item)}
+                aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}, ${formatPercent(item.error_rate)} with an error`}
+                sx={{
+                  ...cell,
+                  justifyContent: "flex-start",
+                  textAlign: "left",
+                }}
               >
-                {formatPercent(item.error_rate)}
-              </Box>
-              <Box
-                sx={{
-                  flexShrink: 0,
-                  height: 10,
-                  width: at(item.error_rate, 80),
-                  borderRadius: "2px",
-                  bgcolor: "border.strong",
-                }}
-              />
-            </Box>
-            <Box
-              sx={{
-                ...trackCell,
-                gridRow: { xs: 3, md: "auto" },
-                position: "relative",
-                height: 18,
-                display: "flex",
-                alignItems: "center",
-                borderLeft: "1px solid",
-                borderColor: "divider",
-              }}
-            >
-              <Box
-                sx={{
-                  height: 10,
-                  width: at(item.signal_rate, 90),
-                  borderRadius: "0 2px 2px 0",
-                  bgcolor: item.expected
-                    ? "text.disabled"
-                    : "status.info.solid",
-                }}
-              />
-              {Number.isFinite(average) && (
-                <Box
-                  aria-hidden="true"
+                <NameCell name={item.name} chips={chip ? [chip] : []} />
+              </ButtonBase>
+              <RowTip
+                lines={[
+                  `${item.name}: ${formatPercent(item.error_rate)} with an error`,
+                  Number.isFinite(errorAverage)
+                    ? `${formatPercent(errorAverage)} across the project`
+                    : null,
+                ]}
+                go="Click to open Error Feed"
+              >
+                <ButtonBase
+                  onClick={() => navigate(paths.dashboard.errorFeed.root)}
+                  aria-label={`${item.name}: ${formatPercent(item.error_rate)} with an error. Open Error Feed`}
                   sx={{
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    left: at(average, 90),
-                    borderLeft: "1px dashed",
-                    borderColor: "text.secondary",
+                    ...cell,
+                    ...trackCell,
+                    position: "relative",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    gap: 0.75,
                   }}
-                />
+                >
+                  <Box
+                    component="span"
+                    sx={{ whiteSpace: "nowrap", color: "text.secondary" }}
+                  >
+                    {formatPercent(item.error_rate)}
+                  </Box>
+                  <Box
+                    sx={{
+                      flexShrink: 0,
+                      height: 10,
+                      width: at(item.error_rate, 80),
+                      borderRadius: "2px",
+                      bgcolor: "border.strong",
+                    }}
+                  />
+                  {Number.isFinite(errorAverage) && (
+                    <Box
+                      aria-hidden="true"
+                      sx={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        right: at(errorAverage, 80),
+                        borderLeft: "1px dashed",
+                        borderColor: "text.secondary",
+                      }}
+                    />
+                  )}
+                </ButtonBase>
+              </RowTip>
+              <RowTip
+                lines={[
+                  `${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}`,
+                  Number.isFinite(average)
+                    ? `${formatPercent(average)} across the project`
+                    : null,
+                ]}
+                go={`Click to see ${item.name}'s sessions`}
+              >
+                <ButtonBase
+                  onClick={() => open(item)}
+                  aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}. Open its sessions`}
+                  sx={{
+                    ...cell,
+                    ...trackCell,
+                    gridRow: { xs: 3, md: "auto" },
+                    position: "relative",
+                    height: 18,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-start",
+                    borderLeft: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 0,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      height: 10,
+                      width: at(item.signal_rate, 90),
+                      borderRadius: "0 2px 2px 0",
+                      bgcolor: item.expected
+                        ? "text.disabled"
+                        : "status.info.solid",
+                    }}
+                  />
+                  {Number.isFinite(average) && (
+                    <Box
+                      aria-hidden="true"
+                      sx={{
+                        position: "absolute",
+                        top: 0,
+                        bottom: 0,
+                        left: at(average, 90),
+                        borderLeft: "1px dashed",
+                        borderColor: "text.secondary",
+                      }}
+                    />
+                  )}
+                </ButtonBase>
+              </RowTip>
+              <Box sx={{ textAlign: "right", fontWeight: 600 }}>
+                {formatPercent(item.signal_rate)}
+              </Box>
+            </Box>
+          );
+          return (
+            <React.Fragment key={item.topic_id}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                {row}
+                {askable && <AskTopicButton item={item} ask={ask} />}
+              </Box>
+              {i === divideAt && (
+                <Box sx={rowDivider}>{extra.others_label}</Box>
               )}
-            </Box>
-            <Box sx={{ textAlign: "right", fontWeight: 600 }}>
-              {formatPercent(item.signal_rate)}
-            </Box>
-          </ButtonBase>
-        );
-        return (
-          <React.Fragment key={item.topic_id}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              {row}
-              {askable && <AskTopicButton item={item} ask={ask} />}
-            </Box>
-            {i === divideAt && <Box sx={rowDivider}>{extra.others_label}</Box>}
-          </React.Fragment>
-        );
-      })}
+            </React.Fragment>
+          );
+        })}
+      </Box>
     </>
   );
 }
 SilentView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
-  limit: PropTypes.number.isRequired,
   open: PropTypes.func.isRequired,
   signals: PropTypes.array.isRequired,
   // Ask these sessions for a topic, or null (filters are applied).
   ask: PropTypes.func,
+  // Switches Group by (the "See <topic> →" link to the other grouping).
+  onLens: PropTypes.func,
 };
 
-// ---- Evals vs users, and any view without its own chart ------------------
+// ---- Did your evals notice where users lost out? ------------------------
+
+// The pink wedge: days the eval sits 10+ points over what users got.
+const EVAL_MISS_GAP = 0.1;
+const MISS_TIP =
+  "Missed: users are 5+ points below their average here, but the eval moved less than a third as much. A low eval that drops with users is “Both low” instead.";
+const EVAL_CHIPS = {
+  eval_missed: ["Eval missed this", "bad"],
+  both_low: ["Both low", "neutral"],
+  handoff_expected: ["Hand-off expected", "neutral"],
+};
+const EVAL_LINES = {
+  eval_missed: "The eval does not check what went wrong here",
+  both_low:
+    "Both low: users and the eval are both 10+ points below their averages, so the eval sees it",
+  handoff_expected:
+    "Hand-off expected: handing over to a person is the right outcome here",
+};
+const evalLine = (item) =>
+  EVAL_LINES[item.chip] ?? "The eval moves with users here";
+
+// Unbroken runs of days that pass `keep`, as lists of day indexes.
+function dayRuns(series, keep) {
+  const out = [];
+  let run = [];
+  series.forEach((day, i) => {
+    if (keep(day)) run.push(i);
+    else {
+      if (run.length) out.push(run);
+      run = [];
+    }
+  });
+  if (run.length) out.push(run);
+  return out;
+}
+
+// The chart's range in points: whole tens around both lines, 20 at least.
+function evalRange(series) {
+  const values = series
+    .flatMap((day) => [day.outcome, day.eval])
+    .filter(Number.isFinite)
+    .map((v) => v * 100);
+  if (!values.length) return [0, 100];
+  const hi = Math.min(100, Math.ceil((Math.max(...values) + 3) / 10) * 10);
+  let lo = Math.max(0, Math.floor((Math.min(...values) - 5) / 10) * 10);
+  if (hi - lo < 20) lo = Math.max(0, hi - 20);
+  return [lo, hi];
+}
+
+/**
+ * Users' resolution (solid) against the eval (dashed) day by day, with the
+ * pink wedge where the eval missed what users lost. `mini` drops the axes.
+ */
+function EvalLines({
+  series,
+  height,
+  label,
+  mini = false,
+  missed = false,
+  muted = false,
+  handoff = false,
+}) {
+  const theme = useTheme();
+  const W = mini ? 160 : 600;
+  const [lo, hi] = evalRange(series);
+  const span = Math.max(1, series.length - 1);
+  const x = (i) => (i / span) * W;
+  const y = (v) => (1 - (v * 100 - lo) / (hi - lo)) * height;
+  const both = (day) =>
+    Number.isFinite(day.outcome) && Number.isFinite(day.eval);
+  const path = (key) =>
+    dayRuns(series, (day) => Number.isFinite(day[key]))
+      .map((run) =>
+        run
+          .map((i, k) => `${k ? "L" : "M"}${x(i)},${y(series[i][key])}`)
+          .join(""),
+      )
+      .join("");
+  const wedges = missed
+    ? dayRuns(
+        series,
+        (day) => both(day) && day.eval - day.outcome >= EVAL_MISS_GAP,
+      ).filter((run) => run.length > 1)
+    : [];
+  const ticks = mini ? [] : [lo, (lo + hi) / 2, hi];
+  const users = seriesColor(theme, 0);
+  const svg = (
+    <svg
+      width="100%"
+      height={height}
+      viewBox={`0 0 ${W} ${height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      style={{ display: "block", overflow: "visible" }}
+    >
+      {ticks.map((t) => (
+        <line
+          key={t}
+          x1={0}
+          x2={W}
+          y1={y(t / 100)}
+          y2={y(t / 100)}
+          stroke={theme.palette.divider}
+          strokeDasharray="3 3"
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {mini && (
+        <line
+          x1={0}
+          x2={W}
+          y1={height}
+          y2={height}
+          stroke={theme.palette.divider}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+      {wedges.map((run) => (
+        <path
+          key={run[0]}
+          data-testid="eval-missed-wedge"
+          d={`${run.map((i, k) => `${k ? "L" : "M"}${x(i)},${y(series[i].eval)}`).join("")}${[
+            ...run,
+          ]
+            .reverse()
+            .map((i) => `L${x(i)},${y(series[i].outcome)}`)
+            .join("")}Z`}
+          fill={alpha(theme.palette.status.danger.solid, 0.16)}
+        />
+      ))}
+      <path
+        d={path("outcome")}
+        fill="none"
+        stroke={muted ? alpha(users, 0.4) : users}
+        strokeWidth={mini ? 2 : 2.5}
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d={path("eval")}
+        fill="none"
+        stroke={theme.palette.text.secondary}
+        strokeWidth={mini ? 1.5 : 2}
+        strokeDasharray={mini ? "3 2" : "5 4"}
+        strokeLinecap="round"
+        opacity={handoff ? 0.45 : 1}
+        vectorEffect="non-scaling-stroke"
+      />
+      {!mini &&
+        series.map((day, i) => (
+          <rect
+            key={day.date ?? i}
+            x={x(i) - W / span / 2}
+            y={0}
+            width={W / span}
+            height={height}
+            fill="transparent"
+          >
+            <title>
+              {`${shortDay(day.date)} · Resolved ${formatPercent(day.outcome)} · ${label} ${formatPercent(day.eval)}`}
+            </title>
+          </rect>
+        ))}
+    </svg>
+  );
+  if (mini) return svg;
+  const days = series.map((day) => day.date).filter(Boolean);
+  const dayMarks = days.length
+    ? [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
+    : [];
+  return (
+    <Box sx={{ display: "flex", gap: 1 }}>
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "relative",
+          width: 32,
+          flexShrink: 0,
+          height,
+          typography: "s3",
+          color: "text.secondary",
+          textAlign: "right",
+        }}
+      >
+        {ticks.map((t) => (
+          <Box
+            key={t}
+            component="span"
+            sx={{
+              position: "absolute",
+              right: 0,
+              top: y(t / 100),
+              transform: "translateY(-50%)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {`${Math.round(t)}%`}
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        {svg}
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          aria-hidden="true"
+          sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+        >
+          {dayMarks.map((date, i) => (
+            <span key={`${date}-${i}`}>{shortDay(date)}</span>
+          ))}
+        </Stack>
+      </Box>
+    </Box>
+  );
+}
+EvalLines.propTypes = {
+  // [{date, outcome, eval}]: rates 0–1 or null on a day with no reading.
+  series: PropTypes.array.isRequired,
+  height: PropTypes.number.isRequired,
+  // The eval's name, for each day's hover.
+  label: PropTypes.string,
+  mini: PropTypes.bool,
+  missed: PropTypes.bool,
+  muted: PropTypes.bool,
+  handoff: PropTypes.bool,
+};
+
+function EvalChip({ chip, tip = false }) {
+  const known = EVAL_CHIPS[chip];
+  if (!known) return null;
+  const [text, tone] = known;
+  const pill = <Pill tone={tone}>{text}</Pill>;
+  if (!tip) return pill;
+  return (
+    <Tooltip
+      title={chip === "eval_missed" ? MISS_TIP : EVAL_LINES[chip]}
+      arrow
+      describeChild
+    >
+      <span>{pill}</span>
+    </Tooltip>
+  );
+}
+EvalChip.propTypes = {
+  chip: PropTypes.string,
+  // The chip's own tooltip (off inside a tile, whose tooltip says it).
+  tip: PropTypes.bool,
+};
+
+const readings = (item) =>
+  (item.series ?? []).some(
+    (day) => Number.isFinite(day.outcome) || Number.isFinite(day.eval),
+  );
+
+/**
+ * The topic the eval misses most, drawn over 14 days, with the other missed
+ * topics as small tiles; topics where the eval tracks users fold into
+ * "N more · eval tracks users · Show".
+ */
+function EvalsView({ data, items, open }) {
+  const theme = useTheme();
+  const [all, setAll] = useState(false);
+  const extra = data.extra ?? {};
+  const label =
+    (extra.evals ?? []).find((option) => option.id === extra.eval_id)?.label ??
+    items[0]?.eval_label ??
+    "Eval";
+  const [lead, ...rest] = items;
+  const missed = (item) => item.chip === "eval_missed";
+  const shown = all ? rest : rest.filter(missed).slice(0, 4);
+  const folded = rest.length - shown.length;
+  // One tile keeps its colour: the widest gap left that is not a hand-off.
+  const marked = shown.find((item) => item.chip !== "handoff_expected");
+  const numbers = (item, name = label) =>
+    `Resolved ${formatPercent(item.outcome_rate)} · ${name} ${formatPercent(item.eval_rate)}`;
+  const wedge = alpha(theme.palette.status.danger.solid, 0.16);
+  return (
+    <>
+      <Legend
+        items={[
+          {
+            color: seriesColor(theme, 0),
+            variant: "line",
+            label: "Resolved",
+            tip: "Users' resolution rate",
+          },
+          {
+            color: "text.secondary",
+            variant: "dashed",
+            label: "Eval",
+            tip: `Eval: ${label}`,
+          },
+          items.some(missed) && {
+            color: wedge,
+            label: "Missed",
+            tip: MISS_TIP,
+          },
+        ]}
+      />
+      <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
+        <Typography variant="s1" sx={{ fontWeight: 600 }}>
+          {lead.name}
+        </Typography>
+        <EvalChip chip={lead.chip} tip />
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          sx={{ ml: "auto", fontVariantNumeric: "tabular-nums" }}
+        >
+          {numbers(lead)}
+        </Typography>
+      </Stack>
+      <ButtonBase
+        onClick={() => open(lead)}
+        disabled={!lead.topic_id}
+        aria-label={`Open ${lead.name}: ${numbers(lead)}`}
+        sx={{
+          display: "block",
+          width: "100%",
+          mt: 1,
+          textAlign: "left",
+          borderRadius: "6px",
+          "&.Mui-focusVisible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+          },
+        }}
+      >
+        {readings(lead) ? (
+          <EvalLines
+            series={lead.series}
+            height={200}
+            label={label}
+            missed={missed(lead)}
+            handoff={lead.chip === "handoff_expected"}
+          />
+        ) : (
+          <Typography variant="s1" color="text.secondary">
+            No daily readings in this window.
+          </Typography>
+        )}
+      </ButtonBase>
+      {shown.length > 0 && (
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(176px, 1fr))",
+            gap: 1,
+            mt: 1.5,
+            ...fadeOthers,
+          }}
+        >
+          {shown.map((item) => {
+            const on = item === marked;
+            return (
+              <RowTip
+                key={item.topic_id}
+                lines={[item.name, numbers(item), evalLine(item)]}
+                go={openGo(item.name)}
+              >
+                <ButtonBase
+                  onClick={() => open(item)}
+                  aria-label={`Open ${item.name}: ${numbers(item)}`}
+                  data-tone={on ? "marked" : "muted"}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "stretch",
+                    gap: 0.75,
+                    p: 1,
+                    minWidth: 0,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: "6px",
+                    textAlign: "left",
+                    "&:hover": { bgcolor: "action.hover" },
+                    "&.Mui-focusVisible": {
+                      outline: "2px solid",
+                      outlineColor: "border.focus",
+                    },
+                  }}
+                >
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    gap={0.75}
+                    sx={{ minWidth: 0 }}
+                  >
+                    <Typography
+                      variant="s1"
+                      noWrap
+                      sx={{ flex: 1, minWidth: 0 }}
+                    >
+                      {item.name}
+                    </Typography>
+                    <EvalChip chip={item.chip} />
+                  </Stack>
+                  <EvalLines
+                    series={item.series ?? []}
+                    height={44}
+                    label={label}
+                    mini
+                    missed={on && missed(item)}
+                    muted={!on}
+                    handoff={item.chip === "handoff_expected"}
+                  />
+                  <Typography
+                    variant="s2"
+                    color={on ? "text.primary" : "text.secondary"}
+                    sx={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {numbers(item, "Eval")}
+                  </Typography>
+                </ButtonBase>
+              </RowTip>
+            );
+          })}
+        </Box>
+      )}
+      {rest.length > 0 && (folded > 0 || all) && (
+        <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
+          {!all && (
+            <Typography variant="s1" color="text.secondary">
+              {`${formatCount(folded)} more · eval tracks users`}
+            </Typography>
+          )}
+          <Button size="small" color="inherit" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : "Show"}
+          </Button>
+        </Stack>
+      )}
+    </>
+  );
+}
+EvalsView.propTypes = {
+  data: PropTypes.object.isRequired,
+  items: PropTypes.array.isRequired,
+  open: PropTypes.func.isRequired,
+};
+
+// ---- Any view without its own chart -------------------------------------
 
 const ROW_COLUMNS = "minmax(160px,1fr) minmax(160px,2fr) 130px 140px";
 
-function rowValue(view, item) {
-  if (view === "evals")
-    return [
-      item.gap,
-      `${formatPercent(item.eval_rate)} eval`,
-      `${formatPercent(item.outcome_rate)} resolved`,
-    ];
+// A view the page does not know yet: its topics, with no number of their own.
+function rowValue() {
   return [null, "–", ""];
 }
 
@@ -1698,11 +2835,12 @@ function useAskTopic(scope, view) {
 }
 
 // A topic row's own "Ask these sessions", beside the row it asks about.
-function AskTopicButton({ item, ask }) {
+function AskTopicButton({ item, ask, className }) {
   return (
     <Button
       size="small"
       color="inherit"
+      className={className}
       onClick={() => ask(item)}
       aria-label={`Ask these sessions: ${item.name}`}
       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -1714,14 +2852,17 @@ function AskTopicButton({ item, ask }) {
 AskTopicButton.propTypes = {
   item: PropTypes.object.isRequired,
   ask: PropTypes.func.isRequired,
+  className: PropTypes.string,
 };
 
 // Ask these sessions opens the hub's Ask on the topic the gap is widest in,
-// with a yes/no question an eval would answer; Create eval opens Evals.
+// with a yes/no question an eval would answer. Create eval opens step 1 of
+// that topic's fix plan (its Create eval drawer, the step outlined), as
+// the design's "Create eval (for this)" does; with no topic, Evals.
 // Ask's hand-off is kept in session storage, where a cohort's filter values
 // never go, and dropping them would widen the question to every session in
 // the window, so it is offered only with no filters applied.
-function EvalsActions({ scope, lead }) {
+function EvalsActions({ scope, lead, open }) {
   const navigate = useNavigate();
   const location = useLocation();
   const client = useQueryClient();
@@ -1778,7 +2919,16 @@ function EvalsActions({ scope, lead }) {
         size="small"
         color="inherit"
         startIcon={<Iconify icon="solar:checklist-linear" width={16} />}
-        onClick={() => navigate(paths.dashboard.evals)}
+        onClick={() =>
+          lead?.topic_id && open
+            ? open(lead, "eval")
+            : navigate(paths.dashboard.evals)
+        }
+        title={
+          lead?.topic_id && open
+            ? `Create an eval for ${lead.name}: step 1 of its fix plan`
+            : undefined
+        }
       >
         Create eval
       </Button>
@@ -1789,6 +2939,8 @@ EvalsActions.propTypes = {
   scope: PropTypes.object.isRequired,
   // The topic the eval misses most, which Ask asks about.
   lead: PropTypes.object,
+  // Opens a topic page with an action ("eval": its Create eval step).
+  open: PropTypes.func,
 };
 
 const VIEWS = {
@@ -1798,12 +2950,22 @@ const VIEWS = {
   fixfirst: FixFirstView,
   spend: SpendView,
   silent: SilentView,
+  evals: EvalsView,
 };
 
-export default function LiveInsights({ scope, view, onView, onOpen }) {
+export default function LiveInsights({
+  scope,
+  view,
+  onView,
+  onOpen,
+  split,
+  onSplit,
+  compare,
+  onLens,
+  canReport = false,
+}) {
   const [signal, setSignal] = useState("reasked");
   const [evalId, setEvalId] = useState("");
-  const [limit, setLimit] = useState(view === "trends" ? TRENDS_PAGE : PAGE);
   const [attributes, setAttributes] = useState(null);
   const [pairsOpen, setPairsOpen] = useState(false);
   const opts = { ...scope, view };
@@ -1811,6 +2973,8 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
   if (view === "evals" && evalId) opts.eval_id = evalId;
   if (view === "hurt" && attributes)
     opts.attributes = JSON.stringify(attributes);
+  // With Split by on, Who is hit hardest checks that attribute alone.
+  if (view === "hurt" && split) opts.split = JSON.stringify(split);
   if (!["moved", "hurt"].includes(view)) delete opts.measure;
   const query = useLiveRead("explore", opts);
   // Every pair is a heavier read: only on request, beside the ranked rows,
@@ -1839,12 +3003,20 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
     toggle: () => setPairsOpen(!pairsOpen),
     query: pairs,
   };
-  const paged =
-    view === "moved"
-      ? 0
-      : view === "fixfirst"
-        ? rows.filter((item) => item.ranked !== false).length
-        : rows.length;
+  const title =
+    data?.title ??
+    DIAGNOSTICS.find((d) => d.id === view)?.title ??
+    DIAGNOSTICS.find((d) => d.id === view)?.label;
+  // The title's tooltip: how to read the card, its scope and its week.
+  const week = `${shortDay(scope.start)} – ${shortDay(scope.end)}`;
+  const how = [VIEW_HOW[view], data?.scope_tag, week]
+    .filter(Boolean)
+    .join(" · ");
+  // A report asking why a topic is worse for one group, from its row.
+  const explain = (item, group) =>
+    onOpen({ ...item, lens }, "report", null, {
+      question: `Why is “${item.name}” worse on ${group}?`,
+    });
   const retry = <Button onClick={() => query.refetch()}>Retry</Button>;
   return (
     <Box sx={panel}>
@@ -1852,9 +3024,40 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
         {...row}
         sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider" }}
       >
-        <Typography component="h2" sx={{ ...titleStyle, flex: "1 1 180px" }}>
-          {data?.title ?? DIAGNOSTICS.find((d) => d.id === view)?.label}
-        </Typography>
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={1}
+          sx={{ flex: "1 1 180px", minWidth: 0, flexWrap: "wrap" }}
+        >
+          <Tooltip title={how} arrow describeChild placement="bottom-start">
+            <Typography component="h2" tabIndex={0} sx={titleStyle}>
+              {title}
+            </Typography>
+          </Tooltip>
+          {data?.scope_tag && (
+            <Box
+              component="span"
+              data-testid="explore-scope"
+              sx={{
+                typography: "s3",
+                color: "text.secondary",
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "4px",
+                px: 0.75,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {data.scope_tag}
+            </Box>
+          )}
+        </Stack>
+        {view === "hurt" && extra.locked_to && onSplit && (
+          <Button size="small" color="inherit" onClick={() => onSplit(null)}>
+            All attributes
+          </Button>
+        )}
         {view === "silent" && (
           <Choice
             label="Signal"
@@ -1875,19 +3078,22 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
           <EvalsActions
             scope={scope}
             lead={rows.find((item) => item.topic_id)}
+            open={open}
           />
         )}
         {view === "evals" && evals.length > 1 && (
           <Choice
             label="Eval"
-            options={evals}
+            options={evals.map((option) =>
+              option.default
+                ? { ...option, count: "Default", detail: option.detail }
+                : option,
+            )}
             value={evalId || extra.eval_id}
             onSelect={setEvalId}
+            caption="For this card only; the toolbar keeps its measure."
           />
         )}
-        <Button size="small" color="inherit" onClick={() => onView("bars")}>
-          Back to topics
-        </Button>
       </Stack>
       {query.isError ? (
         <Alert severity="warning" action={retry}>
@@ -1897,7 +3103,7 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
         <Skeleton height={240} variant="rounded" />
       ) : failedView(data) ? (
         <Alert severity="warning" action={retry}>
-          Could not draw this view.
+          {`${title} could not be drawn for this grouping.`}
         </Alert>
       ) : (
         <Box sx={{ p: 2 }}>
@@ -1907,9 +3113,6 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
                 {data.answer.text}
               </Typography>
             )}
-            <Typography variant="s1" color="text.secondary">
-              {data?.scope_tag}
-            </Typography>
             {view === "evals" && extra.eval_changed && (
               <EvalChangedLink
                 scope={scope}
@@ -1934,17 +3137,16 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
               view={view}
               data={data}
               items={rows}
-              limit={limit}
+              limit={rows.length}
               open={open}
               signals={signals}
               pairs={pairsControl}
               ask={askTopic}
+              explain={view === "hurt" && canReport ? explain : undefined}
+              compare={view === "moved" ? compare : undefined}
+              onLens={onLens}
+              onSort={() => onView("bars", { sort: "unresolved" })}
             />
-          )}
-          {paged > limit && (
-            <Button size="small" onClick={() => setLimit(limit + PAGE)}>
-              Show more
-            </Button>
           )}
           {data?.sorting_note && (
             <Typography
@@ -1958,6 +3160,11 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
           )}
         </Box>
       )}
+      <Box sx={{ px: 2, pb: 2 }}>
+        <Button size="small" color="inherit" onClick={() => onView("bars")}>
+          Back to Outcome bars
+        </Button>
+      </Box>
     </Box>
   );
 }
@@ -1967,6 +3174,18 @@ LiveInsights.propTypes = {
   // the server used from their own answer, which can fall back to another.
   measure: PropTypes.object.isRequired,
   view: PropTypes.string.isRequired,
+  // (view, params): shows another view, with page params to set.
   onView: PropTypes.func.isRequired,
+  // (item, action, example, params): opens a topic or a hand-off.
   onOpen: PropTypes.func.isRequired,
+  // Split by's property: Who is hit hardest checks it alone.
+  split: PropTypes.object,
+  // Sets Split by (null clears it: "All attributes").
+  onSplit: PropTypes.func,
+  // {options, value, onPick}: What moved's anchors pick the compare.
+  compare: PropTypes.object,
+  // Switches Group by (Struggles with no error's "See <topic> →").
+  onLens: PropTypes.func,
+  // Whether the person may start a report (Explain in Reports on a row).
+  canReport: PropTypes.bool,
 };

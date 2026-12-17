@@ -36,6 +36,8 @@ import {
   strongChange,
 } from "./live/liveModel";
 
+// Shared card styles; many Topics files import them from here.
+// eslint-disable-next-line react-refresh/only-export-components
 export const panel = {
   border: "1px solid",
   borderColor: "divider",
@@ -46,6 +48,7 @@ export const panel = {
   fontVariantNumeric: "tabular-nums",
 };
 const horizontal = { direction: "row", alignItems: "center", gap: 1 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const titleStyle = {
   typography: "m3",
   fontWeight: 600,
@@ -74,6 +77,13 @@ const KEEP_IN_VIEW = {
 // A new topic, a missing tool, a cheaper route or a change in the mix has
 // no fix that a simulation can test.
 const NO_SIMULATION = new Set(["new", "unmet", "cost", "mix_changed"]);
+
+// The goal's tooltip: why it is there, as the server says it ("Suggested
+// goal: the 92% of the week before."), else that it is suggested.
+const goalTip = (why) =>
+  why
+    ? `Suggested goal: ${String(why).replace(/\.?$/, ".")}`
+    : "Suggested goal";
 
 // The live lead's way into its saved explanation, by the measure's
 // direction. A worse move keeps its literal words: "Why it dropped" where
@@ -795,7 +805,7 @@ function resolvedShare(topic, measure) {
   return (topic.outcomes.resolved ?? 0) / topic.sessions;
 }
 
-function Side({ topic, measure, volume, onOpen, units }) {
+function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
   const theme = useTheme();
   const color = seriesColor(theme, 0);
   const { kind, live } = topic;
@@ -893,8 +903,25 @@ function Side({ topic, measure, volume, onOpen, units }) {
       );
   // A live card shows a change only as big as a table row would show.
   const change = !live || strongChange(topic.measure, measure.unit);
+  // The card's one action: Simulate fix where the server says a fix can be
+  // tried (it opens the topic's simulate step), else Open topic.
+  const simulate =
+    Boolean(live && onFix) && topic.action?.id === "simulate_fix";
+  // Hovering a card marks its topic's row in the list below.
+  const hover = onHover
+    ? {
+        onMouseEnter: () => onHover(topic.id),
+        onMouseLeave: () => onHover(null),
+        onFocus: () => onHover(topic.id),
+        onBlur: () => onHover(null),
+      }
+    : {};
   return (
-    <Box sx={{ position: "relative", display: "flex", minWidth: 0 }}>
+    <Box
+      sx={{ position: "relative", display: "flex", minWidth: 0 }}
+      data-card-topic={topic.id}
+      {...hover}
+    >
       <ButtonBase
         onClick={() => onOpen(topic)}
         aria-label={`Open topic: ${topic.name}`}
@@ -959,12 +986,30 @@ function Side({ topic, measure, volume, onOpen, units }) {
           direction="row"
           alignItems="center"
           gap={0.5}
-          sx={{ ...caption, mt: 0.5 }}
+          sx={{
+            ...caption,
+            mt: 0.5,
+            minHeight: 24,
+            visibility: simulate ? "hidden" : "visible",
+          }}
         >
           Open topic
           <Iconify icon="solar:arrow-right-linear" width={14} />
         </Stack>
       </ButtonBase>
+      {simulate && (
+        <Box sx={{ position: "absolute", bottom: 10, left: 10 }}>
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => onFix(topic)}
+            aria-label={`Simulate fix: ${topic.name}`}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
+          >
+            Simulate fix
+          </Button>
+        </Box>
+      )}
       {menu && (
         <Box sx={{ position: "absolute", top: 8, right: 8 }}>
           <CardMenu topic={topic} />
@@ -979,6 +1024,10 @@ Side.propTypes = {
   volume: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
   units: PropTypes.object.isRequired,
+  // Opens the topic's simulate step (a card whose fix can be tried).
+  onFix: PropTypes.func,
+  // (topic id | null): the card under the pointer or in focus.
+  onHover: PropTypes.func,
 };
 
 function Heading({ onMore }) {
@@ -1086,6 +1135,7 @@ export default function TopicAttention({
   busy,
   onMore,
   filtered,
+  onHover,
 }) {
   // Live Topics passes null while the server ranks its cards, so a guessed
   // lead never swaps for the server's one.
@@ -1188,7 +1238,14 @@ export default function TopicAttention({
           gap: 1.5,
         }}
       >
-        <Stack sx={{ ...panel, p: 2, minHeight: 262 }}>
+        <Stack
+          sx={{ ...panel, p: 2, minHeight: 262 }}
+          data-card-topic={lead.id}
+          {...(onHover && {
+            onMouseEnter: () => onHover(lead.id),
+            onMouseLeave: () => onHover(null),
+          })}
+        >
           <Stack {...horizontal} flexWrap="wrap">
             {title}
             {chips.map((id) => (
@@ -1234,7 +1291,7 @@ export default function TopicAttention({
               />
             )}
             {goalText && (
-              <Tooltip title="Suggested goal" arrow describeChild>
+              <Tooltip title={goalTip(lead.goalWhy)} arrow describeChild>
                 <Box
                   component="span"
                   sx={{
@@ -1345,6 +1402,8 @@ export default function TopicAttention({
                 volume={i === 0}
                 onOpen={onOpen}
                 units={units}
+                onFix={onFix}
+                onHover={onHover}
               />
             ))}
           </Box>
@@ -1367,4 +1426,6 @@ TopicAttention.propTypes = {
   onMore: PropTypes.func.isRequired,
   // The page's own filters are on; else each live row's server note says.
   filtered: PropTypes.bool,
+  // (topic id | null): the card under the pointer, whose row the list marks.
+  onHover: PropTypes.func,
 };

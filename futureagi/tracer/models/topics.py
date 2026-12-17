@@ -804,6 +804,27 @@ class TopicSessionFact(BaseModel):
                 condition=models.Q(deleted=False),
                 name="topic_latest_read_idx",
             ),
+            # The window reads' columns (totals, a topic page's numbers, the
+            # units in scope), so they read the index alone, not the rows.
+            models.Index(
+                fields=["project", "started_at"],
+                include=[
+                    "id",
+                    "unit",
+                    "user_id",
+                    "outcome",
+                    "feeling",
+                    "sentiment",
+                    "no_tool",
+                    "silent_failure",
+                    "failure_present",
+                    "reading_mode",
+                    "metrics",
+                    "signals",
+                ],
+                condition=models.Q(deleted=False),
+                name="topic_fact_window_cover_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(

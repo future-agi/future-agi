@@ -1,0 +1,279 @@
+import {
+  formatCost,
+  formatCount,
+  formatPercent,
+} from "src/sections/projects/Insights/insightsFormat";
+
+// What Close the loop says and creates on a live topic page: its steps, the
+// goal line, the eval's question, the dataset's name and columns. Every
+// number comes from the topic page's read; nothing here is made up. Kept
+// free of the page's other modules, so the report path's plan can read
+// watchKind from here too.
+
+const DAY = 86400000;
+const DAY_LABEL = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const shortDay = (day) =>
+  Number.isFinite(Date.parse(day)) ? DAY_LABEL.format(new Date(day)) : "–";
+
+export const STEP_IDS = Object.freeze({
+  eval: "eval",
+  route: "route",
+  dataset: "dataset",
+  simulate: "simulate",
+  watch: "watch",
+});
+
+// The address actions that ask for a step: Explore and the overview send
+// the page here with ?action=<step>, and the step is outlined (Create eval
+// and Simulate fix open too). "fix" only scrolls to the card.
+export const STEP_ACTIONS = new Set(["eval", "route", "dataset", "simulate"]);
+
+/** The four steps in order: Cheaper model replaces Create eval on a route. */
+export function stepOrder({ route }) {
+  return [
+    route ? STEP_IDS.route : STEP_IDS.eval,
+    STEP_IDS.dataset,
+    STEP_IDS.simulate,
+    STEP_IDS.watch,
+  ];
+}
+
+// ---- The goal line ---------------------------------------------------------
+
+const capital = (text) =>
+  text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+const sentence = (text) =>
+  text ? capital(String(text).replace(/\.?$/, ".")) : "";
+
+/**
+ * "61% → goal 90%" for a rate, "231 a day → goal 160 a day" on the
+ * falls-short lens, "$0.12 → $0.05" on a route; each with why the goal is
+ * there. Null when the page has no goal to show.
+ */
+export function goalLine({ now, goal, goalWhy, countGoal, route }) {
+  if (route) {
+    const saving = Math.round(route.saving * 100);
+    return {
+      kind: "cost",
+      value: formatCost(route.cost),
+      goal: formatCost(route.routed_cost),
+      why: `about ${saving}% lower cost on ${route.model}, which already resolves as well`,
+    };
+  }
+  if (countGoal && Number.isFinite(countGoal.goal)) {
+    return {
+      kind: "count",
+      value: `${formatCount(countGoal.now)} a day`,
+      goal: `${formatCount(countGoal.goal)} a day`,
+      why: countGoal.why || null,
+    };
+  }
+  if (Number.isFinite(now) && Number.isFinite(goal)) {
+    return {
+      kind: "rate",
+      value: formatPercent(now),
+      goal: formatPercent(goal),
+      why: goalWhy || null,
+    };
+  }
+  return null;
+}
+
+/** The goal's tooltip: why it is there, and that a click changes it. */
+export const goalTip = (line) =>
+  [sentence(line?.why), "Click to change it."].filter(Boolean).join(" ");
+
+/**
+ * The card's ⓘ: what fixing the topic means, its goal and why, a silent
+ * failure, and how the steps work (topic.js:1500-1503).
+ */
+export function planTip({ name, line, route, silent }) {
+  const parts = [];
+  if (route) {
+    const saving = Math.round(route.saving * 100);
+    const guard = formatPercent(route.guard);
+    const text = `Same answers for less: ${name} on ${route.model}, about ${saving}% lower cost. Resolution must stay above ${guard} (step 4 watches it).`;
+    parts.push(text);
+  } else if (line) {
+    const what =
+      line.kind === "count"
+        ? `Fewer ${name} a day: goal ${line.goal}.`
+        : `${name}: goal ${line.goal} resolved.`;
+    parts.push(what);
+    if (line.why) parts.push(sentence(`Goal ${line.goal}: ${line.why}`));
+  }
+  if (silent) {
+    const text =
+      "Silent failure: nothing reaches Error Feed, so the eval is the only way to catch it.";
+    parts.push(text);
+  }
+  parts.push(
+    "Four steps in any order. Each one shows what it creates before you confirm.",
+  );
+  return parts.join(" ");
+}
+
+// ---- Create eval -----------------------------------------------------------
+
+/**
+ * The start of the eval's question, the same whatever "Passes when" says.
+ * The eval answers every new session, so the question scopes itself: a
+ * session about something else passes.
+ */
+export const evalPrefix = (name) =>
+  `Did the agent get this right for “${name}”? Answer Yes if the session is not about it.`;
+const PASSES = " It passes when: ";
+
+/** "Passes when", prefilled from the topic's reported fix. */
+export const defaultPassesWhen = (topic) =>
+  String(topic?.root_cause?.fix ?? "").trim() || "The request is resolved.";
+
+/** The yes/no question the eval asks of each session. */
+export const evalQuestion = (name, passesWhen) =>
+  `${evalPrefix(name)}${PASSES}${String(passesWhen ?? "").trim()}`;
+
+/** "Passes when" read back from a saved eval's question (or its task name). */
+export function passesWhenOf(text) {
+  const at = String(text ?? "").indexOf(PASSES);
+  return at < 0
+    ? ""
+    : String(text)
+        .slice(at + PASSES.length)
+        .trim();
+}
+
+/**
+ * The project's sessions a day over the window, from the topic's count and
+ * share: what an eval on every new session answers. Null without a share.
+ */
+export function projectPerDay(topic, window) {
+  const share = Number(topic?.share);
+  if (!(share > 0) || !Number.isFinite(topic?.sessions)) return null;
+  return perDay(topic.sessions / share, window);
+}
+
+/** A count over the window, a day. */
+export function perDay(sessions, window) {
+  const days = (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
+  if (!Number.isFinite(days) || days <= 0 || !Number.isFinite(sessions))
+    return null;
+  return sessions / Math.max(1, days);
+}
+
+/** Fail and pass counts of the sessions Topics labelled from how they ended. */
+export function labelled(topic) {
+  const pass = Number(topic?.outcomes?.resolved) || 0;
+  const total = Number(topic?.sessions) || 0;
+  return { fail: Math.max(0, total - pass), pass, total };
+}
+
+// ---- Build dataset ---------------------------------------------------------
+
+// As many cases as the step copies: those that went wrong, then a few that
+// went right to compare them with (SPEC.md:86).
+export const FAILING_CAP = 200;
+export const PASSING_CAP = 50;
+// The outcome buckets a failing case is read from, worst first.
+export const FAILING_BUCKETS = ["unresolved", "escalated", "partial"];
+
+// Six columns from each case's root span: what was asked and answered, the
+// model, the trace to open it by, its cost and how long it took.
+export const DATASET_COLUMNS = [
+  { col_name: "input", data_type: "json", span_field: "input" },
+  { col_name: "output", data_type: "json", span_field: "output" },
+  { col_name: "model", data_type: "text", span_field: "model" },
+  { col_name: "trace_id", data_type: "text", span_field: "trace_id" },
+  { col_name: "cost", data_type: "float", span_field: "cost" },
+  { col_name: "latency_ms", data_type: "integer", span_field: "latency_ms" },
+];
+const columnNames = DATASET_COLUMNS.map((column) => column.col_name);
+export const DATASET_COLUMN_LIST = columnNames.join(", ");
+
+/** The start of every dataset this step names for the topic. */
+export const datasetPrefix = (name) => `${name} · cases from `;
+
+/** "<topic> · cases from Dec 14": named for the day the window ends. */
+export const datasetName = (name, end) =>
+  `${datasetPrefix(name)}${shortDay(end)}`.slice(0, 170);
+
+/** The cases a dataset would copy, from how the topic's sessions ended. */
+export function expectedCases(topic) {
+  const total = Number(topic?.sessions) || 0;
+  const right = Number(topic?.outcomes?.resolved) || 0;
+  return (
+    Math.min(FAILING_CAP, Math.max(0, total - right)) +
+    Math.min(PASSING_CAP, right)
+  );
+}
+
+/**
+ * The cases a dataset copies: up to 200 that went wrong (worst outcome
+ * first) and 50 that went right, each a unit id once.
+ */
+export function pickCases({ failing = [], passing = [] }) {
+  const seen = new Set();
+  const take = (ids, cap) => {
+    const out = [];
+    for (const id of ids) {
+      if (out.length >= cap) break;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  };
+  const wrong = take(failing, FAILING_CAP);
+  const right = take(passing, PASSING_CAP);
+  return { wrong, right, ids: [...wrong, ...right] };
+}
+
+// ---- Simulate fix ----------------------------------------------------------
+
+// The cases a hand-off carries, as Simulate's Add scenarios takes them.
+export const SIMULATE_CAP = 50;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const FAILED = new Set([
+  "escalated",
+  "unresolved",
+  "abandoned",
+  "partially_resolved",
+  "partial",
+]);
+
+/** The failing cases' unit ids, each once, at most 50. */
+export function failingIds(rows) {
+  const ids = new Set();
+  for (const row of rows ?? []) {
+    if (!FAILED.has(row.outcome) || !UUID.test(row.unit_id)) continue;
+    ids.add(row.unit_id);
+    if (ids.size === SIMULATE_CAP) break;
+  }
+  return [...ids];
+}
+
+// ---- Watch after release ---------------------------------------------------
+
+/**
+ * The alert a resolution step saves: "back above" while the topic is under
+ * the threshold, so it is not met before anything changes; "drops below"
+ * once it is at or over it. Error alerts always watch for a climb.
+ */
+export function watchKind({ basic, now, threshold }) {
+  if (basic) return "measure_above";
+  return Number.isFinite(now) && now * 100 < threshold
+    ? "measure_above"
+    : "measure_below";
+}
+
+/** "Refund status is back above 90%": what the alert tells you. */
+export function watchCondition({ name, basic, kind, threshold }) {
+  const value = `${Number(threshold)}%`;
+  if (basic) return `${name} has errors in more than ${value} of sessions`;
+  return kind === "measure_above"
+    ? `${name} is back above ${value}`
+    : `${name} drops below ${value}`;
+}

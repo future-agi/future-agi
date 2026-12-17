@@ -18,11 +18,14 @@ thresholds marked "new" are this chunk's (tune them on real data).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
@@ -31,6 +34,9 @@ from tracer.services.topics import analytics, measures, stats
 logger = structlog.get_logger(__name__)
 
 MAX_CARDS = 3
+# Kept as long as the Topics list's copy, keyed the same way.
+CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
+CARDS_CACHE_PREFIX = "topics-changes:v2"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
 COUNT_RATIO = 1.5  # new
@@ -172,6 +178,52 @@ def count_goal(per_day, prev_per_day) -> int:
     return nice_down(per_day * 0.7)
 
 
+def rate_goal_why(
+    value,
+    previous,
+    average,
+    higher_is_better: bool,
+    *,
+    many: str = "sessions",
+    before: str = "of the period before",
+) -> str | None:
+    """Why ``rate_goal`` suggests its goal, as the goal's tooltip says it
+    (overview.js:675-677): back to the level before a drop, up to the
+    project's average, or 5 points short of today. None without a goal.
+    ``before`` names the level before: "of the week before", or "before
+    Prompt v2.4" when the change is measured against a release."""
+    goal = rate_goal(value, previous, average, higher_is_better)
+    if goal is None:
+        return None
+
+    def flip(v):
+        return v if v is None or higher_is_better else 1 - v
+
+    v, p, a = flip(value), flip(previous), flip(average)
+    if p is not None and p - v >= 0.05:
+        # "just under the 92%" when the goal is rounded down from it.
+        near = abs(flip(goal) - p) >= 0.005
+        word = ("just under " if higher_is_better else "just over ") if near else ""
+        return f"{word}the {_pct(previous)} {before}"
+    if a is not None and v < a:
+        return f"the average across all {many}: {_pct(average)}"
+    side = "under" if higher_is_better else "over"
+    return f"about 5 points {side} today, so a slip is caught early"
+
+
+def count_goal_why(
+    per_day, prev_per_day, *, before: str = "of the period before"
+) -> str:
+    """Why ``count_goal`` suggests its goal: the level before the topic
+    grew, else a 30% cut to start from (overview.js:633-646)."""
+    if prev_per_day and per_day >= prev_per_day * 1.15:
+        return f"the level {before}: {round(prev_per_day):,} a day"
+    return (
+        f"a starting goal Topics suggests, 30% under today ({round(per_day):,} "
+        "a day). Set your own any time"
+    )
+
+
 def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
     if value is None or goal is None:
         return False
@@ -286,7 +338,8 @@ def _cross(project, lens, other_lens, window, unit_ids) -> dict:
 
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost"}, or None."""
+    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
+    (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -309,11 +362,17 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
         if not row["model_name"] or n < MIN_N or not cost_n:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
-        if int(row["resolved"] or 0) / n < resolution - COST_GUARD or per >= cost:
+        rate = int(row["resolved"] or 0) / n
+        if rate < resolution - COST_GUARD or per >= cost:
             continue
         if best is None or per < best["cost"]:
-            best = {"model": row["model_name"], "cost": per}
+            best = {"model": row["model_name"], "cost": per, "n": n, "resolution": rate}
     return best
+
+
+def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
+    """``_cheaper_model`` for the topic page's Cheaper model step."""
+    return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
 
 
 def _filtered_note(
@@ -403,7 +462,91 @@ def cards(
     unit_ids,
     filters: list[dict],
 ) -> dict:
-    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2)."""
+    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
+
+    Kept CARDS_CACHE_S per exact window and request, keyed as the Topics
+    list's copy is (the newest read, the taxonomy version and
+    ``analytics.topics_stamp``); the page reads both beside each other on
+    one window. A drop's why link is looked up on every read, outside the
+    copy."""
+    measure_id = measures.parse_id(measure_id)
+    key = _cards_key(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+    )
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        cached = None
+    if isinstance(cached, dict) and "result" in cached:
+        result: dict = cached["result"]
+        rows = cached.get("why_rows") or []
+        refs = (
+            analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+        )
+        for card in result["cards"]:
+            if card["kind"] == "regression":
+                card["why"] = refs.get(card["topic_id"])
+        return result
+    why_rows: list[dict] = []
+    result = _cards_body(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+        why_rows=why_rows,
+    )
+    try:
+        cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_changes_cache_unwritable", exc_info=True)
+    return result
+
+
+def _cards_key(project, lens, *, window, compare, measure_id, unit_ids, filters) -> str:
+    ids = (
+        None
+        if unit_ids is None
+        else hashlib.sha1(
+            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+        ).hexdigest()
+    )
+    payload = {
+        "window": [analytics._iso(window[0]), analytics._iso(window[1])],
+        "compare": compare,
+        "measure": measure_id,
+        "ids": ids,
+        "filters": filters or [],
+        "read": analytics._iso(analytics._latest_read(project)),
+        "version": analytics._taxonomy_version(project, lens),
+        "topics": analytics.topics_stamp(project, lens),
+    }
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{CARDS_CACHE_PREFIX}:{project.id}:{lens}:{digest}"
+
+
+def _cards_body(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    filters: list[dict],
+    why_rows: list[dict],
+) -> dict:
+    """The cards (``cards``); ``why_rows`` gets the drops' rows the why
+    lookup reads, so a copy can look their links up again."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -456,6 +599,14 @@ def cards(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
     project_rates = analytics.project_rates(now)
+    # The level a goal goes back to, as its tooltip names it: before the
+    # release the changes are measured against, else the period before.
+    compared_marker = compared.get("marker") if isinstance(compared, dict) else None
+    goal_before = (
+        f"before {compared_marker['name']}"
+        if isinstance(compared_marker, dict) and compared_marker.get("name")
+        else f"of {period_before}"
+    )
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
     # A release is looked for over the days the card's chart draws, or the
@@ -499,7 +650,8 @@ def cards(
         return bad / n if n else 0.0
 
     def frame(tid) -> dict:
-        """{"goal", "bad", "count"}: what fixing the topic means."""
+        """{"goal", "why", "bad", "count"}: what fixing the topic means, and
+        why the goal is where it is."""
         row = by_id[tid]
         if lens == "short":
             per = n_of(tid) / days
@@ -507,6 +659,7 @@ def cards(
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
+                "why": count_goal_why(per, prev_per, before=goal_before),
                 "bad": per > goal,
                 "count": True,
                 "per": per,
@@ -514,8 +667,22 @@ def cards(
             }
         value = row["measure"]["value"]
         if m_unit == measures.PCT:
-            goal = rate_goal(value, row["measure"]["previous"], average, hib)
-            return {"goal": goal, "bad": worse_than(value, goal, hib), "count": False}
+            previous = row["measure"]["previous"]
+            goal = rate_goal(value, previous, average, hib)
+            why = rate_goal_why(
+                value,
+                previous,
+                average,
+                hib,
+                many=words["many"],
+                before=goal_before,
+            )
+            return {
+                "goal": goal,
+                "why": why,
+                "bad": worse_than(value, goal, hib),
+                "count": False,
+            }
         worse = row["measure"]["significant"] and analytics.is_worse(
             row["measure"]["delta"], hib
         )
@@ -893,6 +1060,7 @@ def cards(
             "tooltip": candidate["tooltip"],
             "value": value,
             "goal": goal,
+            "goal_why": fr.get("why") if goal is not None else None,
             "chip": chip,
             "series": series_of(tid, volume=candidate.get("volume", False)),
             "marker": _card_marker(marker),
@@ -951,6 +1119,9 @@ def cards(
         take("most_unresolved")
 
     regression_rows = [c["_row"] for c in chosen if c["kind"] == "regression"]
+    why_rows.extend(
+        {"id": row["id"], "measure": row["measure"]} for row in regression_rows
+    )
     refs = (
         analytics.why_refs(project, lens, regression_rows, window, measure_id)
         if regression_rows
@@ -1010,6 +1181,7 @@ def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None
         }
         card["series"] = series_of(card["topic_id"], volume=False)
     card["goal"] = fr.get("goal")
+    card["goal_why"] = fr.get("why") if card["goal"] is not None else None
 
 
 def _concentration_cards(

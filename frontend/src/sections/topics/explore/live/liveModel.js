@@ -13,22 +13,213 @@ export const BASELINES = [
   { id: "prev30", label: "Previous 30 days" },
   { id: "none", label: "Off" },
 ];
+// The Explore views: a tile's short name (`label`), the card's title (the
+// View menu's name for it), its icon and what its picture is.
 export const DIAGNOSTICS = [
-  { id: "moved", label: "What moved" },
-  { id: "trends", label: "Trends" },
-  { id: "hurt", label: "Hardest hit" },
-  { id: "evals", label: "Evals vs users" },
-  { id: "fixfirst", label: "Fix first" },
-  { id: "silent", label: "Silent failures" },
-  { id: "spend", label: "Spend" },
+  {
+    id: "moved",
+    label: "What moved",
+    title: "What moved this week",
+    icon: "solar:sort-vertical-linear",
+    detail: "Step bars: each topic’s share of the change",
+  },
+  {
+    id: "trends",
+    label: "Trends",
+    title: "New, growing or fading",
+    icon: "solar:graph-up-linear",
+    detail: "Small charts: 14 days of volume per topic",
+  },
+  {
+    id: "hurt",
+    label: "Hardest hit",
+    title: "Who is hit hardest",
+    icon: "solar:users-group-rounded-linear",
+    detail: "Ranked gaps: one group against the rest of its topic",
+  },
+  {
+    id: "evals",
+    label: "Evals vs users",
+    title: "Evals vs users",
+    icon: "solar:clipboard-check-linear",
+    detail: "Lines: your eval against what users got, day by day",
+  },
+  {
+    id: "fixfirst",
+    label: "Fix first",
+    title: "What to fix first",
+    icon: "solar:list-check-linear",
+    detail: "Ranked bars: unresolved {many}, with the kind of fix",
+  },
+  {
+    id: "silent",
+    label: "Silent failures",
+    title: "Struggles with no error",
+    icon: "solar:eye-closed-linear",
+    detail: "Back-to-back bars: errors against what users did",
+  },
+  {
+    id: "spend",
+    label: "Spend",
+    title: "Where the money goes",
+    icon: "solar:dollar-minimalistic-linear",
+    detail: "Paired bars: share of {many} against share of spend",
+  },
 ];
+// The pictures of your topics in the View menu: an icon and what each shows.
+const VIEW_LINES = {
+  bars: ["solar:chart-2-linear", "Size and how each topic ended"],
+  time: ["solar:graph-up-linear", "The measure per topic over 14 days"],
+  matrix: ["solar:widget-4-linear", "{Many} per topic, day by day"],
+  map: [
+    "solar:layers-minimalistic-linear",
+    "Similar conversations sit together",
+  ],
+  table: ["solar:list-check-linear", "Every number in rows"],
+};
+const inWords = (text, words) =>
+  text
+    .replace("{many}", words.many)
+    .replace(
+      "{Many}",
+      words.many.charAt(0).toUpperCase() + words.many.slice(1),
+    );
+
+/**
+ * The read behind the Topics list as a command to run elsewhere: the same
+ * overview read, signed with an API key pair, for the scope on screen.
+ */
+export function overviewCall(params, host = "") {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      if (value.length) query.set(key, JSON.stringify(value));
+      continue;
+    }
+    query.set(key, String(value));
+  }
+  return [
+    "curl",
+    '-H "X-Api-Key: $FI_API_KEY"',
+    '-H "X-Secret-Key: $FI_SECRET_KEY"',
+    `"${String(host).replace(/\/$/, "")}/tracer/topics/overview/?${query}"`,
+  ].join(" ");
+}
+
+/**
+ * The View menu: "See your topics" (each picture with its icon and what it
+ * shows), then "Explore" (each view by its card's title). `options` are the
+ * views the page offers; `voice` names Spend by call time.
+ */
+export function viewMenu(options, words = { many: "sessions" }, voice = false) {
+  const explore = new Map(DIAGNOSTICS.map((d) => [d.id, d]));
+  const pictures = options.filter((o) => !explore.has(o.id));
+  const views = options.filter((o) => explore.has(o.id));
+  const line = (o) => {
+    const [icon, detail] = VIEW_LINES[o.id] ?? [];
+    return { ...o, icon, detail: detail ? inWords(detail, words) : o.detail };
+  };
+  const card = (o) => {
+    const d = explore.get(o.id);
+    const spendByTime = voice && o.id === "spend";
+    return {
+      id: o.id,
+      label: spendByTime ? "Where call time goes" : d.title,
+      icon: d.icon,
+      detail: spendByTime
+        ? "Paired bars: share of calls against share of call time"
+        : inWords(d.detail, words),
+    };
+  };
+  return [
+    { group: "See your topics" },
+    ...pictures.map(line),
+    ...(views.length ? [{ group: "Explore" }, ...views.map(card)] : []),
+  ];
+}
+
+// What each built-in grouping holds, in the project's unit words.
+const LENS_DETAIL = {
+  want: (one) => `Groups every ${one} by what the user came to do`,
+  short: (one, many) =>
+    `Groups ${many} by the way the AI fell short; ${many} with no problem are left out`,
+  feel: (one) => `Groups every ${one} by how the user felt at the end`,
+};
+
+/**
+ * Group by's options: each grouping with what it holds and its topic count,
+ * or "Sorting" while a new grouping is first sorted.
+ */
+export function lensOptions(lenses, config) {
+  const label = config?.unit_label ?? {};
+  const one = label.one ?? "session";
+  const many = label.many ?? "sessions";
+  const sorting = new Set(
+    (config?.lenses ?? []).filter((l) => l?.sorting != null).map((l) => l.id),
+  );
+  return lenses.map((l) => ({
+    ...l,
+    detail:
+      LENS_DETAIL[l.id]?.(one, many) ??
+      `Your grouping: by ${String(l.name ?? l.id).toLowerCase()}`,
+    count: sorting.has(l.id)
+      ? "Sorting"
+      : Number.isFinite(l.count)
+        ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
+        : null,
+  }));
+}
+
 export const DEFAULT_SORT = { id: "sessions", label: "Most sessions" };
 export const LIVE_SORTS = [
   DEFAULT_SORT,
+  { id: "unresolved", label: "Most unresolved" },
   { id: "change", label: "Largest change" },
   { id: "measure", label: "By measure" },
   { id: "name", label: "Name A–Z" },
 ];
+
+/**
+ * The sorts in the page's words: "Most sessions", "Most unresolved
+ * sessions", "Lowest resolution rate" (highest where lower is better),
+ * "Biggest drop vs last week" (rise where lower is better; off with no
+ * compare) and "Name A–Z".
+ */
+export function liveSorts({ measure, compare, words, unresolved } = {}) {
+  const many = words?.many ?? "sessions";
+  const lower = measure?.higher_is_better === false;
+  const name = (measure?.label ?? "measure").toLowerCase();
+  const since = {
+    prev7: "last week",
+    prev30: "the 30 days before",
+  }[compare?.id];
+  const vs =
+    since ?? compare?.label?.replace(/^Before /, "before ") ?? "the compare";
+  return [
+    { id: "sessions", label: `Most ${many}`, detail: "Longest bar first" },
+    {
+      id: "unresolved",
+      label: `Most ${(unresolved ?? "Unresolved").toLowerCase()} ${many}`,
+      detail: "Biggest red part of the bar first (a count, not a rate)",
+    },
+    {
+      id: "measure",
+      label: `${lower ? "Highest" : "Lowest"} ${name}`,
+      detail: "The number in the right-hand column, worst first",
+    },
+    {
+      id: "change",
+      label: `${lower ? "Biggest rise" : "Biggest drop"} vs ${vs}`,
+      detail:
+        compare?.id === "none"
+          ? "Pick a compare to sort by its change"
+          : "Worst change first",
+      disabled: compare?.id === "none",
+    },
+    { id: "name", label: "Name A–Z" },
+  ];
+}
 export function reportWindow(days, end) {
   const span = Number(PERIODS.find((p) => p.id === days)?.id ?? "7");
   return {
@@ -96,6 +287,24 @@ export function measureChoices(catalog, fallback, basic = false) {
     return [fallback, ...options];
   return basic ? options.filter(({ id }) => supportedInBasic(id)) : options;
 }
+
+/**
+ * The Measure menu: the catalog's groups as headings ("This grouping",
+ * "Detected from behaviour", "Evals", "Attributes"), each measure with what
+ * it reads. Basic sorting keeps only what it can read.
+ */
+export function measureMenu(catalog, basic = false) {
+  const out = [];
+  for (const group of catalog?.groups ?? []) {
+    const items = (group.items ?? []).filter(
+      (item) => !basic || supportedInBasic(item.id),
+    );
+    if (!items.length) continue;
+    if (group.label) out.push({ group: group.label });
+    out.push(...items.map((item) => ({ ...item, detail: item.hint || null })));
+  }
+  return out;
+}
 export function scopeParams({
   projectId,
   lens,
@@ -113,7 +322,7 @@ export function scopeParams({
     compare,
   };
 }
-export function liveTopicPath(scope, topic, action, example) {
+export function liveTopicPath(scope, topic, action, example, more = {}) {
   const query = new URLSearchParams({
     source: "live",
     measure: scope.measure,
@@ -125,6 +334,8 @@ export function liveTopicPath(scope, topic, action, example) {
   if (scope.cohort) query.set("cohort", scope.cohort);
   if (action) query.set("action", action);
   if (example) query.set("example", example);
+  // A report's own question ("Why is Refund status worse on v2.4?").
+  if (more.question) query.set("question", more.question);
   if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));
   return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
 }
@@ -207,6 +418,8 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
           ? { date: day, label: card.marker.name, release: true }
           : null,
       goal: aligned ? card.goal ?? null : null,
+      // Why the goal is where it is, for its tooltip.
+      goalWhy: aligned ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
       headline: aligned && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
@@ -289,6 +502,15 @@ export const CHIP_LABELS = {
   from_reports: "From Reports",
   from_review: "From review",
   from_ask: "From Ask",
+  // What to fix first's kinds of fix.
+  always_low: "Always low",
+  high_volume: "High volume",
+  // A step or row where handing over to a person is by design.
+  expected_here: "Expected here",
+  // Where the money goes.
+  overspend: "Overspend",
+  cheaper: "Could run cheaper",
+  most_escalated: "Most escalated",
 };
 export const CHIP_TIPS = {
   sorting: "Still sorting past sessions into this topic",
@@ -302,6 +524,12 @@ export const CHIP_TIPS = {
   concentrated: "Most of the problem sits in one group, such as one version",
   grew: "Came up more often than in the period before",
   fewer: "Came up less often than in the period before",
+  always_low: "Below the project average every week: not a new drop",
+  high_volume: "Served about as well as average; it is here because it is big",
+  expected_here: "Handing over to a person is expected here",
+  overspend: "Its share of spend is 1.5 times its share of sessions or more",
+  cheaper: "A cheaper model resolves this topic as well",
+  most_escalated: "Handed to a person more often than any other topic",
 };
 
 // The chips an item shows: known ones, at most two, leaving out any in
@@ -419,20 +647,25 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
   return path;
 }
 
-// The text "Copy feature request" puts on the clipboard: the topic, what is
-// missing and how many sessions (or the project's own unit, "runs") asked
-// for it.
-export function featureRequest(topic) {
+// The text "Copy feature request" puts on the clipboard (overview.js:1290,
+// SPEC.md:62): how many sessions (or the project's own unit, "runs") asked
+// for the topic, how many of them went unresolved, and that the agent has
+// no tool for it. The topic's name and numbers only, never a session's
+// words. `days` names the period: 7 is "this week".
+export function featureRequest(topic, { days } = {}) {
   const many = topic.units?.many || "sessions";
-  return [
-    `Feature request: ${topic.name}`,
-    topic.tooltip,
-    Number.isFinite(topic.sessions)
-      ? `${topic.sessions.toLocaleString("en-US")} ${many} in this period.`
-      : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const period = days === 7 ? "this week" : "in this period";
+  const asked = Number.isFinite(topic.sessions)
+    ? `${topic.sessions.toLocaleString("en-US")} ${many}`
+    : `Some ${many}`;
+  const unresolved = topic.outcomes?.unresolved;
+  const share =
+    Number.isFinite(unresolved) && topic.sessions > 0
+      ? Math.round((100 * unresolved) / topic.sessions)
+      : null;
+  const outcome =
+    share == null ? "." : ` and the AI could not do it (${share}% unresolved).`;
+  return `${asked} asked for “${topic.name}” ${period}${outcome} The agent has no tool for it.`;
 }
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;

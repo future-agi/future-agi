@@ -6,10 +6,15 @@ import {
   compactCount,
   featureRequest,
   liveCsv,
+  lensOptions,
   liveLenses,
   liveRows,
+  liveSorts,
   liveTopicPath,
   measureChoices,
+  measureMenu,
+  overviewCall,
+  viewMenu,
   newTopicDays,
   opensSavedWhy,
   rankedHighlights,
@@ -593,22 +598,24 @@ describe("attention side cards", () => {
       expect(CHIP_TIPS[id]).toEqual(expect.any(String));
     expect(CHIP_TIPS.new).toBe("First seen this period");
   });
-  it("copies a feature request with the topic, the gap and its sessions", () => {
+  it("copies a feature request as the design words it: who asked, how many went unresolved, no tool", () => {
     expect(
-      featureRequest({
-        name: "Change delivery address",
-        tooltip: "Users ask for it, but the agent has no tool that can do it.",
-        sessions: 1234,
-      }),
+      featureRequest(
+        {
+          name: "Change delivery address",
+          tooltip:
+            "Users ask for it, but the agent has no tool that can do it.",
+          sessions: 3410,
+          outcomes: { resolved: 120, unresolved: 3001 },
+        },
+        { days: 7 },
+      ),
     ).toBe(
-      [
-        "Feature request: Change delivery address",
-        "Users ask for it, but the agent has no tool that can do it.",
-        "1,234 sessions in this period.",
-      ].join("\n"),
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
     );
-    expect(featureRequest({ name: "Refunds", tooltip: null })).toBe(
-      "Feature request: Refunds",
+    // No outcomes (a basic read): no share, and no session text either way.
+    expect(featureRequest({ name: "Refunds", sessions: 40 })).toBe(
+      "40 sessions asked for “Refunds” in this period. The agent has no tool for it.",
     );
   });
   it("counts a feature request in the project's own unit", () => {
@@ -617,12 +624,15 @@ describe("attention side cards", () => {
         name: "Fix CI",
         tooltip: null,
         sessions: 60,
+        outcomes: { unresolved: 30 },
         units: { one: "run", many: "runs" },
       }),
-    ).toBe(["Feature request: Fix CI", "60 runs in this period."].join("\n"));
+    ).toBe(
+      "60 runs asked for “Fix CI” in this period and the AI could not do it (50% unresolved). The agent has no tool for it.",
+    );
     // No unit from the server: sessions.
     expect(featureRequest({ name: "CI", sessions: 60 })).toContain(
-      "60 sessions in this period.",
+      "60 sessions asked for “CI”",
     );
   });
 });
@@ -683,6 +693,146 @@ describe("smooth chart line", () => {
   it("draws a single point as a start only", () => {
     expect(smoothPath(points, 3, 3)).toBe("M30,10");
     expect(smoothPath([])).toBe("");
+  });
+});
+
+describe("the toolbar's menus", () => {
+  it("says what each grouping holds and how many topics it has, or that it is sorting", () => {
+    const config = {
+      unit_label: { one: "run", many: "runs" },
+      lenses: [{ id: "want" }, { id: "plan", sorting: { done: 1, total: 4 } }],
+    };
+    const options = lensOptions(
+      [
+        { id: "want", name: "What users want", count: 12 },
+        { id: "short", name: "Where AI falls short", count: 1 },
+        { id: "plan", name: "Plan tier", count: null },
+      ],
+      config,
+    );
+    expect(options.map((o) => [o.detail, o.count])).toEqual([
+      ["Groups every run by what the user came to do", "12 topics"],
+      [
+        "Groups runs by the way the AI fell short; runs with no problem are left out",
+        "1 topic",
+      ],
+      ["Your grouping: by plan tier", "Sorting"],
+    ]);
+  });
+
+  it("lists the views under See your topics and Explore, by card title", () => {
+    const menu = viewMenu(
+      [
+        { id: "bars", label: "Outcome bars" },
+        { id: "matrix", label: "Heatmap" },
+        { id: "moved", label: "What moved" },
+        { id: "spend", label: "Spend" },
+      ],
+      { one: "call", many: "calls" },
+      true,
+    );
+    expect(menu.map((o) => o.group ?? o.label)).toEqual([
+      "See your topics",
+      "Outcome bars",
+      "Heatmap",
+      "Explore",
+      "What moved this week",
+      "Where call time goes",
+    ]);
+    expect(menu[2].detail).toBe("Calls per topic, day by day");
+    expect(menu[4]).toMatchObject({
+      id: "moved",
+      icon: "solar:sort-vertical-linear",
+      detail: "Step bars: each topic’s share of the change",
+    });
+  });
+
+  it("groups the measures under the catalog's headings, with what each reads", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "This grouping",
+          items: [{ id: "ended_badly", hint: "Escalated or unresolved" }],
+        },
+        { label: "Detected from behaviour", items: [{ id: "signal_reasked" }] },
+        { label: "Attributes", items: [{ id: "attr:cost" }] },
+      ],
+    };
+    expect(measureMenu(catalog).map((o) => o.group ?? o.id)).toEqual([
+      "This grouping",
+      "ended_badly",
+      "Detected from behaviour",
+      "signal_reasked",
+      "Attributes",
+      "attr:cost",
+    ]);
+    expect(measureMenu(catalog)[1].detail).toBe("Escalated or unresolved");
+    // Basic reads keep what they can read, and drop an emptied heading.
+    expect(measureMenu(catalog, true).map((o) => o.group ?? o.id)).toEqual([
+      "Attributes",
+      "attr:cost",
+    ]);
+  });
+
+  it("names each sort by the measure and the compare", () => {
+    const resolution = { label: "Resolution rate", higher_is_better: true };
+    const labels = (args) => liveSorts(args).map((s) => s.label);
+    expect(
+      labels({
+        measure: resolution,
+        compare: { id: "prev7" },
+        words: { many: "sessions" },
+        unresolved: "Unresolved",
+      }),
+    ).toEqual([
+      "Most sessions",
+      "Most unresolved sessions",
+      "Lowest resolution rate",
+      "Biggest drop vs last week",
+      "Name A–Z",
+    ]);
+    const ended = { label: "Ended badly", higher_is_better: false };
+    expect(
+      labels({
+        measure: ended,
+        compare: { id: "release:x", label: "Before v2.4" },
+        words: { many: "runs" },
+        unresolved: "Failed",
+      }),
+    ).toEqual([
+      "Most runs",
+      "Most failed runs",
+      "Highest ended badly",
+      "Biggest rise vs before v2.4",
+      "Name A–Z",
+    ]);
+    // With no compare there is no change to sort by.
+    const none = liveSorts({ measure: resolution, compare: { id: "none" } });
+    expect(none.find((s) => s.id === "change").disabled).toBe(true);
+  });
+
+  it("copies the list's own read as a command signed with an API key pair", () => {
+    const call = overviewCall(
+      {
+        project_id: "p1",
+        lens: "want",
+        measure: "resolution_rate",
+        start: "2026-12-09T14:00:00.000Z",
+        end: "2026-12-16T14:00:00.000Z",
+        filters: [],
+        compare: "prev7",
+        sort: "sessions",
+        with_why: 0,
+      },
+      "https://api.example.com/",
+    );
+    expect(call).toBe(
+      'curl -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" ' +
+        '"https://api.example.com/tracer/topics/overview/?project_id=p1&lens=want' +
+        "&measure=resolution_rate&start=2026-12-09T14%3A00%3A00.000Z" +
+        "&end=2026-12-16T14%3A00%3A00.000Z&compare=prev7&sort=sessions" +
+        '&with_why=0"',
+    );
   });
 });
 

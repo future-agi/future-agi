@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Divider,
@@ -25,22 +25,38 @@ const MENU_ORIGIN = {
   transformOrigin: { vertical: "top", horizontal: "right" },
 };
 
-/** The sort in use is the button's name; the outcome orders need outcomes. */
-export function SortButton({ sort, measured, onSort, options = TOPIC_SORTS }) {
+/**
+ * The sort in use is the button's name; the outcome orders need outcomes.
+ * `locked` is a view that keeps its own order: the button is greyed and its
+ * tooltip says which order and why.
+ */
+export function SortButton({
+  sort,
+  measured,
+  onSort,
+  options = TOPIC_SORTS,
+  locked,
+}) {
   const [anchor, setAnchor] = useState(null);
-  const label = `Sort: ${sort.label}`;
+  // An order's line describes it; its name stays its label.
+  const detailId = useId();
+  const label = `Sort: ${locked?.label ?? sort.label}`;
   return (
     <>
-      <Tooltip title={label} arrow>
-        <IconButton
-          size="small"
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={Boolean(anchor)}
-          onClick={(event) => setAnchor(event.currentTarget)}
-        >
-          <Iconify icon="solar:sort-vertical-linear" width={18} />
-        </IconButton>
+      <Tooltip title={locked?.tip ?? label} arrow>
+        {/* A disabled button gets no hover, so the tooltip sits on a span. */}
+        <span>
+          <IconButton
+            size="small"
+            aria-label={label}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(anchor)}
+            disabled={Boolean(locked)}
+            onClick={(event) => setAnchor(event.currentTarget)}
+          >
+            <Iconify icon="solar:sort-vertical-linear" width={18} />
+          </IconButton>
+        </span>
       </Tooltip>
       <Menu
         anchorEl={anchor}
@@ -52,13 +68,25 @@ export function SortButton({ sort, measured, onSort, options = TOPIC_SORTS }) {
           <MenuItem
             key={option.id}
             selected={option.id === sort.id}
-            disabled={option.needsOutcomes && !measured}
+            disabled={option.disabled || (option.needsOutcomes && !measured)}
+            aria-describedby={
+              option.detail ? `${detailId}-${option.id}` : undefined
+            }
             onClick={() => {
               setAnchor(null);
               onSort(option.id);
             }}
           >
-            {option.label}
+            <ListItemText
+              primary={option.label}
+              secondary={option.detail}
+              primaryTypographyProps={{ variant: "s1" }}
+              secondaryTypographyProps={{
+                variant: "s3",
+                id: `${detailId}-${option.id}`,
+                "aria-hidden": true,
+              }}
+            />
           </MenuItem>
         ))}
       </Menu>
@@ -71,6 +99,8 @@ SortButton.propTypes = {
   sort: PropTypes.object.isRequired,
   measured: PropTypes.bool,
   onSort: PropTypes.func.isRequired,
+  // {label, tip}: the order a view keeps, with the button greyed.
+  locked: PropTypes.shape({ label: PropTypes.string, tip: PropTypes.string }),
 };
 
 /**
@@ -153,6 +183,8 @@ FindTopic.propTypes = {
  */
 export function MoreMenu({ onExport, items }) {
   const [anchor, setAnchor] = useState(null);
+  // An item's line describes it; its name stays its label.
+  const detailId = useId();
   const entries = items ?? [
     {
       id: "export",
@@ -170,6 +202,9 @@ export function MoreMenu({ onExport, items }) {
       <MenuItem
         key={item.id}
         disabled={item.disabled || !item.onClick}
+        aria-describedby={
+          item.detail ? `${detailId}-detail-${index}` : undefined
+        }
         onClick={() => {
           setAnchor(null);
           item.onClick();
@@ -178,7 +213,15 @@ export function MoreMenu({ onExport, items }) {
         <ListItemIcon>
           <Iconify icon={item.icon} width={16} />
         </ListItemIcon>
-        <ListItemText>{item.label}</ListItemText>
+        <ListItemText
+          primary={item.label}
+          secondary={item.detail}
+          secondaryTypographyProps={{
+            variant: "s3",
+            id: `${detailId}-detail-${index}`,
+            "aria-hidden": true,
+          }}
+        />
         {item.count != null && (
           <Typography
             variant="s1"
@@ -227,6 +270,8 @@ MoreMenu.propTypes = {
       disabled: PropTypes.bool,
       count: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
       divider: PropTypes.bool,
+      // A line under the label saying what the item does.
+      detail: PropTypes.string,
     }),
   ),
 };

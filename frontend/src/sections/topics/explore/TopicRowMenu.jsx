@@ -8,14 +8,18 @@ import {
   MenuItem,
   Tooltip,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import { featureRequest } from "./live/liveModel";
 
 // A topic row's ⋯ menu on the Topics overview. It sits beside the row's
 // link, never inside it, so opening it never opens the topic. It shows on
 // the row's hover or keyboard focus, and always where there is no hover.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const ROW_MENU_CLASS = "topic-row-menu";
 
 export default function TopicRowMenu({
@@ -45,6 +49,22 @@ export default function TopicRowMenu({
   };
   // Nothing to hand over from a topic with no sessions.
   const empty = !topic.sessions;
+  // A topic users ask for that the agent has no tool for: its row copies a
+  // feature request (overview.js:1290), as its card and Fix first row do.
+  const noTool =
+    live &&
+    ((topic.chips ?? []).includes("no_tool") ||
+      topic.action?.id === "copy_request");
+  const copyRequest = async () => {
+    close();
+    const copied = await copyToClipboard(featureRequest(topic));
+    enqueueSnackbar(
+      copied
+        ? `Copied a feature request for ${topic.name}`
+        : "Could not copy the feature request.",
+      { variant: copied ? "success" : "error" },
+    );
+  };
   // A row that stays marked while its menu is open (it passes onToggle) gets
   // the menu to the left of the ⋯, centred on that row, rather than dropping
   // over the rows below. Any other row keeps the menu below the ⋯, clear of
@@ -134,6 +154,14 @@ export default function TopicRowMenu({
           </ListItemText>
           {askDenied && <EnterpriseMark compact />}
         </MenuItem>
+        {noTool && (
+          <MenuItem disabled={empty} onClick={copyRequest}>
+            <ListItemIcon>
+              <Iconify icon="solar:copy-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>Copy feature request</ListItemText>
+          </MenuItem>
+        )}
       </Menu>
     </>
   );
@@ -146,6 +174,9 @@ TopicRowMenu.propTypes = {
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
     sessions: PropTypes.number,
+    // A live row's chips ("no_tool") and its change card's action.
+    chips: PropTypes.arrayOf(PropTypes.string),
+    action: PropTypes.shape({ id: PropTypes.string }),
   }).isRequired,
   busy: PropTypes.bool,
   // Instant eval is Enterprise: Check every session is marked without it.

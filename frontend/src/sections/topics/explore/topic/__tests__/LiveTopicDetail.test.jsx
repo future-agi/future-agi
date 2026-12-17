@@ -91,7 +91,7 @@ vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => {
     },
   };
 });
-vi.mock("../TopicFixPlan", () => ({
+vi.mock("../loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
     return <section aria-label="Close the loop" />;
@@ -1797,6 +1797,52 @@ describe("live topic scope controls", () => {
     h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
     mount({ goal: 0.9 });
     expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.85);
+  });
+
+  it("hands Close the loop the goal's reason, the errors, the route and a silent failure", () => {
+    const route = {
+      model: "gpt-5.1-mini",
+      cost: 0.12,
+      routed_cost: 0.05,
+      saving: 0.58,
+    };
+    h.detail.mockReturnValue({
+      data: detail({
+        goal: 0.85,
+        goal_why: "the 92% of the previous 7 days",
+        errors: 14,
+        route,
+        story: "silent",
+      }),
+    });
+    mount({ goal: 0.9 });
+    const props = h.plan.mock.calls.at(-1)[0];
+    expect(props.goalWhy).toBe("the 92% of the previous 7 days");
+    expect(props.errors).toBe(14);
+    expect(props.route).toEqual(route);
+    expect(props.silent).toBe(true);
+    expect(props.units).toEqual({ one: "session", many: "sessions" });
+  });
+
+  it("gives the list's goal no reason, as the server's reason is for its own", () => {
+    h.detail.mockReturnValue({
+      data: detail({ goal_why: "the average across all sessions: 70%" }),
+    });
+    mount({ goal: 0.9 });
+    const props = h.plan.mock.calls.at(-1)[0];
+    expect(props.goal).toBe(0.9);
+    expect(props.goalWhy).toBeNull();
+  });
+
+  it("names the header's plan Cut the cost on a topic with a cheaper route", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        route: { model: "m", cost: 0.1, routed_cost: 0.05, saving: 0.5 },
+      }),
+    });
+    mount();
+    expect(screen.getByRole("button", { name: "Cut the cost" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
   });
 
   it("keeps the server's goal when the window moves", () => {

@@ -178,6 +178,7 @@ AgreementChip.propTypes = {
 export function HubRunMenu({
   questions,
   larger,
+  keep,
   onEditAsNew,
   onOpenEvaluator,
   onExport,
@@ -188,6 +189,7 @@ export function HubRunMenu({
 }) {
   const [anchor, setAnchor] = useState(null);
   const [confirm, setConfirm] = useState(false);
+  const [keepConfirm, setKeepConfirm] = useState(false);
   const close = () => setAnchor(null);
   const evaluator = questions.find((question) => question.templateId);
   const pick = (action) => () => {
@@ -212,6 +214,34 @@ export function HubRunMenu({
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
+        {/* Keep answering: the question answers every new row as a live
+            eval; once on, the same item stops it (ask.js:712). */}
+        {keep && (
+          <MenuItem
+            disabled={keep.disabled}
+            onClick={() => {
+              close();
+              if (keep.live) keep.onStop();
+              else setKeepConfirm(true);
+            }}
+          >
+            <ListItemIcon>
+              <Iconify
+                icon={
+                  keep.live
+                    ? "solar:minus-circle-linear"
+                    : "solar:play-circle-linear"
+                }
+                width={16}
+              />
+            </ListItemIcon>
+            <ListItemText>
+              {keep.live
+                ? `Stop answering new ${keep.plural}`
+                : "Keep answering"}
+            </ListItemText>
+          </MenuItem>
+        )}
         {larger && (
           <MenuItem onClick={pick(larger.onClick)}>
             <ListItemIcon>
@@ -285,12 +315,43 @@ export function HubRunMenu({
           </Button>
         }
       />
+      {keep && (
+        <ConfirmDialog
+          open={keepConfirm}
+          onClose={() => setKeepConfirm(false)}
+          title={`Keep answering new ${keep.plural}?`}
+          content={keep.what}
+          action={
+            <Button
+              variant="contained"
+              color="primary"
+              disabled={keep.disabled}
+              onClick={async () => {
+                setKeepConfirm(false);
+                await keep.onStart();
+              }}
+            >
+              Keep answering
+            </Button>
+          }
+        />
+      )}
     </>
   );
 }
 
 HubRunMenu.propTypes = {
   questions: PropTypes.array.isRequired,
+  // Keep answering: {live, plural, what, disabled, onStart, onStop}, where
+  // `what` says what a start saves and bills; or nothing where it can't.
+  keep: PropTypes.shape({
+    live: PropTypes.bool,
+    plural: PropTypes.string.isRequired,
+    what: PropTypes.string.isRequired,
+    disabled: PropTypes.bool,
+    onStart: PropTypes.func.isRequired,
+    onStop: PropTypes.func.isRequired,
+  }),
   // The random 1,000's way in: {label, onClick}, or null.
   larger: PropTypes.shape({
     label: PropTypes.string.isRequired,

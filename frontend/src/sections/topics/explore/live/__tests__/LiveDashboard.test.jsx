@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -314,6 +315,20 @@ describe("Worth your attention", () => {
     expect(screen.queryByText("Couldn't read what changed.")).toBeNull();
   });
 
+  it("marks the topic's row in the list while its card is under the pointer", async () => {
+    const { container } = setup();
+    await table();
+    const card = (await lead("Refunds dropped")).closest(
+      "[data-card-topic='refunds']",
+    );
+    const row = () => container.querySelector("[data-topic-row='refunds']");
+    expect(row()).not.toHaveAttribute("data-highlighted");
+    fireEvent.mouseEnter(card);
+    expect(row()).toHaveAttribute("data-highlighted", "true");
+    fireEvent.mouseLeave(card);
+    expect(row()).not.toHaveAttribute("data-highlighted");
+  });
+
   it("offers to explain the lead's change when it shows one", async () => {
     setup();
     await lead("Refunds dropped");
@@ -552,7 +567,7 @@ describe("the toolbar and the Explore strip", () => {
   it("colours What moved by the measure's direction", async () => {
     setup();
     await table();
-    const moved = screen.getByTitle("Change in the selected measure");
+    const moved = screen.getByTitle("What moved this week");
     expect(moved.querySelector("rect[data-tone]")).toHaveAttribute(
       "data-tone",
       "worse",
@@ -589,12 +604,208 @@ describe("the toolbar and the Explore strip", () => {
       ),
     ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Explore" })).toBeVisible();
-    const mapTile = () =>
-      screen.getByTitle("Explore conversation similarities");
+    const mapTile = () => screen.getByRole("button", { name: "Open Map" });
     expect(mapTile()).toHaveAttribute("aria-current", "true");
     fireEvent.click(screen.getByRole("button", { name: "Back to topics" }));
     await table();
     expect(mapTile()).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("the toolbar's menus", () => {
+  const menu = (name) => screen.getByRole("menu", { name });
+  const open = (name) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("groups View into your topics and the Explore views, each with what it shows", async () => {
+    setup();
+    await table();
+    open("View: Outcome bars");
+    const view = within(menu("View"));
+    expect(
+      view.getByText(
+        "Pictures of the same topics; each Explore view answers one question.",
+      ),
+    ).toBeVisible();
+    expect(view.getByText("See your topics")).toBeVisible();
+    expect(view.getByText("Explore")).toBeVisible();
+    expect(
+      view.getByRole("menuitem", { name: /^Who is hit hardest/ }),
+    ).toHaveTextContent("Ranked gaps: one group against the rest of its topic");
+    expect(
+      view.getByRole("menuitem", { name: /^Outcome bars/ }),
+    ).toHaveTextContent("Size and how each topic ended");
+    // An option is named by its label alone; its line describes it.
+    expect(
+      view.getByRole("menuitem", { name: "Outcome bars" }),
+    ).toHaveAccessibleDescription("Size and how each topic ended");
+    fireEvent.click(view.getByRole("menuitem", { name: /^What to fix first/ }));
+    expect(
+      await screen.findByRole("button", { name: "View: What to fix first" }),
+    ).toBeVisible();
+  });
+
+  it("lists the measures by group with what each reads, and finds one by name", async () => {
+    serve({
+      measures: () =>
+        ok({
+          default: "resolution_rate",
+          caption:
+            "Options come from this project’s evals and span attributes.",
+          groups: [
+            {
+              id: "builtin",
+              label: "Built in",
+              items: [{ ...MEASURE, hint: "Ended with what the user wanted" }],
+            },
+            {
+              id: "behaviour",
+              label: "Detected from behaviour",
+              items: [
+                {
+                  id: "signal_reasked",
+                  label: "Re-asked",
+                  unit: "pct",
+                  higher_is_better: false,
+                  hint: "Asked the same thing again",
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    setup();
+    await table();
+    open("Measure: Resolution rate");
+    const measures = within(menu("Measure"));
+    expect(
+      measures.getByText(
+        "Options come from this project’s evals and span attributes.",
+      ),
+    ).toBeVisible();
+    expect(measures.getByText(/^Does not change: New, growing/)).toBeVisible();
+    expect(measures.getByText("Detected from behaviour")).toBeVisible();
+    expect(
+      measures.getByRole("menuitem", { name: /^Re-asked/ }),
+    ).toHaveTextContent("Asked the same thing again");
+    fireEvent.change(
+      measures.getByRole("textbox", { name: "Search measures" }),
+      {
+        target: { value: "re-ask" },
+      },
+    );
+    expect(
+      measures.queryByRole("menuitem", { name: /^Resolution rate/ }),
+    ).toBeNull();
+    expect(measures.getByRole("menuitem", { name: /^Re-asked/ })).toBeVisible();
+    expect(measures.queryByText("Built in")).toBeNull();
+  });
+
+  it("offers the releases of the last 30 days in Compare", async () => {
+    const at = new Date(Date.now() - 3 * 86400000).toISOString();
+    const id = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+    serve({
+      markers: () =>
+        ok({ markers: [{ id, name: "Prompt v2.4", at, kind: "release" }] }),
+    });
+    setup();
+    await table();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    const release = await compare.findByRole("menuitem", {
+      name: /^Before Prompt v2.4/,
+    });
+    expect(release).toHaveTextContent(/Released \w{3} \d{1,2}/);
+    fireEvent.click(release);
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config.params.compare === `release:${id}`,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
+    setup();
+    await table();
+    open("Sort: Most sessions");
+    const sorts = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(sorts).toEqual([
+      expect.stringMatching(/^Most sessions/),
+      expect.stringMatching(/^Most unresolved sessions/),
+      expect.stringMatching(/^Lowest resolution rate/),
+      expect.stringMatching(/^Biggest drop vs last week/),
+      "Name A–Z",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Most unresolved sessions/ }),
+    );
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") && config.params.sort === "unresolved",
+        ),
+      ).toBe(true),
+    );
+    cleanup();
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+  });
+
+  it("finds a topic by name, totals what matches, and says when nothing does", async () => {
+    setup();
+    await table();
+    open("Find a topic by name");
+    const box = screen.getByRole("textbox", { name: "Find a topic by name" });
+    fireEvent.change(box, { target: { value: "ref" } });
+    expect(await screen.findByTestId("topics-found")).toHaveTextContent(
+      "508 sessions · “ref”",
+    );
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(
+      await screen.findByText("No topic name contains “zzz”"),
+    ).toBeVisible();
+    // The box's own × and the empty state's link both clear it.
+    expect(
+      screen.getAllByRole("button", { name: "Clear search" }),
+    ).toHaveLength(2);
+  });
+
+  it("holds the Explore views back while a grouping is first sorted", async () => {
+    setup({
+      config: {
+        lenses: [
+          {
+            id: "want",
+            name: "What users want",
+            sorting: { done: 41, total: 100 },
+          },
+        ],
+      },
+    });
+    await table();
+    expect(
+      screen.getByText(
+        "Explore views appear when this grouping finishes sorting · 41%",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps Split by on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole("button", { name: "View: Who is hit hardest" }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: /^Split by/ }),
+    ).toBeVisible();
   });
 });
 
@@ -662,8 +873,8 @@ describe("Opening Topics again", () => {
     await table();
     expect(await lead("Refunds dropped")).toBeVisible();
     first.unmount();
-    // Back five minutes later: a newer window, which takes a while to read.
-    ahead(5 * 60000);
+    // Back two hours later: a newer window, which takes a while to read.
+    ahead(2 * 3600000);
     serve({ overview: never, changes: never });
     setup({ client });
     await waitFor(() => expect(readsOf("overview")).toBe(2));
@@ -674,6 +885,25 @@ describe("Opening Topics again", () => {
     expect(
       screen.getByRole("heading", { name: "Refunds dropped" }),
     ).toBeVisible();
+  });
+
+  it("asks every read for a window that ends on the next whole hour", async () => {
+    // Hours after any window an earlier test read, so none is kept.
+    ahead(5 * 3600000);
+    setup();
+    await waitFor(() => expect(readsOf("overview")).toBeGreaterThan(0));
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(0));
+    const sent = (kind) =>
+      state.get.mock.calls.findLast(([url]) => url.endsWith(`/${kind}/`))[1]
+        .params;
+    for (const kind of ["overview", "changes"]) {
+      const { start, end } = sent(kind);
+      const at = Date.parse(end);
+      expect(at % 3600000).toBe(0);
+      expect(at - Date.now()).toBeGreaterThanOrEqual(0);
+      expect(at - Date.now()).toBeLessThanOrEqual(3600000);
+      expect(at - Date.parse(start)).toBe(7 * 86400000);
+    }
   });
 
   it("waits with a skeleton for a period it has not read", async () => {

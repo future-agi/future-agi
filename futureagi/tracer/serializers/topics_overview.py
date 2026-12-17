@@ -23,7 +23,7 @@ from tracer.services.topics import measures as topic_measures
 DEFAULT_WINDOW = timedelta(days=7)
 MAX_WINDOW = timedelta(days=92)
 SOURCES = ("live", "insights_report")
-SORTS = ("sessions", "measure", "change", "name", "position")
+SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 _COMPARE = re.compile(r"^(none|prev7|prev30|release:[0-9a-fA-F-]{36})$")
 UNITS = ("pct", "usd", "ms", "score", "count")
 CARD_KINDS = (
@@ -345,6 +345,9 @@ class TopicChangeCardSerializer(serializers.Serializer):
     tooltip = serializers.CharField(allow_blank=True)
     value = TopicCardValueSerializer()
     goal = serializers.FloatField(allow_null=True)
+    # Why the goal is where it is ("the average across all sessions: 84%"),
+    # or null with no goal.
+    goal_why = serializers.CharField(allow_null=True, required=False)
     chip = serializers.ChoiceField(choices=CARD_CHIPS)
     series = TopicCardPointSerializer(many=True)
     marker = TopicMarkerSerializer(allow_null=True)

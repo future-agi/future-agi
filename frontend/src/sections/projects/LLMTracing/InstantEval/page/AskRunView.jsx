@@ -67,11 +67,15 @@ import {
   AskNoCredits,
   AskRefused,
   HISTORY_KEY,
+  LiveTaskUnchecked,
   askError,
   findContinuousTask,
+  namedItems,
   useInstantEvalHistory,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
+import { keepAnswering, stopAnswering } from "../results/liveAnswering";
+import { findSessionTask } from "src/sections/topics/explore/topic/sessionTasks";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
 import { originBack } from "./askOrigin";
 import {
@@ -139,6 +143,8 @@ const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
 // A live task that is answering new rows, or about to.
 const LIVE_TASK_STATES = new Set(["running", "pending"]);
 const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+// The units a question can keep answering as a live eval.
+const LIVE_UNITS = new Set(["traces", "spans", "sessions"]);
 // Runs whose finish the hub has said, so a run started here says it once,
 // even when it is already done by the time its page first reads it.
 const finishAnnounced = new Set();
@@ -1457,14 +1463,15 @@ export default function AskRunView({
     summary?.scope?.ids?.length || askedTopic ? null : askedFilters;
 
   // Inside the hub, a live task already answering these questions over this
-  // view shows as a Live dot. Only trace and span runs have live tasks.
+  // view shows as a Live dot. Trace, span and session runs have live tasks.
   const configIds = questions.map((item) => item.configId);
   // Filters read back from the server are already bound to whoever started
   // the run, so another member reading it sees that person's live task.
   const liveFiltersBound = scope?.filters == null;
+  const liveUnit = LIVE_UNITS.has(unit);
   const liveLookup =
     inHub &&
-    (unit === "traces" || unit === "spans") &&
+    liveUnit &&
     Boolean(liveFilters) &&
     configIds.length > 0 &&
     configIds.every(Boolean);
@@ -1479,20 +1486,101 @@ export default function AskRunView({
       user?.id ?? null,
     ],
     enabled: liveLookup,
-    queryFn: async () =>
-      (await findContinuousTask({
-        projectId,
-        items: questions,
-        scopeFilters: liveFilters,
-        unit,
-        userId: user?.id,
-        bound: liveFiltersBound,
-        accept: isLiveTask,
-      })) ?? null,
+    queryFn: async () => {
+      // A session run's live task is a session watch (as Topics saves).
+      if (unit === "sessions") {
+        const named = await namedItems(projectId, questions);
+        const found = await findSessionTask({
+          projectId,
+          items: named.map((item) => ({ ...item, unit })),
+          scopeFilters: liveFilters,
+          userId: user?.id,
+        });
+        return isLiveTask(found) ? found : null;
+      }
+      return (
+        (await findContinuousTask({
+          projectId,
+          items: questions,
+          scopeFilters: liveFilters,
+          unit,
+          userId: user?.id,
+          bound: liveFiltersBound,
+          accept: isLiveTask,
+        })) ?? null
+      );
+    },
     staleTime: 60_000,
     retry: false,
   });
   const answeredLive = inHub && isLiveTask(liveTask.data);
+  // The hub's Keep answering, in the run's ⋯: starts the live task, or once
+  // it answers, stops it. The toast says where it is saved.
+  const [keepBusy, setKeepBusy] = useState(false);
+  const keepAsks =
+    questions.length > 1
+      ? `these ${questions.length} questions`
+      : "this question";
+  const keepBill =
+    run.creditsUsed != null ? " Every answer is billed as one eval run." : "";
+  const keepWhat = `Jev will answer ${keepAsks} for every new ${meta.noun} that matches this view's filters.${keepBill}`;
+  const startKeep = async () => {
+    setKeepBusy(true);
+    try {
+      const taskId = await keepAnswering({
+        projectId,
+        unit,
+        items: questions,
+        scopeFilters: liveFilters,
+        userId: user?.id,
+      });
+      if (!taskId) throw new Error("unconfirmed");
+      await liveTask.refetch();
+      const asked = questions[0]?.fullQuestion || questions[0]?.question || "";
+      enqueueSnackbar(
+        `Keeps answering every new ${meta.noun}. Saved as the eval “${asked}” in Evals › Instant eval; this run shows a live dot.`,
+        {
+          variant: "success",
+          action: () => (
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate(`/dashboard/tasks/${taskId}`)}
+            >
+              View task
+            </Button>
+          ),
+        },
+      );
+    } catch (error) {
+      enqueueSnackbar(
+        error instanceof LiveTaskUnchecked
+          ? error.message
+          : "Couldn't save the live eval. Check Tasks before trying again.",
+        { variant: "error" },
+      );
+    } finally {
+      setKeepBusy(false);
+    }
+  };
+  const stopKeep = async () => {
+    if (!liveTask.data?.id) return;
+    setKeepBusy(true);
+    try {
+      await stopAnswering(liveTask.data.id);
+      await liveTask.refetch();
+      enqueueSnackbar(
+        `Stopped. New ${meta.plural} are no longer answered. The answers so far stay here.`,
+        { variant: "success" },
+      );
+    } catch {
+      enqueueSnackbar("Couldn't stop the live eval. Try again.", {
+        variant: "error",
+      });
+    } finally {
+      setKeepBusy(false);
+    }
+  };
 
   // Inside the hub, a run seen answering, or started here, says so once when
   // it finishes. A run opened already finished, or one that answered
@@ -1788,7 +1876,9 @@ export default function AskRunView({
                   </Menu>
                 </>
               )}
-              {(unit === "traces" || unit === "spans") &&
+              {/* In the hub, Keep answering is in the run's ⋯. */}
+              {!inHub &&
+                (unit === "traces" || unit === "spans") &&
                 liveFilters &&
                 run.status === "done" && (
                   <KeepAnswering
@@ -1806,6 +1896,18 @@ export default function AskRunView({
                 <HubRunMenu
                   questions={questions}
                   larger={larger}
+                  keep={
+                    liveUnit && liveFilters && run.status === "done"
+                      ? {
+                          live: answeredLive,
+                          plural: meta.plural,
+                          what: keepWhat,
+                          disabled: !canRun || keepBusy || liveTask.isLoading,
+                          onStart: startKeep,
+                          onStop: stopKeep,
+                        }
+                      : undefined
+                  }
                   onEditAsNew={() =>
                     navigate(
                       askLink(projectId, hubSeed({}), { target: HUB_TARGET }),

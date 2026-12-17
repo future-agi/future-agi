@@ -14,6 +14,7 @@ import {
   Alert,
   Box,
   Button,
+  CircularProgress,
   LinearProgress,
   Skeleton,
   Stack,
@@ -22,7 +23,9 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
+import { HOST_API } from "src/config-global";
 import { paths } from "src/routes/paths";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "./liveCohort";
 import {
@@ -32,7 +35,8 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { useWhyInTopics } from "../../why/whyList";
 import ChangesPill from "../../why/ChangesPill";
-import { useReleaseMarkers } from "../../why/releaseMarkers";
+import { useReleaseMarkers, utcDay } from "../../why/releaseMarkers";
+import { recentMarkers, timeOf, useWhyMarkers } from "../../why/whyApi";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
@@ -62,6 +66,11 @@ import {
   liveCsv,
   mapGroupings,
   opensSavedWhy,
+  lensOptions,
+  viewMenu,
+  measureMenu,
+  liveSorts,
+  overviewCall,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
 import LiveTiles from "./LiveTiles";
@@ -98,13 +107,17 @@ const compactCount = (n) => {
   return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
 };
 
-const WINDOW_MS = 30000;
+// The page's reads ask for windows that end on the next whole hour, so every
+// read of a scope within the hour, by anyone, is one the server keeps a copy
+// of (it reads again when new sessions are sorted or the topics change). A
+// manual refresh reads to the moment.
+const HOUR_MS = 3600000;
 // A window read in the last two minutes (the cache keeps a read that long)
 // is read again when the page opens, so a return shows the cached topics at
 // once instead of waiting for a window no cache holds.
 const KEEP_WINDOW_MS = 120000;
 const lastWindow = new Map();
-const currentWindow = () => Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS;
+const currentWindow = () => Math.ceil(Date.now() / HOUR_MS) * HOUR_MS;
 function openingWindow(projectId) {
   const kept = lastWindow.get(projectId);
   return Number.isFinite(kept) && Date.now() - kept < KEEP_WINDOW_MS
@@ -191,7 +204,9 @@ function statusText(config, view) {
   const words = unitWords(config);
   const { done = 0, total: scheduled } = config.backfill ?? {};
   if (config.status === "backfilling")
-    return `Sorting · ${asNumber(done)}${scheduled ? ` of ${asNumber(scheduled)}` : ""} ${words.many}`;
+    return scheduled
+      ? `Sorting ${Math.min(100, Math.floor((100 * done) / scheduled))}%`
+      : `Sorting · ${asNumber(done)} ${words.many}`;
   const count = countText(config, view);
   if (config.status === "paused_credits")
     return count ? `Paused · ${count}` : "Paused";
@@ -220,11 +235,18 @@ function statusDetail(config, view) {
       : config.status === "backfilling"
         ? "Sorting"
         : "Live";
+  // Every one is counted only when the sorting reads every unit it found.
+  const everyOne =
+    Number.isFinite(sorted) &&
+    !(config.coverage_rate < 1) &&
+    (!Number.isFinite(total) || sorted >= total);
+  const counted = !Number.isFinite(sorted)
+    ? "Coverage pending."
+    : everyOne
+      ? `all ${asNumber(sorted)} ${words.many} this week, every one counted.`
+      : `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} this week counted.`;
   return [
-    state,
-    Number.isFinite(sorted)
-      ? `${asNumber(sorted)}${Number.isFinite(total) ? ` of ${asNumber(total)}` : ""} ${words.many} sorted in the last 7 days`
-      : "Coverage pending",
+    `${state}: ${counted} Counts update about every 10 minutes; new topics are proposed once a night and wait for your review.`,
     scopeDetail(config, view),
     at ? `Last sorted ${formatWhen(at)}` : "No completed batch yet",
     config.coverage_rate < 1 &&
@@ -248,20 +270,26 @@ function StatusItem({ config, view }) {
         data-testid="topics-status"
         sx={{ flexShrink: 0, mr: 0.5 }}
       >
-        <Box
-          aria-hidden="true"
-          sx={{
-            height: 7,
-            width: 7,
-            borderRadius: "50%",
-            flexShrink: 0,
-            bgcolor: paused
-              ? "warning.main"
-              : backfill
-                ? "info.main"
-                : "success.main",
-          }}
-        />
+        {backfill ? (
+          <CircularProgress
+            aria-hidden="true"
+            size={10}
+            thickness={6}
+            color="info"
+            sx={{ flexShrink: 0 }}
+          />
+        ) : (
+          <Box
+            aria-hidden="true"
+            sx={{
+              height: 7,
+              width: 7,
+              borderRadius: "50%",
+              flexShrink: 0,
+              bgcolor: paused ? "warning.main" : "success.main",
+            }}
+          />
+        )}
         <Typography
           variant="s1"
           color="text.secondary"
@@ -384,6 +412,8 @@ function liveMenuItems({
   onSettings,
   onRefresh,
   onExport,
+  onAlerts,
+  onCopyApi,
 }) {
   const waiting = config.review_count;
   return [
@@ -392,6 +422,7 @@ function liveMenuItems({
       label: "New topics",
       icon: "solar:stars-minimalistic-linear",
       count: waiting ? formatCount(waiting) : null,
+      detail: waiting ? "Add, merge or ignore" : "Nothing waiting",
       disabled: !onReview || config.status !== "live",
       onClick: onReview,
     },
@@ -399,7 +430,15 @@ function liveMenuItems({
       id: "settings",
       label: "Settings",
       icon: "solar:settings-linear",
+      detail: "What to read, coverage and privacy",
       onClick: onSettings,
+    },
+    {
+      id: "alerts",
+      label: "Alerts",
+      icon: "solar:bell-linear",
+      detail: "Where topic alerts are listed",
+      onClick: onAlerts,
     },
     {
       id: "refresh",
@@ -411,9 +450,18 @@ function liveMenuItems({
       id: "export",
       label: "Export CSV",
       icon: "solar:download-linear",
+      detail: "This grouping, with the current measure",
       divider: true,
       disabled: !onExport,
       onClick: onExport,
+    },
+    {
+      id: "api",
+      label: "Copy API call",
+      icon: "solar:code-linear",
+      detail: "Fetch these topics from your own code",
+      disabled: !onCopyApi,
+      onClick: onCopyApi,
     },
   ].filter(Boolean);
 }
@@ -432,6 +480,8 @@ PageMenu.propTypes = {
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
+  onAlerts: PropTypes.func,
+  onCopyApi: PropTypes.func,
 };
 
 // A backfill has no readable overview yet. The config query polls while
@@ -510,6 +560,8 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
+  // The attention card under the pointer: the list marks its topic's row.
+  const [hovered, setHovered] = useState(null);
   const { rows, filters } = selection;
   const setRows = (nextRows) => {
     try {
@@ -530,11 +582,13 @@ function ReadyDashboard({
     }
   };
   const [applied, setApplied] = useState(rows);
-  // Align each auto-refresh to a shared 30-second window. Different
-  // viewers can reuse one overview while manual refresh remains immediate.
-  // Opening the page again soon keeps the window it read last.
+  // Every read ends on the hour, so different viewers reuse one copy while
+  // a manual refresh stays immediate. Opening the page again soon keeps the
+  // window it read last.
   const [stamp, setStamp] = useState(() => openingWindow(projectId));
+  const stampRef = useRef(stamp);
   useEffect(() => {
+    stampRef.current = stamp;
     lastWindow.set(projectId, stamp);
   }, [projectId, stamp]);
   const client = useQueryClient();
@@ -542,13 +596,25 @@ function ReadyDashboard({
   const top = useRef(null);
   const interval = useTopicsRefetchInterval(projectId);
   const refreshEvery = interval;
+  // Auto refresh: a new hour moves the window; within the hour the topics
+  // and what changed are read again on the same window, which the server
+  // answers from its copy until new sessions are sorted.
   useEffect(() => {
     if (!refreshEvery) return undefined;
     const timer = setInterval(() => {
-      if (!document.hidden) setStamp(currentWindow());
+      if (document.hidden) return;
+      const next = currentWindow();
+      if (next !== stampRef.current) {
+        setStamp(next);
+        return;
+      }
+      for (const kind of ["overview", "changes"])
+        client.invalidateQueries({
+          queryKey: [...topicsKeys.all, projectId, kind],
+        });
     }, refreshEvery);
     return () => clearInterval(timer);
-  }, [refreshEvery]);
+  }, [refreshEvery, client, projectId]);
   useEffect(() => {
     if (!rows.length) {
       setApplied(rows);
@@ -562,7 +628,34 @@ function ReadyDashboard({
   const lenses = liveLenses(config).filter((l) => !basic || l.id !== "feel");
   const lens = selected(lenses, params.get("lens"));
   const lensId = lens?.id;
-  const compare = selected(BASELINES, params.get("compare"));
+  // Compare also offers the releases of the last 30 days ("Before v2.4"),
+  // which the server measures every change against. They are read once
+  // Compare is opened, or when the address already compares with one.
+  const [comparing, setComparing] = useState(false);
+  const compareParam = params.get("compare") ?? "";
+  const byRelease = compareParam.startsWith("release:");
+  const releaseList = useWhyMarkers(projectId, {
+    recent: true,
+    enabled: why.on && (comparing || byRelease),
+  });
+  const releaseChoices = why.on
+    ? recentMarkers(releaseList.data).map((marker) => ({
+        id: `release:${marker.id}`,
+        label: `Before ${marker.name}`,
+        count: `Released ${utcDay(timeOf(marker.at))}`,
+      }))
+    : [];
+  // A release in the address reads as that release while the list loads.
+  if (
+    byRelease &&
+    releaseList.isPending &&
+    !releaseChoices.some((choice) => choice.id === compareParam)
+  )
+    releaseChoices.push({ id: compareParam, label: "Before a release" });
+  const compare = selected(
+    [...BASELINES, ...releaseChoices],
+    params.get("compare"),
+  );
   const sort = selected(LIVE_SORTS, params.get("sort")) ?? DEFAULT_SORT;
   const options = [
     ...VIEWS.filter((v) => v.id !== "map" || fields(config)).map((v) =>
@@ -628,7 +721,9 @@ function ReadyDashboard({
     compare.id,
     cohort ?? "",
   ]);
-  const overviewParams = { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 };
+  // Over time keeps its own order: the biggest change first.
+  const sortId = view === "time" ? "change" : sort.id;
+  const overviewParams = { ...scope, sort: sortId, with_why: why.on ? 1 : 0 };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
   // The project's releases in the window, on the Over time chart; read
   // only while that view shows.
@@ -639,7 +734,7 @@ function ReadyDashboard({
   );
   const source = useHeld(
     overview,
-    JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
+    JSON.stringify([sameScope, sortId, why.on ? 1 : 0]),
     () => cachedRead(client, "overview", overviewParams),
   );
   const showHero = view === "bars" && !split && !topicQuery(query);
@@ -709,13 +804,54 @@ function ReadyDashboard({
   // The Compare choice names the window the server compared with ("Same day
   // last week" on a 24-hour period), not only the kind of compare.
   const comparedWith = compare.id !== "none" ? source?.compare?.label : null;
-  const baselines = BASELINES.map((b) =>
+  const baselines = [...BASELINES, ...releaseChoices].map((b) =>
     b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
   );
   // Topics in scope, none with a session: the page says so rather than
   // list every topic at 0.
   const noSessions = topics.length > 0 && !topics.some((t) => t.sessions > 0);
   const counted = unitWords(config);
+  // The toolbar's menus in the page's words: what each grouping holds, the
+  // views by their pictures and questions, the measures by group, and the
+  // sorts named by the measure and the compare.
+  const groupings = lensOptions(lenses, config);
+  const views = viewMenu(options, counted, counted.many === "calls");
+  const measureEntries = measureMenu(
+    choices.isError ? null : choices.data,
+    basic,
+  );
+  const sorts = liveSorts({
+    measure: reading,
+    compare: { id: compare.id, label: comparedWith ?? compare.label },
+    words: counted,
+    unresolved: source?.outcome_labels?.unresolved,
+  });
+  const sortShown = sorts.find((s) => s.id === sort.id) ?? sorts[0];
+  // The Explore views a control leaves as they are, named in its menu.
+  const untouched = (ids) =>
+    `Does not change: ${DIAGNOSTICS.filter((d) => ids.includes(d.id))
+      .map((d) => d.title)
+      .join(", ")}`;
+  const measureCaption = [
+    choices.data?.caption,
+    grid && untouched(["trends", "fixfirst", "silent", "evals", "spend"]),
+  ].filter(Boolean);
+  const compareCaption = [
+    "The period every change is measured against.",
+    view !== "moved" &&
+      untouched(["trends", "hurt", "fixfirst", "silent", "evals", "spend"]),
+  ].filter(Boolean);
+  const copyApi = async () => {
+    const copied = await copyToClipboard(
+      overviewCall(overviewParams, HOST_API || ""),
+    );
+    enqueueSnackbar(
+      copied
+        ? `Copied the API call for ${lens?.name ?? "these topics"}. Run it with an API key pair to get the same list as JSON.`
+        : "Could not copy the API call.",
+      { variant: copied ? "success" : "error" },
+    );
+  };
   const change = (updates) =>
     setParams((before) => {
       const next = new URLSearchParams(before);
@@ -735,9 +871,11 @@ function ReadyDashboard({
     setSplit(null);
     change({ lens: id, measure: null, map: null });
   };
-  const chooseView = (id) => {
-    change({ view: id === "bars" ? null : id });
-    setSplit(null);
+  // A view, with any other page params it sets (Fix first's Others row opens
+  // the bars by most unresolved). Who is hit hardest keeps Split by.
+  const chooseView = (id, more = {}) => {
+    change({ view: id === "bars" ? null : id, ...more });
+    if (id !== "hurt") setSplit(null);
     setQuery("");
     setFinding(false);
     top.current?.scrollIntoView?.({ block: "start" });
@@ -747,7 +885,7 @@ function ReadyDashboard({
   // Any filter on, dates included, starts a new explanation instead of
   // opening the saved one; the lead card names its button by the same rule.
   const narrowed = filters.length > 0;
-  const open = (topic, action, example) => {
+  const open = (topic, action, example, more) => {
     if (action === "why" && opensSavedWhy(topic, narrowed)) {
       navigate(
         paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
@@ -761,7 +899,7 @@ function ReadyDashboard({
       return;
     }
     navigate(
-      liveTopicPath({ ...scope, basic, cohort }, topic, action, example),
+      liveTopicPath({ ...scope, basic, cohort }, topic, action, example, more),
     );
   };
   const whyOn =
@@ -801,19 +939,37 @@ function ReadyDashboard({
   const reread = () => overview.refetch();
   const stale = overview.isError && source && <StaleNote onRetry={reread} />;
   // The other views, under the topics and under the map (marked there).
+  // While a new grouping is first sorted they wait, and say how far it is.
+  const lensSorting = (config.lenses ?? []).find(
+    (entry) => entry?.id === lensId,
+  )?.sorting;
+  const sortedPct =
+    lensSorting && lensSorting.total
+      ? Math.min(99, Math.floor((100 * lensSorting.done) / lensSorting.total))
+      : null;
   const explore = (
     <Stack gap={1.5} ref={section} tabIndex={-1} sx={{ outline: 0 }}>
       <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
         Explore
       </Typography>
-      <LiveTiles
-        options={options}
-        topics={shown}
-        onView={chooseView}
-        measure={model.measure}
-        mapClusters={mapClusters}
-        selected={view}
-      />
+      {lensSorting ? (
+        <Stack direction="row" alignItems="center" gap={1} role="status">
+          <CircularProgress size={12} aria-hidden="true" />
+          <Typography variant="s1" color="text.secondary">
+            {`Explore views appear when this grouping finishes sorting${sortedPct == null ? "" : ` · ${sortedPct}%`}`}
+          </Typography>
+        </Stack>
+      ) : (
+        <LiveTiles
+          options={options}
+          topics={shown}
+          onView={chooseView}
+          measure={model.measure}
+          mapClusters={mapClusters}
+          selected={view}
+          voice={counted.many === "calls"}
+        />
+      )}
     </Stack>
   );
   let body;
@@ -854,6 +1010,15 @@ function ReadyDashboard({
         view={view}
         onView={chooseView}
         onOpen={open}
+        split={view === "hurt" ? split : null}
+        onSplit={setSplit}
+        compare={{
+          options: baselines,
+          value: compare.id,
+          onPick: (id) => change({ compare: id }),
+        }}
+        onLens={chooseGrouping}
+        canReport={Boolean(canWrite)}
       />
     );
   else if (!source && (overview.isError || !overview.isLoading))
@@ -895,7 +1060,7 @@ function ReadyDashboard({
                 ? `No ${counted.many} match these filters`
                 : `No ${counted.many} in this period`
               : query
-                ? "No matching topics"
+                ? `No topic name contains “${query.trim()}”`
                 : "No topics in this period"}
           </Typography>
           {query && !noSessions ? (
@@ -925,6 +1090,7 @@ function ReadyDashboard({
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               onMore={jump}
               filtered={narrowed}
+              onHover={setHovered}
             />
           ))}
         {breakdown?.note && (
@@ -947,7 +1113,18 @@ function ReadyDashboard({
           onOpen={(t) => open(t)}
           handoffs={handoffs}
           releases={releases}
+          highlight={hovered}
         />
+        {topicQuery(query) && (
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            data-testid="topics-found"
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {`${formatCount(shown.reduce((sum, t) => sum + (t.sessions || 0), 0))} ${counted.many} · “${query.trim()}”`}
+          </Typography>
+        )}
         {view === "bars" && explore}
       </>
     );
@@ -977,16 +1154,18 @@ function ReadyDashboard({
           {lens && (
             <Choice
               label="Group by"
-              options={map ? mapGroupings(lenses, config) : lenses}
+              options={map ? mapGroupings(groupings, config) : groupings}
               value={mapDid ? "did" : lens.id}
               onSelect={chooseGrouping}
+              caption={`Which way to group the ${counted.many}. Each one is a list of topics found by itself.`}
             />
           )}
           <Choice
             label="View"
-            options={options}
+            options={views}
             value={view}
             onSelect={chooseView}
+            caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
           {!map &&
@@ -996,18 +1175,23 @@ function ReadyDashboard({
               <Choice
                 label="Measure"
                 value={measure}
-                options={measures}
+                options={measureEntries.length ? measureEntries : measures}
                 onSelect={(id) => change({ measure: id })}
+                search="Search measures"
+                caption={measureCaption}
               />
             )}
-          {grid && (
+          {/* Split by on the grid and on Who is hit hardest, which then
+              checks only that attribute. */}
+          {(grid || view === "hurt") && (
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}
                 value={split}
                 onSelect={(property) => {
                   setSplit(property);
-                  if (property && view !== "bars") change({ view: null });
+                  if (property && view !== "bars" && view !== "hurt")
+                    change({ view: null });
                 }}
               />
             </Suspense>
@@ -1020,6 +1204,8 @@ function ReadyDashboard({
                 options={baselines}
                 value={compare.id}
                 onSelect={(id) => change({ compare: id })}
+                caption={compareCaption}
+                onOpen={() => setComparing(true)}
               />
             )}
           {map && (
@@ -1052,9 +1238,17 @@ function ReadyDashboard({
           {!map && why.on && <ChangesPill projectId={projectId} />}
           {grid && (
             <SortButton
-              sort={sort}
-              options={LIVE_SORTS}
+              sort={sortShown}
+              options={sorts}
               onSort={(id) => change({ sort: id })}
+              locked={
+                view === "time"
+                  ? {
+                      label: "by change",
+                      tip: "Sort: by change. Over time always puts the biggest change first",
+                    }
+                  : undefined
+              }
             />
           )}
           {!diagnostic && !map && (
@@ -1079,6 +1273,8 @@ function ReadyDashboard({
             }}
             onReview={() => setReview(true)}
             onExport={exportable ? download : undefined}
+            onAlerts={() => navigate(paths.dashboard.alerts)}
+            onCopyApi={grid && lens ? copyApi : undefined}
           />
         </Stack>
       </Stack>
