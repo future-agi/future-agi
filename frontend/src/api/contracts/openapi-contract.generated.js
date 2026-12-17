@@ -14978,6 +14978,200 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/dataset-folders/": {
+      get: {
+        operationId: "model-hub_dataset-folders_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_dataset-folders_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/move-datasets/": {
+      post: {
+        operationId: "model-hub_dataset-folders_move-datasets_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderMoveDatasets",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderMoveResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/dataset-folders/{folder_id}/": {
+      get: {
+        operationId: "model-hub_dataset-folders_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "model-hub_dataset-folders_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/FolderPath",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/FolderResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_dataset-folders_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DevelopDatasetMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/dataset-optimization/": {
       get: {
         operationId: "model-hub_dataset-optimization_list",
@@ -15769,6 +15963,92 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/query/": {
+      get: {
+        operationId: "model-hub_datasets_query_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+          search_text: {
+            required: false,
+            schema: {
+              type: "string",
+              default: "",
+            },
+          },
+          sort: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          filters: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 65536,
+              default: "",
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+              default: "",
+            },
+          },
+          starred_first: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: true,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetQueryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/datasets/{dataset_id}/add-api-column/": {
       post: {
         operationId: "model-hub_datasets_add-api-column_create",
@@ -16258,6 +16538,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/PreviewDatasetOperationResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/datasets/{dataset_id}/star/": {
+      post: {
+        operationId: "model-hub_datasets_star_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "model-hub_datasets_star_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetStarRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetStarResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -90064,6 +90410,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetQueryResult",
+        },
+      },
+    },
     DatasetRowDataRequest: {
       required: ["row_id"],
       type: "object",
@@ -90373,6 +90732,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Run immediately",
           type: "boolean",
           default: true,
+        },
+      },
+    },
+    DatasetStarRequest: {
+      type: "object",
+      properties: {},
+    },
+    DatasetStarResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetStarResult",
         },
       },
     },
@@ -97515,6 +97891,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/FileUploadResult",
+        },
+      },
+    },
+    FolderListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderListResult",
+        },
+      },
+    },
+    FolderMoveDatasets: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+          minItems: 1,
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderMoveResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderMoveResult",
+        },
+      },
+    },
+    FolderPath: {
+      required: ["path"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 500,
+          minLength: 1,
+        },
+      },
+    },
+    FolderResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/FolderItem",
         },
       },
     },
@@ -119369,6 +119817,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
@@ -124984,7 +125433,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
-          maxLength: 2500,
           "x-nullable": true,
         },
         created_at: {
@@ -150188,6 +150636,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryResult: {
+      required: [
+        "datasets",
+        "total_pages",
+        "total_count",
+        "groups",
+        "folders",
+        "facets",
+        "metadata_types",
+        "left_out",
+      ],
+      type: "object",
+      properties: {
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryItem",
+          },
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+          minimum: 0,
+        },
+        total_count: {
+          title: "Total count",
+          type: "integer",
+          minimum: 0,
+        },
+        groups: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryGroup",
+          },
+          "x-nullable": true,
+        },
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryFolder",
+          },
+        },
+        facets: {
+          title: "Facets",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        metadata_types: {
+          title: "Metadata types",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        left_out: {
+          title: "Left out",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+      },
+    },
     DatasetRowDataResult: {
       required: ["next", "current"],
       type: "object",
@@ -150265,6 +150780,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         code: {
           $ref: "#/definitions/DatasetSdkRowsCode",
+        },
+      },
+    },
+    DatasetStarResult: {
+      required: ["dataset_id", "starred"],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
         },
       },
     },
@@ -156110,6 +156640,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    FolderListResult: {
+      required: ["folders", "all_count", "no_folder_count", "starred_count"],
+      type: "object",
+      properties: {
+        folders: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FolderItem",
+          },
+        },
+        all_count: {
+          title: "All count",
+          type: "integer",
+        },
+        no_folder_count: {
+          title: "No folder count",
+          type: "integer",
+        },
+        starred_count: {
+          title: "Starred count",
+          type: "integer",
+        },
+      },
+    },
+    FolderMoveResult: {
+      required: ["dataset_ids", "folder_id"],
+      type: "object",
+      properties: {
+        dataset_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
+    FolderItem: {
+      required: ["id", "path", "count", "total"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
         },
       },
     },
@@ -196627,6 +197224,191 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetQueryFolder: {
+      required: ["path", "count", "total"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    DatasetQueryGroup: {
+      required: ["key", "label", "count", "below_baseline", "datasets"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        below_baseline: {
+          title: "Below baseline",
+          type: "integer",
+          minimum: 0,
+        },
+        datasets: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetQueryItem",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    DatasetQueryItem: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "tags",
+        "metadata",
+        "starred",
+        "agent_ids",
+        "agents",
+        "folder",
+        "folder_id",
+        "number_of_datapoints",
+        "number_of_experiments",
+        "number_of_optimisations",
+        "derived_datasets",
+        "created_at",
+        "dataset_type",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+          },
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        starred: {
+          title: "Starred",
+          type: "boolean",
+        },
+        agent_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        agents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DatasetAgent",
+          },
+        },
+        folder: {
+          title: "Folder",
+          type: "string",
+        },
+        folder_id: {
+          title: "Folder id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        number_of_datapoints: {
+          title: "Number of datapoints",
+          type: "integer",
+        },
+        number_of_experiments: {
+          title: "Number of experiments",
+          type: "integer",
+        },
+        number_of_optimisations: {
+          title: "Number of optimisations",
+          type: "integer",
+        },
+        derived_datasets: {
+          title: "Derived datasets",
+          type: "integer",
+        },
+        created_by: {
+          title: "Created by",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        created_by_name: {
+          title: "Created by name",
+          type: "string",
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          description:
+            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
+          type: "string",
+          minLength: 1,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          minLength: 1,
+        },
+        dataset_type: {
+          title: "Dataset type",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     DatasetRowNavigation: {
       type: "object",
       properties: {
@@ -221466,6 +222248,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Percentage change",
           type: "number",
           "x-nullable": true,
+        },
+      },
+    },
+    DatasetAgent: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },

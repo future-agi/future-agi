@@ -20,12 +20,6 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.services.row_activity_writes import (
-    ActivityAllObjectsManager,
-    ActivityNoWorkspaceManager,
-    ActivityObjectsManager,
-    RowActivityWriteMixin,
-)
 from tfc.utils.base_model import BaseModel
 
 logger = structlog.get_logger(__name__)
@@ -175,27 +169,7 @@ class Dataset(BaseModel):
         validate_model_type_choice(self.model_type)
         # validate_eval_reasons(self.eval_reasons)
 
-    def save(
-        self, force_insert=False, force_update=False, using=None, update_fields=None
-    ):
-        if (
-            update_fields is None
-            and not force_insert
-            and (not self._state.adding or force_update)
-        ):
-            # Metadata is opt-in on updates: an unrelated writer may have loaded
-            # this instance before a settings PUT. Omit it from the SQL UPDATE,
-            # rather than re-reading and risking another read/write race.
-            # Capture deferred fields before full_clean loads them; validation
-            # must not silently expand the fields this caller intends to save.
-            deferred_fields = self.get_deferred_fields()
-            update_fields = {
-                field.attname
-                for field in self._meta.concrete_fields
-                if not field.primary_key
-                and field.name != "metadata"
-                and field.attname not in deferred_fields
-            }
+    def save(self, *args, **kwargs):
         self.full_clean()
         if (
             self.column_order
@@ -220,12 +194,7 @@ class Dataset(BaseModel):
             # Update the cleaned column_order
             self.column_order = [str(uid) for uid in uuids]
 
-        super().save(
-            force_insert=force_insert,
-            force_update=force_update,
-            using=using,
-            update_fields=update_fields,
-        )
+        super().save(*args, **kwargs)
 
 
 def validate_source_choice(value):
@@ -283,11 +252,7 @@ class Column(BaseModel):
         super().save(*args, **kwargs)
 
 
-class Row(RowActivityWriteMixin, BaseModel):
-    objects = ActivityObjectsManager()  # type: ignore[misc]
-    all_objects = ActivityAllObjectsManager()  # type: ignore[misc]
-    no_workspace_objects = ActivityNoWorkspaceManager()  # type: ignore[misc]
-
+class Row(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE)
     order = models.IntegerField()
@@ -316,10 +281,6 @@ class ColumnMetadataSchema(pydantic.BaseModel):
     audio_duration_seconds: float = pydantic.Field(..., ge=0.0)
 
 
-class ExpressionColumnMetadataSchema(pydantic.BaseModel):
-    expression_input: str = pydantic.Field(..., strict=True, pattern=r"^[0-9a-f]{64}$")
-
-
 def validate_column_metadata(value):
     """Validator function for JSONField"""
     try:
@@ -329,11 +290,7 @@ def validate_column_metadata(value):
         else:
             json_data = value
 
-        if "expression_input" in json_data:
-            ExpressionColumnMetadataSchema(**json_data)
-        # Other metadata can remain after an audio duration is cleared, and
-        # expression provenance needs no audio field; supplied audio still
-        # validates.
+        # Other metadata can remain after an audio duration is cleared.
         if isinstance(json_data, dict) and "audio_duration_seconds" not in json_data:
             return
 
@@ -344,11 +301,7 @@ def validate_column_metadata(value):
         raise ValidationError("Invalid JSON format")  # noqa: B904
 
 
-class Cell(RowActivityWriteMixin, BaseModel):
-    objects = ActivityObjectsManager()  # type: ignore[misc]
-    all_objects = ActivityAllObjectsManager()  # type: ignore[misc]
-    no_workspace_objects = ActivityNoWorkspaceManager()  # type: ignore[misc]
-
+class Cell(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(
         Dataset, on_delete=models.CASCADE, null=True, blank=True
