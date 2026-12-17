@@ -393,11 +393,34 @@ class CustomPromptEvaluator(LLM):
         # Create template context from kwargs with context windowing for large values
         from .context_window import fit_to_context_with_metadata
 
+        # A mapping that lacks a template variable is a configuration error a
+        # retry cannot fix. Name every missing key at once, in the shape
+        # failed_evaluation_reason records as the run's reason, so the cell
+        # says what to map. Only the template's variable names are quoted,
+        # never their values. Optional keys may be left unmapped; they
+        # render as an empty string below.
+        missing = [
+            key
+            for key in required_keys
+            if key not in kwargs and key not in optional_keys
+        ]
+        if missing:
+            mapped = [key for key in required_keys if key in kwargs]
+            optional = (
+                [key for key in optional_keys if isinstance(key, str)]
+                if isinstance(optional_keys, list)
+                else []
+            )
+            raise ValueError(
+                f"Missing required input(s) for eval: {', '.join(map(str, missing))}. "
+                f"Required keys: {list(required_keys)}. Optional keys: {optional}. "
+                f"Mapped inputs: {mapped}. Map each missing key to a field "
+                "in this evaluator's variable mapping."
+            )
+
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            if key not in kwargs and key not in optional_keys:
-                raise ValueError(f"Missing required key in kwargs: {key}")
             value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0

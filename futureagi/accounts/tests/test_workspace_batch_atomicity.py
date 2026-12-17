@@ -13,6 +13,7 @@ from rest_framework import status
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_identity import InviteAddressRefused
 from tfc.constants.roles import OrganizationRoles
 
 WORKSPACES_URL = "/accounts/workspaces/"
@@ -80,8 +81,15 @@ class TestWorkspaceBatchAtomicity:
             workspace=workspace
         ).count()
 
+        # An other-org address normally gets a real pending invite here; this
+        # one is refused (InviteAddressRefused, e.g. a membership removed
+        # below org Admin), which must still undo the earlier entry.
         with (
             patch("accounts.views.workspace.email_helper") as send_mail,
+            patch(
+                "accounts.views.rbac_views.invite_account_from_another_org",
+                side_effect=InviteAddressRefused,
+            ),
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = auth_client.post(
