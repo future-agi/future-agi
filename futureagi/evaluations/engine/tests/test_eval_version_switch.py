@@ -1742,7 +1742,7 @@ def test_draft_row_values_do_not_leak_through_empty_version_fields_when_switch_o
 
     llm_config = {
         "eval_type_id": "CustomPromptEvaluator",
-        "output": "Pass/Fail",
+        "output": "choices",
         "required_keys": ["input"],
         "rule_prompt": "Judge {{input}}",
     }

@@ -160,11 +160,12 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5.
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
 
     When building from saved versions is enabled and a non-composite template
-    has a resolved version whose pass_threshold is None, stop at the version
-    and return 0.5 instead of falling through to eval_template.pass_threshold.
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
     """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}

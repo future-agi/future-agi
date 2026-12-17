@@ -995,8 +995,6 @@ def test_apply_version_honours_config_snapshot_when_columns_are_null(
 def test_pre_snapshot_rollback_end_to_end_walk(
     auth_client, organization, workspace, user
 ):
-    from django.test import override_settings
-
     from evaluations.engine.instance import create_eval_instance
 
     # Subcase A: V3 multi -> V2 single, both with pre-snapshot NULL columns.
@@ -1855,6 +1853,7 @@ def test_malformed_config_snapshot_values_never_raise_and_are_ignored(
         )
         assert resolve_version_snapshot_field(stub, "pass_threshold") is None
         assert resolve_version_snapshot_field(stub, "choice_scores") is None
+
 
 def test_nullable_snapshot_fields_allow_blank_on_eval_template():
     from model_hub.services.eval_template_as_of import VERSION_SNAPSHOT_FIELDS
