@@ -23,21 +23,21 @@ export function whyMenuItems({ noun = "row", worse = 0, canWhy, why }) {
     {
       key: "worst",
       label: `Open the worst ${noun}`,
-      icon: "mdi:compare-horizontal",
+      icon: "solar:transfer-horizontal-linear",
       disabled: !canWhy,
       reason: canWhy ? null : `No ${noun} got worse`,
     },
     {
       key: "worse",
       label: `Show the ${fmtCount(worse)} that got worse`,
-      icon: "mdi:filter-variant",
+      icon: "solar:filter-linear",
       disabled: !(worse > 0),
       reason: worse > 0 ? null : `No ${noun} got worse`,
     },
     {
       key: "explain",
       label: "Explain",
-      icon: "mdi:format-list-checks",
+      icon: "solar:checklist-minimalistic-linear",
       disabled: !why || !(why.traceHref ?? why.fixHref),
       reason: why ? null : "No finding for these runs yet",
     },
@@ -83,7 +83,7 @@ export default function SeeWhyButton({
         aria-expanded={open}
         onClick={() => setOpen(true)}
         data-testid="results-see-why"
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{
           ...BTN_SX,
           px: 1,
@@ -109,7 +109,7 @@ export default function SeeWhyButton({
             sx={{ px: 2, py: 1, display: "flex", gap: 0.75 }}
           >
             <Iconify
-              icon="mdi:format-list-checks"
+              icon="solar:checklist-minimalistic-linear"
               width={16}
               sx={{ color: "amber.600", flexShrink: 0, mt: 0.25 }}
             />
@@ -158,7 +158,7 @@ export default function SeeWhyButton({
             }}
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="mdi:source-branch" width={16} />
+              <Iconify icon="solar:git-branch-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary={why.fixLabel}
