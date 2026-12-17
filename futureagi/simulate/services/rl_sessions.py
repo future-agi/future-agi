@@ -2152,6 +2152,12 @@ def close_session(session: RlSession) -> None:
     )
     revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
     _revoke_metering_key(session.id)
+    if (
+        session.finished_at is None
+        and getattr(session, "test_evaluation_id", None) is None
+        and str(getattr(session, "metering_gateway_key_id", "") or "")
+    ):
+        emit_interrupted_usage(session)
 
 
 def _revoke_metering_key(session_id) -> None:
@@ -2169,6 +2175,12 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     if session.provider_ref:
         _PREVIEWS.pop(session.provider_ref, None)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
+        if (
+            session.finished_at is None
+            and getattr(session, "test_evaluation_id", None) is None
+            and str(getattr(session, "metering_gateway_key_id", "") or "")
+        ):
+            emit_interrupted_usage(session)
         return True
     if (
         fetch_log
@@ -2286,6 +2298,19 @@ def sweep_sessions() -> dict[str, int]:
             RlSession.no_workspace_objects.filter(id=session_id).update(
                 sandbox_delete_tried_at=timezone.now()
             )
+    unsettled_metered = list(
+        RlSession.no_workspace_objects.filter(
+            state__in=_TERMINAL,
+            finished_at__isnull=True,
+            metering_settled_at__isnull=True,
+            test_evaluation_id__isnull=True,
+        )
+        .exclude(metering_gateway_key_id="")
+        .exclude(id__in=pending)
+        .order_by("ended_at")[:_SWEEP_BATCH]
+    )
+    for unsettled in unsettled_metered:
+        emit_interrupted_usage(unsettled)
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
@@ -2589,7 +2614,7 @@ def _boot(
         )
         secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
         token = session.bearer()
-        simulator_env = rl_gateway_metering.bind_session_key(
+        simulator_env = _bind_session_metering_key(
             session, _platform_simulator_material()
         )
         if getattr(session, "metering_gateway_key_id", ""):
@@ -4349,14 +4374,87 @@ def mark_customer_turn(session: RlSession) -> None:
     ).update(grading={"customer_spoke": True})
 
 
+def _platform_org_gateway_log_storage_enabled(org: Any) -> bool:
+    """Return True when the platform org persists gateway logs (mode != 'off').
+
+    Fails closed (False) when log storage is disabled or cannot be resolved,
+    matching ``agentcc.services.log_ingestion._gateway_log_storage_mode``.
+    """
+    if org is None:
+        return False
+    try:
+        from agentcc.services.log_ingestion import _gateway_log_storage_mode
+
+        mode = _gateway_log_storage_mode(org)
+    except Exception:  # noqa: BLE001 - fail closed when log storage mode cannot be verified
+        logger.warning(
+            "rl_metering_platform_log_storage_check_failed",
+            organization_id=str(getattr(org, "id", "")),
+        )
+        return False
+    return str(mode or "off").strip().lower() != "off"
+
+
+def _bind_session_metering_key(
+    session: RlSession, simulator_env: dict[str, str]
+) -> dict[str, str]:
+    """Mint and bind a per-session metering key only when the platform org has
+    gateway log storage enabled; fails closed to fallback material otherwise."""
+    try:
+        org = rl_gateway_metering.platform_org()
+    except Exception:  # noqa: BLE001 - delegate org lookup failure handling to bind_session_key
+        return rl_gateway_metering.bind_session_key(session, simulator_env)
+    if org is not None and not _platform_org_gateway_log_storage_enabled(org):
+        logger.warning(
+            "rl_metering_platform_log_storage_disabled",
+            session_id=str(session.id),
+            organization_id=str(org.id),
+        )
+        return simulator_env
+    return rl_gateway_metering.bind_session_key(session, simulator_env)
+
+
+def _is_metering_already_settled(session: Any) -> bool:
+    if getattr(session, "metering_settled_at", None) is not None:
+        return True
+    if not isinstance(session, RlSession) or not getattr(session, "id", None):
+        return False
+    try:
+        return RlSession.no_workspace_objects.filter(
+            id=session.id, metering_settled_at__isnull=False
+        ).exists()
+    except DatabaseError:
+        return False
+
+
 def emit_interrupted_usage(session: RlSession) -> None:
     """Charge once when an episode stops mid-flight after at least one customer
     turn, server-observed move, or platform gateway call has run; never if it
-    already finished normally."""
+    already finished normally.
+
+    Sessions bound to a per-session metering key settle through
+    ``rl_gateway_metering`` so gateway-logged tokens on that key are billed
+    even when the episode is closed, deleted, or swept unfinished.
+    """
     if session.finished_at is not None:
+        return
+    if getattr(session, "test_evaluation_id", None) is not None:
+        return
+    if _is_metering_already_settled(session):
         return
     grading = session.grading or {}
     prior_move_count = len(session.moves or [])
+    key_id = str(getattr(session, "metering_gateway_key_id", "") or "")
+    if key_id:
+        has_activity = bool(grading.get("customer_spoke") or prior_move_count > 0)
+        _charge_finished_episode(
+            session,
+            None,
+            billable=has_activity,
+            server_move_count=prior_move_count,
+            server_platform_failure=_is_server_platform_failure(session),
+        )
+        return
     gateway_usage = _resolve_platform_gateway_usage(session)
     if not (
         grading.get("customer_spoke") or prior_move_count > 0 or gateway_usage.observed
