@@ -10,10 +10,13 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/policy.mjs";
 import {
   bucketsFor,
+  createApiKeyDigestLimiter,
   createMemoryStore,
   createRateLimiter,
   FALLBACK_CLASSES,
+  hashApiKeyCredential,
   RATE_CLASSES,
+  rateLimitDescriptor,
   STORE_OUTAGE_RETRY_SECONDS,
 } from "../src/ratelimit.mjs";
 import { compileRoutePolicy, loadRoutePolicy } from "../src/route-policy.mjs";
@@ -274,6 +277,11 @@ test("429 response names rateClass, limit, and plan, and refused API-key calls s
   assert.equal(body.plan, "default");
   assert.deepEqual(body.limit, {
     scope: "user",
+    perSecond: 0.001,
+    burst: 2,
+  });
+  assert.deepEqual(rateLimitDescriptor("sandbox-exec"), {
+    scope: "user",
     perSecond: 50,
     burst: 100,
   });
@@ -471,4 +479,295 @@ test("a key back after more than 5 idle minutes is limited before its key exchan
   assert.equal((await refused.json()).rateClass, "sandbox-exec");
   assert.equal(gateway.calls.exchange.length, exchanges);
   assert.equal(gateway.calls.upstream.length, 3);
+});
+
+test("pre-exchange API-key-digest LRU limiter blocks with 429 limit/plan before cache lookup and mint, and never logs raw keys", async (t) => {
+  let clock = 5_000_000;
+  const digestLimiter = createApiKeyDigestLimiter({
+    maxEntries: 8,
+    capacity: 2,
+    perSecond: 0.001,
+    plan: "pro",
+    now: () => clock,
+  });
+  let cacheLookups = 0;
+  const backingCache = new Map();
+  const spyCache = {
+    get(key) {
+      cacheLookups += 1;
+      return backingCache.get(key);
+    },
+    set(key, value) {
+      return backingCache.set(key, value);
+    },
+    delete(key) {
+      return backingCache.delete(key);
+    },
+    keys() {
+      return backingCache.keys();
+    },
+    get size() {
+      return backingCache.size;
+    },
+  };
+  const accessLogs = [];
+  const refusalLogs = [];
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyPreExchangeLimiter: digestLimiter,
+    apiKeyIdentityCache: spyCache,
+    log: (line) => accessLogs.push(JSON.stringify(line)),
+    refusalLog: (line) => refusalLogs.push(line),
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const rawApiKey = "ak_live_super_secret_key_value_12345";
+  const rawSecretKey = "sk_live_super_secret_token_67890";
+  const call = (workspaceHeader) =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": rawApiKey,
+        "x-secret-key": rawSecretKey,
+        ...(workspaceHeader ? { "x-workspace-id": workspaceHeader } : {}),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  assert.equal((await call()).status, 200);
+  assert.equal((await call()).status, 200);
+  const lookupsAfterAllowed = cacheLookups;
+  const exchangesAfterAllowed = gateway.calls.exchange.length;
+  assert.ok(lookupsAfterAllowed >= 2);
+  assert.equal(exchangesAfterAllowed, 2);
+
+  // Third call (even with a different x-workspace-id header) must 429 BEFORE cache lookup and mint().
+  const refused = await call(IDENTITY.workspaceId);
+  assert.equal(refused.status, 429);
+  assert.ok(Number(refused.headers.get("retry-after")) >= 1);
+  const body = await refused.json();
+  assert.equal(body.error, "omega_rate_limited");
+  assert.equal(body.reason, "rate_limited");
+  assert.equal(body.rateClass, "api-key-exchange");
+  assert.equal(body.plan, "pro");
+  assert.deepEqual(body.limit, {
+    scope: "api-key",
+    perSecond: 0.001,
+    burst: 2,
+  });
+  assert.equal(
+    cacheLookups,
+    lookupsAfterAllowed,
+    "digest-limited 429 must skip apiKeyIdentityCache lookup",
+  );
+  assert.equal(
+    gateway.calls.exchange.length,
+    exchangesAfterAllowed,
+    "digest-limited 429 must skip mint() session exchange",
+  );
+
+  // Verify raw API key and secret never appear in limiter, logs, or response body.
+  const digest = hashApiKeyCredential(rawApiKey, rawSecretKey);
+  assert.equal(digestLimiter.has(digest), true);
+  assert.equal(digestLimiter.has(rawApiKey), false);
+  assert.equal(digestLimiter.has(rawSecretKey), false);
+  const allOutput = [
+    ...accessLogs,
+    ...refusalLogs,
+    JSON.stringify(body),
+  ].join("\n");
+  assert.equal(allOutput.includes(rawApiKey), false, "raw x-api-key leaked");
+  assert.equal(allOutput.includes(rawSecretKey), false, "raw x-secret-key leaked");
+
+  // After refill, requests succeed again.
+  clock += 2_000_000;
+  assert.equal((await call()).status, 200);
+});
+
+test("createApiKeyDigestLimiter bounds memory via LRU eviction and retains hot or actively throttled digests", () => {
+  let clock = 1_000_000;
+  const limiter = createApiKeyDigestLimiter({
+    maxEntries: 3,
+    capacity: 2,
+    perSecond: 0.001,
+    now: () => clock,
+  });
+  const d1 = hashApiKeyCredential("k1", "s1");
+  const d2 = hashApiKeyCredential("k2", "s2");
+  const d3 = hashApiKeyCredential("k3", "s3");
+  const d4 = hashApiKeyCredential("k4", "s4");
+  const d5 = hashApiKeyCredential("k5", "s5");
+
+  assert.equal(limiter.take(d1).allowed, true);
+  assert.equal(limiter.take(d2).allowed, true);
+  assert.equal(limiter.take(d3).allowed, true);
+  assert.equal(limiter.size(), 3);
+
+  // Touch d1 (consumes second token) so d2 becomes least-recently-used.
+  assert.equal(limiter.take(d1).allowed, true);
+  // Hammer d1 while exhausted: must stay MRU and remain throttled.
+  assert.equal(limiter.take(d1).allowed, false);
+
+  // Inserting d4 evicts LRU entry (d2), keeping d1 and d3.
+  assert.equal(limiter.take(d4).allowed, true);
+  assert.equal(limiter.size(), 3);
+  assert.equal(limiter.has(d2), false);
+  assert.equal(limiter.has(d1), true);
+  assert.equal(limiter.has(d3), true);
+  assert.equal(limiter.has(d4), true);
+  assert.equal(limiter.take(d1).allowed, false);
+
+  // Inserting d5 evicts d3 (next LRU), size remains capped at maxEntries=3.
+  assert.equal(limiter.take(d5).allowed, true);
+  assert.equal(limiter.size(), 3);
+  assert.equal(limiter.has(d3), false);
+  assert.equal(limiter.has(d1), true);
+  assert.equal(limiter.has(d4), true);
+  assert.equal(limiter.has(d5), true);
+
+  assert.throws(() => createApiKeyDigestLimiter({ maxEntries: 0 }), RangeError);
+  assert.throws(() => createApiKeyDigestLimiter({ capacity: 0 }), RangeError);
+  assert.throws(() => createApiKeyDigestLimiter({ perSecond: 0 }), RangeError);
+});
+
+test("concurrent burst on cold invalid API key is capped by digest limiter before cache lookup and mint", async (t) => {
+  let cacheLookups = 0;
+  const backingCache = new Map();
+  const spyCache = {
+    get(key) {
+      cacheLookups += 1;
+      return backingCache.get(key);
+    },
+    set: (k, v) => backingCache.set(k, v),
+    delete: (k) => backingCache.delete(k),
+    keys: () => backingCache.keys(),
+    get size() {
+      return backingCache.size;
+    },
+  };
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyPreExchangeLimiter: createApiKeyDigestLimiter({
+      maxEntries: 16,
+      capacity: 3,
+      perSecond: 0.001,
+    }),
+    apiKeyIdentityCache: spyCache,
+    handler: {
+      exchange: () =>
+        new Response(JSON.stringify({ code: "invalid_api_key" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    },
+  });
+
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      fetch(`${gateway.base}${EXEC_PATH}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "bad-concurrent-key",
+          "x-secret-key": "bad-concurrent-secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo ok" }),
+      }),
+    ),
+  );
+  const statuses = responses.map((r) => r.status);
+  assert.equal(statuses.filter((s) => s === 401).length, 3);
+  assert.equal(statuses.filter((s) => s === 429).length, 17);
+  assert.ok(
+    cacheLookups <= 6,
+    `only the 3 admitted calls may touch cache, saw ${cacheLookups} lookups`,
+  );
+  assert.ok(
+    gateway.calls.exchange.length <= 3,
+    `17 limited calls must never reach mint(), saw ${gateway.calls.exchange.length}`,
+  );
+});
+
+test("in-process mock 20-worker API-key loopback load sustains >= 25 exec/s with p50 < 500ms", async (t) => {
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const workers = 20;
+  const perWorker = 5;
+  const latenciesMs = [];
+  const started = performance.now();
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (let i = 0; i < perWorker; i += 1) {
+        const reqStart = performance.now();
+        const res = await fetch(`${gateway.base}${EXEC_PATH}`, {
+          method: "POST",
+          headers: {
+            "x-api-key": "load-test-api-key",
+            "x-secret-key": "load-test-secret-key",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ command: "echo ok" }),
+        });
+        assert.equal(res.status, 200);
+        await res.arrayBuffer();
+        latenciesMs.push(performance.now() - reqStart);
+      }
+    }),
+  );
+  const elapsedSec = (performance.now() - started) / 1000;
+  latenciesMs.sort((a, b) => a - b);
+  const p50Ms = latenciesMs[Math.floor(latenciesMs.length / 2)];
+  const throughput = latenciesMs.length / elapsedSec;
+  assert.equal(latenciesMs.length, 100);
+  assert.ok(
+    throughput >= 25,
+    `expected >= 25 exec/s in-process loopback, measured ${throughput.toFixed(1)}/s`,
+  );
+  assert.ok(
+    p50Ms < 500,
+    `expected p50 < 500ms in-process loopback, measured ${p50Ms.toFixed(1)}ms`,
+  );
 });

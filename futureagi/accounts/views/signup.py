@@ -14,7 +14,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.encoding import force_str
@@ -1156,7 +1156,19 @@ def activate_account(request, uidb64, token):
                     OrgApiKey.no_workspace_objects.create(
                         organization=organization, type="system"
                     )
+            from agentcc.services.config_push import OrgConfigRejected
+            from agentcc.services.org_config_service import (
+                seed_selfhost_mcp_default,
+            )
 
+            try:
+                seed_selfhost_mcp_default(organization)
+            except (DatabaseError, OrgConfigRejected, ValueError):
+                logger.warning(
+                    "agentcc_selfhost_mcp_seed_failed",
+                    org_id=str(organization.id),
+                    exc_info=True,
+                )
             return Response(
                 {"message": "Account successfully activated."},
                 status=status.HTTP_200_OK,

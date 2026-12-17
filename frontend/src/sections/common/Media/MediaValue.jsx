@@ -438,7 +438,9 @@ export default function MediaValue({
   if (size === "cell") {
     if (kind === "image") return <ImageStrip items={list} max={maxItems} />;
     if (kind === "audio")
-      return <AudioCellPlayer mediaRef={list[0]} dense={dense} />;
+      return (
+        <AudioCellPlayer key={list[0]?.url} mediaRef={list[0]} dense={dense} />
+      );
     if (kind === "video") return <VideoPoster mediaRef={list[0]} />;
     return (
       <Stack direction="row" gap={0.5} sx={{ minWidth: 0, overflow: "hidden" }}>
