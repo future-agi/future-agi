@@ -866,6 +866,7 @@ def provision_alk_sim_run_test(
                     f"scenario(s) not found: {', '.join(missing)}"
                 )
 
+        supplied_agent = agent_definition is not None
         agent_definition = agent_definition or _provision_agent_definition(
             organization,
             agent_definition_id,
@@ -885,6 +886,12 @@ def provision_alk_sim_run_test(
         ):
             raise ALKSimulateIngestionError(
                 "Tool-call evaluation is not available for a voice environment yet"
+            )
+        if supplied_agent:
+            # A run recorded against an agent the caller handed in is use of it
+            # too, as when it is found by id: the Agents list orders by this.
+            AgentDefinition.no_workspace_objects.filter(id=agent_definition.id).update(
+                updated_at=timezone.now()
             )
 
         if scenario_ids:

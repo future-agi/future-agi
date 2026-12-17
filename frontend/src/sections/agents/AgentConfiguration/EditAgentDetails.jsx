@@ -459,7 +459,7 @@ const EditAgentDetails = ({
                     onChange={(e) => {
                       trigger("assistantId");
                       const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
+                      if (apiKey && value && hasProvider) {
                         debouncedMutate({
                           api_key: apiKey,
                           assistant_id: value,
@@ -588,7 +588,7 @@ const EditAgentDetails = ({
                 onChange={(e) => {
                   trigger("apiKey");
                   const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
+                  if (assistantId && value && hasProvider) {
                     debouncedMutate({
                       api_key: value,
                       assistant_id: assistantId,

@@ -798,6 +798,41 @@ class TestProvisionRunTest:
         text_agent.refresh_from_db()
         assert text_agent.updated_at > long_ago
 
+    def test_provision_with_a_supplied_agent_moves_it_up_the_agents_list(
+        self, organization, workspace
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services import alk_simulate_ingestion as ingestion
+
+        text_agent = AgentDefinition.objects.create(
+            agent_name="Supplied text agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="supplied",
+            organization=organization,
+            workspace=workspace,
+        )
+        long_ago = timezone.now() - timedelta(days=30)
+        AgentDefinition.no_workspace_objects.filter(id=text_agent.id).update(
+            updated_at=long_ago
+        )
+
+        _run_test, _scenarios, agent = ingestion.provision_alk_sim_run_test(
+            organization,
+            workspace=workspace,
+            name="supplied-agent-run",
+            personas=[{"name": "Caller", "situation": "Asks", "outcome": "Answered"}],
+            agent_definition=text_agent,
+            modality="text",
+        )
+
+        assert agent.id == text_agent.id
+        text_agent.refresh_from_db()
+        assert text_agent.updated_at > long_ago
+
     def test_provision_refusing_a_wrong_modality_leaves_the_agent_where_it_was(
         self, organization, workspace
     ):

@@ -1,15 +1,24 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
+import axios from "src/utils/axios";
 import EditAgentDetails from "../EditAgentDetails";
 
 // The form's inputs aren't under test: only whether the sync button is offered.
-vi.mock("src/components/FormTextField/FormTextFieldV2", () => ({
-  default: ({ fieldName }) => <input aria-label={fieldName} />,
-}));
+vi.mock("src/components/FormTextField/FormTextFieldV2", async () => {
+  const { default: Types } = await import("prop-types");
+  const FormTextFieldMock = ({ fieldName, onChange }) => (
+    <input aria-label={fieldName} onChange={onChange} />
+  );
+  FormTextFieldMock.propTypes = {
+    fieldName: Types.string,
+    onChange: Types.func,
+  };
+  return { default: FormTextFieldMock };
+});
 vi.mock("src/components/FromSearchSelectField", () => ({
   FormSearchSelectFieldControl: () => null,
 }));
@@ -51,8 +60,8 @@ function Harness({ provider }) {
     defaultValues: {
       agentType: "voice",
       provider,
-      apiKey: "",
-      assistantId: "",
+      apiKey: "key-1",
+      assistantId: "asst-1",
       agentName: "Agent",
       languages: [],
     },
@@ -101,4 +110,35 @@ describe("EditAgentDetails sync with provider", () => {
     renderWith("livekit");
     expect(screen.queryByText("Sync with provider")).not.toBeInTheDocument();
   });
+});
+
+describe("EditAgentDetails auto-sync with provider", () => {
+  // Typing a new Assistant ID or key syncs on its own after a short pause, but
+  // only for an agent that has a provider: the same test as the button's.
+  const typeInto = (label, value) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it.each(["assistantId", "apiKey"])(
+    "syncs when %s is typed into an agent with a provider",
+    async (label) => {
+      axios.post.mockClear();
+      renderWith("vapi");
+      typeInto(label, "changed");
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1), {
+        timeout: 3000,
+      });
+    },
+  );
+
+  it.each(["assistantId", "apiKey"])(
+    "does not sync when %s is typed into an agent whose provider is blank",
+    async (label) => {
+      axios.post.mockClear();
+      renderWith("   ");
+      typeInto(label, "changed");
+      // Longer than the pause before a sync starts.
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      expect(axios.post).not.toHaveBeenCalled();
+    },
+  );
 });
