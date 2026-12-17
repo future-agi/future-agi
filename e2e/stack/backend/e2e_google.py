@@ -3,6 +3,7 @@
 import json
 import secrets
 from contextvars import ContextVar
+from typing import ClassVar
 
 from accounts.views.signup import user_signup
 from django.db.models.query import QuerySet
@@ -138,6 +139,25 @@ class CloudBillingFixtureUsageView(APIView):
             return Response({"result": {"series": []}})
         if self.kind == "workspace_breakdown":
             return Response({"result": {"workspaces": []}})
+        if self.kind == "billing_overview":
+            return Response(
+                {
+                    "result": {
+                        "plan": "payg",
+                        "period": "2026-12",
+                        "total": 0.76,
+                        "line_items": [],
+                    }
+                }
+            )
+        if self.kind == "budgets":
+            return Response({"result": {"budgets": []}})
+        if self.kind == "invoices":
+            return Response({"result": {"invoices": []}})
+        if self.kind == "payment_methods":
+            return Response({"result": []})
+        if self.kind == "plans_and_addons":
+            return Response({"result": {"billing_interval": "monthly"}})
         return Response(
             {
                 "result": {
