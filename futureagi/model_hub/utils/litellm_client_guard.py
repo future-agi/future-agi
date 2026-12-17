@@ -23,6 +23,7 @@ from model_hub.utils.custom_model_credentials import (
     API_BASE_NOT_ALLOWED,
     CustomModelCredentialError,
     model_name_provider,
+    private_model_endpoints_allowed,
 )
 from tfc.utils.ssrf_httpx import pinned_async_client, pinned_client
 
@@ -150,7 +151,7 @@ class _GuardedHTTPHandler(HTTPHandler):
         if self.timeout is not None:
             client_kwargs["timeout"] = self.timeout
         return pinned_client(
-            allow_private=False,
+            allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
         )
@@ -192,7 +193,7 @@ class _GuardedAsyncHTTPHandler(AsyncHTTPHandler):
         if timeout is not None:
             client_kwargs["timeout"] = timeout
         return pinned_async_client(
-            allow_private=False,
+            allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
         )
@@ -512,7 +513,7 @@ def guarded_litellm_client(
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
     pinned = pinned_client(
-        allow_private=False,
+        allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
     )
@@ -539,7 +540,7 @@ async def async_guarded_litellm_client(
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
     pinned = pinned_async_client(
-        allow_private=False,
+        allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
     )
