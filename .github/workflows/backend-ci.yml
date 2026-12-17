@@ -1819,7 +1819,7 @@ jobs:
       - name: Audit ee/requirements.txt for fixable CRITICAL/HIGH CVEs (pip-audit)
         # Fails on any new fixable CRITICAL/HIGH CVE in ee/requirements.txt or
         # any occurrence of banned python-jose (OME-1919 AC3). Unfixed upstream
-        # pins (e.g. chromadb) warn without blocking; explicitly documented
+        # pins warn without blocking; explicitly documented
         # upstream-blocked legacy pins live in ee/pip-audit-exceptions.json.
         run: |
           set -euo pipefail

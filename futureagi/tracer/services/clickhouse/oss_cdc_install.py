@@ -652,6 +652,11 @@ def main(argv=None):
         return 0 if result["ready"] else 1
     except InstallError as error:
         print(str(error), file=sys.stderr)
+    except (native.NativeBootstrapError, core.BootstrapError) as error:
+        # Schema contract errors report column/table names without default expressions or credentials.
+        sys.stderr.write(
+            f"CDC setup failed ({type(error).__name__}): {error}; no automatic retry or cleanup. Check source/mirror/native prerequisites.\n"
+        )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.
         print(

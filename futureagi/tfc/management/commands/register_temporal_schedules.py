@@ -33,6 +33,7 @@ from tfc.temporal.schedules import (
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_reconcile_stale_task_runner_schedules,
     a_register_schedules,
     a_trigger_schedule,
     a_unpause_schedule,
@@ -162,6 +163,18 @@ class Command(BaseCommand):
             schedules,
             cleanup_orphans=options["cleanup_orphans"],
         )
+        if not options["model_hub_only"] and not options["cleanup_orphans"]:
+            reconciled = await a_reconcile_stale_task_runner_schedules(client)
+            if reconciled["paused"]:
+                self.stdout.write(
+                    "Paused stale TaskRunner schedules: "
+                    + ", ".join(reconciled["paused"])
+                )
+            if reconciled["unpaused"]:
+                self.stdout.write(
+                    "Auto-unpaused restored TaskRunner schedules: "
+                    + ", ".join(reconciled["unpaused"])
+                )
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully registered {len(schedules)} schedules")

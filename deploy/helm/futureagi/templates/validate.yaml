@@ -335,7 +335,20 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
 {{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
 {{- end -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $gw -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- if $poolMounted -}}
+{{- $poolMode := $poolPv.accessMode | default "ReadWriteOnce" -}}
+{{- if not (has $poolMode (list "ReadWriteOnce" "ReadWriteMany")) -}}
+{{- $errors = append $errors (printf "agentccGateway.poolStore.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $poolMode) -}}
+{{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
+{{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
+{{- end -}}
+{{- end -}}
 {{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and (or $gwCloudVal (dig "enabled" false ($v.hosted | default dict))) (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
+{{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
+{{- end -}}
 {{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
 {{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
 {{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}

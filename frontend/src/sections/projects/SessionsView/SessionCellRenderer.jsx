@@ -85,7 +85,7 @@ const SessionCellRenderer = (params) => {
         >
           <Iconify
             icon={
-              pass ? "mdi:check-circle-outline" : "mdi:close-circle-outline"
+              pass ? "solar:check-circle-linear" : "solar:close-circle-linear"
             }
             width={14}
           />

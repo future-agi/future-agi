@@ -493,6 +493,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPER"); ok {
+		c.Auth.APISecretPepper = v
+	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPERS_RETIRED"); ok {
+		c.Auth.APISecretPeppersRetired = v
+	}
+	if err := c.Auth.ValidateAPISecretPeppers(); err != nil {
+		return err
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
@@ -698,47 +707,54 @@ type authReporter interface {
 	AuthSnapshot() auth.AuthSnapshot
 }
 
-// adminHandler serves /healthz: writer statistics and insert policy, the
-// simulation routing counters, the build the binary identifies as, its CPU and
-// memory limits, the admission limits in force and the current backlog
-// (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters, the auth refusal
-// counters and the usage event counters in Prometheus text format
-// (metrics.go). The auth counters come from router when it is also an
-// authReporter, as the authenticator is.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
+	s := w.Snapshot()
+	code, status := healthStatus(s)
+	body := withIngest(healthBody(status, s, router), admission)
+	body["build"] = buildInfo(os.Getenv)
+	body["runtime"] = runtimeInfo()
+	body["writer"] = w.Policy()
+	if usage != nil {
+		body["usage"] = usage.UsageSnapshot()
+	}
+	if admission != nil {
+		body["limits"] = admission.Limits()
+		body["admission"] = admission.Admission()
+	}
+	if traj, ok := admission.(trajectoryReporter); ok {
+		if section, wired := trajectoryHealth(traj, w); wired {
+			body["trajectory"] = section
+		}
+	}
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(body)
+}
+
+// newAdminMux enforces Bearer token authentication on /metrics and detailed
+// /healthz output, returning minimal probe status for unauthenticated /healthz
+// checks so container and Kubernetes probes keep working without credentials.
+func newAdminMux(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, token string) http.Handler {
 	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
+		if isAdminAuthorized(r, token) {
+			writeFullHealthz(rw, w, router, admission, usage)
+			return
+		}
 		s := w.Snapshot()
 		code, status := healthStatus(s)
-		body := withIngest(healthBody(status, s, router), admission)
-		body["build"] = buildInfo(os.Getenv)
-		body["runtime"] = runtimeInfo()
-		body["writer"] = w.Policy()
-		if usage != nil {
-			body["usage"] = usage.UsageSnapshot()
-		}
-		if admission != nil {
-			body["limits"] = admission.Limits()
-			body["admission"] = admission.Admission()
-		}
-		if traj, ok := admission.(trajectoryReporter); ok {
-			if section, wired := trajectoryHealth(traj, w); wired {
-				body["trajectory"] = section
-			}
-		}
+		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
-		_ = json.NewEncoder(rw).Encode(body)
+		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
+	mux.Handle("/metrics", withAdminAuth(metricsHandler(w, authStats, usage, admission), token))
 	return mux
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
+	mux := newAdminMux(w, router, admission, usage, os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

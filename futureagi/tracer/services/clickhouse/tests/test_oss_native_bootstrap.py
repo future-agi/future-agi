@@ -1157,3 +1157,26 @@ def test_empty_pre040_partial_layout_creates_then_upgrades():
     )
     assert client.writes[-2:] == [upgrade["trajectory_items"], upgrade["spans"]]
     assert native.inspect_native(client, database=DATABASE) == ()
+
+
+def test_native_table_contract_errors_preserve_column_names_without_defaults():
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["latency_ms"] = (
+        "Int32",
+        "DEFAULT",
+        "'secret-default-value'",
+    )
+    with pytest.raises(native.NativeBootstrapError) as caught:
+        native.bootstrap_native(client, database=DATABASE)
+    message = str(caught.value)
+    assert "spans: incompatible native table contract" in message
+    assert "spans.latency_ms" in message
+    assert "secret-default-value" not in message
+
+    client2 = MemoryClient(complete=True)
+    client2.columns["spans"]["extra_unexpected_col"] = ("String", "", "")
+    with pytest.raises(native.NativeBootstrapError) as caught2:
+        native.bootstrap_native(client2, database=DATABASE)
+    message2 = str(caught2.value)
+    assert "spans: incompatible native table contract" in message2
+    assert "extra_unexpected_col" in message2

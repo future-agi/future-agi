@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import importlib
+import os
 from decimal import Decimal
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
+from django.conf import settings as django_settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -20,6 +22,42 @@ if TYPE_CHECKING:
     from accounts.models.organization import Organization
 
 _MICROS_PER_USD = Decimal("1000000")
+
+
+def _default_auto_reload_available() -> bool:
+    """Resolve whether automatic managed-credit reloads are enabled.
+
+    Checks ``settings.AUTO_RELOAD_AVAILABLE`` first, then env
+    ``BILLING_V2_AUTO_RELOAD_ENABLED``, and otherwise returns True only when
+    the Cloud auto-topup runner module is installed (fail-closed otherwise).
+    """
+    override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
+    if override is not None:
+        return bool(override)
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
+    if env_raw is not None and env_raw.strip() != "":
+        return env_raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        importlib.import_module("ee.cloud.billing.managed_auto_topup")
+        return True
+    except ImportError:
+        return False
+
+
+AUTO_RELOAD_AVAILABLE: bool = _default_auto_reload_available()
+AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
+AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
+
+
+def is_auto_reload_available() -> bool:
+    """Runtime-dynamic availability check honoring settings/env/module override."""
+    override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
+    if override is not None:
+        return bool(override)
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
+    if env_raw is not None and env_raw.strip() != "":
+        return env_raw.strip().lower() in ("1", "true", "yes", "on")
+    return bool(AUTO_RELOAD_AVAILABLE)
 
 
 def _ledger() -> ModuleType:

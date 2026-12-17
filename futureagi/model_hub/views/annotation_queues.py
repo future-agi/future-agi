@@ -3642,7 +3642,8 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
 
         page_size = getattr(request, "validated_query_data", {}).get("page_size")
         if page_size is not None:
-            return page_size
+            # The same cap as ``limit`` (clamped, not refused).
+            return min(page_size, self.max_page_size)
 
         return super().get_page_size(request)
 
@@ -3651,7 +3652,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     serializer_class = AnnotationQueueSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = AnnotationQueuePagination
-    queryset = AnnotationQueue.objects.all()
+    queryset = AnnotationQueue.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def _scope_all_objects_to_request(self, queryset):
@@ -5769,7 +5770,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = QueueItemSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = AnnotationQueuePagination
-    queryset = QueueItem.objects.all()
+    queryset = QueueItem.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def _get_queue_for_management(self, queue_id, request):

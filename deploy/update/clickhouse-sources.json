@@ -393,6 +393,11 @@
       "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
     },
     {
+      "pattern": "fi-collector/pkg/auth/secret_hash_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add secret_key_hash only in that fixture database so PGResolver.ValidateKey is tested on sealed and legacy rows; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
+      "sha256": "f9be3105667ccb66d738d926b6ab8ef987d451a3bbc9cff6b881eec0f3ee3ee5"
+    },
+    {
       "pattern": "fi-collector/pkg/server/trajectory_refresh_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse fixture: CREATE/DROP DATABASE of a per-run scratch database, the 040 trajectory_items CREATE TABLE inside it (the ALTER TABLE spans part is cut off, never run) and SYSTEM STOP MERGES on that scratch table; not a shipping entrypoint.",
       "sha256": "001cd56bb4595dc74151b169c58ffcd7990d02639b69e6b15264816fca97f97b"

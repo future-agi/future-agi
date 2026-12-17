@@ -649,3 +649,80 @@ def trace_ids_with_simulator_call_execution_id(
             raise
         found.update(str(row[0]) for row in rows)
     return found
+
+def spans_by_eval_attribute_call_execution_ids(
+    project_id: str,
+    call_execution_ids: Iterable[str],
+) -> dict[str, list[dict]]:
+    """For each call_execution_id, return the spans in ``project_id`` whose
+    ``eval_attributes`` contain
+    ``{"fi.simulator.call_execution_id": <call_execution_id>}``.
+
+    Output: ``{call_execution_id: [{"id": str, "trace_id": str,
+                                    "eval_attributes": str (raw JSON)}, ...]}``.
+
+    Replaces the OR-of-Q-objects against PG ``eval_attributes__contains``
+    in ``simulate/views/run_test.py``. ``ValueError`` without a project.
+    """
+    pid = _require_project(project_id)
+    ids = [str(c) for c in call_execution_ids if c]
+    if not ids:
+        return {}
+    if not _ch_available():
+        logger.info(
+            "ch_unavailable_for_eval_attr_lookup",
+            call_execution_count=len(ids),
+        )
+        return {}
+
+    # On the v2 ``spans`` table ``eval_attributes`` is stored under
+    # ``attributes_extra`` (String JSON); extract the scalar string value for
+    # an exact match equivalent to PG ``eval_attributes @> '{"k": "v"}'``.
+    query = """
+        SELECT
+            toString(id)        AS span_id,
+            toString(trace_id)  AS trace_id,
+            JSONExtractString(
+                attributes_extra,
+                'eval_attributes',
+                'fi.simulator.call_execution_id'
+            )                   AS call_exec_id,
+            JSONExtractRaw(
+                attributes_extra,
+                'eval_attributes'
+            )                   AS eval_attributes
+        FROM spans
+        WHERE project_id = %(pid)s
+          AND is_deleted = 0
+          AND JSONExtractString(
+                attributes_extra,
+                'eval_attributes',
+                'fi.simulator.call_execution_id'
+              ) IN %(ids)s
+    """
+    out: dict[str, list[dict]] = {}
+    try:
+        client = get_clickhouse_client()
+        rows, _column_types, _query_time_ms = client.execute_read(
+            query,
+            {"pid": pid, "ids": ids},
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
+        )
+        for span_id, trace_id, call_exec_id, eval_attrs in rows:
+            out.setdefault(call_exec_id, []).append(
+                {
+                    "id": span_id,
+                    "trace_id": trace_id,
+                    "eval_attributes": eval_attrs,
+                }
+            )
+        return out
+    except Exception as e:
+        logger.warning(
+            "ch_eval_attr_lookup_failed",
+            error=str(e),
+            call_execution_count=len(ids),
+        )
+        return {}
+

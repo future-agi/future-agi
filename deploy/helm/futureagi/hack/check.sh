@@ -302,6 +302,18 @@ echo "== openshift-auto (the security.openshift.io/v1 API present)"
   --api-versions security.openshift.io/v1 >"$out/openshift-auto.yaml"
 echo "ok   rendered"
 
+
+echo "== executor-relaxed (codeExecutor.confinement=relaxed, the Unconfined opt-out)"
+"$helm" template futureagi "$chart" --namespace futureagi -f "$chart/examples/bundled.yaml" \
+  --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/executor-relaxed.yaml"
+for version in $kube_versions; do
+  "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" \
+    -f "$chart/examples/bundled.yaml" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
+  "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
+    fail "kubeconform (executor-relaxed, Kubernetes $version)"
+done
+echo "ok   rendered"
+
 echo "== the install notes print the proxy's host, never its login"
 # helm template leaves NOTES.txt out; a client-side dry run renders it. It
 # never talks to the caller's cluster (no kubeconfig): Helm 3 wants one for a

@@ -442,6 +442,7 @@ def _bounded_session_list_postgres_reads(deadline):
         connection=connection,
         atomic=transaction.atomic,
         check_request=lambda: deadline.remaining_ms(floor_ms=1),
+        release_after_statement=True,
     ):
         yield
 

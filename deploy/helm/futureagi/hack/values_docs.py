@@ -47,6 +47,7 @@ PERCENT_OR_EMPTY = {
 # path pattern -> schema fragment merged over the one derived from the default.
 RULES: list[tuple[str, dict]] = [
     ("*.mode", {"enum": ["external", "bundled"]}),
+    ("codeExecutor.confinement", {"enum": ["profiles", "relaxed"]}),
     ("objectStorage.backend", {"enum": ["s3", "gcs", "minio"]}),
     ("config.envType", {"enum": ["production", "local"]}),
     ("config.cdcMode", {"enum": ["outbox", "off"]}),
@@ -87,6 +88,10 @@ RULES: list[tuple[str, dict]] = [
     ("*Port", PORT),
     ("*.service.port", PORT),
     ("agentccGateway.tls.minVersion", {"enum": ["1.2", "1.3"]}),
+    (
+        "agentccGateway.poolStore.persistence.accessMode",
+        {"enum": ["ReadWriteOnce", "ReadWriteMany"]},
+    ),
     ("frontend.tls.reloadInterval", {"type": "integer", "minimum": 1, "maximum": 60}),
     # A Go duration (time.ParseDuration); validate.yaml checks the range.
     (

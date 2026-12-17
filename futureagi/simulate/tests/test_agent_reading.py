@@ -708,6 +708,79 @@ def test_scan_body_of_a_report_without_entry_options_answers_none(monkeypatch):
     assert body["agents"][0]["entry"] == "agents/support/main.py"
 
 
+def test_collect_scan_passes_through_estimates_required_envs_and_new_wire_fields():
+    rich_agent = _agent(
+        env_names=["OPENAI_API_KEY", "CEREBRAS_API_KEY", "LOG_LEVEL"],
+        required_env_names=["CEREBRAS_API_KEY"],
+        required_env_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        estimates={"tools": 9, "prompt_files": 2},
+        tools=[
+            {"name": "lookup_order", "source": "agents/support/tools.py"},
+            {"name": "issue_refund", "source": "agents/support/tools.py"},
+        ],
+        tool_names=["lookup_order", "issue_refund"],
+        prompt={
+            "has_prompt": True,
+            "prompt_text": "You are a support assistant.",
+            "prompt_files": ["agents/support/prompts.py"],
+        },
+        run_mode={
+            "mode": "http",
+            "language": "python",
+            "port": 8000,
+        },
+        install_command="uv sync",
+        install_family="uv",
+        start_command="uvicorn app:app --port 8000",
+        framework_version="0.2.60",
+        secondary_frameworks=["langchain"],
+        verdict="warn",
+        warnings=[{"code": "missing_manifest", "message": "No lockfile."}],
+        field_confidence={"tools": "high", "framework": "high"},
+        structured_evidence=[{"kind": "decorator", "path": "agents/support/tools.py"}],
+    )
+    rich_scan = {
+        **rich_agent,
+        "verdict": "warn",
+        "warnings": [{"code": "missing_manifest", "message": "No lockfile."}],
+        "blocks": [],
+        "confidence": {"overall": "high"},
+        "evidence": ["langgraph.json -> support"],
+        "prebuild_gate": {"verdict": "warn", "agent_found": True},
+        "prebuild_gate_skipped_sandbox": False,
+        "estimated_compute_saved": {"sandbox_skipped": False, "sandbox_seconds": 0.0},
+    }
+
+    result = collect_scan(_sandbox({AGENTS_FILE: rich_scan}))
+
+    assert result.failure is None
+    assert result.scan is not None
+    assert result.scan["verdict"] == "warn"
+    assert result.scan["warnings"] == [
+        {"code": "missing_manifest", "message": "No lockfile."}
+    ]
+    assert result.scan["blocks"] == []
+    assert result.scan["prebuild_gate"] == {"verdict": "warn", "agent_found": True}
+    agent = result.scan["agents"][0]
+    assert agent["estimates"] == {"tools": 9, "prompt_files": 2}
+    assert agent["required_env_names"] == ["CEREBRAS_API_KEY"]
+    assert agent["required_env_choices"] == [["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]]
+    assert agent["tool_names"] == ["lookup_order", "issue_refund"]
+    assert len(agent["tools"]) == 2
+    assert agent["prompt"]["has_prompt"] is True
+    assert agent["run_mode"] == {"mode": "http", "language": "python", "port": 8000}
+    assert agent["install_command"] == "uv sync"
+    assert agent["install_family"] == "uv"
+    assert agent["start_command"] == "uvicorn app:app --port 8000"
+    assert agent["framework_version"] == "0.2.60"
+    assert agent["secondary_frameworks"] == ["langchain"]
+    assert agent["verdict"] == "warn"
+    assert agent["field_confidence"] == {"tools": "high", "framework": "high"}
+    assert agent["structured_evidence"] == [
+        {"kind": "decorator", "path": "agents/support/tools.py"}
+    ]
+
+
 @pytest.mark.parametrize(
     ("status", "kind"),
     [

@@ -91,7 +91,7 @@ def test_instant_eval_row_excerpt_unavailable_keeps_a_database_default():
     # PostgreSQL reports a boolean literal default as false, unquoted.
     assert default == "false"
     migration = MigrationLoader(connection).graph.nodes[
-        ("tracer", "0158_instantevalrow_excerpt_unavailable")
+        ("tracer", "0160_instantevalrow_excerpt_unavailable")
     ]
     assert migration.dependencies == [("tracer", "0157_errorfeedalertrule_db_defaults")]
     (operation,) = migration.operations

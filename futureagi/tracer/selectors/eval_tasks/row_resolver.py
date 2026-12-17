@@ -352,7 +352,7 @@ def _trace_any_span_filter_descriptors(
     whether a JSON filter on a promoted content key must refuse."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-        compile_trace_filter_plans,
+        partition_trace_filter_plans,
     )
 
     descriptors: list[tuple[str, str]] = []
@@ -363,7 +363,8 @@ def _trace_any_span_filter_descriptors(
         try:
             # The compiler itself skips native windows. A raw attribute with
             # the same name still occupies a classifier witness ordinal.
-            plans = compile_trace_filter_plans([item], project_ids=project_id)
+            # Candidate residuals (e.g. native trace tags) project no witness.
+            plans, _ = partition_trace_filter_plans([item], project_ids=project_id)
         except (TypeError, ValueError):
             continue
         for plan in plans:

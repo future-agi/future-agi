@@ -577,9 +577,9 @@ def _inspect(client, database, definitions):
             _identity(row[-1], name, "DICTIONARY", database)
             try:
                 core._check_dependent(name, row, ddl)
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native dictionary"
+                    f"{name}: incompatible native dictionary ({exc})"
                 ) from None
         elif name == "spans":
             _identity(row[-1], name, "TABLE", database)
@@ -590,9 +590,9 @@ def _inspect(client, database, definitions):
                 core._check_table(
                     name, row, columns[name], {}, ddl, database=database, native=True
                 )
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native table contract"
+                    f"{name}: incompatible native table contract ({exc})"
                 ) from None
     # An existing spans whose 040 store is incomplete gets the named upgrade.
     # trajectory_items then belongs to the upgrade, not to the CREATE list, and
@@ -669,7 +669,10 @@ def _inspect(client, database, definitions):
                     f"{name}: incompatible inferred aggregate header"
                 )
             if name in tables:
-                core._check_view_columns(name, columns[name], header)
+                try:
+                    core._check_view_columns(name, columns[name], header)
+                except core.BootstrapError as exc:
+                    raise NativeBootstrapError(str(exc)) from None
     return missing, upgrade
 
 

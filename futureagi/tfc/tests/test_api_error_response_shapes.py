@@ -42,6 +42,10 @@ RAW_ERROR_DEBT_BY_FILE = {
     Path("futureagi/model_hub/views/develop_dataset.py"): 10,
     Path("futureagi/model_hub/views/dataset_optimization.py"): 8,
     Path("futureagi/model_hub/views/experiments.py"): 1,
+    # Experiment submit refusals (autocommit, cancelled or unconfirmed
+    # admission) carry status, code and detail; the experiment create flow
+    # (createAdmission.js) reads the code.
+    Path("futureagi/model_hub/services/experiment_submit.py"): 3,
     # Hosted harness endpoints predate the common response envelope. Keep the
     # current counts explicit so additions still fail this guard while the
     # existing responses are migrated without breaking UI clients.

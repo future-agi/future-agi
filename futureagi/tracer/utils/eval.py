@@ -255,13 +255,51 @@ def _build_apicall_output(result, run_warnings):
 
 
 def _report_eval_failure(error):
-    """A refusal of an input too large to grade is the input's size, not a
-    bug: one coded warning, no printed stack. Anything else logs its class and
-    frame locations only."""
+    """Log expected input, config, and user-script eval failures at WARNING.
+
+    Unexpected failures continue logging their class and sanitized frame
+    locations at ERROR without echoing raw exception text.
+    """
+    from agentic_eval.core_evals.fi_utils.exceptions import (
+        CodeEvalUserScriptError,
+        EvalConfigError,
+    )
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+        UnavailableModelError,
+    )
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+
     if input_too_large_refusal(error) is not None:
         logger.warning(
             "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
         )
+        return
+    if isinstance(error, UnavailableModelError):
+        logger.warning(
+            "evaluation_configuration_invalid",
+            error_type=type(error).__name__,
+            model=error.model_name,
+        )
+        return
+    if isinstance(
+        error,
+        (EvalConfigError, MissingProviderKeyError, ProviderKeyRejectedError),
+    ):
+        logger.warning(
+            "evaluation_configuration_invalid", error_type=type(error).__name__
+        )
+        return
+    if isinstance(error, CodeEvalUserScriptError):
+        logger.warning(
+            "evaluation_user_code_failed",
+            error_type=type(error).__name__,
+            fault_category=error.fault_category,
+            language=error.language,
+        )
+        return
+    if isinstance(error, EvalInputError):
+        logger.warning("evaluation_input_invalid", error_type=type(error).__name__)
         return
     _log_failure_class("evaluation_run_failed", error)
 
@@ -2261,11 +2299,35 @@ def _emit_eval_billing(
         ):
             return
         billing_config = BillingConfig.get()
-        _llm_cost = known_total_cost(result.cost)
+        _cost_dict = result.cost or {}
+        _raw_llm_cost = _cost_dict.get("total_cost")
+        _llm_cost = known_total_cost(
+            _cost_dict,
+            source="tracer" if not feedback_id else "feedback",
+            model=custom_eval_config.model or "",
+        )
+        _cost_unknown = (
+            _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
+        )
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
+
+        _props = {
+            "source": "tracer" if not feedback_id else "feedback",
+            "source_id": source_id,
+            "model": custom_eval_config.model or "",
+            "workspace_id": ws_id or "",
+            "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
+            "target_type": target_type,
+            **token_usage_properties(_token_usage),
+        }
+        # The amount charged is recorded either way (the per-run fee alone on
+        # an unpriced model); an unknown price is flagged.
+        _props["raw_cost_usd"] = str(_actual_cost)
+        if _cost_unknown:
+            _props["pricing_source"] = "unknown"
 
         emit(
             UsageEvent(
@@ -2276,16 +2338,7 @@ def _emit_eval_billing(
                     getattr(custom_eval_config, "model", None),
                 ),
                 amount=credits,
-                properties={
-                    "source": "tracer" if not feedback_id else "feedback",
-                    "source_id": source_id,
-                    "model": custom_eval_config.model or "",
-                    "workspace_id": ws_id or "",
-                    "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
-                    "raw_cost_usd": str(_actual_cost),
-                    "target_type": target_type,
-                    **token_usage_properties(_token_usage),
-                },
+                properties=_props,
             )
         )
     except Exception:

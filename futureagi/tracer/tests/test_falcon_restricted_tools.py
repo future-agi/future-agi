@@ -81,7 +81,15 @@ def bound_pair(observe_project, user, monkeypatch):
         assert (list(analyses.values()), list(details.values())) == before
         summary.assert_not_called()
     finally:
-        delete_ch_spans([span_id for span_id, _ in roots.values()])
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
+        delete_ch_spans(
+            [span_id for span_id, _ in roots.values()],
+            project_ids=[project.pk],
+        )
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id], trace_ids=trace_ids
+        )
 
 
 @pytest.mark.django_db(transaction=True)

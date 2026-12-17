@@ -38,7 +38,7 @@ installs the open-source and the Enterprise edition.
 | OTLP collector (traces into ClickHouse) | `<release>-fi-collector` Deployment | `futureagi/fi-collector` |
 | LLM gateway | `<release>-agentcc-gateway` Deployment | `futureagi/agentcc-gateway` |
 | Embedding model server (optional) | `<release>-serving` Deployment | `futureagi/serving` |
-| Code eval sandbox (optional, privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
+| Code eval sandbox (optional, non-privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
 | Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm hook) | `futureagi/future-agi` |
 
 Every Future AGI image takes one tag, `image.tag`, which defaults to the
@@ -317,7 +317,7 @@ instead, set `FI_OBSERVED_CATALOG_KAFKA_BROKERS` in `fiCollector.extraEnv`;
 
 | | Supported: tested in CI, fixed in patch releases | Community: expected to work, not tested in CI | Not supported today |
 | --- | --- | --- | --- |
-| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (it is privileged) |
+| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (`NET_ADMIN` cap on init and `allowPrivilegeEscalation` for init file capabilities) |
 | Helm and GitOps | Helm 3.22, Helm 4.3; Argo CD 3.6.1 and Flux 2.10.0 controller acceptance (scope below) | older Helm 3 from 3.10; other Argo CD / Flux versions | |
 | PostgreSQL | 16 (11 or newer works), direct connection, password auth | PgBouncer in transaction mode (`postgres.pooler`); a read replica | IAM database authentication |
 | ClickHouse | 25.3 or newer, single node, with the `tiered` storage policy | an operator-managed single-node server (Altinity) | TLS-only endpoints (ClickHouse Cloud); replicated clusters |
@@ -1058,7 +1058,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   drops the fixed user, group and seccomp settings on OpenShift so the
   restricted SCC assigns them; `<datastore>.bundled.podSecurityContext` and
   `containerSecurityContext` override the bundled datastores. The code
-  sandbox needs a privileged SCC, or `codeExecutor.localFallback`.
+  sandbox needs an SCC allowing init-time `NET_ADMIN` and
+  `allowPrivilegeEscalation` (non-privileged; `codeExecutor.localFallback` has no effect).
 - **Secrets from a store** and rollouts on rotation: see [Secrets](#secrets).
 
 ## Secrets
@@ -1077,6 +1078,8 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
 | `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
+| `FI_API_SECRET_PEPPER` | HMAC-SHA256 pepper (>= 32 chars) shared by Django and fi-collector for `OrgApiKey` secret verification | newly created/sealed `OrgApiKey` secret hashes fail verification until the previous pepper is kept in `FI_API_SECRET_PEPPERS_RETIRED` |
+| `FI_API_SECRET_PEPPERS_RETIRED` | comma-separated retired `FI_API_SECRET_PEPPER` values accepted during pepper rotation (empty by default) | hashes written under a retired pepper stop verifying before rehash/backfill |
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
@@ -1101,6 +1104,7 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
   --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+  --from-literal=FI_API_SECRET_PEPPER="$(openssl rand -hex 32)" \
   --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
@@ -1230,6 +1234,18 @@ From an install made with a git checkout of this chart:
   `AGENTCC_REDIS_PASSWORD` if it has one), or set
   `agentccGateway.redis.enabled=false` with `agentccGateway.replicas: 1` and
   autoscaling off.
+- **Code executor confinement and node prerequisites (`codeExecutor.enabled=true`).**
+  `<release>-code-executor` no longer runs with `privileged: true` (`uid/gid 65534`,
+  read-only root, init-only `CAP_NET_ADMIN`, unprivileged user namespaces). By default
+  (`codeExecutor.confinement: profiles`), the pod requests seccomp
+  `localhostProfile: futureagi/fa-code-executor.json` and AppArmor
+  `localhost/fa-code-executor`. Install `files/seccomp/fa-code-executor.json` under the
+  kubelet seccomp directory (`/var/lib/kubelet/seccomp/futureagi/fa-code-executor.json`)
+  and load `deploy/apparmor/fa-code-executor` (or `-abi3` on AppArmor 3.x) on every node
+  before running `helm upgrade`, or set `codeExecutor.confinement=relaxed`
+  (`Unconfined` seccomp and `unconfined` AppArmor while staying non-privileged). Ensure
+  nodes permit unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`
+  is handled by the loaded `fa-code-executor` / `-relaxed` profile).
 - `secrets.eeLicenseKey` is deprecated in favour of `license.*`.
 
 ## Backup and restore
@@ -1287,13 +1303,17 @@ writes fail, which `/metrics` counts.
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
   `config.logLevel` sets the level. Every component logs to stdout.
 - **Health.** The API answers `/health/`, fi-collector `/healthz` on its
-  Service port 9464 (with its insert counters), the gateway `/healthz`.
+  Service port 9464 (minimal `{"status":...}` unauthenticated; insert counters,
+  limits and diagnostics require `Authorization: Bearer
+  <FI_COLLECTOR_ADMIN_TOKEN>`), the gateway `/healthz`.
   `helm test` checks them all. The app's first-run setup screen
   (`/api/setup-checks/`) checks every datastore.
-- **Metrics.** The chart has no ServiceMonitor yet. The LLM gateway serves
-  Prometheus metrics at `/-/metrics` (with the admin token) when
-  `agentccGateway.config.prometheus.enabled` is true. Watch the datastores
-  and Temporal with their own exporters.
+- **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
+  Prometheus metrics at `/metrics` on port 9464 when authenticated with
+  `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
+  mismatched). The LLM gateway serves Prometheus metrics at `/-/metrics`
+  (with the admin token) when `agentccGateway.config.prometheus.enabled` is
+  true. Watch the datastores and Temporal with their own exporters.
 - **The platform's own traces.** `config.otel` exports them over
   OpenTelemetry; set the `OTEL_*` variables in `config.extraEnv`.
 - **Errors.** Set `SENTRY_DSN` in `secrets.extra`.
@@ -1348,14 +1368,14 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   pods have read-only root filesystems (writable emptyDirs for /tmp, logs and
   static files). Override per component with `podSecurityContext` and
   `containerSecurityContext`.
-- The code sandbox (`codeExecutor.enabled`) is the exception: nsjail needs a
-  **privileged** container. Pod Security Admission `baseline` and
-  `restricted` namespaces and some managed clusters refuse it. With the
-  sandbox off, code evals are refused, and that includes the built-in evals
-  that are defined as code (`is_json`, `equals`, `regex`, `bleu_score` and
-  the other deterministic ones). Set `codeExecutor.localFallback` to `true`
-  only when everyone who can create evals is trusted: the code then runs
-  inside the worker pods.
+- The code sandbox (`codeExecutor.enabled`) runs with `privileged: false`,
+  UID/GID `65534`, read-only root filesystem, init-only `NET_ADMIN`, and the
+  seccomp/AppArmor profiles configured by `codeExecutor.confinement`. Pod Security
+  Admission `baseline` and `restricted` namespaces still refuse it (`NET_ADMIN`
+  and `allowPrivilegeEscalation: true` for init file capabilities). With the sandbox
+  off, code evals are refused, including built-in code-backed evals (`is_json`,
+  `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
+  and eval code never runs inside worker pods.
 - `networkPolicy.enabled` limits the datastores, gateway, serving and the
   sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
   reach the UI, API and collector, and blocks the sandbox from every private,
@@ -1407,7 +1427,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | API answers 400 Bad Request | `config.allowedHosts`: the Host header is not an allowed host |
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
-| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach a code sandbox. With the defaults (`codeExecutor.enabled=false`, `codeExecutor.localFallback=false`) there is none, so every code eval is refused. Set `codeExecutor.enabled=true` (a privileged pod, see [Security](#security)); where the namespace refuses privileged pods and everyone who can create evals is trusted, set `codeExecutor.localFallback=true` instead. With the sandbox on, check `kubectl get pods` and the `code-executor` pod's logs |
+| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach `code-executor`. With `codeExecutor.enabled=false` (the default) there is none and every code eval fails closed (`codeExecutor.localFallback` is ignored and never falls back to worker pods). Set `codeExecutor.enabled=true` (non-privileged; prepare node seccomp/AppArmor profiles or set `codeExecutor.confinement=relaxed`, see [Security](#security) and [Upgrading](#upgrading)), then check `kubectl get pods` and the `code-executor` pod's logs |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 
@@ -1499,6 +1519,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
 | `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
+| `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
+| `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |
 | `config.email.replyTo` | `""` | [DEFAULT_REPLY_TO_EMAIL] Reply-To of app emails. Empty: no Reply-To header, so replies go to the sender. |
@@ -1519,6 +1541,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated. |
+| `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1850,14 +1874,14 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
 | `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
 | `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
-| `agentccGateway.redis.enabled` | `"auto"` | Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either. |
+| `agentccGateway.redis.enabled` | `"auto"` | Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
 | `agentccGateway.gcpCredentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
 | `agentccGateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it internal unless your apps call the gateway directly. |
 | `agentccGateway.service.port` | `8080` | Service port of the gateway. |
 | `agentccGateway.service.annotations` | `{}` | Service annotations. |
-| `agentccGateway.goMemLimit` | `"450MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. |
+| `agentccGateway.goMemLimit` | `"768MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. Sized for the embedded connector catalog working set. |
 | `agentccGateway.resources` | see values.yaml | Resources of each gateway pod. |
 | `agentccGateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
 | `agentccGateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -1867,7 +1891,13 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
-| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts file store when Redis is not used. When `poolStore.persistence.enabled` is true (or `existingClaim` is set) and this value is left at `/tmp/account-pools.json`, the chart points it at `<poolStore.persistence.mountPath>/account-pools.json`. |
+| `agentccGateway.poolStore.persistence.enabled` | `false` | Mount a PersistentVolumeClaim for the gateway Connected Accounts file store (durable across pod restarts when Redis is unavailable). |
+| `agentccGateway.poolStore.persistence.existingClaim` | `""` | Existing PersistentVolumeClaim name to mount for the Connected Accounts file store instead of creating one. |
+| `agentccGateway.poolStore.persistence.storageClass` | `""` | StorageClass for the Connected Accounts file store PVC. Empty: cluster default. |
+| `agentccGateway.poolStore.persistence.accessMode` | `"ReadWriteOnce"` | Access mode of the Connected Accounts file store PVC (`ReadWriteOnce` for one replica, `ReadWriteMany` for multiple replicas). |
+| `agentccGateway.poolStore.persistence.size` | `"1Gi"` | Size of the Connected Accounts file store PVC. |
+| `agentccGateway.poolStore.persistence.mountPath` | `"/var/lib/agentcc-gateway"` | Mount path of the durable Connected Accounts store inside the gateway container. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |
@@ -1897,8 +1927,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `serving.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `serving.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `serving.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
-| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. It needs `privileged: true` (Linux namespaces): Pod Security Admission `restricted`/`baseline` namespaces and some managed clusters (GKE Autopilot, Fargate) refuse it. |
-| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] with the sandbox off (or unreachable), run custom code evals inside the worker pods, next to the platform's secrets (RestrictedPython in a subprocess). `false` (default) refuses them with "Code executor unavailable". Enable only when everyone who can create evals is trusted. |
+| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. Uses `privileged: false`, non-root UID/GID 65534 and a read-only root filesystem. Drops ALL capabilities, then adds NET_ADMIN; `allowPrivilegeEscalation: true` permits the fixed init launcher's file capabilities, dropped before the server starts. nsjail uses an unprivileged user namespace. Baseline and Restricted Pod Security are not supported (NET_ADMIN, seccomp/AppArmor). Use a privileged-level namespace label or equivalent exemption; the cluster must allow unprivileged user namespaces. |
+| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them. |
 | `codeExecutor.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `codeExecutor.image.repository` | `"futureagi/code-executor"` | Repository of the code sandbox image. |
 | `codeExecutor.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
@@ -1907,6 +1937,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
 | `codeExecutor.allowInternetEgress` | `false` | Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress. |
+| `codeExecutor.confinement` | `"profiles"` | Container confinement profiles (`profiles`: named `futureagi/fa-code-executor.json` seccomp + `localhost/fa-code-executor` AppArmor; `relaxed`: `Unconfined`/`unconfined` opt-out). |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |

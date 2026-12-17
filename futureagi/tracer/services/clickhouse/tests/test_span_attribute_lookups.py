@@ -12,6 +12,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
     list_attribute_keys_for_traces,
     list_attributes_for_trace,
     scoped_trace_ids,
+    spans_by_eval_attribute_call_execution_ids,
     trace_ids_with_simulator_call_execution_id,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -254,13 +255,22 @@ class TestSimulatorTraceLookup:
         assert [len(c.args[1]["trace_ids"]) for c in calls] == [2_500, 1]
         assert [c.kwargs["settings"]["max_result_rows"] for c in calls] == [2_500, 1]
 
+    def test_eval_attribute_lookup_uses_guarded_read(self, mock_ch):
+        mock_ch.execute_read.return_value = (
+            [("s1", "t1", "call-1", '{"ok": true}')],
+            [],
+            4,
+        )
+
+        result = spans_by_eval_attribute_call_execution_ids("proj-1", ["call-1"])
+
+        assert result["call-1"][0]["id"] == "s1"
+        assert_guarded_read(mock_ch, max_result_rows=100_000)
+        mock_ch.execute.assert_not_called()
 
 def test_the_v1_column_lookups_are_gone():
-    # They read columns the v2 spans table does not have and had no live caller.
+    # Reads columns the v2 spans table does not have and has no live caller.
     assert not hasattr(span_attribute_lookups, "span_id_by_provider_log_id")
-    assert not hasattr(
-        span_attribute_lookups, "spans_by_eval_attribute_call_execution_ids"
-    )
 
 
 _TRACE_KEYED_READS = [
@@ -269,6 +279,7 @@ _TRACE_KEYED_READS = [
     (scoped_trace_ids, (["t1"], [])),
     (aggregate_attribute_over_traces, (["t1"], "region")),
     (trace_ids_with_simulator_call_execution_id, (["t1"],)),
+    (spans_by_eval_attribute_call_execution_ids, (["call-1"],)),
 ]
 
 
@@ -307,6 +318,17 @@ class TestTraceKeyedReadsArePinnedToAProject:
             "pid": "proj-2",
             "trace_ids": ("t1",),
         }
+
+    def test_eval_attribute_lookup_is_pinned_to_the_project(self, mock_ch):
+        mock_ch.execute_read.return_value = ([], [], 0)
+
+        spans_by_eval_attribute_call_execution_ids("proj-2", ["call-1"])
+
+        query, params = mock_ch.execute_read.call_args[0][:2]
+        assert "project_id = %(pid)s" in query
+        assert "is_deleted = 0" in query
+        assert "attributes_extra" in query
+        assert params == {"pid": "proj-2", "ids": ["call-1"]}
 
     @pytest.mark.parametrize("missing", [None, "", "  "])
     @pytest.mark.parametrize(
