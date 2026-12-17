@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -254,7 +255,8 @@ class TestHelmOmegaWiring(unittest.TestCase):
         )
         script = prep["command"][2]
         self.assertIn("0o600", script)
-        if shutil.which("node"):
+        node_bin = shutil.which("node")
+        if node_bin:
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 raw_file = tmp_path / "secret"
@@ -268,9 +270,12 @@ class TestHelmOmegaWiring(unittest.TestCase):
                     str(out_file),
                 )
                 subprocess.run(
-                    ["node", "-e", adapted],
+                    [node_bin, "-e", adapted],
                     check=True,
-                    env={"OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "fa-host-events-1"},
+                    env={
+                        **os.environ,
+                        "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID": "fa-host-events-1",
+                    },
                 )
                 self.assertEqual(out_file.stat().st_mode & 0o777, 0o600)
                 parsed = json.loads(out_file.read_text(encoding="utf-8"))
