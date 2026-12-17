@@ -838,11 +838,9 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             environment__isnull=True,
             deleted=False,
         ).values_list("run_test_id", flat=True):
-            if linked_rt_id is None:
-                continue
-            target_vid = rt_to_version.get(linked_rt_id)
-            if target_vid is not None:
-                direct_counts[target_vid] = direct_counts.get(target_vid, 0) + 1
+            linked_vid = rt_to_version.get(linked_rt_id)
+            if linked_vid is not None:
+                direct_counts[linked_vid] = direct_counts.get(linked_vid, 0) + 1
 
     return {
         "runtimes": runtimes,
