@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -19,6 +18,7 @@ import {
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { SAVED_VIEWS_NOT_STORED, useSavedViews } from "src/api/develop/r3";
@@ -266,7 +266,7 @@ export function SaveViewDialog({ open, onClose, onSave, isSaving, canShare }) {
     }
   };
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <ClosableDialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ typography: "m3", fontWeight: "fontWeightSemiBold" }}>
         Save this view
       </DialogTitle>
@@ -327,7 +327,7 @@ export function SaveViewDialog({ open, onClose, onSave, isSaving, canShare }) {
           Save view
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -445,8 +445,8 @@ export default function SavedViewsMenu({
           color="inherit"
           aria-haspopup="menu"
           onClick={(e) => setAnchor(e.currentTarget)}
-          startIcon={<Iconify icon="mdi:bookmark-outline" width={16} />}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          startIcon={<Iconify icon="solar:book-bookmark-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
           sx={{
             typography: "s2",
             color: "text.secondary",
@@ -485,7 +485,7 @@ export default function SavedViewsMenu({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:restore" width={18} />
+              <Iconify icon="solar:restart-linear" width={18} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               Reset to default
@@ -500,7 +500,7 @@ export default function SavedViewsMenu({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:content-save-outline" width={18} />
+            <Iconify icon="solar:diskette-linear" width={18} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Save as…
@@ -548,7 +548,7 @@ export default function SavedViewsMenu({
                   copyLink(v);
                 }}
               >
-                <Iconify icon="mdi:link-variant" width={16} />
+                <Iconify icon="solar:link-linear" width={16} />
               </IconButton>
             </CustomTooltip>
             {canDeleteView(v) && (
@@ -561,7 +561,7 @@ export default function SavedViewsMenu({
                     handleDelete(v);
                   }}
                 >
-                  <Iconify icon="mdi:trash-can-outline" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
                 </IconButton>
               </CustomTooltip>
             )}
