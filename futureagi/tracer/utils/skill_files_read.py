@@ -185,11 +185,7 @@ def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
                 continue
         if holder and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
-            cleaned = (
-                _without_file_evidence(decoded, f"{holder}.")
-                if decoded
-                else None
-            )
+            cleaned = _without_file_evidence(decoded, f"{holder}.") if decoded else None
             if decoded is not None and cleaned is decoded and not repeated:
                 # No evidence in it: the text stays as it was stored.
                 continue

@@ -89,19 +89,14 @@ def _wire_value(value):
 
 def _wire_attributes(attributes):
     return [
-        {"key": key, "value": _wire_value(value)}
-        for key, value in attributes.items()
+        {"key": key, "value": _wire_value(value)} for key, value in attributes.items()
     ]
 
 
 def _parsed_wire_attributes(attributes):
     request = {
         "resource_spans": [
-            {
-                "scope_spans": [
-                    {"spans": [{"attributes": _wire_attributes(attributes)}]}
-                ]
-            }
+            {"scope_spans": [{"spans": [{"attributes": _wire_attributes(attributes)}]}]}
         ]
     }
     return _parse_otel_request(request)[0]["attributes"]
@@ -221,14 +216,10 @@ def test_escape_depth_and_escaped_value_size_are_bounded():
     prefix = '{"kept":"'
     suffix = r'\n"}'
     at_size = (
-        prefix
-        + ("x" * (_MAX_ESCAPED_LENGTH - len(prefix) - len(suffix)))
-        + suffix
+        prefix + ("x" * (_MAX_ESCAPED_LENGTH - len(prefix) - len(suffix))) + suffix
     )
     one_past_size = (
-        prefix
-        + ("x" * (_MAX_ESCAPED_LENGTH - len(prefix) - len(suffix) + 1))
-        + suffix
+        prefix + ("x" * (_MAX_ESCAPED_LENGTH - len(prefix) - len(suffix) + 1)) + suffix
     )
     assert not _text_names_namespace(at_size)
     assert _text_names_namespace(one_past_size)
@@ -236,12 +227,12 @@ def test_escape_depth_and_escaped_value_size_are_bounded():
     assert file_attributes_as_sent(one_past_size) == one_past_size
 
     unread_prefix = '{"kept":"'
-    at_unread = unread_prefix + (
-        "x" * (_MAX_ESCAPED_LENGTH - len(unread_prefix) - 1)
-    ) + "\\"
-    one_past_unread = unread_prefix + (
-        "x" * (_MAX_ESCAPED_LENGTH - len(unread_prefix))
-    ) + "\\"
+    at_unread = (
+        unread_prefix + ("x" * (_MAX_ESCAPED_LENGTH - len(unread_prefix) - 1)) + "\\"
+    )
+    one_past_unread = (
+        unread_prefix + ("x" * (_MAX_ESCAPED_LENGTH - len(unread_prefix))) + "\\"
+    )
     assert not _text_names_namespace(at_unread)
     assert _text_names_namespace(one_past_unread)
     assert file_attributes_as_sent(at_unread) == at_unread
@@ -351,10 +342,7 @@ def test_shared_fixture_holder_list_count_is_bounded_without_truncation():
         )
         for cleaned in values:
             _assert_clean(cleaned)
-            assert (
-                len(cleaned["eval_attributes"]["fi"]["skill"])
-                == expected_holders
-            )
+            assert len(cleaned["eval_attributes"]["fi"]["skill"]) == expected_holders
             assert len(cleaned["fi"]["skill"]) == expected_holders
             assert cleaned[ORDINAL_KEY] == list(range(MAX_ENTRIES))
 
