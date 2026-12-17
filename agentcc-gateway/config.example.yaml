@@ -460,6 +460,12 @@ providers:
   #   models:
   #     - MiniMaxAI/MiniMax-M3-MXFP8
 
+  # orcarouter:
+  #   api_key: "${ORCAROUTER_API_KEY}"
+  #   type: "orcarouter"
+  #   models:
+  #     - orcarouter/auto
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
