@@ -115,6 +115,7 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
+      "/accounts/organization/audit-logs/",
       "/accounts/step-up/passkey/",
       "/accounts/step-up/passkey/options/",
       "/accounts/step-up/password/",
