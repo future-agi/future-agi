@@ -119,7 +119,7 @@ class ProviderProbe:
     def applies(self, values: Mapping[str, str]) -> bool:
         if all(str(values.get(alias) or "").strip() for alias in self.aliases):
             return True
-        return any(
+        return len(self.aliases) == 1 and any(
             str(values.get(alias) or "").strip() for alias in self.alternate_aliases
         )
 
@@ -869,14 +869,18 @@ def _merge_probe_outcomes(
             if not result.retryable and result.reason_code
         ),
         next(
-            (result.reason_code for result in failed if not result.retryable),
-            failed[0].reason_code,
+            (
+                result.reason_code
+                for result in failed
+                if not result.retryable and result.reason_code
+            ),
+            next((result.reason_code for result in failed if result.reason_code), ""),
         ),
     )
     aliases = tuple(
         dict.fromkeys(alias for result in source for alias in result.aliases)
     )
-    message = "; ".join(result.message for result in failed)
+    message = "; ".join(dict.fromkeys(result.message for result in failed))
     return ProbeResult(
         provider,
         spec.label,

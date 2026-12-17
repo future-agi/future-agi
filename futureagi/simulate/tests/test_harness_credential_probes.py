@@ -2725,10 +2725,7 @@ def test_elevenlabs_distinct_keys_aggregate_mixed_and_retryable_failures(
         assert result.unverified is False
         assert result.reason_code == expected_reason
         assert result.aliases == expected_aliases
-        for fragment in expected_fragments:
-            assert fragment in result.message
-        if len(expected_fragments) == 2:
-            assert result.message == "; ".join(expected_fragments)
+        assert result.message == "; ".join(expected_fragments)
 
 
 def test_elevenlabs_distinct_keys_run_concurrently_as_sole_provider():
@@ -2770,6 +2767,16 @@ def test_elevenlabs_timeout_preserves_alternate_alias():
                 rejected=True,
                 reason_code="auth_rejected",
             )
+        if key == "server_error":
+            return ProbeResult(
+                name,
+                "ElevenLabs",
+                ("ELEVENLABS_API_KEY",),
+                False,
+                "ElevenLabs returned HTTP 500; try again",
+                retryable=True,
+                reason_code="provider_error",
+            )
         return ProbeResult(
             name,
             "ElevenLabs",
@@ -2796,6 +2803,12 @@ def test_elevenlabs_timeout_preserves_alternate_alias():
             (rejected_and_timeout,) = probe_all(
                 {"ELEVENLABS_API_KEY": "bad", "ELEVEN_API_KEY": "slow"}
             )
+            (timeout_and_500,) = probe_all(
+                {"ELEVENLABS_API_KEY": "slow", "ELEVEN_API_KEY": "server_error"}
+            )
+            (server_error_and_timeout,) = probe_all(
+                {"ELEVENLABS_API_KEY": "server_error", "ELEVEN_API_KEY": "slow"}
+            )
     finally:
         release.set()
 
@@ -2818,6 +2831,22 @@ def test_elevenlabs_timeout_preserves_alternate_alias():
     assert rejected_and_timeout.aliases == ("ELEVENLABS_API_KEY",)
     assert rejected_and_timeout.message == (
         "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401); "
+        "ElevenLabs did not answer in time; try again"
+    )
+
+    for transient in (timeout_and_500, server_error_and_timeout):
+        assert transient.ok is False
+        assert transient.retryable is True
+        assert transient.rejected is False
+        assert transient.unverified is False
+        assert transient.reason_code == "provider_error"
+        assert transient.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert timeout_and_500.message == (
+        "ElevenLabs did not answer in time; try again; "
+        "ElevenLabs returned HTTP 500; try again"
+    )
+    assert server_error_and_timeout.message == (
+        "ElevenLabs returned HTTP 500; try again; "
         "ElevenLabs did not answer in time; try again"
     )
 
