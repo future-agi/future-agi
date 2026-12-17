@@ -51,12 +51,12 @@ export const CHECK_ROWS = [
   },
   {
     check: "passed",
-    label: "Target scenarios",
+    label: "Tests it practised on",
     says: "A clear gain on the failing cases your agent was given.",
   },
   {
     check: "failed",
-    label: "Held-back scenarios",
+    label: "Tests it never saw",
     says: "Did not pass on cases your agent wasn't given.",
   },
   {
@@ -67,7 +67,7 @@ export const CHECK_ROWS = [
   {
     check: "not-run",
     label: "Holds over repeats",
-    says: "Not run: an earlier check failed (Held-back scenarios)",
+    says: "Not run: an earlier check failed (Tests it never saw)",
   },
 ];
 
