@@ -80,6 +80,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
@@ -157,6 +158,7 @@ from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
 )
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -970,7 +972,7 @@ def _clear_binding_results(binding: PromptEvalConfig) -> None:
 
 
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptTemplateSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -3202,8 +3204,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             eval_template = None
             try:
+                scope_template = (
+                    template
+                    if template is not None
+                    else getattr(evaluation, "prompt_template", None)
+                )
+                scope_workspace = getattr(scope_template, "workspace", None)
+                scope_org_id = organization_id or getattr(
+                    scope_template, "organization_id", None
+                )
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    id=evaluation.eval_template.id, deleted=False
+                    visible_eval_template_q(scope_org_id, scope_workspace),
+                    id=evaluation.eval_template.id,
+                    deleted=False,
                 )
 
             except EvalTemplate.DoesNotExist:
@@ -4206,6 +4219,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {"generation_id": generation_payload.get("generation_id")}
             )
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in generation of prompt: {str(e)}")
             traceback.print_exc()
@@ -4555,6 +4570,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 }
             )
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in analyzing the prompt: {str(e)}")
             traceback.print_exc()
@@ -4679,6 +4696,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response({"variables": variables_dict})
 
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in generating variable values: {str(e)}")
             traceback.print_exc()
@@ -4845,7 +4864,7 @@ class ColumnValuesAPIView(APIView):
 
 
 class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -4927,7 +4946,12 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
             if page_size:
                 try:
-                    self.paginator.page_size = int(page_size)
+                    # Clamped to the paginator's cap, like ``limit``.
+                    self.paginator.page_size = min(
+                        int(page_size),
+                        getattr(self.paginator, "max_page_size", None)
+                        or API_MAX_PAGE_SIZE,
+                    )
                 except (ValueError, TypeError):
                     logger.warning(f"Invalid page_size parameter: {page_size}")
                     pass
@@ -4940,7 +4964,11 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
                 paginator = self.pagination_class()
                 if page_size:
                     try:
-                        paginator.page_size = int(page_size)
+                        paginator.page_size = min(
+                            int(page_size),
+                            getattr(paginator, "max_page_size", None)
+                            or API_MAX_PAGE_SIZE,
+                        )
                     except (ValueError, TypeError):
                         pass
 
@@ -5085,7 +5113,7 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 class PromptHistoryExecutionViewSet(
     BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet
 ):
-    queryset = PromptVersion.objects.all()
+    queryset = PromptVersion.no_workspace_objects.none()
     serializer_class = PromptHistoryExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination

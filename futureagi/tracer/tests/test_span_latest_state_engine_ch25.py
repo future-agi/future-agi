@@ -34,7 +34,8 @@ Two engines, tried in this order:
     ``--network none``, driven by ``docker exec clickhouse-client``. The image
     is never pulled — when it is not already present there is no engine. It is
     the image ``docker-compose.test.yml`` pins for the test ClickHouse, so on a
-    machine that has brought those services up it is present already.
+    machine that has brought those services up it is present already (under its
+    ``mirror.gcr.io/`` name, which CI pulls it through, or its Docker Hub name).
 
 When neither engine is available the module skips.
 
@@ -63,6 +64,9 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 pytestmark = pytest.mark.integration
 
 DOCKER_IMAGE = "clickhouse/clickhouse-server:25.3-alpine"
+# The same image as docker-compose.test.yml names it: through Google's Docker
+# Hub mirror, which serves Docker Hub's images under the same path.
+DOCKER_IMAGES = (f"mirror.gcr.io/{DOCKER_IMAGE}", DOCKER_IMAGE)
 DDL_DEVIATIONS = ("storage_policy = 'tiered'", "TTL ... TO VOLUME 'cold'")
 SCHEMA_FILES = ("002_spans_v2.sql", "019_id_remap.sql")
 SCHEMA_DIR = (
@@ -205,20 +209,29 @@ class DockerEngine:
 
     def __init__(self):
         self.container = f"fi-span-engine-{uuid.uuid4().hex[:8]}"
+        self.image = self.local_image()
 
     @staticmethod
-    def available():
-        try:
-            probe = subprocess.run(
-                ["docker", "image", "inspect", DOCKER_IMAGE],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        # Never pull: a pull is network access, and Docker Hub is denying it.
-        return probe.returncode == 0
+    def local_image():
+        """The first of DOCKER_IMAGES present locally, or None."""
+        for image in DOCKER_IMAGES:
+            try:
+                probe = subprocess.run(
+                    ["docker", "image", "inspect", image],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            # Never pull: a pull is network access, and Docker Hub is denying it.
+            if probe.returncode == 0:
+                return image
+        return None
+
+    @classmethod
+    def available(cls):
+        return cls.local_image() is not None
 
     def start(self):
         subprocess.run(
@@ -230,7 +243,7 @@ class DockerEngine:
                 "none",
                 "--name",
                 self.container,
-                DOCKER_IMAGE,
+                self.image,
             ],
             capture_output=True,
             text=True,
@@ -253,7 +266,7 @@ class DockerEngine:
             )
             if probe.returncode == 0:
                 return
-        raise EngineError(f"{DOCKER_IMAGE} did not become ready")
+        raise EngineError(f"{self.image} did not become ready")
 
     def execute(self, sql):
         result = subprocess.run(
@@ -380,7 +393,7 @@ def engine():
         return
     pytest.skip(
         "no ClickHouse engine: set FI_LIVE_CH_TESTS=1 for a loopback CH 25.3, "
-        f"or make the {DOCKER_IMAGE} image available locally"
+        f"or make one of the {', '.join(DOCKER_IMAGES)} images available locally"
     )
 
 

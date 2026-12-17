@@ -15,6 +15,7 @@ import {
 
 import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
+import { parseCredits } from "src/api/simulate-environments/runCost";
 import {
   mintRlTrainerKey,
   rlTrainerKeyName,
@@ -418,7 +419,7 @@ function PolicyBackedMaxCredits({
 }) {
   const { data: runPolicy } = useSimulationRunPolicy({ enabled: open });
   const maxCredits = runPolicy?.billing_active
-    ? runPolicy.max_run_credits
+    ? parseCredits(runPolicy.max_run_credits)
     : null;
   return <>{children(maxCredits)}</>;
 }
