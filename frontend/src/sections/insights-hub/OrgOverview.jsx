@@ -24,10 +24,14 @@ import {
 import OutcomeBar, {
   OutcomeLegend,
 } from "src/sections/topics/explore/OutcomeBars";
-import { compactCount } from "src/sections/topics/explore/live/liveModel";
+import {
+  compactCount,
+  liveTopicHref,
+  liveTopicPath,
+} from "src/sections/topics/explore/live/liveModel";
+import { defaultMeasureId } from "src/sections/topics/explore/measures";
 import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import { paths } from "src/routes/paths";
 import { rememberProject } from "./hubContext";
 import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
 import {
@@ -93,11 +97,38 @@ Spark.propTypes = {
   tone: PropTypes.string,
 };
 
-export default function OrgOverview({ data }) {
+/**
+ * The live page of a topic on this page: `part` is a shared topic's
+ * project part or a mover (`{project_id, lens, topic_id}`), `range` the
+ * page's window ({start, end}), read with the lens's default measure (a
+ * mover's is the resolution rate, What users want's default).
+ */
+export function orgTopicPath(part, range, measure) {
+  if (!range?.start || !range?.end)
+    return liveTopicHref(part.project_id, part.lens, part.topic_id);
+  return liveTopicPath(
+    {
+      project_id: part.project_id,
+      lens: part.lens,
+      measure: measure || defaultMeasureId(part.lens),
+      start: range?.start,
+      end: range?.end,
+      compare: "prev7",
+    },
+    { lens: part.lens, topic_id: part.topic_id },
+  );
+}
+
+export default function OrgOverview({ data, range }) {
   const navigate = useNavigate();
   const { currentWorkspaceId } = useWorkspace() ?? {};
   const projects = data?.projects ?? [];
   const total = data?.total?.sessions ?? 0;
+  // Every shared topic's part, for the outcome key beside the section.
+  const sharedParts = (data?.shared_topics ?? [])
+    .flatMap((shared) => shared.per_project ?? [])
+    .map((part) => outcomeTopic(part.name, part.outcomes))
+    .filter(Boolean);
   const open = (projectId, name, to) => {
     rememberProject(currentWorkspaceId, projectId);
     navigate(to ?? hubPath(projectId, HUB_TABS.TOPICS));
@@ -106,11 +137,10 @@ export default function OrgOverview({ data }) {
       { variant: "info" },
     );
   };
-  // A topic opens in its own project.
+  // A topic opens on its live page in its own project, over this page's
+  // week against the week before, so it shows the numbers its row shows.
   const openTopic = (part) => {
-    const { project_id: id, lens, topic_id: topicId } = part;
-    const to = paths.dashboard.insightsHub.topic(id, lens, topicId);
-    open(id, part.project_name, to);
+    open(part.project_id, part.project_name, orgTopicPath(part, range));
   };
   return (
     <Stack gap={4} sx={{ px: { xs: 1.5, sm: 3 }, py: 2.5 }}>
@@ -272,7 +302,7 @@ export default function OrgOverview({ data }) {
               Shared across agents
             </Typography>
             <Box sx={{ flex: 1 }} />
-            <OutcomeLegend topics={[]} soft live />
+            <OutcomeLegend topics={sharedParts} soft live />
           </Stack>
           <Typography variant="s1" color="text.secondary" sx={{ mb: 1.5 }}>
             Topics that show up in more than one agent
@@ -444,4 +474,6 @@ export default function OrgOverview({ data }) {
 OrgOverview.propTypes = {
   // The All projects read (E21): projects, total, shared_topics, movers.
   data: PropTypes.object,
+  // The window that read covers ({start, end}); topic links carry it.
+  range: PropTypes.shape({ start: PropTypes.string, end: PropTypes.string }),
 };

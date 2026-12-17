@@ -405,6 +405,15 @@ export function liveTopicPath(scope, topic, action, example, more = {}) {
   return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
 }
 
+/**
+ * A live topic's page with no window of its own: it opens on the Topics
+ * list's default period. `source=live` keeps it the live page even where
+ * the project also has a report.
+ */
+export function liveTopicHref(projectId, lens, topicId) {
+  return `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
+}
+
 // Whether the way into why a topic moved opens the explanation saved for
 // this window. Only an unfiltered page opens it: with any filter on (a date
 // filter included), a new one is started for the filtered sessions. The

@@ -4,6 +4,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { liveTopicHref } from "../explore/live/liveModel";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
 
 // The page's one primary button, from primaryAction(): what fits the
@@ -118,7 +119,7 @@ export default function VerdictAction({
       <Button
         {...buttonProps(action)}
         component={RouterLink}
-        to={paths.dashboard.insightsHub.topic(projectId, lens, topicId)}
+        to={liveTopicHref(projectId, lens, topicId)}
         onClick={() => onClicked?.(action.id)}
       >
         {action.label}

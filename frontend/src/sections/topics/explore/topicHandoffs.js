@@ -9,6 +9,7 @@ import {
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { useTopicsLiveEnabled } from "../topicsLiveFlag";
 
 // A topic's two hand-offs, shared by its page and its overview row: Check
 // every session (a yes/no question in the hub's Ask) and Explain in Reports
@@ -79,13 +80,23 @@ export const newReportSeed = (topic, rows) => ({
 });
 
 /**
+ * A report topic's page. With live Topics on in this app, a plain topic
+ * address opens the live topic page for a live project, so a report
+ * topic's link asks for the report (source=report).
+ */
+export function reportTopicPath(observeId, lensId, topicId, liveOn) {
+  const path = paths.dashboard.insightsHub.topic(observeId, lensId, topicId);
+  return liveOn ? `${path}?source=report` : path;
+}
+
+/**
  * The seeds' way back to the topic page, `{label, href, from}`: the hub's Ask
  * composer shows `from` with a `label` link to `href` (an in-app path), so
  * it says where it came from, with a link back.
  */
-export const topicBack = (observeId, lens, topic, from) => ({
+export const topicBack = (observeId, lens, topic, from, liveOn = false) => ({
   label: "Back to topic",
-  href: paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id),
+  href: reportTopicPath(observeId, lens.id, topic.id, liveOn),
   from,
 });
 
@@ -107,6 +118,7 @@ const categoryOf = (run, topic) => ({
  */
 export function useTopicHandoffs({ observeId, lens, run, from }) {
   const navigate = useNavigate();
+  const liveOn = useTopicsLiveEnabled();
   const collecting = useCancellable("The sessions could not be collected.");
 
   const handOff = (to, topic, link) =>
@@ -137,6 +149,7 @@ export function useTopicHandoffs({ observeId, lens, run, from }) {
             lens,
             category,
             `From topic: ${category.name}`,
+            liveOn,
           ),
         };
         return askLink(observeId, seed, { target: "hub" });
@@ -150,6 +163,7 @@ export function useTopicHandoffs({ observeId, lens, run, from }) {
             lens,
             category,
             `From Topics: ${lens.name} · ${category.name}`,
+            liveOn,
           ),
         };
         return insightsReportLink(observeId, seed, { target: "hub" });

@@ -23,7 +23,6 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Section from "src/components/section";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
-import { paths } from "src/routes/paths";
 import { isRunActive } from "src/sections/projects/Insights/insightsLenses";
 import {
   formatCount,
@@ -36,7 +35,7 @@ import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import { FindTopic, MoreMenu, SortButton } from "./TopicsToolbar";
 import TopicTrend, { hasTrend } from "./TopicTrend";
-import { useTopicHandoffs } from "./topicHandoffs";
+import { reportTopicPath, useTopicHandoffs } from "./topicHandoffs";
 import { useTopicSources, useTopicsOverview } from "./topicsApi";
 import { saveCsv, topicsCsv, topicsCsvName } from "./topicsCsv";
 import {
@@ -289,6 +288,7 @@ function ProjectTopics({ observeId }) {
 
   const projects = useObserveProjectList();
   const explore = useTopicsExploreEnabled();
+  const liveOn = useTopicsLiveEnabled();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
   const lens =
@@ -312,7 +312,7 @@ function ProjectTopics({ observeId }) {
   const measured = topics.some((t) => t.measure.value != null);
   const layout = { measured, trended: topics.some(hasTrend) };
   const topicPath = (topic) =>
-    paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
+    reportTopicPath(observeId, lens.id, topic.id, liveOn);
   const openTopic = (topic) => navigate(topicPath(topic));
   const loading = preview === "loading" || (!preview && query.isLoading);
   const failed = preview === "error" || (!preview && query.isError);

@@ -50,6 +50,7 @@ import {
   topicErrorStatus,
 } from "../api/topicApi";
 import {
+  DEFAULT_PERIOD,
   PERIODS,
   liveTopicPath,
   periodOfWindow,
@@ -388,7 +389,9 @@ export default function LiveTopicDetail() {
   const [filterAnchor, setFilterAnchor] = useState(null);
   // A voice project filters its calls by their own fields.
   const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
-  const [initial] = useState(() => reportWindow("14", Date.now()));
+  // A link without a window opens on the Topics list's own default period
+  // (Past 7D), so a topic shows the numbers of the row it came from.
+  const [initial] = useState(() => reportWindow(DEFAULT_PERIOD, Date.now()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
   // The preset whose window this is (Yesterday, not Past 24h, for a whole

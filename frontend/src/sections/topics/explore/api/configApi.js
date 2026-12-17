@@ -44,6 +44,19 @@ export function unitWords(config) {
 export const capitalised = (word) =>
   word ? word.charAt(0).toUpperCase() + word.slice(1) : "";
 
+// The statuses in which a project's Topics read live: running, sorting its
+// first 30 days, or paused for credits.
+const ACTIVE_STATUSES = new Set(["live", "paused_credits", "backfilling"]);
+
+/** Whether the settings read says Topics is live for `projectId`. */
+export function isTopicsActive(config, projectId) {
+  return Boolean(
+    config &&
+      config.project_id === projectId &&
+      ACTIVE_STATUSES.has(config.status),
+  );
+}
+
 /** Whether Topics is still sorting: the first sort, or a new lens. */
 export function isConfigSorting(config) {
   if (!config) return false;

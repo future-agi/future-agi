@@ -330,7 +330,7 @@ describe("a chip's Open in", () => {
       diff: { topic_id: "t9", lens: "want", name: "Cancel subscription" },
     };
     expect(openInPage(cancel, "p1")).toEqual([
-      "/dashboard/insights/p1/topics/want/t9",
+      "/dashboard/insights/p1/topics/want/t9?source=live",
       "Open in Topics",
     ]);
     // Without the project, or a topic, there is no topic page to open.
