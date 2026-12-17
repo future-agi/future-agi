@@ -211,6 +211,18 @@ every run until the key is added. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where FI_COLLECTOR_ADMIN_TOKEN lives, as a futureagi.secretEnv dict in JSON:
+the chart's Secret when generated or set in secrets.extra, else
+secrets.existingSecret (optional so existing Secrets without it keep starting
+while /metrics stays closed with 401 and /healthz stays minimal). */}}
+{{- define "futureagi.collectorAdminTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "FI_COLLECTOR_ADMIN_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" (include "futureagi.secretName" .) "key" "FI_COLLECTOR_ADMIN_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" .Values.secrets.existingSecret "key" "FI_COLLECTOR_ADMIN_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
 inline, else with the application keys. */}}
 {{- define "futureagi.gatewayPoolSecretName" -}}

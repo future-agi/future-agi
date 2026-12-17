@@ -112,6 +112,10 @@ config:
   cdcMode: outbox
   # -- [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap.
   hostedSandboxMaxConcurrent: 80
+  # -- [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`.
+  adminEnabled: false
+  # -- [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`.
+  adminRequire2fa: true
   email:
     # -- [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself.
     mailgunSenderDomain: ""

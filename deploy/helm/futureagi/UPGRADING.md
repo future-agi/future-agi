@@ -81,6 +81,28 @@ Review four release changes before upgrading an existing release:
      unwrap it transparently on read and `encrypt_provider_credentials --repair`
      (or normal backfill) normalizes it to a single `enc::` ciphertext.
 
+### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
+
+`config.adminEnabled` now defaults to `false` (previously the application
+default `ADMIN_ENABLED=true`), so Django admin routes under `/admin/` return
+`404` on upgrade unless you opt back in. `config.adminRequire2fa` also defaults
+to `true` (`ADMIN_REQUIRE_2FA=true`), requiring every staff account to enter a
+code from an authenticator app confirmed for their account in the product after
+password sign-in.
+
+To keep Django `/admin/` enabled on upgrade, first verify every active staff
+account has a confirmed authenticator app (`python manage.py
+admin_staff_without_authenticator` shows `0`), then opt back in:
+
+```sh
+helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z \
+  --namespace futureagi -f my-values.yaml --set config.adminEnabled=true
+```
+
+If staff accounts do not have authenticator apps configured yet, keep
+`config.adminEnabled=false` until they do (or explicitly pass `--set
+config.adminRequire2fa=false` if password-only admin sign-in is intended).
+
 ### Check the collector admin address
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's

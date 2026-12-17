@@ -121,6 +121,8 @@ wildcard "*" by default). */ -}}
       "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
+      "ADMIN_ENABLED" (toString $v.config.adminEnabled)
+      "ADMIN_REQUIRE_2FA" (toString $v.config.adminRequire2fa)
       "ALLOWED_HOSTS" $allowedHosts
       "BASE_URL" ($apiUrl | default "http://localhost:8000")
       "FRONTEND_URL" ($appUrl | default "http://localhost:3000")
@@ -324,6 +326,9 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
+{{- end }}
+{{- if not (hasKey $overrides "FI_COLLECTOR_ADMIN_TOKEN") }}
+{{ include "futureagi.secretEnv" (include "futureagi.collectorAdminTokenRef" $root | fromJson) }}
 {{- end }}
 {{- /* The observed-attribute spool gets half its default cap: it shares the
 pod's 1Gi emptyDir with the dead-letter file. */ -}}

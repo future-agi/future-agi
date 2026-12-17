@@ -363,7 +363,7 @@ services:
     image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
     # x-release-please-end
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:80"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
@@ -666,7 +666,7 @@ services:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.66.0}
     # x-release-please-end
     ports:
-      - "${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -1009,6 +1009,7 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
       ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_COLLECTOR_ADMIN_TOKEN: ${FI_COLLECTOR_ADMIN_TOKEN:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
@@ -1166,8 +1167,6 @@ services:
       DBNAME: ${PG_DB:-futureagi}
       ENABLE_ES: "false"
       LOG_LEVEL: info
-    ports:
-      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     depends_on:
       postgres:
         condition: service_healthy
