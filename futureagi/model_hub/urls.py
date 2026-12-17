@@ -18,6 +18,7 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_audit import DatasetAuditView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
@@ -182,6 +183,7 @@ from model_hub.views.prompt_template import (  # UserResponseSchemaView,
     UploadFileView,
     UserResponseSchemaViewSet,
 )
+from model_hub.views.row_activity import RowActivityView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -1371,13 +1373,7 @@ urlpatterns = [
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
     ),
-]
-
-# Dataset collaboration reads: audit history and row activity.
-from model_hub.views.dataset_audit import DatasetAuditView  # noqa: E402
-from model_hub.views.row_activity import RowActivityView  # noqa: E402
-
-urlpatterns += [
+    # Dataset collaboration reads: audit history and row activity.
     path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
     path(
         "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/activity/",

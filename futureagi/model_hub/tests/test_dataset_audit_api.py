@@ -147,7 +147,11 @@ def test_logged_version_replaces_its_record_projection(tenants):
 def test_other_tenant_and_other_workspace_are_not_found(tenants):
     a, b, clients = tenants
     version(a)
-    for params in (query(a), query(a, "workspace"), query(a, "organization")):
+    for params in (
+        query(a),
+        query(a, "workspace"),
+        {"scope": f"organization:{a['org'].pk}"},
+    ):
         response = clients["b"].get(URL, params)
         assert response.status_code == 404, params
         assert response.json()["status"] is False
