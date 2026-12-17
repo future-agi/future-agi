@@ -1310,9 +1310,9 @@ Distributed's `backend` read them too.
   heading = "Deployment telemetry"
   body = '''
 Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
-When enabled, it sends only version and usage counts, never traces, prompts,
-completions, datasets or any other content, and org/workspace identifiers are
-pseudonymized. What it sends and how to control it:
+When enabled, it never sends traces, prompts, completions, datasets or any
+other content, and organization and workspace ids are pseudonymized. What it
+sends and when (nothing when it is off), and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 
@@ -1320,7 +1320,7 @@ pseudonymized. What it sends and how to control it:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a minimal registration ping. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`.'
+    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
     tag = "telemetry"
 
     [[part.section.row]]
@@ -2193,6 +2193,100 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     text = "How long the trace collector waits from the start of shutdown for ClickHouse to store pending spans before it sends the remainder to its dead-letter file. Requests in progress get the first half of the timeout. Use a positive Go duration such as `5s`; the collector logs and ignores invalid nonempty values. After any preStop sleep, leave at least 5 seconds of stop grace beyond the timeout for dead-letter writes, or 15 seconds with Error Feed on. Distributed enables Error Feed: set `fi-collector`'s `stop_grace_period` to at least `20s` for the default `5s` timeout. Standalone's supervisor gives the collector 10 seconds to stop; to raise the timeout, also raise the collector's `stopwaitsecs` and make sure the container grace period covers shutdown. In Helm, omit the key to keep the derived timeout; an empty override uses the collector's own timeout (`5s` by default)."
 
   [[part.section]]
+  heading = "Trajectory store"
+  body = '''
+The trajectory store keeps each message and tool definition of a multi-turn
+trace once and has later spans point at it. This release ships it off: the
+trace collector refuses to start with dedup on, and every key below at its
+default renders and behaves as before. The enable steps are in
+[the CH25 migration guide](repo:futureagi/docs/CH25_MIGRATION.md#trajectory-store-rollout).
+'''
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_MODE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Any value but `off` makes this release's collector refuse to start. With dedup on, a collector writes pointer rows only while the gate key is set (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process). Helm: `fiCollector.trajectory.dedupMode`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_PROJECTS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated project UUIDs deduplicated with `FI_TRAJECTORY_DEDUP_MODE=canary`; replaces the collector config's list. Helm: `fiCollector.trajectory.canaryProjects`."
+
+    [[part.section.row]]
+    keys = ["FI_BILL_DEDUPED_BYTES"]
+    default = "unset"
+    setups = ["H"]
+    text = "Storage billing of deduplicated requests. Unset bills the bytes stored after dedup whenever dedup runs; `false` is the billing kill switch (bill raw bytes while dedup keeps storing). Events-billed organisations are unaffected. Helm: `fiCollector.trajectory.billDedupedBytes`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_MAX_REUSE_AGE"]
+    default = "`24h`"
+    setups = ["H"]
+    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. The reference audit (`trajectory_audit`) reports reuse past this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS"]
+    default = { S = "`off`", "D H" = "`on`" }
+    setups = ["S", "D", "H"]
+    text = "Where the collector remembers which items are stored: `on` shares it across collector pods through Redis, `off` keeps it in the collector's memory (Standalone runs one collector and keeps it out of its small Redis). Read only while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_MAX_MB"]
+    default = "`0`"
+    setups = ["H"]
+    text = "Absolute cap, in MiB, on the Redis reservations of the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`). `0` sets no absolute cap: the store may then use 70% of Redis `maxmemory`, and when both apply the smaller wins. With Redis `maxmemory` at 0 and this at `0`, the collector keeps shared dedup off. New seen entries over the cap are skipped (no cross-pod reuse for them, spans are still written) and counted in the collector's `budget_skips`. A negative or non-integer value stops the collector at startup. Helm: `fiCollector.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT"]
+    default = "`0` (90)"
+    setups = ["H"]
+    text = "Whole-instance memory stop for the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`), as a whole percent of Redis `maxmemory`, `1` to `99`; `0` uses 90. While Redis `used_memory` is above it, the store refuses its own writes: new items are not shared across collector pods (spans are still written and billed), entries shared earlier are still reused, and an entry due for a refresh is re-written (credited, not billed) on every request until it ages out. Usage and metering writes are never blocked. Refusals count in the collector's `instance_mem_stops` and `budget_skips`. No effect while Redis `maxmemory` is 0. A value outside 0 to 99 stops the collector at startup. Helm: `fiCollector.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["FI_REDIS_TLS"]
+    default = "`false`"
+    setups = ["H"]
+    text = "Connect the trace collector to Redis over TLS (also implied by a `rediss://` address). Helm sets it, with the Redis address, when dedup is on and `redis.external.tls` is true; with dedup off a TLS Redis stays unconfigured for the collector, as before."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_STORE_READ_ENABLED"]
+    default = "unset (readers off)"
+    setups = ["H"]
+    text = "Unset (the default) or any unrecognised value keeps readers off, as before the store existed. `auto` hydrates deduplicated spans once the 040 schema is on every probed replica; `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode` (empty by default, so not rendered), rendered on the API, the workers and the bootstrap job when set."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_READ_PROBE_CLUSTER"]
+    default = "empty"
+    setups = ["H"]
+    text = "ClickHouse cluster whose every replica must have the 040 columns before readers turn on; the gate command and the canary report read the same replicas. Helm: `backend.trajectoryStore.probeCluster`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_PROJECTS"]
+    default = "empty (report off)"
+    setups = ["H"]
+    text = "Projects of the hourly trajectory canary report. Empty turns the scheduled report off; it then makes no database, Redis or HTTP call. Helm: `backend.trajectoryStore.canaryReportProjects`, else `fiCollector.trajectory.canaryProjects` while dedup is `canary`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_HEALTHZ"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, ready or not, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_MIN_PODS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Fewest collector pods `FI_TRAJECTORY_COLLECTOR_HEALTHZ` must resolve to; fewer raises a canary report alert. Empty or 0: not checked. Helm sets it while dedup is on, to `fiCollector.replicas` (or `fiCollector.autoscaling.minReplicas` with autoscaling)."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]
+    default = "empty"
+    setups = ["H"]
+    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. It is a secret: in Helm put it in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
+
+  [[part.section]]
   heading = "Databases and storage"
   body = '''
 The Postgres and ClickHouse hosts are set by the compose files. To use a managed
@@ -2438,10 +2532,16 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
+    keys = ["FI_ADMIN_ENV_DIR"]
+    default = "unset"
+    setups = ["D"]
+    text = "Private directory of per-command credential files created by the production Compose helper. Use the production command in deploy/README.md; do not set this in the installation file."
+
+    [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = ["S", "D"]
-    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
+    setups = ["S", "D", "H"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. With the production overlay, set both tokens in the `--env-file` (`deploy/.env.production`); the production Compose helper in deploy/README.md passes both from that file to the backend and gateway. Helm: set it only in the app Secret (`secrets.existingSecret`, or `secrets.extra` when the chart manages the Secret), not in `extraEnv` or `extraEnvFrom`. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
@@ -2472,6 +2572,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "unset (hosted MCP and tools stay fail-closed); Helm: `agentccGateway.hostedMcpQualification`, `agentccGateway.hostedToolsQualification`, `agentccGateway.deploymentEnvironment`"
     setups = ["H"]
     text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_MCP_DJANGO_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
@@ -2541,9 +2647,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`80`; Helm: `8080` when native HTTPS is enabled"
+    default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
+    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2553,7 +2659,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 
