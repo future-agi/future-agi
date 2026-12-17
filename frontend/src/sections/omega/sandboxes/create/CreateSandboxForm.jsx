@@ -14,6 +14,7 @@ import {
   CUSTOM_SIZE,
   LIMIT_FIELDS,
   canUseCustomLimits,
+  canUseMetadata,
   canUseNetwork,
   chooseSize,
   chooseTemplate,
@@ -26,7 +27,10 @@ import {
   ttlOptions,
 } from "../lib/createForm";
 import { networkOffText } from "../lib/offerCopy";
-import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
+import {
+  isSandboxRouteEnabled,
+  UNSUPPORTED_CAPABILITY_COPY,
+} from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
@@ -377,6 +381,22 @@ export default function CreateSandboxForm({
         inputProps={{ "data-testid": "create-name", maxLength: 120 }}
       />
 
+      {canUseMetadata(caps) && (
+        <TextField
+          size="small"
+          label="Labels (optional)"
+          placeholder="e.g. env=staging, team=evals"
+          value={form.metadataText || ""}
+          onChange={set("metadataText")}
+          error={Boolean(errors.metadataText)}
+          helperText={
+            errors.metadataText ||
+            "Comma-separated key=value pairs for filtering. Labels are visible to anyone who can view this sandbox — do not include secrets."
+          }
+          inputProps={{ "data-testid": "create-metadata" }}
+        />
+      )}
+
       <SourcePicker
         caps={caps}
         form={form}
@@ -484,6 +504,13 @@ export default function CreateSandboxForm({
         )}
       </Group>
 
+      {!isSandboxRouteEnabled(caps, "volumes") && (
+        <Group label="Persistent volume" testId="create-volume-unavailable">
+          <Typography typography="s2" color="text.secondary">
+            {UNSUPPORTED_CAPABILITY_COPY.volumes}
+          </Typography>
+        </Group>
+      )}
       {isSandboxRouteEnabled(caps, "volumes") && (
         <Group label="Persistent volume" testId="create-volume">
           <Box

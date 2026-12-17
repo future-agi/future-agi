@@ -117,9 +117,35 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
+		// Honor explicit Cloud EE per-org quota override (including strict 0)
+		// and non-expiring lifetime counter when present (OME-1595).
+		qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
+		metaPipe := m.rdb.Pipeline()
+		quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
+		lifetimeExistsCmd := metaPipe.Exists(qMetaCtx, LifetimeUsageKey(orgID, dimension))
+		_, metaErr := metaPipe.Exec(qMetaCtx)
+		qMetaCancel()
+		if metaErr != nil && !errors.Is(metaErr, redis.Nil) {
+			m.log.Warn("quota metadata read failed, refusing", "err", metaErr, "org", orgID)
+			return quotaUnavailable(dimension)
+		}
+		if overrideRaw, oErr := quotaOverrideCmd.Result(); oErr == nil && overrideRaw != "" {
+			var parsed int64
+			if _, scanErr := fmt.Sscanf(overrideRaw, "%d", &parsed); scanErr == nil {
+				allowance = parsed
+				hasAllowance = true
+			}
+		}
 		if hasAllowance && allowance >= 0 {
-			period := time.Now().UTC().Format("2006-01")
-			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
+			now := time.Now().UTC()
+			var usageKey string
+			if lifetimeExistsCmd.Val() > 0 {
+				usageKey = LifetimeUsageKey(orgID, dimension)
+			} else if dimension == "observe_ingest_gb" {
+				usageKey = ObserveIngestKey(orgID, now)
+			} else {
+				usageKey = fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, now.Format("2006-01"))
+			}
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
@@ -213,13 +239,29 @@ func (m *Metering) CheckIngestPayload(ctx context.Context, orgID string, tracing
 }
 
 // CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
-// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
-// budget pause flags) for both storage and events tracing modes.
+// against the collector-owned monthly byte counter obsbytes:{org}:{period}
+// (and total_spend / dimension budget pause flags) for both storage and events
+// tracing modes. Keeping raw bytes on a dedicated key avoids colliding with
+// the float GB counter maintained by the billing consumer on
+// usage:{org}:observe_ingest_gb:{period}.
 func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
 	if payloadBytes <= 0 {
 		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
 	}
 	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
+}
+
+// DecimalBytesPerGB is the decimal gigabyte (10^9 bytes) used to rate
+// observe_ingest_gb.
+const DecimalBytesPerGB = 1_000_000_000.0
+
+// BytesToGB converts raw payload bytes to decimal gigabytes (1 GB = 10^9 bytes)
+// matching Pricing V2 observe_ingest_gb rating (OME-2283).
+func BytesToGB(rawBytes int64) float64 {
+	if rawBytes <= 0 {
+		return 0
+	}
+	return float64(rawBytes) / DecimalBytesPerGB
 }
 
 // getCachedTracingBillingMode resolves the org's tracing billing mode
@@ -269,10 +311,19 @@ func (m *Metering) getCachedTracingBillingMode(ctx context.Context, orgID string
 	return mode, nil
 }
 
-// ObserveIngestKey returns the monthly Redis byte-counter key read by
-// CheckIngestBytes and incremented by UsageEmitter.
+// ObserveIngestKey returns the collector-owned monthly Redis byte-counter key
+// read by CheckIngestBytes and incremented with INCRBY by UsageEmitter.
+// It is intentionally distinct from usage:{org}:observe_ingest_gb:{period},
+// which the billing consumer updates in floating-point GB with INCRBYFLOAT.
 func ObserveIngestKey(orgID string, at time.Time) string {
-	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
+	return fmt.Sprintf("obsbytes:%s:%s", orgID, at.UTC().Format("2006-01"))
+}
+
+// LifetimeUsageKey returns the non-expiring Developer lifetime counter key
+// written by Cloud EE so UTC month rollover does not restore exhausted signup
+// allowances (OME-1595).
+func LifetimeUsageKey(orgID, dimension string) string {
+	return fmt.Sprintf("usage:%s:%s:lifetime", orgID, dimension)
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading

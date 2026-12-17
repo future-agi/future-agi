@@ -150,6 +150,12 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
 
 class GatewayStatusSerializer(serializers.Serializer):
     status = serializers.CharField()
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
+    )
+    mcp_enabled = serializers.BooleanField(required=False)
+    tools_enabled = serializers.BooleanField(required=False)
+    triggers_enabled = serializers.BooleanField(required=False)
 
 
 class GatewayConfigResultSerializer(serializers.Serializer):
@@ -251,6 +257,9 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
     providers = GatewayProviderStatusSerializer(many=True)
+    gateway_models = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class GatewayProvidersResponseSerializer(serializers.Serializer):
@@ -273,6 +282,13 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
             "A configured server has not been connected by saving it."
         ),
     )
+    reason = serializers.CharField(required=False)
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
+    )
+    gateway_mcp_enabled = serializers.BooleanField(required=False)
+    gateway_tools_enabled = serializers.BooleanField(required=False)
+    gateway_triggers_enabled = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResponseSerializer(serializers.Serializer):
@@ -390,6 +406,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     )
     model_map = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
+    )
+    change_description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
     )
 
 
@@ -519,6 +538,54 @@ class GatewayMCPToolTestRequestSerializer(serializers.Serializer):
     )
 
 
+class GatewayMCPResourceReadRequestSerializer(serializers.Serializer):
+    uri = serializers.CharField(max_length=2048)
+
+
+class GatewayMCPResourceContentSerializer(serializers.Serializer):
+    """One MCP resources/read content item: text or a base64 blob."""
+
+    uri = serializers.CharField()
+    mimeType = serializers.CharField(required=False, allow_blank=True)
+    text = serializers.CharField(required=False, allow_blank=True)
+    blob = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPResourceReadResultSerializer(serializers.Serializer):
+    contents = GatewayMCPResourceContentSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPResourceReadResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPResourceReadResultSerializer()
+
+
+class GatewayMCPPromptGetRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=512)
+    arguments = serializers.DictField(
+        child=serializers.CharField(allow_blank=True), required=False, default=dict
+    )
+
+
+class GatewayMCPPromptMessageSerializer(serializers.Serializer):
+    """One rendered MCP prompt message; content is an MCP content block."""
+
+    role = serializers.CharField()
+    content = serializers.DictField(child=JsonValueField())
+
+
+class GatewayMCPPromptGetResultSerializer(serializers.Serializer):
+    description = serializers.CharField(required=False, allow_blank=True)
+    messages = GatewayMCPPromptMessageSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPPromptGetResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPPromptGetResultSerializer()
+
+
 class PIIEntitySerializer(serializers.Serializer):
     id = serializers.CharField()
     label = serializers.CharField()
@@ -606,6 +673,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
     )
+    created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

@@ -44,6 +44,8 @@ import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/cons
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
 import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
   FormFooter,
   PreflightRow,
@@ -597,6 +599,7 @@ export default function GitHubConnectFlow({
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -987,6 +990,7 @@ export default function GitHubConnectFlow({
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const connectable = check.keys ? check.keys.proceed : check.ready;
+  const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -1205,6 +1209,7 @@ export default function GitHubConnectFlow({
           />
         )}
         {found}
+        {showLocalAlk && <RunWithAlk path={alkRepoPath(source?.repository)} />}
       </>
     );
     const ready =
@@ -1319,7 +1324,7 @@ export default function GitHubConnectFlow({
               status: check.status,
               result: check.result,
               error: check.error,
-              readyToSubmit: check.ready,
+              readyToSubmit: readyToConnect,
             }}
             canRun={!!name.trim() && !entryProblem && canConnect}
             blockedReason={
@@ -1334,7 +1339,7 @@ export default function GitHubConnectFlow({
             }}
             readyTitle="Ready to connect"
           />
-          {!check.ready &&
+          {!readyToConnect &&
             check.keys?.proceed &&
             check.keys.unchecked.length > 0 && (
               <KeysNotChecked names={check.keys.unchecked} />
@@ -1429,4 +1434,5 @@ GitHubConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };

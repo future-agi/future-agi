@@ -198,8 +198,8 @@ func raFailingAgentServer(t *testing.T, statusText string) *Server {
 func TestPipelineTaskFailedByAgentStatusTextRedactsURLCredentials(t *testing.T) {
 	cleanText := raStatusPrefix + raCleanURL + raStatusSuffix
 	state, control, _ := raSendTask(t, raFailingAgentServer(t, cleanText), "a2a/helper")
-	if state != TaskStatusFailed || !strings.Contains(control, cleanText) {
-		t.Fatalf("control: task %q with %q; want failed, carrying the agent's text %q unchanged", state, control, cleanText)
+	if state != TaskStatusFailed || !strings.Contains(control, "upstream server error") || strings.Contains(control, cleanText) {
+		t.Fatalf("control: task %q with %q; want failed with fixed upstream server error", state, control)
 	}
 	for _, tc := range raCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,8 +211,8 @@ func TestPipelineTaskFailedByAgentStatusTextRedactsURLCredentials(t *testing.T) 
 			if strings.Contains(body, tc.secret) {
 				t.Errorf("the task leaks the agent's URL credential %s:\n%s", tc.secret, body)
 			}
-			if want := strings.Replace(control, cleanText, models.RedactCredentials(agentText), 1); text != want {
-				t.Errorf("status text\n got %q\nwant %q", text, want)
+			if text != control {
+				t.Errorf("status text\n got %q\nwant %q", text, control)
 			}
 		})
 	}

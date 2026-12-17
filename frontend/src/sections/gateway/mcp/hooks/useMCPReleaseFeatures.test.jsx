@@ -8,7 +8,7 @@ import {
   useStoreConnectorKey,
 } from "../../connectors/hooks/useConnectorCatalog";
 import { useMCPCredentials, useCreateMCPCredential } from "./useMCPCredentials";
-import { releaseFeatures } from "./useMCPReleaseFeatures";
+import { releaseFeatures, releaseShown, releaseSwitchesOff, useMCPReleaseFeatures } from "./useMCPReleaseFeatures";
 
 const { state, api } = vi.hoisted(() => ({
   state: { current: {} },
@@ -239,5 +239,20 @@ describe("c26 runtime restrictions survive W07 composition", () => {
     });
     expect(api.get).not.toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("virtual_servers switch via useMCPReleaseFeatures", () => {
+  it("reports virtualServers disabled and off when features.virtual_servers is false", () => {
+    setFlags(true, true, false);
+    const { result } = renderHook(() => useMCPReleaseFeatures("gw"), {
+      wrapper,
+    });
+    expect(result.current.virtualServers).toBe(false);
+    expect(result.current.off.virtualServers).toBe(true);
+    expect(result.current.shown.virtualServers).toBe(false);
+    expect(releaseSwitchesOff(state.current).virtualServers).toBe(true);
+    expect(releaseShown(state.current).virtualServers).toBe(false);
   });
 });

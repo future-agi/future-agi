@@ -1,5 +1,5 @@
 import { Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import React, { useMemo, useState, useEffect } from "react";

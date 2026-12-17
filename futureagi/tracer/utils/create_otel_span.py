@@ -48,9 +48,11 @@ from tracer.utils.pii_scrubber import (
     PIIScrubError,
     ScrubCache,
     id_token,
+    is_metadata_link_id,
     require_engines,
     scrub_column_source_values,
     scrub_pii_in_id,
+    scrub_pii_in_metadata,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
     scrub_span_attributes,
@@ -73,6 +75,11 @@ _ADAPTER_CONTENT_KEY_PREFIXES = (
     "traceloop.entity.output",
     "traceloop.association.properties",
     "langfuse.",
+)
+_ADAPTER_METADATA_KEY_PREFIXES = (
+    "traceloop.association.properties",
+    "langfuse.observation.metadata",
+    "langfuse.trace.metadata",
 )
 
 
@@ -135,6 +142,16 @@ def _scrub_adapter_value(
     has each item matched under the same path; keys and order are kept. Past
     ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
+        lower = path.lower()
+        if lower in _ADAPTER_METADATA_KEY_PREFIXES:
+            return scrub_pii_in_metadata(value, strict=True, cache=cache)
+        for prefix in _ADAPTER_METADATA_KEY_PREFIXES:
+            dotted = f"{prefix}."
+            if lower.startswith(dotted):
+                meta_suffix = path[len(dotted) :]
+                if is_metadata_link_id(meta_suffix, value):
+                    return value
+                break
         return scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
@@ -336,14 +353,13 @@ def _redaction_settings(
 ) -> dict[str, bool]:
     """Whether each project name of *span_dicts* redacts; empty when none of them
     names a project."""
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
+    # The setting is read per name in the request's workspace, across project
+    # types: any project with the name and redaction on redacts it.
     projects: set[tuple[str, str | None]] = set()
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
+            # A list or dict type could not be hashed; the type does not decide.
             kind: object = span.get("project_type")
             projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:
@@ -580,7 +596,10 @@ def _column_length(field: str) -> int | None:
 def _scrub_whole(field: str, value: object, cache: ScrubCache | None = None) -> object:
     """*value* scrubbed strictly. Text that scrubbing changed is cut to the
     column's length, since a token can be longer than the value it replaces."""
-    scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
+    if field == "metadata":
+        scrubbed = scrub_pii_in_metadata(value, strict=True, cache=cache)
+    else:
+        scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(scrubbed, str) or scrubbed == value:
         return scrubbed
     limit = _column_length(field)
@@ -791,6 +810,17 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     }
 
 
+def _scrub_call_logs_attribute(attributes: dict) -> dict:
+    """Scrub Vapi ``call_logs`` in *attributes* using the voice-call rules."""
+    if "call_logs" not in attributes or attributes["call_logs"] is None:
+        return attributes
+    from tracer.utils.observability_provider import scrub_call_logs
+
+    updated = dict(attributes)
+    updated["call_logs"] = scrub_call_logs(attributes["call_logs"])
+    return updated
+
+
 def _scrub_row_field(
     field: str,
     value: object,
@@ -823,7 +853,8 @@ def _scrub_row_field(
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
-            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            scrubbed = _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            return _scrub_call_logs_attribute(scrubbed)
         if field == "resource_attributes":
             return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
@@ -831,7 +862,7 @@ def _scrub_row_field(
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_keyed_ids(scrubbed, sign)
+        return _scrub_call_logs_attribute(_scrub_keyed_ids(scrubbed, sign))
     return _scrub_whole(field, value, cache)
 
 
@@ -1123,7 +1154,10 @@ def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
         for field in ("name", "input", "output", "metadata", "tags", "error"):
             value = row.get(field)
             if value is not None:
-                scrubbed = scrub_pii_in_value(value, strict=True)
+                if field == "metadata":
+                    scrubbed = scrub_pii_in_metadata(value, strict=True)
+                else:
+                    scrubbed = scrub_pii_in_value(value, strict=True)
                 if field == "name" and isinstance(scrubbed, str) and scrubbed != value:
                     column = cast(models.Field, Trace._meta.get_field("name"))
                     scrubbed = scrubbed[: column.max_length]
@@ -1479,6 +1513,18 @@ def create_single_otel_span(
     pii_settings: dict[str, bool] | None = None,
 ):
     """Store one span. For pre-scrubbed data, pass the first pass's decisions."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    if is_gateway_otel_span(data) and is_gateway_log_storage_off(organization_id):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     parsed_data = prepare_otel_span(
         data, organization_id, user_id, workspace_id, pii_settings=pii_settings
     )
@@ -1493,6 +1539,21 @@ def _admit_single_span(parsed_data: dict) -> None:
 
 def store_otel_span(parsed_data: dict, organization_id: UUID | str):
     """Roll back trace creation too if a changed primary key is refused."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    span_payload = parsed_data.get("observation_span")
+    if is_gateway_otel_span(span_payload) and is_gateway_log_storage_off(
+        organization_id
+    ):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     if not settings.ID_TOKEN_SECRET:
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
@@ -1590,6 +1651,11 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Same filter() call as the name, so one live label row must match both.
+                "labels__deleted": False,
+                # A soft-deleted version or template never resolves.
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -1604,7 +1670,9 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                 req_label = None
                 if prompt_labels_ids:
                     req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids, name=prompt_template_label
+                        id__in=prompt_labels_ids,
+                        name=prompt_template_label,
+                        deleted=False,
                     ).first()
 
                 if req_label:

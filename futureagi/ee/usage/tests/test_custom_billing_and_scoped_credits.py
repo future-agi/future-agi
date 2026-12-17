@@ -633,3 +633,132 @@ class TestSelfHostedScopedCreditsHidden:
         assert svc.scoped_credit_netting_available() is True
         monkeypatch.setattr(svc.apps, "is_installed", lambda name: False)
         assert svc.scoped_credit_netting_available() is False
+
+
+class TestContractStatusAndWindowRefillGuards:
+    @pytest.mark.parametrize(
+        "status",
+        [
+            ContractStatusChoices.PENDING_PAYMENT,
+            ContractStatusChoices.PAUSED,
+            ContractStatusChoices.EXPIRED,
+            ContractStatusChoices.CANCELED,
+        ],
+    )
+    def test_refill_skips_non_active_contract(self, status):
+        from ee.usage.services.scoped_credits import refill_due_monthly_scoped_credits
+
+        org = _make_org(f"Inactive-{status}")
+        now = datetime(2026, 4, 15, 12, 0, tzinfo=UTC)
+        contract = OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key=ContractPlanKeyChoices.CUSTOM,
+            plan_display_name="Custom Plan",
+            status=status,
+        )
+        grant = ScopedCreditGrant.objects.create(
+            organization=org,
+            contract=contract,
+            name="Contract Grant",
+            eligible_categories=["observe"],
+            monthly_amount_usd=Decimal("500.00"),
+            remaining_balance_usd=Decimal("0.00"),
+            active=True,
+        )
+
+        direct = refill_monthly_scoped_credits(grant, now=now)
+        assert direct["refilled"] is False
+        assert direct["reason"] == "contract_inactive"
+        grant.refresh_from_db()
+        assert grant.remaining_balance_usd == Decimal("0.00")
+
+        batch = refill_due_monthly_scoped_credits(now=now)
+        assert not any(
+            r.get("grant_id") == grant.id and r.get("refilled")
+            for r in batch["results"]
+        )
+
+    def test_refill_skips_deleted_and_out_of_window_contracts_and_keeps_independent_grants(
+        self,
+    ):
+        from datetime import date
+
+        from ee.usage.services.scoped_credits import refill_due_monthly_scoped_credits
+
+        org = _make_org("WindowCo")
+        org_other = _make_org("OtherWindowCo")
+        now = datetime(2026, 5, 10, 12, 0, tzinfo=UTC)
+
+        # Future contract window -> contract_out_of_window
+        c_future = OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key=ContractPlanKeyChoices.ENTERPRISE,
+            plan_display_name="Future Enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=date(2026, 6, 1),
+            contract_end_date=date(2027, 5, 31),
+        )
+        g_future = ScopedCreditGrant.objects.create(
+            organization=org,
+            contract=c_future,
+            name="Future Contract Grant",
+            eligible_categories=["observe"],
+            monthly_amount_usd=Decimal("300.00"),
+            remaining_balance_usd=Decimal("0.00"),
+            active=True,
+        )
+        res_future = refill_monthly_scoped_credits(g_future, now=now)
+        assert res_future["refilled"] is False
+        assert res_future["reason"] == "contract_out_of_window"
+
+        # Ended contract -> contract_out_of_window
+        c_ended = OrganizationBillingContract.objects.create(
+            organization=org_other,
+            plan_key=ContractPlanKeyChoices.ENTERPRISE,
+            plan_display_name="Ended Enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=date(2025, 1, 1),
+            contract_end_date=date(2026, 5, 1),
+        )
+        g_ended = ScopedCreditGrant.objects.create(
+            organization=org_other,
+            contract=c_ended,
+            name="Ended Contract Grant",
+            eligible_categories=["observe"],
+            monthly_amount_usd=Decimal("400.00"),
+            remaining_balance_usd=Decimal("0.00"),
+            active=True,
+        )
+        res_ended = refill_monthly_scoped_credits(g_ended, now=now)
+        assert res_ended["refilled"] is False
+        assert res_ended["reason"] == "contract_out_of_window"
+
+        # Independent grant (contract=None) must still refill cleanly in batch.
+        g_indep = ScopedCreditGrant.objects.create(
+            organization=org,
+            contract=None,
+            name="Independent Grant",
+            eligible_categories=["observe"],
+            monthly_amount_usd=Decimal("250.00"),
+            remaining_balance_usd=Decimal("0.00"),
+            active=True,
+        )
+        batch = refill_due_monthly_scoped_credits(now=now)
+        g_indep.refresh_from_db()
+        g_future.refresh_from_db()
+        g_ended.refresh_from_db()
+        assert g_indep.remaining_balance_usd == Decimal("250.00")
+        assert g_future.remaining_balance_usd == Decimal("0.00")
+        assert g_ended.remaining_balance_usd == Decimal("0.00")
+        assert any(
+            r.get("grant_id") == g_indep.id and r.get("refilled")
+            for r in batch["results"]
+        )
+
+        # Soft-deleted active contract -> contract_inactive
+        c_ended.contract_end_date = date(2026, 12, 31)
+        c_ended.deleted = True
+        c_ended.save(update_fields=["contract_end_date", "deleted"])
+        res_del = refill_monthly_scoped_credits(g_ended, now=now)
+        assert res_del["refilled"] is False
+        assert res_del["reason"] == "contract_inactive"

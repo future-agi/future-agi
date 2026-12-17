@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import {
   Button,
   ButtonBase,
@@ -257,6 +257,15 @@ function PersonaRow({ persona }: { persona: PersonaPicker }) {
   const hasSelected =
     Boolean(persona.value) &&
     persona.options.some((opt) => opt.id === persona.value);
+  // Where the list fits: under the field unless the space above is clearly bigger.
+  const [menu, setMenu] = useState({ above: false, maxHeight: 320 });
+  const placeMenu = (event: SyntheticEvent) => {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const below = window.innerHeight - rect.bottom - 16;
+    const above = rect.top - 16;
+    const up = below < 160 && above > below;
+    setMenu({ above: up, maxHeight: Math.min(320, up ? above : below) });
+  };
   return (
     <PlanRow label="Persona" htmlFor="run-persona">
       <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
@@ -267,6 +276,24 @@ function PersonaRow({ persona }: { persona: PersonaPicker }) {
           value={persona.value}
           disabled={persona.disabled}
           onChange={(event) => persona.onChange(event.target.value)}
+          SelectProps={{
+            displayEmpty: true,
+            onOpen: placeMenu,
+            // Open the list beside the field instead of centring it over the select.
+            MenuProps: {
+              anchorOrigin: {
+                vertical: menu.above ? "top" : "bottom",
+                horizontal: "left",
+              },
+              transformOrigin: {
+                vertical: menu.above ? "bottom" : "top",
+                horizontal: "left",
+              },
+              PaperProps: {
+                sx: { maxHeight: menu.maxHeight, mt: menu.above ? -0.5 : 0.5 },
+              },
+            },
+          }}
           inputProps={{
             "aria-label": "Persona",
             "data-testid": "run-persona",

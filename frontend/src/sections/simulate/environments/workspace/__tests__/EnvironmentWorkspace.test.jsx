@@ -1906,11 +1906,11 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-build");
     expect(await screen.findByText("Source failed")).toBeInTheDocument();
     expect(
+      await screen.findByText("Total source size exceeds the build limit."),
+    ).toBeInTheDocument();
+    expect(
       screen.getAllByText("Password-protected PDFs can't be read."),
     ).toHaveLength(1);
-    expect(
-      screen.getByText("Total source size exceeds the build limit."),
-    ).toBeInTheDocument();
   });
 
   it("does not show Awaiting approval on awaiting_source_review when no source review id is present", async () => {

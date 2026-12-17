@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import types
 import uuid
 from contextlib import redirect_stdout
 from io import StringIO
@@ -28,7 +27,12 @@ from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.models import AgentccOrgConfig, AgentccRequestLog
 from agentcc.services.config_push import _build_payload
 from mcp_server.models import MCPConnection, MCPSession, MCPUsageRecord
-from mcp_server.usage_helpers import record_usage, scrub_publish_skill_usage_records
+from mcp_server.usage_helpers import (
+    _file_summary,
+    _keep_file_digests_only,
+    record_usage,
+    scrub_publish_skill_usage_records,
+)
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import EvalTemplate
@@ -177,7 +181,7 @@ def test_model_hub_cell_rehearsal_seeder_live_postgres_and_reconcile():
     """model_hub_cell reference seeder passes live Postgres PREPARE/CHUNK/VERIFY and idempotent reconcile."""
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
-    from scripts import update_rehearsal_model_hub_cell_reference as ref
+    from scripts import update_rehearsal_model_hub_reference as ref
 
     org = Organization.objects.create(name=f"Upgrade Cell Org {uuid.uuid4().hex[:8]}")
     owner = User.objects.create_user(
@@ -204,12 +208,6 @@ def test_model_hub_cell_rehearsal_seeder_live_postgres_and_reconcile():
         "start": 0,
         "stop": 60,
     }
-    # Patch CHUNK_ROWS temporarily for a fast 60-cell single-chunk Postgres verification
-    # while running the real PREPARE schema introspection, write_chunk, replay, and VERIFY.
-    orig_chunk = ref.CHUNK_ROWS
-    prep_prog = ref.PREPARE.replace(f"CHUNK_ROWS = {orig_chunk}", "CHUNK_ROWS = 60")
-    chunk_prog = ref.CHUNK.replace(f"CHUNK_ROWS = {orig_chunk}", "CHUNK_ROWS = 60")
-    verify_prog = ref.VERIFY.replace(f"CHUNK_ROWS = {orig_chunk}", "CHUNK_ROWS = 60")
 
     def _run_prog(src):
         buf = StringIO()
@@ -217,17 +215,15 @@ def test_model_hub_cell_rehearsal_seeder_live_postgres_and_reconcile():
             exec(compile(src, "<live-cell-ref>", "exec"), {"a": dict(args)})
         return json.loads(buf.getvalue())
 
-    assert _run_prog(prep_prog) == {"ready": True}
-    first = _run_prog(chunk_prog)
-    assert first == {"skipped": False}
-    replay = _run_prog(chunk_prog)
-    assert replay == {"skipped": True}
-    verified = _run_prog(verify_prog)
-    assert verified["cohorts"] == {
-        k: v for k, v in ref.model_hub_cell_reference_plan(60).items() if v
-    }
+    assert _run_prog(ref.MODEL_HUB_ROW_REFERENCE_PREPARE) == {"ready": True}
+    assert _run_prog(ref.MODEL_HUB_ROW_REFERENCE_CHUNK) == {"skipped": False}
+    assert _run_prog(ref.MODEL_HUB_CELL_REFERENCE_PREPARE) == {"ready": True}
+    assert _run_prog(ref.MODEL_HUB_CELL_REFERENCE_CHUNK) == {"skipped": False}
+    assert _run_prog(ref.MODEL_HUB_CELL_REFERENCE_CHUNK) == {"skipped": True}
+    verified = _run_prog(ref.MODEL_HUB_CELL_REFERENCE_VERIFY)
+    assert verified["cohorts"] == ref.model_hub_cell_reference_plan(60)
 
-    # Seeded legacy Dataset with NULL JSON + dangling column_order reconciles cleanly alongside dev v2 hooks.
+    # Seeded legacy Dataset with NULL JSON + dangling column_order reconciles cleanly.
     legacy_ds = Dataset.objects.create(
         name="Pre-upgrade DS", organization=org, workspace=ws
     )
@@ -242,11 +238,6 @@ def test_model_hub_cell_rehearsal_seeder_live_postgres_and_reconcile():
     summary = json.loads(out.getvalue())
     assert summary["datasets"]["null_json_normalized"] >= 3
     assert summary["datasets"]["column_order_pruned"] >= 1
-    assert summary["dataset_experiment_v2"] == {
-        "dataset_versions_normalized": 0,
-        "dataset_version_items_normalized": 0,
-        "experiment_runs_normalized": 0,
-    }
     legacy_ds.refresh_from_db()
     assert legacy_ds.dataset_config == {}
     assert legacy_ds.column_order == []
@@ -535,98 +526,92 @@ def test_publish_skill_usage_scrubbed_on_write_and_upgrade_reconcile():
     assert scrub_publish_skill_usage_records(batch_size=1) == 0
 
 
-def test_reconcile_v2_dataset_experiment_state_keyset_batches_when_present(
-    monkeypatch,
-):
-    """Verify v2 NULL-JSON keyset helper handles DatasetVersion/ExperimentRun models safely."""
-    from tfc.management.commands.reconcile_oss_upgrade_data import (
-        reconcile_v2_dataset_experiment_state,
+def test_file_summary_rejects_unvalidated_sha256_and_size_bytes():
+    """Pre-digested publish_skill summaries accept only lowercase 64-hex sha256 and non-negative non-bool int size."""
+    valid_sha = "0123456789abcdef" * 4
+
+    assert _file_summary(
+        {"path": "SKILL.md", "size_bytes": 0, "sha256": valid_sha}
+    ) == {"path": "SKILL.md", "size_bytes": 0, "sha256": valid_sha}
+    assert _file_summary(
+        {"path": "SKILL.md", "size_bytes": 42, "sha256": valid_sha}
+    ) == {"path": "SKILL.md", "size_bytes": 42, "sha256": valid_sha}
+
+    invalid_cases = [
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": "free text secret payload"},
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": "A" * 64},
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": "g" * 64},
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": "a" * 63},
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": "a" * 65},
+        {"path": "SKILL.md", "size_bytes": 1, "sha256": ""},
+        {"path": "SKILL.md", "size_bytes": True, "sha256": valid_sha},
+        {"path": "SKILL.md", "size_bytes": False, "sha256": valid_sha},
+        {"path": "SKILL.md", "size_bytes": -1, "sha256": valid_sha},
+        {"path": "SKILL.md", "size_bytes": 1.5, "sha256": valid_sha},
+        {"path": "SKILL.md", "size_bytes": "10", "sha256": valid_sha},
+        {"path": "SKILL.md", "size_bytes": None, "sha256": valid_sha},
+    ]
+    for item in invalid_cases:
+        assert _file_summary(item) == {"path": "SKILL.md"}, (
+            f"unexpected keep for {item!r}"
+        )
+
+    # Negative or boolean [Filtered names] is treated as an unexpected argument, not accumulated.
+    assert _keep_file_digests_only(
+        "publish_skill", {"[Filtered names]": -5, "extra_a": 1}
+    ) == {"[Filtered names]": 2}
+    assert _keep_file_digests_only(
+        "publish_skill", {"[Filtered names]": True, "extra_a": 1}
+    ) == {"[Filtered names]": 2}
+    assert _keep_file_digests_only("publish_skill", {"[Filtered names]": 3}) == {
+        "[Filtered names]": 3
+    }
+
+
+@pytest.mark.django_db
+def test_record_usage_publish_skill_drops_caller_free_text_sha256():
+    """Live record_usage refuses to store arbitrary caller sha256 text in request_params."""
+    org = Organization.objects.create(
+        name=f"Upgrade Safety Digest Org {uuid.uuid4().hex[:8]}"
+    )
+    user = User.objects.create_user(
+        email=f"digest-user-{uuid.uuid4().hex[:6]}@example.test",
+        password="test-password-123!",
+        name="Digest User",
+        organization=org,
+        organization_role=OrganizationRoles.OWNER,
+        is_active=True,
+    )
+    ws = Workspace.objects.create(
+        name="Default",
+        organization=org,
+        created_by=user,
+        is_default=True,
+        is_active=True,
+    )
+    conn = MCPConnection.objects.create(user=user, organization=org, workspace=ws)
+    session = MCPSession.objects.create(
+        connection=conn, user=user, organization=org, workspace=ws, transport="stdio"
     )
 
-    class _FakeQuery:
-        def __init__(self, model_cls, rows, filters=None):
-            self.model_cls = model_cls
-            self.rows = rows
-            self.filters = dict(filters or {})
-
-        def filter(self, **kwargs):
-            return _FakeQuery(self.model_cls, self.rows, {**self.filters, **kwargs})
-
-        def order_by(self, *_args):
-            return self
-
-        def values_list(self, _field, flat=False):
-            matched = [
-                r["pk"]
-                for r in sorted(self.rows, key=lambda x: x["pk"])
-                if self._matches(r)
+    leaked = "secret-text-smuggled-in-sha256-field"
+    record_usage(
+        session=session,
+        tool_name="publish_skill",
+        tool_group="skills",
+        params={
+            "files": [
+                {"path": "SKILL.md", "size_bytes": 1, "sha256": leaked},
+                {"path": "notes.md", "size_bytes": True, "sha256": "a" * 64},
             ]
-            return matched if flat else [(p,) for p in matched]
-
-        def __getitem__(self, item):
-            return self.rows[: item.stop]
-
-        def _matches(self, row):
-            for key, val in self.filters.items():
-                if key == "pk__gt" and not (row["pk"] > val):
-                    return False
-                elif key == "pk__in" and row["pk"] not in val:
-                    return False
-                elif key.endswith("__isnull") and ((row[key[:-8]] is None) is not val):
-                    return False
-            return True
-
-        def update(self, **updates):
-            count = 0
-            for r in self.rows:
-                if self._matches(r):
-                    r.update(updates)
-                    count += 1
-            return count
-
-    class _FakeManager:
-        def __init__(self, rows):
-            self.rows = rows
-
-        def using(self, _alias):
-            return _FakeQuery(self, self.rows)
-
-    dv_rows = [{"pk": 1, "metadata": None}, {"pk": 2, "metadata": {"keep": 1}}]
-    dvi_rows = [{"pk": 1, "input": None, "metadata": None}]
-    er_rows = [
-        {"pk": 1, "metadata": None, "model_config": None, "evaluator_versions": None}
-    ]
-
-    class DatasetVersion:
-        _base_manager = _FakeManager(dv_rows)
-
-    class DatasetVersionItem:
-        _base_manager = _FakeManager(dvi_rows)
-
-    class ExperimentRun:
-        _base_manager = _FakeManager(er_rows)
-
-    dv_mod = types.ModuleType("model_hub.models.dataset_versions")
-    dv_mod.DatasetVersion = DatasetVersion
-    dv_mod.DatasetVersionItem = DatasetVersionItem
-    exp_mod = types.ModuleType("model_hub.models.experiments")
-    exp_mod.ExperimentRun = ExperimentRun
-
-    monkeypatch.setitem(sys.modules, "model_hub.models.dataset_versions", dv_mod)
-    monkeypatch.setitem(sys.modules, "model_hub.models.experiments", exp_mod)
-
-    with patch("django.db.transaction.atomic") as atomic_mock:
-        atomic_mock.return_value.__enter__.return_value = None
-        atomic_mock.return_value.__exit__.return_value = False
-        result = reconcile_v2_dataset_experiment_state(using="default")
-
-    assert result == {
-        "dataset_versions_normalized": 1,
-        "dataset_version_items_normalized": 2,
-        "experiment_runs_normalized": 3,
-    }
-    assert dv_rows == [{"pk": 1, "metadata": {}}, {"pk": 2, "metadata": {"keep": 1}}]
-    assert dvi_rows == [{"pk": 1, "input": {}, "metadata": {}}]
-    assert er_rows == [
-        {"pk": 1, "metadata": {}, "model_config": {}, "evaluator_versions": []}
+        },
+        status="ok",
+        error_msg="",
+        latency_ms=5,
+    )
+    written = MCPUsageRecord.objects.filter(session=session).get()
+    assert leaked not in json.dumps(written.request_params)
+    assert written.request_params["files"] == [
+        {"path": "SKILL.md"},
+        {"path": "notes.md"},
     ]

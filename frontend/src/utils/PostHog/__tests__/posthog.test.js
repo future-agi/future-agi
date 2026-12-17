@@ -68,6 +68,13 @@ describe("PostHog replay route policy", () => {
     },
   );
 
+  it("pins session_recording.recordBody to false", async () => {
+    await initAt("/dashboard/develop");
+    expect(mocks.posthog.init.mock.calls[0][1].session_recording.recordBody).toBe(
+      false,
+    );
+  });
+
   it("stops on entry to authentication pages", async () => {
     const navigate = await initAt("/dashboard/develop");
     expect(recordingDisabled()).toBe(false);
@@ -140,6 +147,7 @@ describe("PostHog replay masking", () => {
     // No maskTextSelector or blockSelector: a project-level setting still applies.
     expect(config.session_recording).toEqual({
       maskAllInputs: false,
+      recordBody: false,
       maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
       maskInputFn: policy.maskReplayInput,
       maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,

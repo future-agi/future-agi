@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import collections
 import contextlib
+import copy
 import io
 import runpy
 import subprocess
@@ -12,9 +13,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from scripts import rehearse_update_compatibility as rehearsal
-from scripts import update_rehearsal_model_hub_cell_reference as reference
+from scripts import update_rehearsal_model_hub_reference as reference
 from scripts import update_rehearsal_shipping as shipping
 
 CONTEXT = {
@@ -24,7 +26,7 @@ CONTEXT = {
 }
 
 
-def rows_program(program=reference.ROWS):
+def rows_program(program=reference.MODEL_HUB_REFERENCE_ROWS):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "rows.py"
         path.write_text(program, encoding="utf-8")
@@ -47,27 +49,54 @@ class ReferenceTransport:
                 }
             }
         )
-        self.prepared = False
-        self.committed = set()
+        self.prepared = set()
+        self.committed = {"row": set(), "cell": set()}
         self.interrupt = None
         self.corrupt = False
 
     def app_python(self, program, arguments):
-        self.calls.append((program, arguments))
-        if program == reference.PREPARE:
-            self.prepared = True
+        self.calls.append((program, dict(arguments)))
+        row_prepare = shipping.DJANGO_PREFIX + reference.MODEL_HUB_ROW_REFERENCE_PREPARE
+        row_chunk = shipping.DJANGO_PREFIX + reference.MODEL_HUB_ROW_REFERENCE_CHUNK
+        row_verify = shipping.DJANGO_PREFIX + reference.MODEL_HUB_ROW_REFERENCE_VERIFY
+        cell_prepare = (
+            shipping.DJANGO_PREFIX + reference.MODEL_HUB_CELL_REFERENCE_PREPARE
+        )
+        cell_chunk = shipping.DJANGO_PREFIX + reference.MODEL_HUB_CELL_REFERENCE_CHUNK
+        cell_verify = shipping.DJANGO_PREFIX + reference.MODEL_HUB_CELL_REFERENCE_VERIFY
+
+        if program == row_prepare:
+            self.prepared.add("row")
             return {"ready": True}
-        assert self.prepared
+        if program == cell_prepare:
+            assert "row" in self.prepared
+            self.prepared.add("cell")
+            return {"ready": True}
         start, stop = arguments["start"], arguments["stop"]
-        if program == reference.CHUNK:
+        if program == row_chunk:
+            assert "row" in self.prepared
+            skipped = start in self.committed["row"]
+            self.committed["row"].add(start)
+            return {"skipped": skipped}
+        if program == row_verify:
+            assert start in self.committed["row"]
+            hi = reference.model_hub_row_reference_plan(stop)
+            lo = reference.model_hub_row_reference_plan(start)
+            return {
+                "cohorts": {
+                    k: hi[k] - lo.get(k, 0) for k in hi if hi[k] - lo.get(k, 0) > 0
+                }
+            }
+        if program == cell_chunk:
+            assert "cell" in self.prepared
             if start == self.interrupt:
                 raise RuntimeError("synthetic interrupted transaction")
-            skipped = start in self.committed
-            self.committed.add(start)
+            skipped = start in self.committed["cell"]
+            self.committed["cell"].add(start)
             return {"skipped": skipped}
-        assert program == reference.VERIFY and start in self.committed
+        assert program == cell_verify and start in self.committed["cell"]
         counts = collections.Counter(
-            reference.cell_cohort(ordinal) for ordinal in range(start, stop)
+            reference.model_hub_cell_cohort(ordinal) for ordinal in range(start, stop)
         )
         if self.corrupt and start == 0:
             counts["pass"] -= 1
@@ -75,113 +104,204 @@ class ReferenceTransport:
 
 
 class ModelHubCellReferenceTests(unittest.TestCase):
+    def _driver(self):
+        transport = ReferenceTransport()
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.corpus = transport.corpus
+        driver.witnesses = transport.witnesses
+        driver.app_python = transport.app_python
+        return driver, transport
+
     def test_payloads_produce_deterministic_valid_cells_and_parents(self):
         program = rows_program()
-        roots = program["roots"]()
-        self.assertEqual(len(roots["Dataset"]), 1)
-        self.assertEqual(len(roots["Column"]), reference.COLUMNS_PER_DATASET)
-        dataset = roots["Dataset"][0]
-        columns = {c["id"]: c for c in roots["Column"]}
+        dataset = program["root_dataset"]()["Dataset"][0]
+        columns_list = program["root_columns"]()["Column"]
         self.assertEqual(
-            set(dataset) - {"organization_id", "workspace_id", "user_id"}
-            | {"organization", "workspace", "user"},
-            set(reference.DATASET_FIELDS),
+            len(columns_list), reference.MODEL_HUB_CELL_COLUMNS_PER_DATASET
         )
-        for col in roots["Column"]:
+        columns = {c["id"]: c for c in columns_list}
+        for col in columns_list:
             self.assertEqual(
                 set(col) - {"dataset_id"} | {"dataset"},
-                set(reference.COLUMN_FIELDS),
+                set(reference._MODEL_HUB_SOURCE_FIELDS["Column"]),
             )
             self.assertEqual(col["dataset_id"], dataset["id"])
 
-        chunk = program["payloads"](0, reference.CHUNK_ROWS)
-        expected_rows = reference.CHUNK_ROWS // reference.COLUMNS_PER_DATASET
-        self.assertEqual(len(chunk["Row"]), expected_rows)
-        self.assertEqual(len(chunk["Cell"]), reference.CHUNK_ROWS)
-        row_ids = {r["id"] for r in chunk["Row"]}
-        for cell in chunk["Cell"]:
+        row_chunk = program["row_payloads"](0, reference.MODEL_HUB_REFERENCE_CHUNK_ROWS)
+        row_ids = {r["id"] for r in row_chunk["Row"]}
+        cell_chunk = program["cell_payloads"](
+            0, reference.MODEL_HUB_REFERENCE_CHUNK_ROWS
+        )
+        self.assertEqual(
+            len(cell_chunk["Cell"]), reference.MODEL_HUB_REFERENCE_CHUNK_ROWS
+        )
+        for cell in cell_chunk["Cell"]:
             self.assertIn(cell["row_id"], row_ids)
             self.assertIn(cell["column_id"], columns)
             self.assertEqual(cell["dataset_id"], dataset["id"])
             self.assertEqual(
                 set(cell) - {"dataset_id", "column_id", "row_id"}
                 | {"dataset", "column", "row"},
-                set(reference.CELL_FIELDS),
+                set(reference._MODEL_HUB_SOURCE_FIELDS["Cell"]),
             )
         # Re-evaluating is completely deterministic.
         self.assertEqual(
-            program["payloads"](0, 40),
-            program["payloads"](0, 40),
+            program["cell_payloads"](0, 40),
+            program["cell_payloads"](0, 40),
         )
 
     def test_plan_counts_cycles_and_tails(self):
         for total in (100000, 100007, 100063):
             expected = collections.Counter(
-                reference.cell_cohort(ordinal) for ordinal in range(total)
+                reference.model_hub_cell_cohort(ordinal) for ordinal in range(total)
             )
-            for name in reference.COHORTS:
-                expected.setdefault(name, 0)
             self.assertEqual(
-                reference.model_hub_cell_reference_plan(total), dict(expected)
+                reference.model_hub_cell_reference_plan(total),
+                {k: v for k, v in expected.items() if v},
             )
 
-    def test_container_programs_compile_cleanly(self):
-        for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
+    def test_container_programs_compile_cleanly_and_verify_is_read_only(self):
+        for program in (
+            reference.MODEL_HUB_CELL_REFERENCE_PREPARE,
+            reference.MODEL_HUB_CELL_REFERENCE_CHUNK,
+            reference.MODEL_HUB_CELL_REFERENCE_VERIFY,
+        ):
             compile(
                 shipping.DJANGO_PREFIX + program,
                 "<model-hub-cell-product-operation>",
                 "exec",
             )
-        self.assertIn("mapped == columns", reference.PREPARE)
-        self.assertIn("SET TRANSACTION READ ONLY", reference.VERIFY)
-
-    def seed(self, driver, rows=100000):
-        reference.seed_model_hub_cell_reference(
-            driver, rows, prefix="", producer=rehearsal
+        self.assertIn(
+            "SET TRANSACTION READ ONLY", reference.MODEL_HUB_CELL_REFERENCE_VERIFY
         )
+        verify_tail = reference.MODEL_HUB_CELL_REFERENCE_VERIFY[
+            len(reference._MODEL_HUB_REFERENCE_COMMON) :
+        ]
+        self.assertIn("with transaction.atomic():\n    read_only()", verify_tail)
+        for token in (
+            "write_chunk(",
+            "bulk_create",
+            "bulk_update",
+            ".save(",
+            ".create(",
+            ".update(",
+            ".delete(",
+        ):
+            self.assertNotIn(token, verify_tail)
 
     def test_registered_scale_prepares_seeds_verifies_and_rechecks_idempotently(self):
-        driver = ReferenceTransport()
-        self.seed(driver, 100010)
-        self.assertEqual(
-            [program for program, _ in driver.calls],
-            [reference.PREPARE] + [reference.CHUNK] * 41 + [reference.VERIFY] * 41,
+        driver, transport = self._driver()
+        entry = next(
+            r
+            for r in rehearsal.load_high_volume_registry()
+            if r["database"] == "postgres" and r.get("table") == "model_hub_cell"
         )
+        driver.seed_reference_table(copy.deepcopy(entry), 100010)
+        ops = driver.corpus["reference_seed_operations"]
         self.assertEqual(
-            driver.corpus["reference_seed_operations"][0]["cohorts"],
+            [op["table"] for op in ops], ["model_hub_row", "model_hub_cell"]
+        )
+        self.assertEqual(ops[1]["chunks"], 41)
+        self.assertEqual(
+            ops[1]["cohorts"],
             reference.model_hub_cell_reference_plan(100010),
         )
         # Second seed call at the same scale only re-verifies.
-        driver.calls.clear()
-        self.seed(driver, 100010)
+        transport.calls.clear()
+        driver.seed_model_hub_cell_reference(100010)
+        self.assertEqual(len(transport.calls), 41)
+        self.assertTrue(
+            all(
+                prog
+                == shipping.DJANGO_PREFIX + reference.MODEL_HUB_CELL_REFERENCE_VERIFY
+                for prog, _ in transport.calls
+            )
+        )
         self.assertEqual(
-            [program for program, _ in driver.calls], [reference.VERIFY] * 41
+            driver.verify_model_hub_cell_reference(),
+            reference.model_hub_cell_reference_plan(100010),
         )
 
     def test_interrupted_seed_and_corrupt_verification_refuse_and_recover(self):
-        driver = ReferenceTransport()
-        driver.interrupt = 2500
+        driver, transport = self._driver()
+        driver.seed_model_hub_row_reference(100000)
+        transport.interrupt = 2500
         with self.assertRaisesRegex(RuntimeError, "interrupted transaction"):
-            self.seed(driver)
-        self.assertEqual(driver.committed, {0})
-        self.assertFalse(driver.corpus)
-        driver.interrupt = None
-        driver.corrupt = True
+            driver.seed_model_hub_cell_reference(100000)
+        self.assertEqual(transport.committed["cell"], {0})
+        self.assertEqual(
+            [op["table"] for op in driver.corpus["reference_seed_operations"]],
+            ["model_hub_row"],
+        )
+        transport.interrupt = None
+        transport.corrupt = True
         with self.assertRaisesRegex(
             rehearsal.ManualRelease, "high_volume_reference_unavailable"
         ):
-            self.seed(driver)
-        self.assertFalse(driver.corpus)
-        driver.corrupt = False
-        self.seed(driver)
-        self.assertEqual(len(driver.committed), 40)
+            driver.seed_model_hub_cell_reference(100000)
+        transport.corrupt = False
+        driver.seed_model_hub_cell_reference(100000)
+        self.assertEqual(len(transport.committed["cell"]), 40)
         self.assertEqual(
-            driver.corpus["reference_seed_operations"][0]["counts"],
+            driver.corpus["reference_seed_operations"][-1]["counts"],
             {"model_hub_cell": 100000},
         )
 
+    def test_cell_dispatch_requires_parent_row_and_never_writes_measured_tables(self):
+        registry = rehearsal.load_high_volume_registry()
+        entries = tuple(
+            next(
+                r
+                for r in registry
+                if r["database"] == "postgres" and r.get("table") == t
+            )
+            for t in (
+                "model_hub_cell",
+                "model_hub_score",
+                "model_hub_queueitem",
+                "model_hub_row",
+            )
+        )
+        # Registry orders Cell before Row; pre-seeding Row keeps Row unmutated once measured.
+        writes = {
+            "seed_model_hub_row_reference": {"model_hub_row"},
+            "seed_model_hub_cell_reference": {"model_hub_cell"},
+            "seed_model_hub_queueitem_reference": {"model_hub_queueitem"},
+            "seed_model_hub_score_reference": {"model_hub_score"},
+        }
+        driver = object.__new__(shipping.ShippingRehearsal)
+        measured, seeded = [], set()
+
+        def make_seed(name):
+            def seed(rows):
+                if name in seeded:
+                    return
+                seeded.add(name)
+                touched = writes[name] & set(measured)
+                if touched:
+                    raise AssertionError(
+                        name + " wrote measured " + ",".join(sorted(touched))
+                    )
+
+            return seed
+
+        for name in writes:
+            setattr(driver, name, make_seed(name))
+
+        def measure(entry):
+            measured.append(entry["table"])
+            return dict(
+                engine="postgres",
+                table="public." + entry["table"],
+                rows=100000,
+                bytes=1,
+            )
+
+        rehearsal.seed_reference_tables(entries, driver.seed_reference_table, measure)
+        self.assertEqual(measured, [r["table"] for r in entries])
+
     def test_invalid_scale_or_dispatch_mismatch_raises_manual_release(self):
-        driver = ReferenceTransport()
+        driver, transport = self._driver()
         for bad_rows in (True, 99999, 100000001):
             with (
                 self.subTest(rows=bad_rows),
@@ -189,16 +309,18 @@ class ModelHubCellReferenceTests(unittest.TestCase):
                     rehearsal.ManualRelease, "high_volume_reference_unavailable"
                 ),
             ):
-                self.seed(driver, bad_rows)
-        del driver.witnesses.namespaces["source"]["headers"]["X-Workspace-Id"]
+                driver.seed_model_hub_cell_reference(bad_rows)
+        # Missing parent Row raises ManualRelease before any container call.
         with self.assertRaisesRegex(
             rehearsal.ManualRelease, "high_volume_reference_unavailable"
         ):
-            self.seed(driver)
-        self.assertEqual(driver.calls, [])
+            driver.seed_model_hub_cell_reference(100000)
+        self.assertEqual(transport.calls, [])
 
         # ShippingRehearsal refuses clickhouse or mismatched table/model entries.
         ship_driver = object.__new__(shipping.ShippingRehearsal)
+        ship_driver.seed_model_hub_row_reference = mock.Mock()
+        ship_driver.seed_model_hub_cell_reference = mock.Mock()
         entry = {
             "database": "postgres",
             "app_label": "model_hub",
@@ -223,10 +345,10 @@ class ModelHubCellReferenceTests(unittest.TestCase):
 
         base_fields = {"created_at", "updated_at", "deleted", "deleted_at"}
         expected = {
-            "Dataset": set(reference.DATASET_FIELDS) - base_fields,
-            "Column": set(reference.COLUMN_FIELDS) - base_fields,
-            "Row": set(reference.ROW_FIELDS) - base_fields,
-            "Cell": set(reference.CELL_FIELDS) - base_fields,
+            "Dataset": set(reference._MODEL_HUB_SOURCE_FIELDS["Dataset"]) - base_fields,
+            "Column": set(reference._MODEL_HUB_SOURCE_FIELDS["Column"]) - base_fields,
+            "Row": set(reference._MODEL_HUB_SOURCE_FIELDS["Row"]) - base_fields,
+            "Cell": set(reference._MODEL_HUB_SOURCE_FIELDS["Cell"]) - base_fields,
         }
         for revision in REVISIONS + ("HEAD",):
             raw = subprocess.check_output(
@@ -260,7 +382,7 @@ class ModelHubCellReferenceTests(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             ns = rows_program()
         self.assertEqual(output.getvalue(), "")
-        self.assertIn("payloads", ns)
+        self.assertIn("cell_payloads", ns)
 
 
 if __name__ == "__main__":

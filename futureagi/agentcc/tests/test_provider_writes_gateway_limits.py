@@ -12,12 +12,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.serializers.provider_credential import (
+    AgentccProviderCredentialCreateSerializer,
+    AgentccProviderCredentialUpdateSerializer,
     changes_destination,
     new_credentials_error,
 )
@@ -28,6 +31,7 @@ from agentcc.services.config_push import (
     OrgConfigRejected,
     OrgPayloadUnbuildable,
     _assemble_providers,
+    clear_last_bulk_sync,
     measure_org_payload,
     org_left_out_of_last_bulk,
     push_org_config,
@@ -89,9 +93,9 @@ def dns(provider_dns):
 def no_bulk_record():
     # The record of the last bulk sync is kept in the cache, which outlives
     # one test.
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 def _credential(org, credentials=None, **fields):
@@ -563,6 +567,24 @@ class TestTextThatIsNotValidUtf8:
         push.assert_not_called()
         cred.refresh_from_db()
         assert cred.extra_config == {}
+
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [
+            AgentccProviderCredentialCreateSerializer,
+            AgentccProviderCredentialUpdateSerializer,
+        ],
+    )
+    def test_extra_config_checks_utf8_before_the_secret_check(self, serializer_class):
+        bad = {"api_key\ud800": "x"}
+
+        with pytest.raises(ValidationError) as caught:
+            serializer_class().validate_extra_config(bad)
+
+        message = str(caught.value.detail[0])
+        assert "not valid UTF-8" in message
+        assert "cannot hold a key" not in message
+        assert "\ud800" not in message
 
     def test_update_config_refuses_it_with_a_fixed_message(
         self, auth_client, organization

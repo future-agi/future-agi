@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import React from "react";
 import AddedEvaluationCard from "../Common/AddEvaluation/AddedEvaluationCard";
 import { camelCaseToTitleCase } from "src/utils/utils";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const PromptEvaluationListPage = ({
   evalsConfigs,
@@ -55,7 +56,7 @@ const PromptEvaluationListPage = ({
                 .join(", ")}
               model={""}
               name={eachUserEval?.name}
-              description={eachUserEval?.description}
+              description={displayEvalDescription(eachUserEval)}
               viewConfig={{ checkbox: false, run: false }}
               onRemove={() => {
                 if (handleLabelsAdd) handleLabelsAdd(null);

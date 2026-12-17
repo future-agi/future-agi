@@ -136,32 +136,50 @@ jobs:
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
       - name: Resolve landed base
         id: landed
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/github-script@v7
         with:
           retries: 3
           result-encoding: string
           script: |
-            const { head_sha, base_ref } = context.payload.merge_group;
-            const branchPrefix = 'refs/heads/';
-            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
-              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            const commitSha = /^[0-9a-f]{40}$/;
+            const { merge_group: group, pull_request: pr } = context.payload;
+            let basehead;
+            if (group) {
+              const { head_sha, base_ref } = group;
+              const branchPrefix = 'refs/heads/';
+              if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+                throw new Error(`Invalid merge group target ref: ${base_ref}`);
+              }
+              // merge_group.base_sha is the entry ahead in the queue, which may itself carry
+              // unlanded contract changes; relevance is decided against what has landed.
+              const branch = base_ref.slice(branchPrefix.length);
+              basehead = `${branch}...${head_sha}`;
+            } else if (pr) {
+              const base = pr.base?.sha;
+              const head = pr.head?.sha;
+              if (!commitSha.test(base ?? '') || !commitSha.test(head ?? '')) {
+                throw new Error('Invalid pull request base or head SHA');
+              }
+              // Compare against the merge base so contract files that landed on the
+              // target branch after this PR branched do not count as this PR's changes.
+              basehead = `${base}...${head}`;
+            } else {
+              throw new Error('Expected a merge_group or pull_request event');
             }
-            // merge_group.base_sha is the entry ahead in the queue, which may itself carry
-            // unlanded contract changes; relevance is decided against what has landed.
-            const branch = base_ref.slice(branchPrefix.length);
             const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
-              ...context.repo, basehead: `${branch}...${head_sha}`,
+              ...context.repo, basehead, per_page: 1,
             });
             const landedBase = comparison.merge_base_commit?.sha;
-            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (!landedBase) throw new Error('Cannot resolve landed base');
+            if (!commitSha.test(landedBase)) throw new Error(`Invalid landed base: ${landedBase}`);
             // A head already on the target has no diff; do not report a passing path-filter skip.
-            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            if (group && landedBase === group.head_sha) throw new Error('Empty merge group: head already landed on target branch');
             return landedBase;
       - name: Select contract checks
         id: filter
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          BASE_SHA: ${{ steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
@@ -268,7 +286,7 @@ jobs:
         id: strict
         if: steps.filter.outputs.contracts == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          BASE_SHA: ${{ steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -488,7 +506,7 @@ jobs:
       swagger_stale: ${{ steps.swagger.outputs.stale }}
     services:
       postgres:
-        image: postgres:15
+        image: mirror.gcr.io/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -501,7 +519,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 16379:6379
         options: >-
@@ -580,7 +598,7 @@ jobs:
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
             -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
-            clickhouse/clickhouse-server:25.3-alpine
+            mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
 
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then
