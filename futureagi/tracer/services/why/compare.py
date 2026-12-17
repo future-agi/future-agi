@@ -509,6 +509,17 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     rows = [row for row in read if not row["session_row"]]
     if skipped and not rows:
         raise SessionsOnly
+    found = summarise(metric, rows, candidate["kind"], dims)
+    found["skipped_session_rows"] = skipped
+    return found
+
+
+def summarise(metric, rows, kind, dims) -> dict:
+    """``compare``'s result, but ``skipped_session_rows``, from cells already
+    read: each row one cell of a UTC ``day``, ``had`` (whether its items ran
+    the change), ``member`` (whether they are in either group at all) and the
+    levels of ``dims``, with the SUMS of its traces and items. A topic's
+    comparison builds such cells from its sessions (``topic_compare``)."""
     members = [row for row in rows if row["member"]]
     days = _same_days(members)
     kept = [row for row in members if _day(row) in days] if days else members
@@ -550,8 +561,10 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
             p = p_value(tested["gap"], tested["ci_with"], tested["ci_without"])
             got["ci"], other["ci"] = tested["ci_with"], tested["ci_without"]
         also_moved = _also_moved(metric, sums)
-        grid = interaction_grid(candidate["kind"], kept, dims)
-        ran = side_sets(candidate["kind"], kept, sums)
+        grid = interaction_grid(kind, kept, dims)
+        # Cells built from sessions carry no sets per trace.
+        if "side_levels" in kept[0]:
+            ran = side_sets(kind, kept, sums)
     return {
         "with": got,
         "without": other,
@@ -565,5 +578,4 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         "sides": ran,
         "days": len(days),
         "unit": UNIT,
-        "skipped_session_rows": skipped,
     }

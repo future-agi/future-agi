@@ -1,0 +1,324 @@
+"""A topic's measure compared with and without a change over the topic's own
+sessions: the prompt version and the model each session ran split the topic
+on the same days, sessions that recorded neither count only in the whole,
+other topics are never read, the other lane is gridded and balanced on, a
+percentile is not compared, and a topic explanation whose drop follows a
+prompt version names that version as its cause."""
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.models.why import WhyExplanation
+from tracer.services.why import (
+    change_points,
+    explanations,
+    lanes,
+    topic_compare,
+    topic_series,
+)
+
+pytestmark = pytest.mark.django_db
+
+DAY = datetime(2026, 11, 1, tzinfo=UTC)
+DAYS = 14
+# The prompt version lands two hours before the seventh day.
+ONSET = DAY + timedelta(days=7)
+LANDED = ONSET - timedelta(hours=2)
+END = DAY + timedelta(days=DAYS)
+PER_DAY = 40
+
+
+def _fact(project, topic, at, outcome, attrs, cost=0.01):
+    unit_id = str(uuid4())
+    fact = TopicSessionFact.no_workspace_objects.create(
+        project=project,
+        unit_id=unit_id,
+        started_at=at,
+        outcome=outcome,
+        attrs=attrs,
+        metrics={"cost_usd": cost},
+    )
+    TopicAssignment.no_workspace_objects.create(
+        project=project,
+        lens="want",
+        fact=fact,
+        unit_id=unit_id,
+        started_at=at,
+        topic=topic,
+    )
+
+
+@pytest.fixture
+def story(observe_project, organization, user, workspace):
+    """A topic whose resolution rate drops from about 91% to about 61% on
+    the day prompt v2 reaches three in four of its sessions: on the same
+    days v2 resolves half of them and v1 nine in ten or all, and both models
+    resolve alike. Another topic and a session with no version are there
+    too."""
+    project = observe_project
+    TopicConfig.no_workspace_objects.create(
+        project=project, status="live", enabled=True
+    )
+    refunds, other = (
+        Topic.no_workspace_objects.create(project=project, lens="want", name=name)
+        for name in ("Refunds", "Charges")
+    )
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=workspace, created_by=user
+    )
+    old, new = (
+        PromptVersion.objects.create(original_template=template, template_version=v)
+        for v in ("v1", "v2")
+    )
+    for day in range(DAYS):
+        for i in range(PER_DAY):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            on_new = day >= 7 and i < 30
+            if on_new:
+                resolved = i % 2 == 0
+            elif day >= 7:
+                resolved = i != 39 or day % 2 == 1
+            else:
+                resolved = i % 10 != 0 or (day % 2 == 1 and i == 0)
+            attrs = {
+                "prompt_version": "v2" if on_new else "v1",
+                "model": "gpt-5.1-mini" if i % 4 < 2 else "claude-haiku-5-5",
+            }
+            outcome = "resolved" if resolved else "unresolved"
+            _fact(project, refunds, at, outcome, attrs, cost=0.02 if on_new else 0.01)
+        # Another topic's sessions on v2 all fail; none is read.
+        later = DAY + timedelta(days=day)
+        _fact(project, other, later, "unresolved", {"prompt_version": "v2"})
+    # A session with no prompt version: in the whole, in neither group.
+    _fact(project, refunds, ONSET + timedelta(hours=3), "resolved", {})
+    metric = topic_series.resolve(
+        project,
+        {
+            "type": topic_series.TYPE,
+            "id": "resolution_rate",
+            "topic_id": str(refunds.pk),
+            "lens": "want",
+        },
+    )
+    return {"project": project, "metric": metric, "old": old, "new": new}
+
+
+def _prompt_event(version):
+    return lanes.event(
+        "prompt",
+        str(version.id),
+        LANDED,
+        "Support v2",
+        "from Prompts",
+        str(version.id),
+        ramp=[{"t": LANDED, "share": 0.75}],
+    )
+
+
+def _model_event():
+    return lanes.event(
+        "model",
+        "anthropic/claude-haiku-5-5",
+        LANDED,
+        "anthropic/claude-haiku-5-5",
+        "from span model and provider",
+        "anthropic/claude-haiku-5-5",
+        ramp=[{"t": LANDED, "share": 0.5}],
+    )
+
+
+def test_a_prompt_version_splits_the_topics_sessions_on_the_same_days(story):
+    found = topic_compare.compare_change(
+        story["project"],
+        story["metric"],
+        DAY,
+        END,
+        _prompt_event(story["new"]),
+        [str(story["old"].id)],
+    )
+    with_it, without = found["with"], found["without"]
+    # Days 7 to 13 are the only days both versions ran.
+    assert found["days"] == 7
+    assert with_it["n"] == 7 * 30 and with_it["value"] == pytest.approx(50.0, abs=0.5)
+    assert without["n"] == 7 * 10 and without["value"] == pytest.approx(95.7, abs=0.1)
+    assert found["effect"] == pytest.approx(with_it["value"] - without["value"], abs=1)
+    assert found["p"] < 0.0001
+    assert with_it["ci"] > 0 and without["ci"] > 0
+    # The session with no version counts in the whole, not in either group.
+    assert found["share"] == pytest.approx(210 / 281)
+    assert found["unit"] == "%"
+    assert [point["n"] for point in with_it["daily"]] == [30] * 7
+    # The without side's days, which a tool change is read against.
+    assert [point["value"] for point in without["series"]] == [
+        point["value"] for point in without["daily"]
+    ]
+
+
+def test_the_other_lane_is_gridded_and_balanced_on(story):
+    found = topic_compare.compare_change(
+        story["project"],
+        story["metric"],
+        DAY,
+        END,
+        _prompt_event(story["new"]),
+        [str(story["old"].id)],
+    )
+    grid = found["interaction_grid"]
+    assert grid["by"] == "model"
+    assert {column["level"] for column in grid["columns"]} == {
+        "gpt-5.1-mini",
+        "claude-haiku-5-5",
+    }
+    for column in grid["columns"]:
+        assert column["with"]["value"] < column["without"]["value"]
+    names = [row["name"] for row in found["balance"]["dimension"]]
+    assert names == ["day", "model"]
+
+
+def test_other_numbers_of_the_same_groups_are_read_on_the_same_days(story):
+    found = topic_compare.compare_change(
+        story["project"],
+        story["metric"],
+        DAY,
+        END,
+        _prompt_event(story["new"]),
+        [str(story["old"].id)],
+    )
+    moved = {row["metric"]: row for row in found["also_moved"]}
+    assert set(moved) == {
+        "escalation_rate",
+        "ended_badly",
+        "error_share",
+        "cost_per_session",
+    }
+    assert moved["cost_per_session"]["with"] == pytest.approx(0.02)
+    assert moved["cost_per_session"]["without"] == pytest.approx(0.01)
+    assert moved["cost_per_session"]["unit"] == "USD"
+    assert moved["ended_badly"]["with"] == pytest.approx(50.0, abs=0.5)
+
+
+def test_a_model_both_groups_resolve_alike_on_is_not_separated(story):
+    found = topic_compare.compare_change(
+        story["project"],
+        story["metric"],
+        DAY,
+        END,
+        _model_event(),
+        [],
+    )
+    # The session keeps the model without its provider.
+    assert found["with"]["n"] > 0 and found["without"]["n"] > 0
+    assert found["p"] > 0.05
+    assert found["interaction_grid"]["by"] == "prompt"
+
+
+def test_a_version_the_project_does_not_have_is_not_compared(story):
+    event = _prompt_event(story["new"])
+    event["ref"] = "not-a-version"
+    project, metric = story["project"], story["metric"]
+    found = topic_compare.compare_change(project, metric, DAY, END, event, [])
+    assert found is None
+
+
+def test_only_means_of_the_sessions_are_compared():
+    assert topic_compare.supported({"id": "resolution_rate"})
+    assert topic_compare.supported({"id": "cost_per_session"})
+    assert not topic_compare.supported({"id": "latency_p95"})
+    assert not topic_compare.supported({"id": "thumbs_down_rate"})
+
+
+def _stored(story, event):
+    """An open explanation of the topic whose series, change and events are
+    read, as the stages before compare keep them."""
+    metric = story["metric"]
+    project = story["project"]
+    points = topic_series.build(project, metric, DAY, END, "day")["points"]
+    change = change_points.split_at(points, ONSET, same_weekday=False)
+    assert change["onset"] is not None
+    asked = explanations.request_for(
+        metric, f"{metric['name']} · {metric['measure_label']}", DAY, END, "day"
+    )
+    return WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        request=asked,
+        result=explanations.plain(
+            {
+                "series": {"points": points, "unit": "%", "as_of": END},
+                "change": change,
+                "events": [event],
+                "lanes": lanes.source_states(
+                    {"prompt": "from Prompts", "model": "from spans"}
+                ),
+            }
+        ),
+    )
+
+
+def test_a_topic_drop_that_follows_a_prompt_version_names_it_the_cause(story):
+    event = _prompt_event(story["new"])
+    explanation = _stored(story, event)
+    explanations.compare_candidates(str(explanation.id))
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    result = explanation.result
+    assert result["compare_reason"] is None
+    assert set(result["comparisons"]) == {event["id"]}
+    assert result["cause_event_id"] == event["id"]
+    assert result["verdict"]["kind"] == "cause"
+    assert result["confidence"] == "likely"
+    assert result["odds"]["bucket"] == "< 1 in 10,000"
+    sentence = result["verdict"]["sentence"]
+    # The measure reads as one noun phrase, never the page's "·" label.
+    assert "the Refunds resolution rate started to drop" in sentence
+    assert "·" not in sentence
+    same_days = next(c for c in result["checks"] if c["id"] == "same_days")
+    assert same_days["state"] == "pass"
+
+
+def test_a_percentile_keeps_why_it_was_not_compared(story):
+    metric = {**story["metric"], "id": "latency_p95"}
+    explanation = _stored(story, _prompt_event(story["new"]))
+    explanation.request = {**explanation.request, "metric": metric}
+    explanation.save(update_fields=["request"])
+    explanations.compare_candidates(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.result["comparisons"] == {}
+    assert explanation.result["compare_reason"] == explanations.METRIC_NOT_SUPPORTED
+
+
+def test_sessions_are_sorted_into_groups_by_what_they_ran():
+    assert topic_compare.side_of("v2", {"v2"}, {"v1"}) is True
+    assert topic_compare.side_of("v1", {"v2"}, {"v1"}) is False
+    # A version of another template is in neither group.
+    assert topic_compare.side_of("v9", {"v2"}, {"v1"}) is None
+    assert topic_compare.side_of("", {"v2"}, None) is None
+    assert topic_compare.side_of("gpt-5", {"claude"}, None) is False
+    assert topic_compare.model_values("anthropic/claude-haiku-5-5") == {
+        "anthropic/claude-haiku-5-5",
+        "claude-haiku-5-5",
+    }
+
+
+def test_the_metric_phrase_reads_as_one_noun_phrase():
+    topic = {
+        "type": topic_series.TYPE,
+        "name": "Refund status",
+        "measure_label": "Resolution rate",
+    }
+    assert (
+        explanations.metric_phrase(topic, "Refund status · Resolution rate")
+        == "the Refund status resolution rate"
+    )
+    assert (
+        explanations.metric_phrase({**topic, "measure_label": "Eval · Tone"}, "x")
+        == "the Tone pass rate in Refund status"
+    )
+    system = {"type": "system_metric", "id": "error_rate"}
+    assert explanations.metric_phrase(system, "error rate") == "error rate"
+    assert explanations.metric_phrase(system, "") == "the number"

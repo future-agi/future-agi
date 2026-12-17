@@ -371,6 +371,26 @@ def metric_label(metric: dict, name: str = "") -> str:
     return name or "the eval"
 
 
+def metric_phrase(metric: dict, label: str) -> str:
+    """How the number reads inside the verdict's sentence. A topic's measure
+    is one noun phrase, "the Refund status resolution rate" (an eval, "the
+    Tone pass rate in Refund status"), never the page's "Refund status ·
+    Resolution rate" label with its dot; any other number reads as its
+    label, "the number" when it has none."""
+    if metric.get("type") != topic_series.TYPE:
+        return label or "the number"
+    name = str(metric.get("name") or "").strip()
+    measure = str(metric.get("measure_label") or "").strip()
+    if not name or not measure:
+        return label or "the number"
+    eval_prefix = "Eval · "
+    if measure.startswith(eval_prefix):
+        return f"the {measure[len(eval_prefix) :]} pass rate in {name}"
+    if measure == "Eval":
+        return f"the eval's pass rate in {name}"
+    return f"the {name} {measure[:1].lower()}{measure[1:]}"
+
+
 def _window(explanation: WhyExplanation) -> tuple[datetime, datetime, str]:
     window = explanation.request["window"]
     return _at(window["start"]), _at(window["end"]), window["bucket"]
@@ -700,6 +720,56 @@ def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
     )
 
 
+def _topic_comparisons(
+    explanation: WhyExplanation, metric: dict, onset: dict | None, window, bucket
+) -> tuple[dict[str, dict], dict[str, str], str | None]:
+    """``(comparisons, skipped, reason)`` for a topic's measure: each
+    candidate change's same-days comparison over the topic's own sessions
+    (``topic_compare``), read up to the window's last closed bucket. A saved
+    report's sample is not compared: its units are a sample, not the topic's
+    sessions on each day. A percentile is not a mean of its sessions, so it
+    is not compared either."""
+    from tracer.services.why import topic_compare
+
+    comparisons: dict[str, dict] = {}
+    skipped: dict[str, str] = {}
+    if metric.get("run_id"):
+        return comparisons, skipped, SCOPE_NOT_SUPPORTED
+    if onset is None:
+        return comparisons, skipped, NO_CHANGE
+    if not topic_compare.supported(metric):
+        return comparisons, skipped, METRIC_NOT_SUPPORTED
+    start, end = window
+    at = lanes.utc(onset["t"])
+    found = _events_back(explanation.result.get("events") or [])
+    for event in candidates(found, at, bucket):
+        peers: list[str] | None = []
+        if event["kind"] == "prompt":
+            peers = _compare().prompt_peers(explanation.project, str(event["ref"]))
+            if peers is None:
+                skipped[event["id"]] = NOT_FOUND
+                continue
+        since, until = _compare_window(event, at, start, end)
+        try:
+            read = topic_compare.compare_change(
+                explanation.project, metric, since, until, event, peers
+            )
+        except ValueError:
+            # A filtered topic whose sessions could not all be resolved.
+            skipped[event["id"]] = UNAVAILABLE
+            continue
+        except Exception as exc:
+            if not _unavailable(exc):
+                raise
+            skipped[event["id"]] = UNAVAILABLE
+            continue
+        if read is None:
+            skipped[event["id"]] = NOT_FOUND
+        else:
+            comparisons[event["id"]] = read
+    return comparisons, skipped, None
+
+
 def compare_candidates(explanation_id: str) -> None:
     """Each candidate change's same-days comparison, by event id; changes
     that could not be compared are kept with the reason, and so is the reason
@@ -713,17 +783,18 @@ def compare_candidates(explanation_id: str) -> None:
     reason: str | None = None
     if metric["type"] == topic_series.TYPE:
         as_of = _at(explanation.result["series"]["as_of"])
+        topic = _topic_metric(explanation, metric)
+        comparisons, skipped, reason = _topic_comparisons(
+            explanation, topic, onset, (start, min(end, as_of)), bucket
+        )
         _keep(
             explanation,
             COMPARE,
-            comparisons={},
-            compare_skipped={},
-            compare_reason=SCOPE_NOT_SUPPORTED,
+            comparisons=comparisons,
+            compare_skipped=skipped,
+            compare_reason=reason,
             topic_evidence=topic_series.evidence(
-                explanation.project,
-                _topic_metric(explanation, metric),
-                start,
-                min(end, as_of),
+                explanation.project, topic, start, min(end, as_of)
             ),
         )
         return
@@ -838,21 +909,23 @@ def decide(explanation_id: str) -> None:
     points = kept.get("points") or []
     metric = explanation.request.get("metric") or {}
     is_eval = metric.get("type") == series.EVAL_METRIC
-    scoped = (
-        bool(scope_filters(explanation.request))
-        or metric.get("type") == topic_series.TYPE
-    )
+    is_topic = metric.get("type") == topic_series.TYPE
+    scoped = bool(scope_filters(explanation.request)) or is_topic
+    # A topic's measure is compared over its own sessions (``_topic_comparisons``)
+    # unless the compare stage kept why it was not.
+    topic_compared = is_topic and "compare_reason" in result
+    topic_compared = topic_compared and result.get("compare_reason") is None
     found = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
         _events_back(result.get("events") or []),
         result.get("comparisons") or {},
         bucket=bucket,
-        metric=explanation.request.get("label") or "the number",
+        metric=metric_phrase(metric, explanation.request.get("label") or ""),
         latest=points[-1]["value"] if points else None,
         eval_config_id=str(metric["id"]) if is_eval else "",
-        # A scoped question reads no same-days comparison.
-        compared=not scoped,
+        # Any other scoped question reads no same-days comparison.
+        compared=not scoped or topic_compared,
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
         unit=str(kept.get("unit") or ""),
