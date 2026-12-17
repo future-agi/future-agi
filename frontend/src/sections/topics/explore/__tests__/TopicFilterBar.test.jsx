@@ -140,5 +140,39 @@ describe("the topic filter over Sessions", () => {
       topic_filter: { matched: "x", share: 0.5 },
     });
     expect(meta).toMatchObject({ matched: null, share: 0.5, sorting: false });
+    // How many rows the list holds, only when that is exact.
+    expect(
+      topicFilterMeta({ total_rows: 3, topic_filter: { matched: 72 } }).listed,
+    ).toBe(3);
+    expect(
+      topicFilterMeta({
+        total_rows: 30,
+        total_rows_is_lower_bound: true,
+        topic_filter: { matched: 72 },
+      }).listed,
+    ).toBeNull();
+  });
+
+  it("says how many rows the list shows when it holds fewer", () => {
+    act(() =>
+      setTopicFilterMeta("sessions", {
+        total_rows: 3,
+        topic_filter: {
+          topic_id: TID,
+          lens: "want",
+          name: "Price match request",
+          matched: 72,
+          share: 0.001,
+          total_sorted: 55269,
+          truncated: false,
+          sorting: false,
+          unit_label: { one: "session", many: "sessions" },
+        },
+      }),
+    );
+    mount();
+    expect(screen.getByTestId("topic-filter-count")).toHaveTextContent(
+      "72 sessions · <1% · showing 3",
+    );
   });
 });

@@ -33,6 +33,14 @@ export function topicFilterMeta(metadata) {
       meta.unit_label && typeof meta.unit_label.many === "string"
         ? meta.unit_label.many
         : null,
+    // The rows the list holds for the topic: fewer than `matched` when some
+    // of its sessions have no traces in the list's time range. Unknown when
+    // the list only knows a lower bound.
+    listed:
+      isNumber(metadata?.total_rows) &&
+      metadata?.total_rows_is_lower_bound !== true
+        ? metadata.total_rows
+        : null,
   };
 }
 
