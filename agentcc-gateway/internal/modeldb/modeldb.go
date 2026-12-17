@@ -247,20 +247,10 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if provider == "" || model == "" {
 		return model
 	}
-	if !strings.Contains(model, "/") {
-		if db.priceOverridden[model] {
-			return model
-		}
-		// Only a scheduled id puts the provider's own entry first: its bare
-		// price changes on a date, a reseller's own entry does not. Any other
-		// bare model keeps the bare price, as before the schedule.
-		if _, scheduled := priceSchedule[model]; !scheduled {
-			if _, ok := db.get(model); ok {
-				return model
-			}
-		}
+	if db.priceOverridden[model] && !strings.Contains(model, "/") {
+		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
@@ -302,11 +292,31 @@ func (db *ModelDB) GetPricingAt(id string, at time.Time) (*PricingInfo, bool) {
 	return db.pricingForProviderAt(id, "", "", at)
 }
 
+// ProviderPricing returns pricing info for model served by provider (and its
+// optional price table), refusing unsourced cross-vendor fallback entries,
+// with the prices in force now.
+func (db *ModelDB) ProviderPricing(model, provider, table string) (*PricingInfo, bool) {
+	return db.ProviderPricingAt(model, provider, table, Now())
+}
+
+// ProviderPricingAt is ProviderPricing with the prices in force at at.
+func (db *ModelDB) ProviderPricingAt(model, provider, table string, at time.Time) (*PricingInfo, bool) {
+	if db == nil {
+		return nil, false
+	}
+	return db.pricingForProviderAt(model, provider, table, at)
+}
+
 // pricingForProviderAt finds the entry undated and dates only the pricing it
-// returns, so no lookup step reads the clock.
+// returns, so no lookup step reads the clock. An unsourced cross-vendor
+// fallback entry prices nothing.
 func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.Time) (*PricingInfo, bool) {
-	if m, ok := db.get(db.PriceKey(model, provider, table)); ok {
-		return db.pricingOf(m, at), true
+	key := db.PriceKey(model, provider, table)
+	if m, ok := db.get(key); ok {
+		if db.isSourcedEntry(m, key, model, provider, table) {
+			return db.pricingOf(m, at), true
+		}
+		return nil, false
 	}
 	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
@@ -317,31 +327,38 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
-		if m := db.models[name+"/"+dashed]; m != nil {
-			return db.pricingOf(m, at), true
+		prefixed := name + "/" + dashed
+		if m := db.models[prefixed]; m != nil {
+			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
+				return db.pricingOf(m, at), true
+			}
+			return nil, false
 		}
 	}
 	// A Bedrock inference profile prices as its regional model, never as
 	// another provider path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
-		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return db.pricingOf(m, at), true
 		}
 		return nil, false
 	}
-	key := db.PriceKey(dashed, provider, table)
+	key = db.PriceKey(dashed, provider, table)
 	if m := db.models[key]; m != nil {
-		return db.pricingOf(m, at), true
+		if db.isSourcedEntry(m, key, dashed, provider, table) {
+			return db.pricingOf(m, at), true
+		}
+		return nil, false
 	}
 	// Stripping a provider from an alternate spelling must not borrow a rate
 	// from an unrelated provider.
 	prefix, bare, ok := strings.Cut(key, "/")
-	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix && db.isSourcedEntry(m, bare, dashed, provider, table) {
 		return db.pricingOf(m, at), true
 	}
 	return nil, false

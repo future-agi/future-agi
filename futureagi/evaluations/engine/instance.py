@@ -202,6 +202,26 @@ def resolve_binding_model(
     return template_config.get("model")
 
 
+def choice_score_override(runtime_config: dict | None) -> dict | None:
+    """The binding's per-evaluation choice score edit, or None.
+
+    Priority: runtime_config[run_config][choice_scores] > runtime_config[choice_scores]
+    (observe and simulate bindings store the edit at the top level). Only a
+    non-empty dict is an override.
+    """
+    if not isinstance(runtime_config, dict):
+        return None
+    run_config = runtime_config.get("run_config")
+    if isinstance(run_config, dict):
+        nested = run_config.get("choice_scores")
+        if isinstance(nested, dict) and nested:
+            return nested
+    top_level = runtime_config.get("choice_scores")
+    if isinstance(top_level, dict) and top_level:
+        return top_level
+    return None
+
+
 def refuse_decision_model(model):
     """An ordinary evaluator is never given a decision model.
 
@@ -911,6 +931,7 @@ def create_eval_instance(
     is_futureagi=False,
     use_working_copy=False,
     resolved_version=_UNSET_VERSION,
+    actor_user_id=None,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -1143,6 +1164,8 @@ def create_eval_instance(
         # A user id in a stored or request-supplied configuration never names
         # the member an evaluator acts as.
         config.pop("user_id", None)
+        if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
+            config["user_id"] = str(actor_user_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

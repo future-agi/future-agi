@@ -2648,3 +2648,206 @@ class TestAuditRegressionsB1ToB10:
             assert batched_prov[ex.id] == run_cost_summary(ex, ex.hosted_harness_job)
             assert batched_prov[ex.id]["not_started"] == 1
             assert batched_prov[ex.id]["state"] == "provisional"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        ("agent_type", "used_up", "allowed"),
+        [
+            (AgentDefinition.AgentTypeChoices.TEXT, "voice_call", True),
+            (AgentDefinition.AgentTypeChoices.TEXT, "text_call", False),
+            (AgentDefinition.AgentTypeChoices.VOICE, "voice_call", False),
+            (AgentDefinition.AgentTypeChoices.VOICE, "text_call", True),
+        ],
+    )
+    def test_up_front_and_per_call_checks_meter_the_same_call_type(
+        self, user, workspace, monkeypatch, agent_type, used_up, allowed
+    ):
+        from ee.usage.exceptions import UsageLimitExceeded
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        checked = []
+
+        def one_dimension_used_up(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            if event_type != used_up:
+                return CheckResult(allowed=True)
+            return CheckResult(
+                allowed=False, error_code="FREE_TIER_LIMIT", reason="Used up"
+            )
+
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", one_dimension_used_up)
+        run_test, scenario, _ = self._native_setup(
+            user, workspace, agent_type=agent_type
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.RUNNING,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            simulation_call_type=agent_type,
+            status=CallExecution.CallStatus.PENDING,
+            call_metadata={},
+        )
+
+        try:
+            harness_usage.require_native_call_usage(run_test, execution)
+            up_front = True
+        except UsageLimitExceeded:
+            up_front = False
+        per_call = asyncio.run(
+            check_call_balance(
+                CheckBalanceInput(
+                    org_id=str(user.organization.id),
+                    estimated_duration_minutes=5,
+                    test_execution_id=str(execution.id),
+                    call_id=str(call.id),
+                )
+            )
+        ).sufficient
+
+        expected = "voice_call" if agent_type == "voice" else "text_call"
+        assert checked == [expected, expected]
+        assert up_front is per_call is allowed
+
+
+# ---------------------------------------------------------------------------
+# Run caps still stored in $0.01 credits keep their dollar meaning
+# ---------------------------------------------------------------------------
+
+
+class TestLegacyCentJobCaps:
+    """A job row an older build wrote, or one the cap migrator has not reached,
+    holds its cap in $0.01 credits (credit_unit_migrated=False)."""
+
+    def test_gate_and_run_cost_read_an_unmigrated_cap_in_dollars(
+        self, finished_run, cloud_billing, monkeypatch
+    ):
+        _set_org_check_allowed(monkeypatch, allowed=True)
+        attempt = finished_run.attempts.order_by("attempt_number").first()
+        # 5000 legacy credits = $50.00.
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            max_credits=5000, credit_unit_migrated=False
+        )
+        finished_run.refresh_from_db()
+        assert run_cost_summary(finished_run.test_execution, finished_run)[
+            "max_credits"
+        ] == Decimal("50.00")
+
+        # $20.00 spent -> allowed.
+        attempt.usage_report = _usage_report([_usage_record(amount=10_000_000)])
+        attempt.save(update_fields=["usage_report"])
+        assert harness_usage.check_harness_usage(attempt, "text_call")["allowed"]
+
+        # $50.00 spent -> refused at the $50 cap, not at $5,000.
+        attempt.usage_report = _usage_report([_usage_record(amount=25_000_000)])
+        attempt.save(update_fields=["usage_report"])
+        denied = harness_usage.check_harness_usage(attempt, "text_call")
+        assert denied["allowed"] is False
+        assert denied["error_code"] == "RUN_CREDIT_LIMIT"
+        assert denied["limit"] == 50
+
+    def test_migrated_cap_is_read_as_stored(
+        self, finished_run, cloud_billing, monkeypatch
+    ):
+        _set_org_check_allowed(monkeypatch, allowed=True)
+        attempt = finished_run.attempts.order_by("attempt_number").first()
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            max_credits=50, credit_unit_migrated=True
+        )
+        attempt.usage_report = _usage_report([_usage_record(amount=25_000_000)])
+        attempt.save(update_fields=["usage_report"])
+        denied = harness_usage.check_harness_usage(attempt, "text_call")
+        assert denied["allowed"] is False
+        assert denied["limit"] == 50
+
+    def test_chosen_call_rerun_refuses_at_an_unmigrated_cap(
+        self, finished_run, calls, cloud_billing, workflow
+    ):
+        call_a, _ = calls
+        # 50 legacy credits = $0.50, already spent.
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            max_credits=50,
+            credit_unit_migrated=False,
+            fix_cost_usd=Decimal("0.5000"),
+        )
+        finished_run.refresh_from_db()
+        with patch(
+            "simulate.services.hosted_harness._current_run_spent_credits",
+            return_value=0.5,
+        ):
+            with pytest.raises(HostedHarnessError) as exc:
+                rerun_calls_in_run(finished_run.test_execution, [call_a.id])
+        assert exc.value.code == "run_limit_reached"
+
+    def test_raised_limit_is_marked_so_the_migrator_keeps_it(
+        self, finished_run, calls, user, cloud_billing, workflow
+    ):
+        from simulate.services.credit_cap_migration import (
+            migrate_stored_simulate_credit_caps,
+        )
+
+        call_a, call_b = calls
+        _result(finished_run, call_a)
+        _result(
+            finished_run,
+            call_b,
+            status="errored",
+            body={
+                "call": None,
+                "failure": _failure("platform_sync", "usage_exhausted"),
+            },
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            limit_reached_at=timezone.now(),
+            max_credits=50,
+            credit_unit_migrated=False,
+        )
+        finished_run.refresh_from_db()
+
+        resumed = resume_run(finished_run.test_execution, user=user, max_credits=150)
+        assert resumed == [call_b.id]
+        finished_run.refresh_from_db()
+        assert finished_run.max_credits == 150
+        assert finished_run.credit_unit_migrated is True
+
+        migrate_stored_simulate_credit_caps()
+        finished_run.refresh_from_db()
+        assert finished_run.max_credits == 150
+
+    def test_run_again_inherits_an_unmigrated_cap_in_dollars(
+        self, user, workspace, settings, cloud_billing, workflow
+    ):
+        from simulate.services.harness_provider import get_harness_provider
+
+        env = _env_with_scenarios(user, workspace, settings)
+        orig, _ = create_selected_harness_run(
+            env,
+            scenario_keys=["scenario-a"],
+            trials=1,
+            idempotency_key="legacy-cap-orig",
+            max_credits=40,
+            apply_policy=False,
+        )
+        # 4000 legacy credits = $40.00.
+        HostedHarnessJob.no_workspace_objects.filter(id=orig.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+            current_stage="completed",
+            max_credits=4000,
+            credit_unit_migrated=False,
+        )
+
+        queued = get_harness_provider().rerun_saved(
+            str(orig.id),
+            organization=user.organization,
+            workspace=workspace,
+            environment_values={},
+        )
+        new_job = HostedHarnessJob.no_workspace_objects.get(id=queued["job"]["job_id"])
+        assert new_job.max_credits == 40
+        assert new_job.credit_unit_migrated is True

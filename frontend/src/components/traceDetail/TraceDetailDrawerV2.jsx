@@ -15,7 +15,6 @@ import {
   Button,
   Chip,
   Collapse,
-  Drawer,
   Menu,
   MenuItem,
   Portal,
@@ -24,7 +23,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
@@ -67,10 +66,16 @@ import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
 import AnnotationSidebarContent from "src/components/traceDetailDrawer/AnnotationSidebarContent";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
-import { buildPromptConfigFromSpan } from "./promptFromSpan";
+import {
+  buildPromptConfigFromSpan,
+  PROMPT_SEED_UNAVAILABLE_MESSAGE,
+  PromptSeedUnavailableError,
+} from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
 import { paths } from "src/routes/paths";
@@ -1155,6 +1160,23 @@ const TraceDetailDrawerV2 = ({
             );
             break;
           }
+          // The input is only a shortened preview: never seed a prompt from it.
+          if (isSideUnavailable(span, "input")) {
+            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
+              variant: "warning",
+            });
+            break;
+          }
+          let promptConfig;
+          try {
+            promptConfig = buildPromptConfigFromSpan(span);
+          } catch (err) {
+            if (!(err instanceof PromptSeedUnavailableError)) throw err;
+            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
+              variant: "warning",
+            });
+            break;
+          }
           const {
             messages,
             variableNames,
@@ -1162,7 +1184,7 @@ const TraceDetailDrawerV2 = ({
             provider,
             parameters,
             responseFormat,
-          } = buildPromptConfigFromSpan(span);
+          } = promptConfig;
           (async () => {
             try {
               // Resolve the trace model to one catalog entry; set it only when sure
@@ -1295,10 +1317,6 @@ const TraceDetailDrawerV2 = ({
     activeDrawerTab === "__new_imagine__" ||
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
-  const covered = useDrawerCovered(open);
-  const annotateCovered = useDrawerCovered(Boolean(annotateDrawerOpen), {
-    overlay: true,
-  });
 
   return (
     // A persistent drawer renders in place, not in a portal. Opened from
@@ -1306,12 +1324,11 @@ const TraceDetailDrawerV2 = ({
     // drawer's panel and be hidden with it when the drawer stack covers it.
     // A modal host can instead keep it inside its own focus/ARIA boundary.
     <Portal disablePortal={disablePortal}>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={open}
         onClose={onClose}
         variant="persistent"
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             width: isFullscreen || isPhone
@@ -1322,7 +1339,6 @@ const TraceDetailDrawerV2 = ({
             position: "fixed",
             right: `${falconOffsetPx}px`,
             borderRadius: 0,
-            bgcolor: "background.paper",
             display: "flex",
             flexDirection: "column",
             borderLeft: isFullscreen ? "none" : "1px solid",
@@ -1970,23 +1986,47 @@ const TraceDetailDrawerV2 = ({
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
             const type = (span?.observation_type || "").toLowerCase();
             return item.spanTypes.includes(type);
-          }).map((item) => (
-            <MenuItem
-              key={item.id}
-              onClick={(e) => handleAction(item.id, e.currentTarget)}
-              disabled={
-                (item.id === "workbench" && isCreatingDraft) ||
-                (item.id === "playground" && isCreatingGraph)
-              }
-            >
-              <Iconify icon={item.icon} width={16} />
-              {item.id === "workbench" && isCreatingDraft
-                ? "Creating prompt..."
-                : item.id === "playground" && isCreatingGraph
-                  ? "Creating agent graph..."
-                  : item.label}
-            </MenuItem>
-          ))}
+          }).map((item) => {
+            const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+            // A saved prompt template opens as is; otherwise the prompt would
+            // be seeded from an input that is only a shortened preview.
+            const workbenchInputUnavailable =
+              item.id === "workbench" &&
+              !(span?.prompt_template_id || span?.promptTemplateId) &&
+              isSideUnavailable(span, "input");
+            // A disabled MenuItem has pointer-events: none; re-enable them on
+            // the marker so its tooltip can explain why. A click on it bubbles
+            // to handleAction, whose guard only shows the warning.
+            const workbenchMarkerSx = workbenchInputUnavailable
+              ? {
+                  "&.Mui-disabled [data-testid='content-unavailable-chip']": {
+                    pointerEvents: "auto",
+                  },
+                }
+              : undefined;
+            return (
+              <MenuItem
+                key={item.id}
+                onClick={(e) => handleAction(item.id, e.currentTarget)}
+                disabled={
+                  workbenchInputUnavailable ||
+                  (item.id === "workbench" && isCreatingDraft) ||
+                  (item.id === "playground" && isCreatingGraph)
+                }
+                sx={workbenchMarkerSx}
+              >
+                <Iconify icon={item.icon} width={16} />
+                {item.id === "workbench" && isCreatingDraft
+                  ? "Creating prompt..."
+                  : item.id === "playground" && isCreatingGraph
+                    ? "Creating agent graph..."
+                    : item.label}
+                {workbenchInputUnavailable && (
+                  <ContentUnavailableChip sides={["input"]} compact />
+                )}
+              </MenuItem>
+            );
+          })}
         </Menu>
 
         {/* Share Dialog */}
@@ -2020,18 +2060,16 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Annotate Drawer — new sidebar UI */}
-        <Drawer
-          anchor="right"
+        <SideDrawer
+          size="sm"
+          overlay
           open={Boolean(annotateDrawerOpen)}
           onClose={() => setAnnotateDrawerOpen(null)}
           variant="temporary"
-          sx={coveredDrawerSx(annotateCovered)}
           PaperProps={{
             sx: {
-              width: 480,
               height: "100vh",
               borderRadius: 0,
-              bgcolor: "background.paper",
             },
           }}
           ModalProps={{
@@ -2068,7 +2106,7 @@ const TraceDetailDrawerV2 = ({
             }}
             showHeader
           />
-        </Drawer>
+        </SideDrawer>
 
         {/* Add Label Drawer — opens from AnnotationSidebarContent "+ Add Label" */}
         <AddLabelDrawer
@@ -2143,7 +2181,7 @@ const TraceDetailDrawerV2 = ({
             </Button>
           }
         />
-      </Drawer>
+      </SideDrawer>
     </Portal>
   );
 };

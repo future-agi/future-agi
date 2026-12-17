@@ -7,6 +7,7 @@
 # Optional status: --host-status-help or --prepare-host-status (alone; never boots).
 
 set -euo pipefail
+unset CDPATH
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." &>/dev/null && pwd)"
@@ -16,7 +17,7 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
   exec bash "${REPO_ROOT}/bin/install" "$@"
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
-SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
+INITIAL_SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
   AGENTCC_WEBHOOK_SECRET PG_PASSWORD CH_PASSWORD REDIS_PASSWORD
   MINIO_ROOT_PASSWORD PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD
   PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
@@ -24,7 +25,7 @@ SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
   INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
-  GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN)
+  GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN FI_COLLECTOR_ADMIN_TOKEN)
 
 SKIP_UP=0
 NON_INTERACTIVE=0
@@ -55,6 +56,7 @@ require() {
 
 require docker
 require openssl
+require python3
 docker compose version >/dev/null 2>&1 || { err "docker compose v2 required"; exit 1; }
 
 prompt() {
@@ -113,6 +115,12 @@ dotenv_literal() {
 }
 
 if [[ -f "$ENV_FILE" ]]; then
+  # The file holds the installation's credentials: only its owner may open it.
+  # Exit 0 when its group or other users have any access.
+  if python3 -I -c 'import os, sys; sys.exit(not os.stat(sys.argv[1]).st_mode & 0o077)' "$ENV_FILE"; then
+    err "$ENV_FILE is open to other users and holds the installation's credentials: run chmod 600 $ENV_FILE"
+    exit 1
+  fi
   say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   say "Missing settings must be added explicitly; setup never rotates retained credentials."
 else
@@ -151,6 +159,8 @@ else
   AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   # Shared by code-executor and the backends; code-executor runs nothing without it.
   CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+  # Required for fi-collector /metrics and detailed /healthz endpoints.
+  FI_COLLECTOR_ADMIN_TOKEN=${FI_COLLECTOR_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}
   CH_PASSWORD=${CH_PASSWORD:-$(openssl rand -hex 24)}
   REDIS_PASSWORD=${REDIS_PASSWORD:-$(openssl rand -hex 24)}
@@ -192,7 +202,7 @@ APP_URL=${APP_URL:-${FRONTEND_URL}}
 FUTURE_AGI_TELEMETRY_DISABLED=true
 
 EOF
-  for name in "${SECRET_NAMES[@]}"; do
+  for name in "${INITIAL_SECRET_NAMES[@]}"; do
     printf '%s=' "$name"
     dotenv_literal "${!name:-}"
     printf '\n'
@@ -205,8 +215,8 @@ fi
 cd "$REPO_ROOT"
 # The file is authoritative for installed credentials. Ambient exports
 # must not shadow retained passwords or hide missing entries during validation.
-unset "${SECRET_NAMES[@]}"
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
+unset "${INITIAL_SECRET_NAMES[@]}" AGENTCC_ADMIN_TOKEN_PREVIOUS
+COMPOSE=(python3 -I deploy/update/production_compose.py docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
 # Do not print rendered environment/secrets, or execute/shell-source the env file.
 if ! "${COMPOSE[@]}" config --quiet >/dev/null 2>&1; then
   err "Invalid production configuration: check required public URLs (including BASE_URL), credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
@@ -246,8 +256,10 @@ if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 1200; then
 fi
 
 say ""
+printf -v checkout 'cd %q && ' "$REPO_ROOT"
+printf -v compose_words '%q ' "${COMPOSE[@]}"
 ok "Stack is up. Check status with:"
-say "  docker compose --env-file $ENV_FILE -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml ps"
+say "  ${checkout}${compose_words}ps"
 say ""
 say "Create your first user (interactive):"
-say "  docker compose --env-file $ENV_FILE -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml exec backend python manage.py create_user"
+say "  ${checkout}${compose_words}exec backend python manage.py create_user"

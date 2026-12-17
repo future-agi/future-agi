@@ -27,6 +27,10 @@ from tfc.utils.base_model import BaseModel as ModelBaseModel
 
 logger = structlog.get_logger(__name__)
 
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it.
+EXTERNAL_EVAL_TYPE = "external"
+
 
 def validate_eval_name(value):
     cleaned_name = value.strip()
@@ -150,9 +154,20 @@ class EvalTemplate(ModelBaseModel):
     # --- Eval Type ---
     eval_type = models.CharField(
         max_length=10,
-        choices=[("agent", "Agent"), ("llm", "LLM"), ("code", "Code")],
+        choices=[
+            ("agent", "Agent"),
+            ("llm", "LLM"),
+            ("code", "Code"),
+            (EXTERNAL_EVAL_TYPE, "External"),
+            ("dag", "Decision tree"),
+            ("remote", "Remote scorer"),
+        ],
         default="llm",
-        help_text="Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), code (custom code)",
+        help_text=(
+            "Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), "
+            "code (custom code), dag (decision tree), external (scored by the "
+            "caller, e.g. the SDK; never executed by the server)"
+        ),
     )
 
     # --- Permissions ---
@@ -411,6 +426,14 @@ class UserEvalMetric(ModelBaseModel):
         blank=True,
         related_name="pinned_user_metrics",
         help_text="Pin to a specific template version for runtime.",
+    )
+
+    # Dataset evals preselected in the dataset's new experiments ("Use in new
+    # experiments"). Written only by model_hub.services.experiment_defaults.
+    is_experiment_default = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Preselect this dataset eval in the dataset's new experiments.",
     )
 
     def clean(self):

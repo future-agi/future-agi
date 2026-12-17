@@ -16,11 +16,13 @@ import { catalogBrowseState } from "../catalog/queryState";
 import { accessChip } from "../accessChip";
 import { useCatalogRows } from "../hooks/useCatalogRows";
 import { MODEL_TABS, modelIdFromParams, modelTabFrom } from "../modelLinks";
-import { orgServedRow } from "../orgServed";
+import { findGatewayModel, orgServedRow, orgServedRows } from "../orgServed";
 import { gatewayEndpoint } from "../../utils/gatewayEndpoint";
 import ModelApi from "./ModelApi";
 import ModelOverview, { OrgServedOverview } from "./ModelOverview";
 import ModelTryIt, { createTryState } from "./ModelTryIt";
+import QuickstartCodeCard from "./QuickstartCodeCard";
+import { callTarget } from "./modelFacts";
 import { CopyButton, Mono } from "./Section";
 
 const TAB_LABELS = { overview: "Overview", try: "Try it", api: "API" };
@@ -90,11 +92,26 @@ function ModelDetailContent({ id, data }) {
 
   const catalogRow = data.rows?.find((r) => r.id === id);
   const providerList = data.providers.data?.providers;
+  const gatewayModels = data.providers.data?.gateway_models;
   const catalogSettled = Boolean(data.status.data) && (!data.offered || Boolean(data.rows));
   const servedRow = useMemo(
-    () => catalogSettled && !catalogRow ? orgServedRow(id, providerList) : null,
-    [catalogSettled, catalogRow, id, providerList],
+    () =>
+      catalogSettled && !catalogRow
+        ? orgServedRow(id, providerList, findGatewayModel(gatewayModels, id, providerList))
+        : null,
+    [catalogSettled, catalogRow, id, providerList, gatewayModels],
   );
+  const compareRows = useMemo(() => {
+    const base = Array.isArray(data.rows) ? [...data.rows] : [];
+    const seen = new Set(base.map((r) => r.id));
+    for (const sr of orgServedRows(providerList, gatewayModels)) {
+      if (!seen.has(sr.id)) {
+        seen.add(sr.id);
+        base.push(sr);
+      }
+    }
+    return base;
+  }, [data.rows, providerList, gatewayModels]);
   const row = catalogRow || servedRow;
   const providersPending = !Array.isArray(providerList) && data.providers.isLoading;
   const unverified = Boolean(data.providers.error) && !Array.isArray(providerList);
@@ -203,22 +220,12 @@ function ModelDetailContent({ id, data }) {
         ? (
           <OrgServedOverview
             row={row}
-            baseUrl={resolvedEndpoint.url}
-            endpoint={resolvedEndpoint}
-            reportedBaseUrl={data.baseUrl}
-            hosted={data.hosted}
-            deploymentModeConfirmed={data.deploymentModeConfirmed}
             onTryInPlayground={() => setTab(null, "try")}
           />
         )
         : (
           <ModelOverview
             row={row}
-            baseUrl={resolvedEndpoint.url}
-            endpoint={resolvedEndpoint}
-            reportedBaseUrl={data.baseUrl}
-            hosted={data.hosted}
-            deploymentModeConfirmed={data.deploymentModeConfirmed}
             onTryInPlayground={() => setTab(null, "try")}
           />
         ))}
@@ -236,25 +243,37 @@ function ModelDetailContent({ id, data }) {
           onOpenApi={() => setTab(null, "api")}
           onUseRequest={(snapshot) => { setRequestSnapshot(snapshot); setTab(null, "api"); }}
           delegatedPlaygroundAvailable={data.gateway?.delegatedPlaygroundAvailable}
-          catalogRows={data.rows}
+          catalogRows={compareRows}
         />
       )}
       {!routesUnknown && tab === "api" && requestSnapshot && row.uncatalogued && (
         <Alert severity="info">Your submitted request is a chat request. Choose Chat in Request kind to view its code. This does not send another request or verify other model capabilities.</Alert>
       )}
       {!routesUnknown && tab === "api" && (
-        <ModelApi
-          gatewayId={data.gatewayId}
-          row={row}
-          baseUrl={data.baseUrl}
-          endpoint={resolvedEndpoint}
-          reportedBaseUrl={data.baseUrl}
-          hosted={data.hosted}
-          deploymentModeConfirmed={data.deploymentModeConfirmed}
-          retryDeploymentMode={data.retryDeploymentMode}
-          managedOffered={data.status.data?.available === true}
-          requestSnapshot={requestSnapshot}
-        />
+        <>
+          <ModelApi
+            gatewayId={data.gatewayId}
+            row={row}
+            baseUrl={data.baseUrl}
+            endpoint={resolvedEndpoint}
+            reportedBaseUrl={data.baseUrl}
+            hosted={data.hosted}
+            deploymentModeConfirmed={data.deploymentModeConfirmed}
+            retryDeploymentMode={data.retryDeploymentMode}
+            managedOffered={data.status.data?.available === true}
+            requestSnapshot={requestSnapshot}
+          />
+          {Boolean(callTarget(row)) && (
+            <QuickstartCodeCard
+              row={row}
+              baseUrl={resolvedEndpoint.url}
+              endpoint={resolvedEndpoint}
+              reportedBaseUrl={data.baseUrl}
+              hosted={data.hosted}
+              deploymentModeConfirmed={data.deploymentModeConfirmed}
+            />
+          )}
+        </>
       )}
     </GatewayPageFrame>
   );

@@ -12,9 +12,17 @@ import { useQuery } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
+import Tooltip from "@mui/material/Tooltip";
+import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import {
   useLocation,
@@ -51,6 +59,14 @@ import {
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  HOSTED_UNKNOWN_MESSAGE,
+  isGatewayRuntimeSurfaceOff,
+  isHostedClosed,
+  isHostedDeployment,
+} from "../mcp/hooks/hostedAvailability";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -64,9 +80,10 @@ import {
   currentProvider,
   effectiveTier,
   filterApps,
+  groupCatalogVariants,
   confirmedAppCount,
   suggestAppName,
-  summarizeCatalogCounts,
+  summarizeCatalogVariantCounts,
   totalCatalogTools,
 } from "./catalog-model";
 import AppDetailDrawer from "./components/AppDetailDrawer";
@@ -179,16 +196,16 @@ HubTabLabel.propTypes = {
 
 const formatHubSubtitle = (catalogCounts) => {
   if (!catalogCounts || catalogCounts.total <= 0) {
-    return "Connect SaaS apps and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.";
+    return "Connect SaaS apps and custom MCP servers to your gateway.";
   }
-  const verifiedSegment =
-    catalogCounts.verified > 0
-      ? `${catalogCounts.verified.toLocaleString()} verified, `
-      : "";
-  if (catalogCounts.connectable > 0 && catalogCounts.connectable < catalogCounts.total) {
-    return `Connect ${catalogCounts.connectable.toLocaleString()} ready SaaS apps (${verifiedSegment}${catalogCounts.total.toLocaleString()} catalog-listed) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
-  }
-  return `Connect ${catalogCounts.total.toLocaleString()} catalog-listed SaaS apps (${verifiedSegment}unreviewed unless marked Verified) and custom MCP servers, bundle safe toolkits for your agents, test tools live, and enforce guardrails, approvals, and audit logs.`;
+  const unique = catalogCounts.uniqueApps || catalogCounts.total;
+  const appNoun = unique === 1 ? "unique app" : "unique apps";
+  const methods = catalogCounts.connectionMethods || 0;
+  const methodNoun =
+    methods === 1 ? "connection method" : "connection methods";
+  const methodSegment =
+    methods > 0 ? ` across ${methods.toLocaleString()} ${methodNoun}` : "";
+  return `Connect ${unique.toLocaleString()} ${appNoun}${methodSegment} and custom MCP servers.`;
 };
 
 const INITIAL_FACETS = {
@@ -286,14 +303,6 @@ const ACTION_SX = {
     outlineColor: "border.focus",
     outlineOffset: 2,
   },
-};
-// The page header's actions: outlined, on one line each, at the theme's own
-// button height (no 44 px floor), so they never outweigh the title.
-const HEADER_ACTION_SX = {
-  whiteSpace: "nowrap",
-  color: "text.primary",
-  borderColor: "border.control",
-  "&:focus-visible, &.Mui-focusVisible": ACTION_SX["&:focus-visible, &.Mui-focusVisible"],
 };
 const INLINE_ACTION_SX = {
   ...ACTION_SX,
@@ -445,6 +454,7 @@ export default function IntegrationsSection() {
   const [draftVersion, setDraftVersion] = useState(0);
   const [routerOpen, setRouterOpen] = useState(false);
   const [universalMcpOpen, setUniversalMcpOpen] = useState(false);
+  const [moreAnchorEl, setMoreAnchorEl] = useState(null);
   const [scopeFilter, setScopeFilter] = useState("all");
   const [layout, setLayout] = useState(() => {
     try {
@@ -518,7 +528,19 @@ export default function IntegrationsSection() {
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
   );
-  const mcpOff = isMCPRuntimeOff(mcpStatus);
+  const hostedDeployment = isHostedDeployment({
+    status: mcpStatus,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const hostedSurfaceClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusPending,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const mcpOff = isMCPRuntimeOff(mcpStatus) || isGatewayRuntimeSurfaceOff(mcpStatus);
   const runtimeBlocked =
     mcpStatus?.reason === "gateway_unreachable" ||
     statusRead.error?.code === "gateway_unreachable";
@@ -580,12 +602,31 @@ export default function IntegrationsSection() {
     const explicitHub = params.get("hub");
     const explicitSub = params.get("sub") || "";
     if (explicitHub && HUB_TABS.some((t) => t.id === explicitHub)) {
+      if (
+        explicitHub === "calls" &&
+        !explicitSub &&
+        (params.has("call") || params.has("server") || params.has("run"))
+      ) {
+        return { hub: explicitHub, sub: "log" };
+      }
       return { hub: explicitHub, sub: explicitSub };
     }
     const legacyTab = params.get("tab");
     if (legacyTab) {
       const mapped = mapLegacyMcpSlugToHub(legacyTab);
-      if (mapped) return mapped;
+      if (mapped) {
+        if (
+          mapped.hub === "calls" &&
+          !mapped.sub &&
+          (params.get("sub") === "log" ||
+            params.has("call") ||
+            params.has("server") ||
+            params.has("run"))
+        ) {
+          return { hub: mapped.hub, sub: "log" };
+        }
+        return mapped;
+      }
     }
     if (params.has("slack") || params.has("github")) {
       return { hub: "connectors", sub: "workspace" };
@@ -779,7 +820,10 @@ export default function IntegrationsSection() {
       : { serverId: null, binding: null };
   const ownAppStorable = upstreamOAuth && Boolean(ownAppRoutes());
   const managedInstantEnabled =
-    hosted === true || mcpStatus?.features?.managed_connectors === true;
+    mcpStatus?.features?.managed_connectors === true ||
+    (hosted === true &&
+      !hostedSurfaceClosed &&
+      mcpStatus?.gateway_tools_enabled === true);
   const rawSearchParam = readConnectorFilters(searchParams).search;
   const serverSearchRead = useConnectorCatalogSearch({
     enabled: Boolean(
@@ -813,13 +857,15 @@ export default function IntegrationsSection() {
   const apps = useMemo(
     () =>
       catalog
-        ? connectableApps(mergedRawApps, {
-            ownAppStorable,
-            upstreamOAuth,
-            k2Apps,
-            oauthSetupOnly: !oauthCatalogVisible,
-            managedInstantEnabled,
-          })
+        ? groupCatalogVariants(
+            connectableApps(mergedRawApps, {
+              ownAppStorable,
+              upstreamOAuth,
+              k2Apps,
+              oauthSetupOnly: !oauthCatalogVisible,
+              managedInstantEnabled,
+            }),
+          )
         : [],
     [
       mergedRawApps,
@@ -995,8 +1041,11 @@ export default function IntegrationsSection() {
     }
     return byServer;
   }, [data, holds]);
+  const isAppHeld = (app) =>
+    heldAppIds.has(app.id) ||
+    Boolean(app.variantIds?.some((id) => heldAppIds.has(id)));
   const confirmed = (app) =>
-    !heldAppIds.has(app.id) && readinessByApp.get(app.id)?.confirmed === true;
+    !isAppHeld(app) && readinessByApp.get(app.id)?.confirmed === true;
   const hasUncheckedSaved = apps.some(
     (app) =>
       !heldAppIds.has(app.id) &&
@@ -1091,7 +1140,10 @@ export default function IntegrationsSection() {
   const hasSavedConnections = [...readinessByApp.values()].some((entry) =>
     entry.methods.some((method) => method.savedSetup),
   );
-  const openApp = apps.find((app) => app.id === linkedId) || null;
+  const openApp =
+    apps.find(
+      (app) => app.id === linkedId || app.variantIds?.includes(linkedId),
+    ) || null;
   const fallbackHold =
     !openApp &&
     (holds.find((hold) => hold.appSlug === linkedId) ||
@@ -1416,7 +1468,7 @@ export default function IntegrationsSection() {
   );
   const totalTools = useMemo(() => totalCatalogTools(apps), [apps]);
   const catalogCounts = useMemo(
-    () => (showFilters ? summarizeCatalogCounts(apps) : null),
+    () => (showFilters ? summarizeCatalogVariantCounts(apps) : null),
     [apps, showFilters],
   );
   const tierShared =
@@ -1509,6 +1561,56 @@ export default function IntegrationsSection() {
       )}
     </>
   );
+  if (hostedDeployment && (statusError || mcpStatus?.reason === "gateway_unreachable")) {
+    return (
+      <GatewayPageFrame
+        adminNotice
+        title="Connectors"
+        description={description}
+        testId="integrations-page"
+      >
+        {pageRemovalNotice}
+        <GatewayEmptyState
+          title={HOSTED_UNAVAILABLE_TITLE}
+          titleComponent="h2"
+          description={
+            <Box
+              component="span"
+              data-testid="connectors-off-state"
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {HOSTED_UNKNOWN_MESSAGE}
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  onClick={() => statusRead.refetch?.()}
+                  sx={ACTION_SX}
+                >
+                  Retry
+                </Button>
+                <Button
+                  component={RouterLink}
+                  href={paths.dashboard.gateway.root}
+                  variant="contained"
+                  color="primary"
+                  sx={ACTION_SX}
+                >
+                  Go back
+                </Button>
+              </Box>
+            </Box>
+          }
+        />
+      </GatewayPageFrame>
+    );
+  }
   if (mcpOff || catalogOff || !catalog) {
     return (
       <GatewayPageFrame
@@ -1519,7 +1621,7 @@ export default function IntegrationsSection() {
       >
         {pageRemovalNotice}
         <GatewayEmptyState
-          title={DEPLOYMENT_UNAVAILABLE}
+          title={hostedDeployment ? HOSTED_UNAVAILABLE_TITLE : DEPLOYMENT_UNAVAILABLE}
           titleComponent="h2"
           description={
             <Box
@@ -1527,25 +1629,32 @@ export default function IntegrationsSection() {
               data-testid="connectors-off-state"
               sx={{
                 display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "center",
+                flexDirection: "column",
+                alignItems: "center",
                 gap: 1,
               }}
             >
-              <Button
-                component={RouterLink}
-                href={paths.dashboard.gateway.root}
-                variant="contained"
-                color="primary"
-                sx={ACTION_SX}
-              >
-                Go back
-              </Button>
-              {mcpOff && canEdit && (
-                <Link href={MCP_SETUP_GUIDE} sx={INLINE_ACTION_SX}>
-                  Open gateway setup guide
-                </Link>
+              {hostedDeployment && (
+                <Typography typography="s2" color="text.secondary">
+                  {HOSTED_UNAVAILABLE_MESSAGE}
+                </Typography>
               )}
+              <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1 }}>
+                <Button
+                  component={RouterLink}
+                  href={paths.dashboard.gateway.root}
+                  variant="contained"
+                  color="primary"
+                  sx={ACTION_SX}
+                >
+                  Go back
+                </Button>
+                {mcpOff && !hostedDeployment && canEdit && (
+                  <Link href={MCP_SETUP_GUIDE} sx={INLINE_ACTION_SX}>
+                    Open gateway setup guide
+                  </Link>
+                )}
+              </Box>
             </Box>
           }
         />
@@ -1568,8 +1677,13 @@ export default function IntegrationsSection() {
     );
   } else if (isLoading) {
     body = (
-      <Box sx={{ minHeight: 240 }}>
-        <Typography role="status">Loading apps…</Typography>
+      <Box sx={{ minHeight: 240 }} data-testid="integrations-loading-skeleton">
+        <ContentSkeleton
+          variant="rows"
+          rows={6}
+          label="Loading apps"
+          role="status"
+        />
         <Link
           component={RouterLink}
           href={paths.dashboard.gateway.root}
@@ -1757,7 +1871,6 @@ export default function IntegrationsSection() {
       description={formatHubSubtitle(catalogCounts)}
       testId="integrations-page"
       actions={
-        // Secondary actions, centred on the title block.
         <Box
           sx={{
             display: "flex",
@@ -1768,7 +1881,7 @@ export default function IntegrationsSection() {
         >
           {/* Universal MCP exposes connected apps, so it is not offered
               while connectors or the MCP runtime are off. */}
-          {!connectorsOff && !mcpOff && (
+          {!connectorsOff && !mcpOff && !hostedSurfaceClosed && (
             <Button
               variant="contained"
               color="primary"
@@ -1780,26 +1893,54 @@ export default function IntegrationsSection() {
               Connect via MCP
             </Button>
           )}
-          <Button
-            variant="outlined"
-            onClick={() => setRouterOpen(true)}
-            data-testid="open-tool-router-btn"
-            startIcon={<GatewayIcon name="routing" size={14} />}
-            sx={HEADER_ACTION_SX}
-          >
-            Tool router & Virtual MCP
-          </Button>
-          {showCustom && (
-            // At the native button size (IntegrationsSection.v2.test.jsx).
-            <Button
-              component={RouterLink}
-              href={MCP_SERVERS_HREF}
-              variant="outlined"
-              startIcon={<GatewayIcon name="plus" size={14} />}
-              sx={HEADER_ACTION_SX}
-            >
-              Custom MCP server
-            </Button>
+          {!hostedSurfaceClosed && (
+            <>
+              <Tooltip title="More actions">
+                <IconButton
+                  aria-label="More connector actions"
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(moreAnchorEl)}
+                  onClick={(e) => setMoreAnchorEl(e.currentTarget)}
+                  data-testid="connectors-more-actions-btn"
+                  size="small"
+                >
+                  <Iconify icon="solar:menu-dots-bold" width={18} />
+                </IconButton>
+              </Tooltip>
+              <Menu
+                anchorEl={moreAnchorEl}
+                open={Boolean(moreAnchorEl)}
+                onClose={() => setMoreAnchorEl(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                transformOrigin={{ vertical: "top", horizontal: "right" }}
+              >
+                <MenuItem
+                  onClick={() => {
+                    setMoreAnchorEl(null);
+                    setRouterOpen(true);
+                  }}
+                  data-testid="open-tool-router-btn"
+                >
+                  <ListItemIcon>
+                    <GatewayIcon name="routing" size={16} />
+                  </ListItemIcon>
+                  <ListItemText>Tool router &amp; Virtual MCP</ListItemText>
+                </MenuItem>
+                {showCustom && (
+                  <MenuItem
+                    component={RouterLink}
+                    href={MCP_SERVERS_HREF}
+                    onClick={() => setMoreAnchorEl(null)}
+                    data-testid="custom-mcp-server-menu-item"
+                  >
+                    <ListItemIcon>
+                      <GatewayIcon name="plus" size={16} />
+                    </ListItemIcon>
+                    <ListItemText>Custom MCP server</ListItemText>
+                  </MenuItem>
+                )}
+              </Menu>
+            </>
           )}
         </Box>
       }
@@ -1895,27 +2036,6 @@ export default function IntegrationsSection() {
           ) : (
             <>
       {pageRemovalNotice}
-      {showFilters && hasNativeCatalog && (
-        <MarketplaceMetricsStrip
-          totalApps={apps.length}
-          connectableApps={catalogCounts?.connectable ?? apps.length}
-          verifiedCount={catalogCounts?.verified ?? 0}
-          totalTools={totalTools}
-          connectedCount={connectedCount}
-          upstreamOAuth={upstreamOAuth}
-        />
-      )}
-      {showFilters &&
-        hasNativeCatalog &&
-        filters.view === "all" &&
-        !hasQuery &&
-        !hasFacets && (
-          <PopularConnectorsStrip
-            apps={apps}
-            readinessByApp={readinessByApp}
-            onOpen={open}
-          />
-        )}
       {openingReturn && (
         <Typography role="status">
           {openApp
@@ -1927,26 +2047,6 @@ export default function IntegrationsSection() {
         <Alert severity="info">
           {"We couldn't open this app in Connectors."}
         </Alert>
-      )}
-      {!failed && !isLoading && !mcpOff && upstreamOAuth && (
-        <MyConnections
-          key={`${orgId}:${viewerId}`}
-          appVendors={appVendors.current}
-          accountScope={{ orgId, viewerId }}
-          onOwnRemoval={recordOwnRemoval}
-          connections={Array.isArray(ownRows) ? ownRows : []}
-          loading={myConnections.isLoading}
-          failed={myConnections.isError}
-          retrying={myConnections.isFetching}
-          stale={myConnections.isStale}
-          onRetry={() => myConnections.refetch()}
-          landing={visibleLanding}
-          onBindingSpent={spendBinding}
-          appNames={appNames.current}
-          readinessByServer={accountStatuses}
-          oauthSignInReleased={catalogConnect && oauthSignInReleased}
-          removalHeld={heldServers}
-        />
       )}
 
       {(showFilters || (connectedEmpty && !failed && !isLoading)) &&
@@ -2006,6 +2106,52 @@ export default function IntegrationsSection() {
       <Box ref={catalogBody} sx={{ display: "contents" }}>
         {body}
       </Box>
+
+      {!failed && !isLoading && !mcpOff && upstreamOAuth && (
+        <MyConnections
+          key={`${orgId}:${viewerId}`}
+          appVendors={appVendors.current}
+          accountScope={{ orgId, viewerId }}
+          onOwnRemoval={recordOwnRemoval}
+          connections={Array.isArray(ownRows) ? ownRows : []}
+          loading={myConnections.isLoading}
+          failed={myConnections.isError}
+          retrying={myConnections.isFetching}
+          stale={myConnections.isStale}
+          onRetry={() => myConnections.refetch()}
+          landing={visibleLanding}
+          onBindingSpent={spendBinding}
+          appNames={appNames.current}
+          readinessByServer={accountStatuses}
+          oauthSignInReleased={catalogConnect && oauthSignInReleased}
+          removalHeld={heldServers}
+        />
+      )}
+
+      {showFilters && hasNativeCatalog && (
+        <MarketplaceMetricsStrip
+          totalApps={apps.length}
+          uniqueApps={catalogCounts?.uniqueApps ?? apps.length}
+          connectableApps={catalogCounts?.connectable ?? apps.length}
+          connectionMethods={catalogCounts?.connectionMethods ?? 0}
+          readyConnectionMethods={catalogCounts?.readyConnectionMethods ?? 0}
+          verifiedCount={catalogCounts?.verified ?? 0}
+          totalTools={totalTools}
+          connectedCount={connectedCount}
+          upstreamOAuth={upstreamOAuth}
+        />
+      )}
+      {showFilters &&
+        hasNativeCatalog &&
+        filters.view === "all" &&
+        !hasQuery &&
+        !hasFacets && (
+          <PopularConnectorsStrip
+            apps={apps}
+            readinessByApp={readinessByApp}
+            onOpen={open}
+          />
+        )}
             </>
           )}
         </>

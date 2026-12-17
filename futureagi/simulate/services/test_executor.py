@@ -1,7 +1,6 @@
 # ruff: noqa: E402 -- imports follow the try/except stub blocks that define their fallbacks
 import contextlib
 import contextvars
-import gc
 import json
 import os
 import re
@@ -501,6 +500,9 @@ def _is_uuid(value) -> bool:
     except (ValueError, AttributeError, TypeError):
         return False
     return True
+
+
+PROMPT_CHAT_ACTIVITY_TIMEOUT = 1800
 
 
 def _empty_call_log_summary(reason: str) -> dict:
@@ -1045,6 +1047,9 @@ class TestExecutor:
                 else:
                     simulator_agent = run_test.simulator_agent
 
+                from simulate.services.credit_cap_migration import (
+                    RUN_BUDGET_UNIT_USD,
+                )
                 from simulate.services.harness_usage import (
                     NATIVE_RUN_BUDGET_KEY,
                     is_cloud_billing_active,
@@ -1072,6 +1077,7 @@ class TestExecutor:
                     exec_meta[NATIVE_RUN_BUDGET_KEY] = {
                         "max_credits": max_credits,
                         "eval_cost_usd": "0.0000",
+                        "unit": RUN_BUDGET_UNIT_USD,
                     }
                 test_execution_record = TestExecution.objects.create(
                     run_test=run_test,
@@ -6093,14 +6099,9 @@ class TestExecutor:
                     f"Updated call execution {call_execution.id} with S3 URLs. Fields: {fields_to_update}"
                 )
 
-            # Free memory after all conversions are complete
-            gc.collect()
-
         except Exception as e:
             logger.error(f"Error getting transcript data: {str(e)}")
             traceback.print_exc()
-            # Clean up memory on error
-            gc.collect()
 
         return transcript_data
 

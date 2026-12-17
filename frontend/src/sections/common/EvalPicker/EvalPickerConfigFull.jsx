@@ -91,6 +91,7 @@ import {
   normalizeEvalPickerEval,
 } from "./evalPickerValue";
 import { getEvalBaseName } from "src/sections/common/EvaluationDrawer/common";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import {
   canonicalEntries,
   extractVariablesFromMessages,
@@ -432,6 +433,11 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // Instance note. Shown for dataset bindings, which persist it on
+  // UserEvalMetric.config.description. Other hosts have their own payload
+  // envelopes and would drop a top-level field.
+  const showInstanceDescription = source === "dataset";
+  const [evalDescription, setEvalDescription] = useState("");
   // A saved eval can be renamed only where its edit saves through
   // edit_and_run_user_eval, which validates the name and renames the eval's
   // columns with it. Other hosts drop the name on edit or rename the eval
@@ -608,6 +614,8 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs. Empty when unknown.
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
@@ -742,6 +750,14 @@ const EvalPickerConfigFull = ({
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
   const [compositeReady, setCompositeReady] = useState(false);
+  const hydrateCompositeWeights = useCallback((children) => {
+    if (!Array.isArray(children)) return;
+    const weights = {};
+    children.forEach((c) => {
+      if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
+    });
+    setCompositeChildWeights(weights);
+  }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -1184,7 +1200,12 @@ const EvalPickerConfigFull = ({
       ),
     );
 
-    if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    if (versionSelectionChanged) hydrateCompositeWeights(config.children);
+
+    if (isEditMode) {
+      setEvalName(evalData?.name || fullEval?.name || "");
+      setEvalDescription(readInstanceDescription(evalData));
+    }
     setIsDirty(false);
     setDataReady(true);
     setHydratedVersionId(selectedVersionId);
@@ -1207,6 +1228,7 @@ const EvalPickerConfigFull = ({
     loadedVersion,
     defaultVersion,
     runsDefaultVersion,
+    hydrateCompositeWeights,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1489,6 +1511,7 @@ const EvalPickerConfigFull = ({
       // uniqueness check for same-source same-day repeats.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
+        if (isEditMode) setEvalDescription(readInstanceDescription(evalData));
       } else {
         const baseName =
           fullEval.name ||
@@ -1680,9 +1703,11 @@ const EvalPickerConfigFull = ({
                   : selectedVersionId,
             }
           : {}),
+        isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
+        ...(showInstanceDescription ? { description: evalDescription } : {}),
       };
     }
 
@@ -1718,6 +1743,7 @@ const EvalPickerConfigFull = ({
       },
       ...decision.payload,
       versionId: selectedVersionId,
+      isDirty,
       ...(selectedVersionId
         ? {
             pinned_version_id:
@@ -1748,6 +1774,7 @@ const EvalPickerConfigFull = ({
       knowledge_bases: knowledgeBaseIds,
       data_injection: dataInjection,
       error_localizer_enabled: errorLocalizerActive,
+      ...(showInstanceDescription ? { description: evalDescription } : {}),
     };
   }, [
     templateId,
@@ -1755,6 +1782,8 @@ const EvalPickerConfigFull = ({
     selectedBaseConfig,
     evalData,
     evalName,
+    evalDescription,
+    showInstanceDescription,
     isEditMode,
     model,
     sourceMapping,
@@ -1788,6 +1817,7 @@ const EvalPickerConfigFull = ({
     decision.active,
     decision.payload,
     decisionRunConfig,
+    isDirty,
   ]);
 
   const draftBinding = useMemo(
@@ -2133,10 +2163,17 @@ const EvalPickerConfigFull = ({
             : ["variables_only"],
         );
         setUseInternet(config.check_internet ?? false);
+        hydrateCompositeWeights(config.children);
         setIsDirty(false);
       }
     },
-    [versions, fullEval, normalizedFullEval, normalizedEvalData],
+    [
+      versions,
+      fullEval,
+      normalizedFullEval,
+      normalizedEvalData,
+      hydrateCompositeWeights,
+    ],
   );
 
   // ── Save as new version (user evals only) ──
@@ -2677,6 +2714,32 @@ const EvalPickerConfigFull = ({
           sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
         />
       </Box>
+
+      {showInstanceDescription && (
+        <Box sx={{ pb: 1.5, flexShrink: 0 }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            Description
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Enter a description for this evaluation"
+            value={evalDescription}
+            onChange={(e) => {
+              setEvalDescription(e.target.value);
+              setIsDirty(true);
+            }}
+            multiline
+            minRows={3}
+            helperText={
+              fullEval?.description ||
+              normalizedEvalData?.description ||
+              "Optional. Saved with this evaluation."
+            }
+            FormHelperTextProps={{ sx: { mt: 0.25, mx: 0 } }}
+          />
+        </Box>
+      )}
 
       <Divider />
 
@@ -3346,6 +3409,8 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3409,6 +3474,8 @@ const EvalPickerConfigFull = ({
                     onReadinessChange={handleReadinessChange}
                     taskMapping
                     allowCustomFieldPath
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3444,6 +3511,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}

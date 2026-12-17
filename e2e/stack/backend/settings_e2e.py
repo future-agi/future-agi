@@ -59,8 +59,18 @@ from tfc.capabilities import service as _capability_service
 # (tfc/ee_gates.py insights_turing_denied), so a licence that includes
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
 # and still sees Turing models denied.
+# Audit Logs is licensed here so SET-E2E-013 can list an organization's audit
+# events; ordinary organizations keep it locked for SET-E2E-009 (see also
+# E2EAuditLogsPathMiddleware below).
 E2E_LICENSED_FEATURES = frozenset(
-    {"instant_eval", "insights", "turing_models", "fix_my_agent", "error_feed"}
+    {
+        "instant_eval",
+        "insights",
+        "turing_models",
+        "fix_my_agent",
+        "error_feed",
+        "audit_logs",
+    }
 )
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
 _product_check_self_hosted_ee = _capability_service._check_self_hosted_ee
@@ -98,6 +108,12 @@ GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 # 404 to every route it does not serve, as Vapi does for an unknown assistant,
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
+
+# Agent evaluations on this unlicensed stack take the direct-provider path
+# (ee/evals/llm/agent_evaluator/evaluator.py), which sends the organization's
+# saved OpenAI key to OpenAI's API. Here that path reaches mock-llm instead,
+# still with the key the organization saved, so SIM-E2E-081 saves one first.
+AGENT_EVAL_DIRECT_PROVIDER_URLS = {"openai": "http://mock-llm:8080"}
 
 # Standalone E2E runs the slim backend image (no optional `sandbox` extra and no
 # mock-daytona container). Satisfy hosted-runner preflight settings and SDK
@@ -198,7 +214,30 @@ class E2ECloudBillingMiddleware:
             _e2e_cloud_billing_active.reset(token)
 
 
+class E2EAuditLogsPathMiddleware:
+    """Leave /api/audit-logs/ to the view's per-organization licence check.
+
+    EEFeatureMiddleware gates that prefix before authentication, so it checks
+    the licence with no organization, which the per-organization licence above
+    cannot answer. AuditLogListView checks audit_logs again for the selected
+    organization, so an ordinary organization still gets 402 there.
+    """
+
+    def __init__(self, get_response):
+        try:
+            from ee.usage.middleware import ee as _ee_middleware
+        except ImportError:
+            pass
+        else:
+            _ee_middleware.EE_FEATURE_PATHS.pop("/api/audit-logs/", None)
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
+    "tfc.settings.e2e.E2EAuditLogsPathMiddleware",
     *production_settings.MIDDLEWARE,
 ]

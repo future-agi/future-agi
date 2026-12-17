@@ -345,6 +345,8 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
+  OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.
@@ -1093,6 +1095,7 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "EvalRollupEvalApiChoicesMap",
       "EvalRollupEvalApiAggregate",
       "EvidenceLabelApiValue",
+      "HarnessStageOutputApiData",
       "ModelListEntryApiBestFor",
       "ModelListEntryApiUseCase",
       "ModelListEntryApiCutoff",
@@ -2265,6 +2268,20 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "DashboardFilterValueOption zod value → recursive JSON value",
     );
+
+    for (const responseName of [
+      "SimulateApiHarnessJobsListResponseItem",
+      "SimulateApiHarnessJobsReadResponse",
+      "SimulateApiHarnessJobsCancelResponse",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        `export const ${responseName} = zod.object({`,
+        /("stage_outputs": zod\.array\(zod\.object\(\{[^}]*"data": )zod\.looseObject\(\{\s*\}\)(?=\.describe\('Any valid JSON value\.'\))/,
+        "$1jsonValueSchema",
+        `${responseName}.stage_outputs data → recursive JSON value`,
+      );
+    }
 
     // Both detail endpoints expose the same typed rollup. Scope scalar
     // rewrites to that property so provider-level fields keep their own rules.

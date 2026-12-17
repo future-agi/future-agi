@@ -221,6 +221,45 @@ func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
 	return false
 }
 
+// isSourcedEntry reports whether info's prices belong to provider (or its price
+// table) rather than borrowing another vendor's fallback entry.
+func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
+	if info == nil || provider == "" {
+		return true
+	}
+	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+		return true
+	}
+	// Preserve exact non-catalog-vendor prefixed models declared explicitly with
+	// no fallback claim (e.g. "coralbricks/glm-5.3-fast" on an openai-format provider).
+	if info.ID == model && info.Provider != "" && strings.HasPrefix(model, info.Provider+"/") &&
+		!knownCatalogVendors[strings.ToLower(info.Provider)] && len(info.FallbackProviders) == 0 {
+		return true
+	}
+	if table != "" && info.Provider != "" && entryVendor(info.Provider) == entryVendor(table) {
+		return !isUnsourcedFallbackProvider(info, table)
+	}
+	if isUnsourcedFallbackProvider(info, provider) {
+		return false
+	}
+	if table != "" && isUnsourcedFallbackProvider(info, table) {
+		return false
+	}
+	return true
+}
+
+// WithSourcedPricing returns info with Pricing cleared when info comes from an
+// unsourced cross-vendor fallback rather than provider's own price table.
+// Capabilities, limits, and deprecation metadata stay intact.
+func (db *ModelDB) WithSourcedPricing(info *ModelInfo, key, model, provider, table string) *ModelInfo {
+	if info == nil || db == nil || !info.Pricing.HasPricing() || db.isSourcedEntry(info, key, model, provider, table) {
+		return info
+	}
+	cpy := *info
+	cpy.Pricing = PricingInfo{}
+	return &cpy
+}
+
 // isOwnVendorEntry reports whether info is filed under providerID's own
 // vendor and does not list it as an unsourced fallback.
 func isOwnVendorEntry(info *ModelInfo, providerID string) bool {

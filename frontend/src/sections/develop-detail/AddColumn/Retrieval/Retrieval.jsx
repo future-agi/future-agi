@@ -27,6 +27,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "src/components/show";
 import { rerunResultToast } from "../rerunResult";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -79,6 +80,7 @@ export const RetrievalChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
 
   useEffect(() => {
     if (initialData) {
@@ -149,6 +151,7 @@ export const RetrievalChild = ({
     onSuccess: (res) => {
       const toast = rerunResultToast("Retrieval", res);
       enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },

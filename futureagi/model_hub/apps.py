@@ -14,6 +14,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Read-only deployment summary (mode, Stripe key mode, webhook signing
+        # secret status); reads settings and the environment, writes nothing.
+        "deployment_status",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -43,6 +46,14 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Trajectory store checks (tracer/management/commands). Neither writes
+        # Postgres, ClickHouse or Redis.
+        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
+        # writes only the --snapshot file the operator names.
+        "trajectory_store_preflight",
+        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
+        # writes no file.
+        "trajectory_audit",
     }
 )
 
@@ -69,9 +80,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        "seal_org_api_keys",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
@@ -105,6 +118,15 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "erase_metric_data",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Trajectory store operations on the collectors' Redis: the gate sets or
+        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
+        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        "trajectory_store_gate",
+        "trajectory_seen_reset",
+        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
+        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
+        # and it posts alerts to Slack.
+        "trajectory_canary_report",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -285,6 +307,27 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _seal_org_api_keys_read_only(options: list[str]) -> bool:
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
+    if not any(tok in {"--status", "--dry-run"} for tok in options):
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"--status", "--dry-run"}:
+            index += 1
+        elif (
+            token in {"--database", "--batch-size"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def _harness_backfill_check_only(options: list[str]) -> bool:
     """The read-only ``harness_versions_backfill --check`` form, and nothing else.
 
@@ -317,6 +360,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
+        return None
+    if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]

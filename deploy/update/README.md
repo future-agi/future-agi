@@ -165,6 +165,10 @@ backup taken at `apply --stage` is the one to restore from: run the jobs soon
 after staging, or take a fresh backup first if the old release kept writing
 data in between. To abandon a staged update, roll it back.
 
+For the production admin-token rotation overlay, check out the target release,
+including its updater and production Compose helper, before staging or running
+initialization. Do not pair an older updater with the target overlay alone.
+
 `apply --stage` and `check` print the Compose command to run the jobs with:
 it carries this install's `--env-file` and both compose files, which matters
 when your env file is not `deploy/.env.production` (the docs' `$COMPOSE`
@@ -217,6 +221,19 @@ run that was killed (see below) and then stops with exit 0.
 **Rollback does not revert database migrations.** If the previous version
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
+
+**Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
+previous releases compare `secret_key = <plaintext>` in SQL in both Django and
+`fi-collector`. Before running `./bin/update rollback --yes` (or reversing
+`accounts` migration `0044_orgapikey_seal_secret_key`), first stop the new
+release's application, worker and collector writers (for example
+`docker compose stop`) so no new sealed keys or default-phase post-migrate
+`reconcile_oss_upgrade_data` runs reseal rows, then run
+`python manage.py seal_org_api_keys --reverse` while
+`INTEGRATION_ENCRYPTION_KEY` is still present to restore plaintext
+`secret_key` values (and optionally
+`python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042`
+while still on the new image) before rolling back.
 
 ## When something fails
 

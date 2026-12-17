@@ -1,9 +1,15 @@
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  CircularProgress,
+  IconButton,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useRef, useEffect, useState } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
-import { evalColumnStatusTitle } from "./evalColumnStatusTitle";
+import { EvalColumnStatusIcon } from "./EvalColumnStatusIcon";
 import CustomTooltip from "src/components/tooltip";
 import ColumnStatsPopover from "./ColumnStatsPopover";
 import {
@@ -16,6 +22,10 @@ import {
 } from "src/sections/develop-detail/DataTab/DataGrid/gridFilterActions";
 import { useDataGridViewStore } from "src/sections/develop-detail/DataTab/DataGrid/useDataGridView";
 import { useStickyHeaderLabel } from "src/sections/develop-detail/DataTab/DataGrid/stickyHeaderLabel";
+import {
+  RefreshStatus,
+  StatusTypes,
+} from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 
 const ROLE_TAG_COLOR = {
   input: "text.secondary",
@@ -245,45 +255,10 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     } else if (col.originType === "evaluation") {
-      const colStatus = (col?.status || "").toLowerCase();
-      if (colStatus === "failed" || colStatus === "error") {
-        const title = evalColumnStatusTitle("Failed", col?.metadata);
-        return (
-          <Tooltip title={title} arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-circle-linear"
-                aria-label={title}
-                sx={{ color: "error.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
-      if (
-        colStatus === "partialcompleted" ||
-        colStatus === "partial_completed"
-      ) {
-        const title = evalColumnStatusTitle(
-          "Partially completed",
-          col?.metadata,
-        );
-        return (
-          <Tooltip title={title} arrow>
-            <Box sx={{ display: "flex" }}>
-              <Iconify
-                icon="solar:danger-triangle-linear"
-                aria-label={title}
-                sx={{ color: "warning.main" }}
-              />
-            </Box>
-          </Tooltip>
-        );
-      }
       return (
-        <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="material-symbols:check-circle-outline"
         />
       );
     } else if (
@@ -357,6 +332,59 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     }
+  };
+
+  const renderStatusIndicator = () => {
+    const status = col?.status;
+    if (!status) return null;
+
+    const isQueued = status === "NotStarted";
+    const isRunning = RefreshStatus.includes(status) && !isQueued;
+    // Backend column failures are written as StatusType.FAILED ("Failed");
+    // keep accepting "error"/"Error" too.
+    const normalizedStatus = String(status).toLowerCase();
+    const isError =
+      normalizedStatus === StatusTypes.ERROR || normalizedStatus === "failed";
+
+    if (isQueued) {
+      return (
+        <Box
+          data-testid="column-status-queued"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <Iconify
+            icon="material-symbols:schedule"
+            sx={{ width: 16, height: 16, color: "text.disabled" }}
+          />
+        </Box>
+      );
+    }
+    if (isRunning) {
+      return (
+        <Box
+          data-testid="column-status-running"
+          sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+        >
+          <CircularProgress size={14} sx={{ color: "info.main" }} />
+        </Box>
+      );
+    }
+    if (isError) {
+      return (
+        <Tooltip title="This column failed to run. Open the column menu to retry.">
+          <Box
+            data-testid="column-status-error"
+            sx={{ display: "flex", alignItems: "center", ml: 0.5 }}
+          >
+            <Iconify
+              icon="material-symbols:error-outline"
+              sx={{ width: 16, height: 16, color: "error.main" }}
+            />
+          </Box>
+        </Tooltip>
+      );
+    }
+    return null;
   };
 
   const getBackgroundColor = (originType) => {
@@ -440,6 +468,7 @@ export const CustomDevelopDetailColumn = (props) => {
                 {displayName}
               </Typography>
             </CustomTooltip>
+            {!compact && renderStatusIndicator()}
           </Box>
           {!hideMenu && !compact && (
             <IconButton
@@ -475,6 +504,7 @@ export const CustomDevelopDetailColumn = (props) => {
         <Typography fontWeight={500} fontSize="12px" color={"text.secondary"}>
           {displayName}
         </Typography>
+        {renderStatusIndicator()}
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>

@@ -193,28 +193,3 @@ func TestResellerBareGeminiBillsItsOwnEntry(t *testing.T) {
 		}
 	})
 }
-
-// Only the nine scheduled ids take a provider's own entry ahead of the bare
-// name. Any other bare model a provider reports keeps dev's order, so its bill
-// does not change with this release: 92 bundled provider/model entries differ
-// from their bare price (Azure's gpt-4-turbo among them), and repricing them is
-// a separate decision.
-func TestUnscheduledBareModelKeepsTheBarePrice(t *testing.T) {
-	datedPricingClock(t, datedFinish)
-	db := modeldb.New(modeldb.BundledModels, nil)
-	for _, c := range []struct {
-		model string
-		cost  string // 1000 input and 100 output tokens at the bare entry's price
-	}{
-		{"gpt-4-turbo", "0.013000"},        // bare 1e-5 / 3e-5; azure/ lists 1.1e-5 / 3.3e-5
-		{"o1-mini-2024-09-12", "0.004200"}, // bare 3e-6 / 1.2e-5; azure/ lists 1.1e-6 / 4.4e-6
-	} {
-		if key := db.PriceKey(c.model, "azure", ""); key != c.model {
-			t.Errorf("%s: price key = %q, want the bare name as on dev", c.model, key)
-		}
-		cost, ok := db.CalculateProviderCostAt(c.model, "azure", "", 1000, 100, modeldb.CostOptions{}, datedFinish)
-		if got := fmt.Sprintf("%.6f", cost); !ok || got != c.cost {
-			t.Errorf("%s: provider cost = %s (ok %v), want the bare price %s", c.model, got, ok, c.cost)
-		}
-	}
-}

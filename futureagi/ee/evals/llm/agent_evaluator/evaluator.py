@@ -31,6 +31,10 @@ import jinja2
 import structlog
 from jinja2.sandbox import SandboxedEnvironment
 
+from agentic_eval.core.llm.completion_result import (
+    ProviderRequestRefusalError,
+    extract_provider_refusal,
+)
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
     SpacedPlaceholderPositionError,
@@ -185,6 +189,39 @@ class GradingError(ValueError):
         super().__init__(USER_FACING_EVAL_FAILED)
         self.code = code
         self.diagnostics = diagnostics
+
+
+class ProviderRefusedGradingError(GradingError, ProviderRequestRefusalError):
+    """The judge's provider refused the request with a non-retryable 4xx.
+
+    Still a ``GradingError("upstream_rejected")``: never a verdict, logged once
+    at the evaluation boundary. Its text, though, is the provider's own reason,
+    sanitized by ``extract_provider_refusal`` (status code plus the provider's
+    error message, credentials redacted), and as a
+    ``ProviderRequestRefusalError`` the failed cell shows it, because retrying
+    the same request cannot help.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None = None, **diagnostics):
+        super().__init__("upstream_rejected", **diagnostics)
+        self.args = (message,)
+        self.status_code = status_code
+
+
+def _provider_refusal_error(exc: BaseException) -> ProviderRefusedGradingError | None:
+    """A ``ProviderRefusedGradingError`` for a provider 4xx ``exc``.
+
+    None when the refusal cannot be read; the caller then keeps the neutral
+    ``GradingError``.
+    """
+    try:
+        refusal = extract_provider_refusal(exc)
+    except Exception:  # noqa: BLE001
+        return None
+    if refusal is None:
+        return None
+    status_code, message = refusal
+    return ProviderRefusedGradingError(message, status_code=status_code)
 
 
 class InputTooLargeNotSent(GradingError, EvalConfigError):
@@ -716,6 +753,29 @@ _RENDER_PDF_URL_RE = re.compile(
     r"^https?://\S+\.pdf(\?\S*)?$",
     re.IGNORECASE,
 )
+
+
+# Where the direct-provider fallback sends an organization's saved OpenAI or
+# Anthropic key: the provider's public API. The Django setting
+# AGENT_EVAL_DIRECT_PROVIDER_URLS ({"openai": "<base url>"}) can point a
+# provider elsewhere; no environment variable is read, so FALCON_AI_LLM_URL
+# and the *_API_KEY variables stay ignored on this path. Only the E2E image
+# sets it, to reach its mock model.
+_DIRECT_PROVIDER_URLS = {
+    "anthropic": "https://api.anthropic.com",
+    "openai": "https://api.openai.com",
+}
+
+
+def _direct_provider_url(provider: str) -> str:
+    from django.conf import settings
+
+    configured = getattr(settings, "AGENT_EVAL_DIRECT_PROVIDER_URLS", None)
+    if isinstance(configured, dict):
+        url = str(configured.get(provider) or "").strip().rstrip("/")
+        if url:
+            return url
+    return _DIRECT_PROVIDER_URLS.get(provider, _DIRECT_PROVIDER_URLS["openai"])
 
 
 _SAFE_OBS_TYPE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
@@ -2505,11 +2565,7 @@ class AgentEvaluator:
                 "require_explicit_credentials": True,
             }
 
-        default_url = (
-            "https://api.anthropic.com"
-            if provider == "anthropic"
-            else "https://api.openai.com"
-        )
+        default_url = _direct_provider_url(provider)
         if isinstance(creds, str):
             api_key = creds.strip()
         elif isinstance(creds, dict):
@@ -3364,6 +3420,8 @@ class AgentEvaluator:
                 if exc.code in RETRYABLE_MANAGED_CODES
                 else "upstream_rejected"
             )
+            # The managed gateway's own licence/credential answers carry no
+            # provider reason; they keep the neutral message.
             raise GradingError(code, managed_error_code=exc.code) from exc
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429:
@@ -3378,7 +3436,17 @@ class AgentEvaluator:
                 if exc.response.status_code in RETRYABLE_STATUS_CODES
                 else "upstream_rejected"
             )
+            if code == "upstream_rejected":
+                # A provider 4xx: show the provider's reason, not "retry".
+                refused = _provider_refusal_error(exc)
+                if refused is not None:
+                    raise refused from exc
             raise GradingError(code) from exc
+        except ProviderRequestRefusalError as exc:
+            # Already sanitized where it was raised; keep its reason.
+            raise ProviderRefusedGradingError(
+                str(exc), status_code=exc.status_code
+            ) from exc
         except Exception as exc:
             raise GradingError("upstream_error") from exc
         finally:

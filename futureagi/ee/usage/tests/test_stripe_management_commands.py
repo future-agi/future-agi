@@ -60,3 +60,70 @@ def test_switch_stripe_collection_method_imports_and_fails_cleanly_without_strip
     )
     with pytest.raises(CommandError, match="Future AGI Cloud"):
         mod.Command().handle(org_id="", dry_run=True)
+
+
+def test_stripe_commands_raise_command_error_when_errors_occur(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    # Load the real Stripe client helper before the stripe package is stubbed.
+    # Imported for the first time under the stub, it fails on its
+    # stripe.StripeClient annotation, so the test passed only when an earlier
+    # test in the same worker had already imported it.
+    import tfc.stripe_client  # noqa: F401
+
+    mock_sub = SimpleNamespace(
+        organization_id="org-err",
+        stripe_customer_id_live="cus_1",
+        stripe_customer_id_test="cus_1",
+        stripe_subscription_id="sub_1",
+        stripe_fee_subscription_id="",
+    )
+
+    fake_stripe_svc = SimpleNamespace(
+        _customer_id_field=lambda: "stripe_customer_id_test",
+        _has_default_payment_method=lambda cid: True,
+        _ensure_payg_metered_subscription=MagicMock(
+            side_effect=RuntimeError("stripe_down")
+        ),
+        _is_live=lambda: False,
+        _default_payment_method_id=lambda cid: "pm_1",
+        store_default_card_details=lambda org_id, pm: None,
+    )
+    fake_stripe_pkg = SimpleNamespace(
+        Subscription=SimpleNamespace(
+            modify=MagicMock(side_effect=RuntimeError("stripe_modify_failed"))
+        ),
+        PaymentMethod=SimpleNamespace(retrieve=lambda pm_id: {}),
+    )
+    monkeypatch.setitem(sys.modules, "stripe", fake_stripe_pkg)
+    monkeypatch.setitem(
+        sys.modules,
+        "ee.cloud",
+        SimpleNamespace(),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "ee.cloud.billing",
+        SimpleNamespace(),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "ee.cloud.billing.stripe_service",
+        SimpleNamespace(StripeService=fake_stripe_svc),
+    )
+
+    fake_qs = MagicMock()
+    fake_qs.exclude.return_value = fake_qs
+    fake_qs.filter.return_value = fake_qs
+    fake_qs.iterator.return_value = [mock_sub]
+
+    import ee.usage.models.usage as usage_models
+
+    monkeypatch.setattr(usage_models.OrganizationSubscription, "objects", fake_qs)
+
+    with pytest.raises(CommandError, match="1 error"):
+        call_command("backfill_payg_metered_subscriptions")
+
+    with pytest.raises(CommandError, match="1 error"):
+        call_command("switch_stripe_collection_method")

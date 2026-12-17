@@ -10,6 +10,7 @@ import {
   Tab,
   Box,
   Stack,
+  TextField,
   Typography,
   CircularProgress,
   IconButton,
@@ -53,7 +54,11 @@ import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import A2AConfigTab from "./A2AConfigTab";
 import AuditConfigTab from "./AuditConfigTab";
-import { notEnforcedReason, sectionEnforcement } from "./sectionEnforcement";
+import {
+  gatewayCacheEnabled as gatewayCacheOn,
+  notEnforcedReason,
+  sectionEnforcement,
+} from "./sectionEnforcement";
 import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 
@@ -207,6 +212,7 @@ const ScopedOrgConfigEditor = ({
   const [receipt, setReceipt] = useState(savedReceipt);
   const [savedVersion, setSavedVersion] = useState(null);
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
   const active = useRef(false);
   useEffect(() => {
@@ -391,7 +397,7 @@ const ScopedOrgConfigEditor = ({
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
     saveConfig.mutate(
-      { gatewayId, patch, saved },
+      { gatewayId, patch, saved, changeDescription: changeNote },
       {
         onSuccess: (result) => {
           if (!active.current) return;
@@ -694,7 +700,9 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
-                gatewayCacheEnabled={gatewayCacheEnabled}
+                gatewayCacheEnabled={
+                  gatewayCacheEnabled ?? gatewayCacheOn(gatewayConfigQuery)
+                }
               />
             </Stack>
           )}
@@ -789,7 +797,21 @@ const ScopedOrgConfigEditor = ({
           )}
         </Box>
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}>
+      <DialogActions sx={{ px: 3, py: 2, gap: 1.5, flexWrap: "wrap" }}>
+        {canEdit && (
+          <TextField
+            size="small"
+            placeholder="Change note (optional)"
+            value={changeNote}
+            onChange={(e) => setChangeNote(e.target.value)}
+            inputProps={{
+              maxLength: 500,
+              "aria-label": "Change note",
+              "data-testid": "org-config-change-note",
+            }}
+            sx={{ flex: 1, minWidth: 220, mr: "auto" }}
+          />
+        )}
         {canEdit && budgetAlert.blocksSave && (
           <Typography
             id={alertErrorId}

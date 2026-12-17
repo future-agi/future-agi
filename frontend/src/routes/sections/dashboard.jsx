@@ -16,6 +16,7 @@ import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import GatewayNotFound from "src/sections/gateway/components/GatewayNotFound";
 import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import BudgetsTabRedirect from "src/sections/gateway/budgets/BudgetsTabRedirect";
 import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
 import {
   hiddenPageRedirect,
@@ -595,9 +596,18 @@ function McpUnifiedHubRedirect() {
   const params = new URLSearchParams(search);
   const slug = String(pathTab || params.get("tab") || "overview").toLowerCase();
   const target = MCP_SLUG_TO_HUB[slug] || { hub: "mcp", sub: "overview" };
+  const requestedSub = params.get("sub");
+  const openCallsLog =
+    target.hub === "calls" &&
+    !target.sub &&
+    (requestedSub === "log" ||
+      params.has("call") ||
+      params.has("server") ||
+      params.has("run"));
+  const resolvedSub = openCallsLog ? "log" : target.sub;
   params.delete("tab");
   params.set("hub", target.hub);
-  if (target.sub) params.set("sub", target.sub);
+  if (resolvedSub) params.set("sub", resolvedSub);
   else params.delete("sub");
   return (
     <Navigate
@@ -2080,7 +2090,7 @@ export const dashboardRoutes = (
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },
-            { path: "budgets/:tab", element: <GatewayBudgets /> },
+            { path: "budgets/:tab", element: <BudgetsTabRedirect /> },
             { path: "monitoring", element: <GatewayMonitoring /> },
             { path: "monitoring/:tab", element: <GatewayMonitoring /> },
             { path: "logs", element: <GatewayLogs /> },

@@ -12,6 +12,7 @@ recording retention policies with:
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -1075,7 +1076,9 @@ def apply_retention_change(
 
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
 
-    with transaction.atomic():
+    from ee.usage.signals import suppress_gateway_retention_push
+
+    with suppress_gateway_retention_push(), transaction.atomic():
         existing = {
             row.data_type: row
             for row in OrganizationRetentionPolicy.objects.select_for_update().filter(
@@ -1289,8 +1292,11 @@ def clamp_org_retention_policies_to_plan(
         )
 
     max_days = _max_allowed_days(plan_cfg)
+    from ee.usage.signals import suppress_gateway_retention_push
+
     changed = 0
-    with transaction.atomic():
+    gw_mode_clamped = False
+    with suppress_gateway_retention_push(), transaction.atomic():
         rows = list(
             OrganizationRetentionPolicy.objects.select_for_update().filter(
                 organization_id=org_id,
@@ -1313,6 +1319,7 @@ def clamp_org_retention_policies_to_plan(
             ):
                 row.gateway_log_storage_mode = GatewayLogStorageModeChoices.OFF
                 dirty = True
+                gw_mode_clamped = True
             if dirty:
                 row.save()
                 changed += 1
@@ -1324,6 +1331,18 @@ def clamp_org_retention_policies_to_plan(
             Entitlements.invalidate_cache(org_id)
         except Exception:  # noqa: BLE001 - best-effort cache invalidation
             logger.warning("retention_clamp_cache_invalidation_failed", org_id=org_id)
+        if gw_mode_clamped:
+            try:
+                from agentcc.services import config_push
+
+                push_fn = getattr(config_push, "push_active_org_config", None)
+                if push_fn is not None:
+                    push_fn(org_id)
+            except Exception:  # noqa: BLE001 - best-effort gateway config push
+                logger.warning(
+                    "retention_clamp_gateway_config_push_failed",
+                    org_id=org_id,
+                )
         logger.info(
             "retention_policies_clamped_to_plan",
             org_id=org_id,
@@ -1487,7 +1506,31 @@ def normalize_retention_confirmation(payload: dict) -> bool:
     return bool(payload.get("confirm", False))
 
 
-def scrub_expired_recording_urls(call_rows, delete_object_fn=None) -> dict[str, int]:
+def _invoke_recording_delete(
+    delete_object_fn, url: str, *, row=None, org_id: str | None = None
+):
+    """Invoke ``delete_object_fn``, forwarding ``call`` / ``org_id`` when accepted."""
+    try:
+        sig = inspect.signature(delete_object_fn)
+    except (TypeError, ValueError):
+        return delete_object_fn(url)
+    params = sig.parameters
+    accepts_var_kw = any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    kwargs: dict[str, Any] = {}
+    if accepts_var_kw or "call" in params:
+        kwargs["call"] = row
+    if accepts_var_kw or "org_id" in params:
+        kwargs["org_id"] = org_id
+    if kwargs:
+        return delete_object_fn(url, **kwargs)
+    return delete_object_fn(url)
+
+
+def scrub_expired_recording_urls(
+    call_rows, delete_object_fn=None, *, org_id: str | None = None
+) -> dict[str, int]:
     """OME-1590 AC2: Delete stored audio objects and clear recording_url / stereo_recording_url."""
     scrubbed_rows = 0
     deleted_objects = 0
@@ -1501,8 +1544,11 @@ def scrub_expired_recording_urls(call_rows, delete_object_fn=None) -> dict[str, 
             continue
         if delete_object_fn is not None:
             for url in non_empty:
-                delete_object_fn(url)
-                deleted_objects += 1
+                result = _invoke_recording_delete(
+                    delete_object_fn, url, row=row, org_id=org_id
+                )
+                if result is not False:
+                    deleted_objects += 1
         row.recording_url = ""
         if hasattr(row, "stereo_recording_url"):
             row.stereo_recording_url = ""

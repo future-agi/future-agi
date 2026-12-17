@@ -40,6 +40,7 @@ import {
   NEVER_TRIGGERS_WARNING,
 } from "./storedCheckSummary";
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
+import { PII_REMEDIATION_FIELD } from "./guardrailChecks";
 import { isStoredChecksMap } from "../hooks/useConfigPatch";
 import {
   NOT_OFFERED_CHECKS,
@@ -80,6 +81,10 @@ export const GUARDRAIL_CHECKS = [
     label: "PII detection",
     icon: "solar:shield-user-linear",
     ...builtInSettings("pii-detection"),
+    fields: [
+      ...(builtInSettings("pii-detection").fields || []),
+      PII_REMEDIATION_FIELD,
+    ],
   },
   {
     name: "content-moderation",
@@ -298,7 +303,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
   {
     name: "azure-content-safety",
     label: "Azure Content Safety",
-    icon: "mdi:microsoft-azure",
+    icon: "solar:cloud-check-linear",
     provider: "azure_content_safety",
     description: "Hate, violence, sexual, self-harm severity scoring",
     fields: [
@@ -393,7 +398,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
   {
     name: "bedrock-guardrails",
     label: "AWS Bedrock Guardrails",
-    icon: "mdi:aws",
+    icon: "solar:cloud-linear",
     provider: "bedrock_guardrails",
     description: "AWS-managed guardrail policies",
     fields: [

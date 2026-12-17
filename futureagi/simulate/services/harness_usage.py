@@ -24,6 +24,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
+    AgentDefinition,
     CallExecution,
     HarnessSourceScenarioGeneration,
     HostedHarnessAttempt,
@@ -32,8 +33,13 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunTest,
     SimulationRunPolicy,
     TestExecution,
+)
+from simulate.services.credit_cap_migration import (
+    RUN_BUDGET_UNIT_USD,
+    job_dollar_cap,
 )
 from simulate.services.harness_environment import _VOICE_CONNECTORS
 from simulate.services.hosted_harness import (
@@ -690,10 +696,11 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
+        max_credits = job_dollar_cap(job)
         limit_hit = False
         if (
             decision["allowed"]
-            and job.max_credits is not None
+            and max_credits is not None
             and is_cloud_billing_active()
         ):
             try:
@@ -716,16 +723,16 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
                     "reason": "Unable to verify run credit limit right now.",
                 }
             else:
-                if projected_credits >= job.max_credits:
+                if projected_credits >= max_credits:
                     limit_hit = True
                     decision = {
                         "allowed": False,
                         "error_code": "RUN_CREDIT_LIMIT",
                         "reason": (
-                            f"This run reached its limit of {job.max_credits} credits."
+                            f"This run reached its limit of {max_credits} credits."
                         ),
                         "current_usage": spent_credits,
-                        "limit": float(job.max_credits),
+                        "limit": float(max_credits),
                     }
         metadata = dict(job.payload.get("metadata") or {})
         update_fields: list[str] = []
@@ -855,7 +862,11 @@ def record_native_org_usage_refusal(
                     budget = (
                         dict(existing_budget)
                         if isinstance(existing_budget, dict)
-                        else {"max_credits": None, "eval_cost_usd": "0.0000"}
+                        else {
+                            "max_credits": None,
+                            "eval_cost_usd": "0.0000",
+                            "unit": RUN_BUDGET_UNIT_USD,
+                        }
                     )
                     budget["usage_limit"] = {
                         "allowed": False,
@@ -1063,6 +1074,52 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
         "voice_call" if _resolve_scenario_modality(job, {}) == "voice" else "text_call"
     )
     _require_harness_action(str(job.organization_id), action)
+
+
+def native_call_action(modality: str | None) -> str:
+    """The metered call type for a native call: ``voice_call`` for voice, else
+    ``text_call``, the type the call's usage is recorded as."""
+    return (
+        "voice_call"
+        if modality == AgentDefinition.AgentTypeChoices.VOICE
+        else "text_call"
+    )
+
+
+def native_call_action_for_call(call_id: Any) -> str:
+    """``native_call_action`` for a stored call; ``voice_call`` when it is not found."""
+    call_type = (
+        CallExecution.no_workspace_objects.filter(id=call_id)
+        .values_list("simulation_call_type", flat=True)
+        .first()
+    )
+    return native_call_action(call_type or CallExecution.SimulationCallType.VOICE)
+
+
+def require_native_call_usage(
+    run_test: RunTest,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    action: str | None = None,
+) -> None:
+    """Refuse a native run or rerun up front when the org's call allowance is used up."""
+    if action is None and job is not None:
+        # A repository-backed run: its saved contract owns the modality.
+        return require_harness_call_usage(job)
+    if action is None:
+        agent_type = None
+        if run_test.agent_definition is not None:
+            from simulate.services.hosted_runner import agent_field_for_run
+
+            agent_type = agent_field_for_run(
+                run_test,
+                "agent_type",
+                run_test.agent_definition.agent_type,
+                test_execution=test_execution,
+            )
+        action = native_call_action(agent_type)
+    _require_harness_action(str(run_test.organization_id), action)
 
 
 def refuse_call_run_over_usage(job: HostedHarnessJob) -> None:
@@ -3017,7 +3074,8 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
     validate_cancellation_reason(RUN_CREDIT_LIMIT_CANCEL_REASON)
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
-        if job.max_credits is None:
+        max_credits = job_dollar_cap(job)
+        if max_credits is None:
             return False
         try:
             with transaction.atomic():
@@ -3031,15 +3089,15 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
         except Exception:
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
             return False
-        if projected_credits < job.max_credits:
+        if projected_credits < max_credits:
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
         metadata["usage_limit"] = {
             "allowed": False,
             "error_code": "RUN_CREDIT_LIMIT",
-            "reason": f"This run reached its limit of {job.max_credits} credits.",
+            "reason": f"This run reached its limit of {max_credits} credits.",
             "current_usage": spent_credits,
-            "limit": float(job.max_credits),
+            "limit": float(max_credits),
         }
         job.payload = {**(job.payload or {}), "metadata": metadata}
         update_fields = ["payload", "updated_at"]
