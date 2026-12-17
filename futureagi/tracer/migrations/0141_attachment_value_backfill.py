@@ -72,7 +72,7 @@ HISTORICAL_FILES = {
     "0136_attachment_control_records": "9632b3082a904290f4a413d36b73cb9e2ae1144e77e36c97745a0994645a5c02",
     "0137_attachment_fences": "42e32281dca1f4a92331b586e50e0310e0c69819d688b9f4ceca792ecffaaf6f",
     "0138_attachment_binding_claims": "2b21dbc43a56ec9b42d3fd0daf0e9ce14cc4418745bfa51f574812f1ed42232e",
-    "0139_attachment_recordings": "f8dde92abd8f54f0a6345cea8fc2e0ef8b7cfe2b6eab5bf77cee60a5a2e1890a",
+    "0139_attachment_recordings": "b6baf264551242fb2fe6e39524681e59231989718db419a8aba9072ed504281d",
 }
 # Evidence predates this rollout. Parallel tracer branches can share its numbers.
 IN_FLIGHT_ATTACHMENT_MIGRATIONS = frozenset(

@@ -44,7 +44,6 @@ from accounts.services.workspace_membership import (
     workspace_role_and_level,
 )
 from accounts.utils import (
-    generate_password,
     lock_account_and_membership,
     resolve_org,
     resolve_org_role,
@@ -717,7 +716,6 @@ class WorkspaceManagementView(APIView):
                             name = " ".join(word.capitalize() for word in name.split())
 
                             # Generate password for new user
-                            password = generate_password()
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -741,7 +739,7 @@ class WorkspaceManagementView(APIView):
                                 )
 
                                 # Set password
-                                new_member.set_password(password)
+                                new_member.set_unusable_password()
                                 new_member.save()
 
                                 # Add user to workspace
@@ -768,7 +766,6 @@ class WorkspaceManagementView(APIView):
                                         "workspace_name": workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl_context,
                                         "uid": str(uidb64),
@@ -1515,9 +1512,6 @@ class WorkspaceMembershipView(APIView):
                                     word.capitalize() for word in name.split()
                                 )
 
-                                # Generate password for new user
-                                password = generate_password()
-
                                 # Determine organization role
                                 if user_role in organization_level_roles:
                                     # Role is organization-level, use it for org role
@@ -1541,8 +1535,8 @@ class WorkspaceMembershipView(APIView):
                                         },
                                     )
 
-                                    # Set password
-                                    target_user.set_password(password)
+                                    # Account has no usable password until the invitee sets one via the link
+                                    target_user.set_unusable_password()
                                     target_user.save()
 
                                 uidb64 = urlsafe_base64_encode(
@@ -1562,7 +1556,6 @@ class WorkspaceMembershipView(APIView):
                                             "workspace_name": workspace.name,
                                             "invited_by": user.name,
                                             "email": user_email,
-                                            "password": password,
                                             "app_url": settings.APP_URL,
                                             "ssl": ssl_context,
                                             "uid": str(uidb64),

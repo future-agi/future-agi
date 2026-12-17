@@ -152,6 +152,8 @@ from model_hub.services.eval_template_as_of import (
     COMPOSITE,
     counts_as_differing,
     differing_graded_fields,
+    resolve_version_model,
+    resolved_snapshot_values,
 )
 from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
@@ -4633,27 +4635,26 @@ class EvalTemplateVersionListView(APIView):
                         getattr(v.created_by, "name", "") or v.created_by.email
                     )
                 cs = v.config_snapshot or {}
+                resolved = resolved_snapshot_values(v)
                 items.append(
                     EvalVersionItem(
                         id=str(v.id),
                         version_number=v.version_number,
                         is_default=v.is_default,
                         criteria=v.criteria or "",
-                        model=v.model or "",
+                        model=resolve_version_model(v, normalize_legacy=True),
                         config_snapshot=cs,
                         jev_mapping=cs.get("jev_mapping"),
                         created_by_name=created_by_name,
                         created_at=v.created_at.isoformat() if v.created_at else "",
-                        # Column-level fields the FE reads directly.
                         prompt_messages=v.prompt_messages or [],
-                        output_type_normalized=v.output_type_normalized,
-                        pass_threshold=v.pass_threshold,
-                        choice_scores=v.choice_scores,
-                        error_localizer_enabled=v.error_localizer_enabled,
-                        multi_choice=v.multi_choice,
-                        eval_tags=list(v.eval_tags or []),
-                        # Derived; tolerate camelCase from older FE round-trips.
-                        choices=cs.get("choices") or [],
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        multi_choice=resolved["multi_choice"],
+                        eval_tags=list(resolved["eval_tags"] or []),
+                        choices=resolved["choices"],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
                     )
                 )
@@ -4948,26 +4949,23 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    resolved = resolved_snapshot_values(source_version)
                     new_version = EvalTemplateVersion.objects.create_version(
                         eval_template=template,
                         prompt_messages=source_version.prompt_messages or [],
                         config_snapshot=source_version.config_snapshot or {},
                         criteria=source_version.criteria or "",
-                        model=source_version.model or "",
+                        model=resolve_version_model(source_version),
                         user=request.user,
                         organization=organization,
                         workspace=getattr(template, "workspace", None),
-                        output_type_normalized=source_version.output_type_normalized,
-                        pass_threshold=source_version.pass_threshold,
-                        choice_scores=source_version.choice_scores,
-                        error_localizer_enabled=source_version.error_localizer_enabled,
-                        eval_tags=(
-                            list(source_version.eval_tags)
-                            if source_version.eval_tags is not None
-                            else None
-                        ),
-                        choices=copy.deepcopy(source_version.choices),
-                        multi_choice=source_version.multi_choice,
+                        output_type_normalized=resolved["output_type_normalized"],
+                        pass_threshold=resolved["pass_threshold"],
+                        choice_scores=resolved["choice_scores"],
+                        error_localizer_enabled=resolved["error_localizer_enabled"],
+                        eval_tags=resolved["eval_tags"],
+                        choices=resolved["choices"],
+                        multi_choice=resolved["multi_choice"],
                         make_default=True,
                     )
 

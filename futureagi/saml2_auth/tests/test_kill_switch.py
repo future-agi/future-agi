@@ -31,7 +31,8 @@ def test_tenant_login_completes_while_the_switch_is_on(
 
     response = complete(api_client, post_acs(api_client, attempt.relay, payload))
 
-    assert "sso_token=" in response["Location"]
+    assert "sso_code=" in response["Location"]
+    assert "sso_token=" not in response["Location"]
 
 
 @override_settings(SAML_LOGIN_ENABLED=False)
@@ -74,6 +75,7 @@ def test_switching_off_after_acs_refuses_completion(
     with override_settings(SAML_LOGIN_ENABLED=False):
         response = complete(api_client, candidate_key)
 
+    assert "sso_code" not in response["Location"]
     assert "sso_token" not in response["Location"]
     assert "denied=true" in response["Location"]
     assert (

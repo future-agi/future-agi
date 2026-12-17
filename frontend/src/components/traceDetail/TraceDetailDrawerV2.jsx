@@ -15,7 +15,6 @@ import {
   Button,
   Chip,
   Collapse,
-  Drawer,
   Menu,
   MenuItem,
   Portal,
@@ -24,7 +23,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
@@ -1352,10 +1351,6 @@ const TraceDetailDrawerV2 = ({
     activeDrawerTab === "__new_imagine__" ||
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
-  const covered = useDrawerCovered(open);
-  const annotateCovered = useDrawerCovered(Boolean(annotateDrawerOpen), {
-    overlay: true,
-  });
 
   return (
     // A persistent drawer renders in place, not in a portal. Opened from
@@ -1363,12 +1358,11 @@ const TraceDetailDrawerV2 = ({
     // drawer's panel and be hidden with it when the drawer stack covers it.
     // A modal host can instead keep it inside its own focus/ARIA boundary.
     <Portal disablePortal={disablePortal}>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={open}
         onClose={onClose}
         variant="persistent"
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             width: isFullscreen || isPhone
@@ -1379,7 +1373,6 @@ const TraceDetailDrawerV2 = ({
             position: "fixed",
             right: `${falconOffsetPx}px`,
             borderRadius: 0,
-            bgcolor: "background.paper",
             display: "flex",
             flexDirection: "column",
             borderLeft: isFullscreen ? "none" : "1px solid",
@@ -2111,18 +2104,16 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Annotate Drawer — new sidebar UI */}
-        <Drawer
-          anchor="right"
+        <SideDrawer
+          size="sm"
+          overlay
           open={Boolean(annotateDrawerOpen)}
           onClose={() => setAnnotateDrawerOpen(null)}
           variant="temporary"
-          sx={coveredDrawerSx(annotateCovered)}
           PaperProps={{
             sx: {
-              width: 480,
               height: "100vh",
               borderRadius: 0,
-              bgcolor: "background.paper",
             },
           }}
           ModalProps={{
@@ -2159,7 +2150,7 @@ const TraceDetailDrawerV2 = ({
             }}
             showHeader
           />
-        </Drawer>
+        </SideDrawer>
 
         {/* Add Label Drawer — opens from AnnotationSidebarContent "+ Add Label" */}
         <AddLabelDrawer
@@ -2234,7 +2225,7 @@ const TraceDetailDrawerV2 = ({
             </Button>
           }
         />
-      </Drawer>
+      </SideDrawer>
     </Portal>
   );
 };

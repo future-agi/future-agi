@@ -163,7 +163,7 @@ class ComposeContractTests(unittest.TestCase):
                 services = compose(*overlays, **production_env)["services"]
                 self.assertEqual(
                     {name for name, svc in services.items() if svc.get("read_only")},
-                    {"fi-collector", "fi-property-catalog-consumer"},
+                    {"fi-collector", "fi-property-catalog-consumer", "code-executor"},
                 )
                 collector = services["fi-collector"]
                 self.assertEqual(
@@ -778,10 +778,11 @@ class ProductionCatalogContractTests(unittest.TestCase):
                 expected[name] = "futureagi/future-agi:contract-test"
         for name, image in expected.items():
             self.assertEqual(services[name]["image"], image, name)
-        # Requiring production pins must not change root local defaults.
+        # Requiring production pins must not change root local defaults: the release this checkout ships.
+        release = "v" + json.loads((ROOT / ".release-please-manifest.json").read_text())["."]
         root = compose()["services"]
-        self.assertEqual(root["backend"]["image"], "futureagi/future-agi:latest")
-        self.assertEqual(root["frontend"]["image"], "futureagi/frontend:latest")
+        self.assertEqual(root["backend"]["image"], f"futureagi/future-agi:{release}")
+        self.assertEqual(root["frontend"]["image"], f"futureagi/frontend:{release}")
 
     def test_production_requires_explicit_collector_image_and_removes_source_build(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]

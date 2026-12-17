@@ -26,6 +26,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
+from evaluations.usage_step import (
+    UsageStep,
+    activity_workflow_run,
+    error_localizer_step,
+    step_event_id,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -235,6 +242,7 @@ def _build_eval_setup(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     call_type = config.get("call_type", None)
     safe_config = (
@@ -289,6 +297,7 @@ def _build_eval_setup(
         organization_id=org.id,
         workspace_id=workspace.id if workspace else None,
         use_working_copy=use_working_copy,
+        actor_user_id=actor_user_id,
     )
     # Ground-truth and feedback examples join the evaluator's message. A caller
     # that measured that message before sending passes ``with_examples=False``,
@@ -325,6 +334,7 @@ def build_eval_instance(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
     template, tracked_version, build_from_version = _prepare_eval_template_for_call(
@@ -347,6 +357,7 @@ def build_eval_instance(
         with_examples=with_examples,
         use_working_copy=use_working_copy,
         resolved_version=tracked_version if build_from_version else None,
+        actor_user_id=actor_user_id,
     )
     return eval_instance
 
@@ -358,6 +369,10 @@ def run_eval_func(
     org,
     model=ModelChoices.TURING_LARGE.value,
     *args,
+    # The step this run evaluates, when the caller knows it (a composite's
+    # child on a cell or an Observe entry): its usage events are keyed to it,
+    # so a step a worker runs again is billed once.
+    usage_step: UsageStep | None = None,
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
@@ -408,6 +423,8 @@ def run_eval_func(
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -440,10 +457,13 @@ def run_eval_func(
             workspace=workspace,
             kb_id=kb_id,
             source=source,
+            actor_user_id=kwargs.get("actor_user_id"),
             with_examples=with_examples,
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
             # Set on the instance, not passed in the run's keywords, which reach the
@@ -770,7 +790,8 @@ def run_eval_func(
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(eval_cost, model=model)
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -779,7 +800,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = ""
+            _pricing_source = eval_cost.get("pricing_source", "")
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -792,9 +813,12 @@ def run_eval_func(
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _pricing_source = _fallback.get("pricing_source", "")
+                if not _pricing_source:
+                    _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -836,27 +860,34 @@ def run_eval_func(
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                step_id = step_event_id(usage_step)
                 billed = _emit_jev_usage_billed(
                     eval_instance,
                     org_id=str(org.id),
-                    run_id=str(api_call_log_row.log_id),
+                    run_id=step_id or str(api_call_log_row.log_id),
                 )
                 if billed is None:
                     billed = credits
+                    event_props = {
+                        "source": source,
+                        "source_id": str(template.id),
+                        **cost_properties,
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if cost_unknown:
+                        event_props.setdefault("pricing_source", "unknown")
                     emit(
                         UsageEvent(
+                            **usage_event_id_kwargs(step_id),
                             org_id=str(org.id),
                             event_type=_get_billing_event_type(
                                 api_call_type, model, evaluator=eval_instance
                             ),
                             amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
             if on_billed is not None:
@@ -891,6 +922,11 @@ def run_eval_func(
                 mapping=mappings,
                 eval_explanation=response.get("reason"),
                 eval_config=config,
+                # Keyed to this run's step, so a retry that makes the task
+                # again is billed for its localization once.
+                usage_event_id=step_event_id(
+                    error_localizer_step(usage_step, "playground")
+                ),
             )
 
         return output
@@ -1066,6 +1102,9 @@ def process_eval_for_single_row(
         if cred_org_id is not None:
             create_eval_kwargs["organization_id"] = cred_org_id
             create_eval_kwargs["workspace_id"] = cred_workspace_id
+        actor_id = getattr(user, "id", None)
+        if actor_id is not None:
+            create_eval_kwargs["actor_user_id"] = actor_id
         eval_instance = runner._create_eval_instance(**create_eval_kwargs)
 
         required_field, mapping = process_mapping(
@@ -1220,6 +1259,23 @@ def process_eval_for_single_row(
         close_old_connections()
 
 
+def _eval_func_task_step(log_id, template_id, model) -> UsageStep | None:
+    """The step a run_eval_func_task runs, as its usage events are keyed: the
+    log it evaluates for, the task's workflow run, and the template with its
+    model. A retry of the task is billed once, a new task again. None without
+    a log id or outside an activity: the run then gets fresh event ids."""
+    if not log_id:
+        return None
+    run = activity_workflow_run()
+    if run is None:
+        return None
+    return {
+        "evaluated": ("eval_func_task", str(log_id)),
+        "run": run,
+        "evaluator": (str(template_id), model),
+    }
+
+
 def _logged_playground_call_id(log_id, org) -> str | None:
     """The simulation call an eval playground log names, if any.
 
@@ -1285,7 +1341,9 @@ def run_eval_func_task(
         if workspace_id:
             from accounts.models.workspace import Workspace
 
-            workspace = Workspace.objects.filter(id=workspace_id).first()
+            workspace = Workspace.objects.filter(
+                id=workspace_id, organization=org
+            ).first()
 
         # The call the logged run was checked against, so the new log names
         # it too and feedback on it is checked the same way. Read before the
@@ -1308,6 +1366,7 @@ def run_eval_func_task(
             kb_id=kb_id,
             workspace=workspace,
             input_data_types=input_data_types,
+            usage_step=_eval_func_task_step(log_id, template_id, model),
             playground_call_id=playground_call_id,
         )
 

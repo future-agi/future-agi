@@ -267,13 +267,14 @@ class Operation:
         else:
             # All remaining operations in these COMPLETE plans affect catalog
             # indexes/constraints or carry declarations; no state table rename.
-            assert kind in ('RunPython','RunSQL','AddIndex','AddIndexConcurrently','RemoveIndex','AddConstraint',
-                'RemoveConstraint')
+            assert kind in ('AlterModelOptions','AlterModelManagers','RunPython','RunSQL','AddIndex',
+                'AddIndexConcurrently','RemoveIndex','AddConstraint','RemoveConstraint')
 
 
 def operation_types():
-    kinds=('CreateModel','DeleteModel','AddField','AlterField','RemoveField','RenameField','AddIndex',
-        'RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL','SeparateDatabaseAndState')
+    kinds=('CreateModel','DeleteModel','AlterModelOptions','AlterModelManagers','AddField','AlterField','RemoveField',
+        'RenameField','AddIndex','RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL',
+        'SeparateDatabaseAndState')
     result={kind:type(kind,(Operation,),{'__module__':'django.db.migrations.operations.fixtures'}) for kind in kinds}
     result['AddIndexConcurrently']=type('AddIndexConcurrently',(result['AddIndex'],),
         {'__module__':'django.contrib.postgres.operations'})

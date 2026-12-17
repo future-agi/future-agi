@@ -275,7 +275,7 @@ test("both CI legs build and select the executor from the checked-out source", (
   );
   assert.deepEqual(
     [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]),
-    ["${CODE_EXECUTOR_BASE}"],
+    ["${CODE_EXECUTOR_BASE}", "${CODE_EXECUTOR_BASE}"],
   );
   assert.match(dockerfile, /^ARG CODE_EXECUTOR_BASE=/m);
   const selection = steps.find(

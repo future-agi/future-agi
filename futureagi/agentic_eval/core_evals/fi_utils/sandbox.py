@@ -1,22 +1,12 @@
 """
-Production-grade sandboxed code execution.
+Fail-closed client for the dedicated `code-executor` service.
 
-Multi-layer defense for executing untrusted user code:
-
-Layer 1: RestrictedPython v8+ (AST-level restrictions for Python)
-Layer 2: Subprocess isolation — code runs in a forked child process
-Layer 3: OS-level limits — rlimits for CPU, memory, file size, processes
-Layer 4: Minimal environment — no env vars, restricted PATH, no network indicators
-Layer 5: Timeout enforcement — hard kill after deadline
-
-For JavaScript: subprocess with Node.js --experimental-permission flag
-(blocks fs, network, child_process at V8 engine level)
-
-Architecture:
-  Parent (API server) → fork subprocess → apply rlimits → exec sandbox → return JSON result
-
-The sandboxed process communicates results via stdout JSON.
-If it crashes, times out, or produces invalid output, the parent returns an error.
+Python and JavaScript evaluation code is sent over HTTP (with bearer auth
+`CODE_EXECUTOR_API_TOKEN`) to `CODE_EXECUTOR_URL`, where each run executes in its
+own non-privileged nsjail jail. When `code-executor` is unreachable, refuses
+authentication, or cannot start a jail, execution fails closed with an explicit
+setup error and never falls back to running untrusted code inside backend or
+worker processes.
 """
 
 import errno
@@ -30,15 +20,11 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 import structlog
-import urllib.error
-import urllib.request
-from django.conf import settings
-
-from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -46,6 +32,8 @@ logger = structlog.get_logger(__name__)
 CODE_EXECUTOR_URL = os.environ.get("CODE_EXECUTOR_URL", "http://code-executor:8060")
 # The executor runs nothing without this bearer token (code-executor/server.py).
 CODE_EXECUTOR_TOKEN_ENV = "CODE_EXECUTOR_API_TOKEN"
+CODE_EXECUTOR_API_TOKEN_ENV = CODE_EXECUTOR_TOKEN_ENV
+
 
 # Connection errors that mean the executor was never reached.
 _UNREACHABLE_ERRNOS = frozenset(
@@ -53,18 +41,59 @@ _UNREACHABLE_ERRNOS = frozenset(
 )
 
 # Setup errors: this install cannot run the eval at all, and the message says
-# so. They are returned with "setup_error": True, but custom_code_eval shows
-# only these exact texts to users: the executor returns an eval script's own
-# result as is, so the script could set that flag on any text.
+# so. Most are returned with "setup_error": True, but custom_code_eval goes by
+# these exact texts only: the executor returns an eval script's own result as
+# is, so the script could set that flag on any text.
 EXECUTOR_UNAVAILABLE_MESSAGE = (
     "Code executor unavailable: the code-executor service could not be reached"
 )
 # code-executor/server.py's NO_NODE_MESSAGE, word for word
 # (tests/test_default_install_packaging.py compares the two).
 EXECUTOR_NO_NODE_MESSAGE = (
-    "JavaScript evals need Node.js, which this sandbox does not have. In "
-    "Standalone, set COMPOSE_PROFILES=sandbox in .env and run "
-    "docker compose up -d: the nsjail sandbox it adds runs them."
+    "JavaScript evals need Node.js, which this sandbox does not have. The "
+    "code-executor service runs JavaScript as well as Python: point "
+    "CODE_EXECUTOR_URL at it (in Standalone, remove CODE_EXECUTOR_URL from "
+    ".env so the app uses code-executor, then run docker compose up -d)."
+)
+# code-executor/server.py's SANDBOX_UNAVAILABLE_MESSAGE, word for word
+# (model_hub/tests/test_code_eval_setup_error.py compares the two): nsjail
+# cannot build a run's jail on this host, so no code eval runs there.
+EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces). See "
+    "INSTALLATION.md, Code evals and the sandbox."
+)
+# code-executor/server.py's REMAP_CAUSE and RESTRICT_CAUSE, word for word (the
+# same test compares them): the host setting that stops the jail, when the
+# executor can see it. Docker's userns-remap, or the restriction of
+# unprivileged user namespaces without the fa-code-executor AppArmor profile.
+EXECUTOR_SANDBOX_REMAP_CAUSE = (
+    "Docker on this host runs with userns-remap, which puts every container "
+    "inside a remapped user namespace, and code evaluations do not run there."
+)
+EXECUTOR_SANDBOX_RESTRICT_CAUSE = (
+    "This host restricts unprivileged user namespaces "
+    "(kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu "
+    "23.10 and later): load the fa-code-executor AppArmor profile on the Docker "
+    "host and set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
+)
+
+
+def _executor_sandbox_sentence(cause: str) -> str:
+    """The sentence as code-executor/server.py's _sandbox_unavailable() builds
+    it with the host cause it can see."""
+    return (
+        "The code sandbox could not start a run on this host: nsjail could not "
+        f"create the run's isolated environment (its Linux namespaces). {cause} "
+        "See INSTALLATION.md, Code evals and the sandbox."
+    )
+
+
+EXECUTOR_SANDBOX_REMAP_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_REMAP_CAUSE
+)
+EXECUTOR_SANDBOX_RESTRICT_MESSAGE = _executor_sandbox_sentence(
+    EXECUTOR_SANDBOX_RESTRICT_CAUSE
 )
 # The local JavaScript runner's (CODE_EXECUTOR_LOCAL_FALLBACK) without Node.js.
 LOCAL_NO_NODE_MESSAGE = "Node.js is not available for JavaScript execution"
@@ -81,10 +110,14 @@ EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
     "backend, the workers and code-executor (./bin/install writes one), then "
     "restart them."
 )
+
 SETUP_ERROR_MESSAGES = frozenset(
     {
         EXECUTOR_UNAVAILABLE_MESSAGE,
         EXECUTOR_NO_NODE_MESSAGE,
+        EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE,
+        EXECUTOR_SANDBOX_REMAP_MESSAGE,
+        EXECUTOR_SANDBOX_RESTRICT_MESSAGE,
         LOCAL_NO_NODE_MESSAGE,
         EXECUTOR_TOKEN_INVALID_MESSAGE,
         EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
@@ -748,6 +781,25 @@ _BLOCKED_FRAME_ATTRS = (
     "tb_frame",
 )
 
+_BLOCKED_JINJA2_OBJECT_ATTRS = (
+    "add_extension",
+    "bytecode_cache",
+    "code_generator_class",
+    "compile",
+    "compile_expression",
+    "compile_templates",
+    "context_class",
+    "extensions",
+    "get_or_select_template",
+    "get_template",
+    "import_string",
+    "join_path",
+    "list_templates",
+    "loader",
+    "select_template",
+    "template_class",
+)
+
 # JS modules blocked (everything dangerous)
 JS_BLOCKED_MODULES = [
     "fs",
@@ -809,6 +861,7 @@ def _build_python_sandbox_script(
             "pandas": list(_PANDAS_ALLOWED_ATTRS),
             "blocked_numpy_obj": list(_BLOCKED_NUMPY_OBJECT_ATTRS),
             "blocked_pandas_obj": list(_BLOCKED_PANDAS_OBJECT_ATTRS),
+            "blocked_jinja2_obj": list(_BLOCKED_JINJA2_OBJECT_ATTRS),
             "blocked_frame": list(_BLOCKED_FRAME_ATTRS),
         }
     )
@@ -881,9 +934,10 @@ def main():
 
     SAFE_MODULES = {safe_modules_json}
     _PROXY_CFG = json.loads({repr(proxy_config_json)})
-    _PROXIED_ROOTS = frozenset({{"numpy", "pandas"}})
+    _PROXIED_ROOTS = frozenset({{"numpy", "pandas", "jinja2"}})
     _BLOCKED_NUMPY_OBJ = frozenset(_PROXY_CFG["blocked_numpy_obj"])
     _BLOCKED_PANDAS_OBJ = frozenset(_PROXY_CFG["blocked_pandas_obj"])
+    _BLOCKED_JINJA2_OBJ = frozenset(_PROXY_CFG["blocked_jinja2_obj"])
     _BLOCKED_FRAME = frozenset(_PROXY_CFG["blocked_frame"])
     _PANDAS_DISPATCH = frozenset({{
         "agg", "aggregate", "apply", "applymap", "transform",
@@ -988,6 +1042,142 @@ def main():
         except ImportError:
             pass
 
+    if "jinja2" in SAFE_MODULES:
+        try:
+            import jinja2 as _real_jinja2
+            from jinja2 import sandbox as _real_jinja2_sandbox
+
+            def _reject_unsafe_jinja_kwargs(kwargs):
+                for _key in ("loader", "extensions", "bytecode_cache"):
+                    if kwargs.get(_key):
+                        raise ValueError(
+                            f"Jinja2 option '{{_key}}' is not allowed in sandbox"
+                        )
+
+            class _SafeSandboxedEnvironment(
+                _real_jinja2_sandbox.SandboxedEnvironment
+            ):
+                def __init__(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    super().__init__(**kwargs)
+
+                def overlay(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    return super().overlay(**kwargs)
+
+                def add_extension(self, extension):
+                    raise PermissionError(
+                        "Jinja2 extensions are not allowed in sandbox"
+                    )
+
+                def compile_templates(self, *args, **kwargs):
+                    raise PermissionError(
+                        "compile_templates is not allowed in sandbox"
+                    )
+
+                def get_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def get_or_select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+            class _SafeImmutableSandboxedEnvironment(
+                _real_jinja2_sandbox.ImmutableSandboxedEnvironment
+            ):
+                def __init__(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    super().__init__(**kwargs)
+
+                def overlay(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    return super().overlay(**kwargs)
+
+                def add_extension(self, extension):
+                    raise PermissionError(
+                        "Jinja2 extensions are not allowed in sandbox"
+                    )
+
+                def compile_templates(self, *args, **kwargs):
+                    raise PermissionError(
+                        "compile_templates is not allowed in sandbox"
+                    )
+
+                def get_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def get_or_select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+            _SafeSandboxedEnvironment.__module__ = "jinja2.sandbox"
+            _SafeImmutableSandboxedEnvironment.__module__ = "jinja2.sandbox"
+
+            def _safe_jinja_template(source, **kwargs):
+                _reject_unsafe_jinja_kwargs(kwargs)
+                _env = _SafeSandboxedEnvironment(**kwargs)
+                return _env.from_string(source)
+
+            _safe_jinja2_sandbox_attrs = {{
+                "SandboxedEnvironment": _SafeSandboxedEnvironment,
+                "ImmutableSandboxedEnvironment": _SafeImmutableSandboxedEnvironment,
+                "SecurityError": _real_jinja2_sandbox.SecurityError,
+            }}
+            _safe_jinja2_sandbox = _SafeModuleProxy(
+                "jinja2.sandbox", _safe_jinja2_sandbox_attrs
+            )
+            _PROXIED_MODULES["jinja2.sandbox"] = _safe_jinja2_sandbox
+
+            _safe_jinja2_attrs = {{
+                "Environment": _SafeSandboxedEnvironment,
+                "SandboxedEnvironment": _SafeSandboxedEnvironment,
+                "ImmutableSandboxedEnvironment": _SafeImmutableSandboxedEnvironment,
+                "Template": _safe_jinja_template,
+                "Undefined": _real_jinja2.Undefined,
+                "StrictUndefined": _real_jinja2.StrictUndefined,
+                "ChainableUndefined": _real_jinja2.ChainableUndefined,
+                "DebugUndefined": _real_jinja2.DebugUndefined,
+                "TemplateError": _real_jinja2.TemplateError,
+                "TemplateSyntaxError": _real_jinja2.TemplateSyntaxError,
+                "UndefinedError": _real_jinja2.UndefinedError,
+                "TemplateRuntimeError": _real_jinja2.TemplateRuntimeError,
+                "SecurityError": _real_jinja2_sandbox.SecurityError,
+                "sandbox": _safe_jinja2_sandbox,
+            }}
+            _safe_jinja2 = _SafeModuleProxy("jinja2", _safe_jinja2_attrs)
+            SAFE_MODULE_MAP["jinja2"] = _safe_jinja2
+            _PROXIED_MODULES["jinja2"] = _safe_jinja2
+        except ImportError:
+            pass
+
     # Replace os with safe version (no system/exec/fork/environ)
     SAFE_MODULE_MAP["os"] = _safe_os
     SAFE_MODULE_MAP["os.path"] = os.path
@@ -1051,6 +1241,10 @@ def main():
         if root == "pandas" and name in _BLOCKED_PANDAS_OBJ:
             raise AttributeError(
                 f"Access to '{{name}}' is not allowed on pandas objects"
+            )
+        if root == "jinja2" and name in _BLOCKED_JINJA2_OBJ:
+            raise AttributeError(
+                f"Access to '{{name}}' is not allowed on jinja2 objects"
             )
         val = default_guarded_getattr(obj, name)
         if isinstance(val, types.ModuleType) and val not in _ALLOWED_RETURNED_MODULES:
@@ -1900,35 +2094,28 @@ def _call_executor_service(
 
 
 def _local_fallback_allowed(language: str) -> bool:
-    """Whether eval code may run in this worker because the executor is unreachable.
+    """A setting cannot attest to a separately provisioned kernel boundary.
 
-    Only self-hosted installs that set CODE_EXECUTOR_LOCAL_FALLBACK get the
-    local runner. Future AGI Cloud always runs the code executor, so it
-    refuses it whatever CODE_EXECUTOR_LOCAL_FALLBACK says.
+    The worker has no verified executor egress policy. Never run eval code
+    here, even for self-hosted installs with CODE_EXECUTOR_LOCAL_FALLBACK set.
+    The dedicated executor owns both nsjail and guarded subprocess modes.
     """
-    if not getattr(settings, "CODE_EXECUTOR_LOCAL_FALLBACK", False):
-        return False
-    deployment = str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "")
-    if is_cloud_env(deployment):
-        logger.warning(
-            "code_executor_local_fallback_refused",
-            language=language,
-            cloud_deployment=deployment,
-        )
-        return False
-    logger.warning("code_executor_local_fallback", language=language)
-    return True
+    logger.warning(
+        "code_executor_local_fallback_refused",
+        language=language,
+        error_code="EGRESS_POLICY_UNAVAILABLE",
+    )
+    return False
 
 
 def execute_sandboxed_python(
     code: str, input_data: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS
 ) -> dict:
     """
-    Execute Python code in a production-grade sandbox.
+    Execute Python code on the nsjail code-executor service.
 
-    Runs on the nsjail code-executor service (Tier 1: full namespace isolation).
-    Uses the RestrictedPython subprocess sandbox (Tier 2) only when the executor
-    is unreachable and the local fallback is enabled.
+    Fails closed with ``EGRESS_POLICY_UNAVAILABLE`` when the executor is
+    unreachable; local in-worker fallback execution is disabled in production.
     """
     result = _call_executor_service(code, input_data, "python", timeout)
     if result is not None:
@@ -1939,6 +2126,7 @@ def execute_sandboxed_python(
                 "status": "error",
                 "data": EXECUTOR_UNAVAILABLE_MESSAGE,
                 "setup_error": True,
+                "error_code": "EGRESS_POLICY_UNAVAILABLE",
             },
             fault_category=FAULT_CATEGORY_SETUP,
             actual_language="python",
@@ -2036,6 +2224,7 @@ def execute_sandboxed_javascript(
                 "status": "error",
                 "data": EXECUTOR_UNAVAILABLE_MESSAGE,
                 "setup_error": True,
+                "error_code": "EGRESS_POLICY_UNAVAILABLE",
             },
             fault_category=FAULT_CATEGORY_SETUP,
             actual_language="javascript",

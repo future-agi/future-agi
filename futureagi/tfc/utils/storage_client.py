@@ -16,6 +16,9 @@ import json
 import os
 import re
 import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from urllib.parse import SplitResult, unquote, urlparse, urlsplit
 
@@ -37,6 +40,8 @@ from tfc.utils.storage_config import (
 from tfc.utils.storage_config import (
     storage_http_client as _storage_http_client,
 )
+
+from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
@@ -491,17 +496,37 @@ def _shared_provider_host(host: str) -> bool:
     return host.endswith(".amazonaws.com")
 
 
-def _storage_endpoint_addresses() -> set[tuple[_Address, int]]:
+_ENDPOINT_LOOKUP_TIMEOUT_SECONDS = 5.0
+_ENDPOINT_RESOLVERS = ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="storage-endpoint-resolver"
+)
+_ENDPOINT_RESOLVER_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
     """(address, port) of every listener of every endpoint setting
     (_own_endpoints): each address its host resolves to now, on each port
-    URLs on it use. A host that does not resolve adds none. Hosts of a cloud
-    provider shared by every customer (_shared_provider_host) are left out."""
-    addresses: set[tuple[_Address, int]] = set()
+    URLs on it use. A host that does not resolve adds none; a lookup that
+    times out records a ``(None, port)`` wildcard for its listener ports so
+    restricted reads refuse connections on those ports rather than treating
+    the timeout as empty. Hosts of a cloud provider shared by every customer
+    (_shared_provider_host) are left out."""
+    addresses: set[tuple[_Address | None, int]] = set()
     for host, listeners, _ in _own_endpoints():
         if _shared_provider_host(host):
             continue
+        deadline = time.monotonic() + _ENDPOINT_LOOKUP_TIMEOUT_SECONDS
         try:
-            answers = socket.getaddrinfo(host.strip("[]"), None)
+            answers = run_before_deadline(
+                socket.getaddrinfo,
+                (host.strip("[]"), None),
+                deadline,
+                pool=_ENDPOINT_RESOLVERS,
+                slots=_ENDPOINT_RESOLVER_SLOTS,
+            )
+        except TimeoutError:
+            addresses.update((None, port) for _, port in listeners)
+            continue
         except (OSError, UnicodeError):
             continue
         for answer in answers:
@@ -522,7 +547,8 @@ def storage_endpoint_address(address: str, port: int) -> bool:
     value = _address_value(address)
     if value is None:
         return False
-    return (value, port) in _storage_endpoint_addresses()
+    endpoints = _storage_endpoint_addresses()
+    return (value, port) in endpoints or (None, port) in endpoints
 
 
 def extract_object_key(file_url: str, bucket_name: str) -> str | None:

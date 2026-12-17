@@ -18,6 +18,10 @@ COPY --from=attachments-s3 /fixture-tls/server.crt /etc/futureagi-e2e/attachment
 
 # Standalone collectstatic also runs Django while assembling this test image.
 ENV FUTURE_AGI_TELEMETRY_DISABLED=true FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
+# The stack is self-hosted and its mock model server (mock-llm) is a private
+# address on the compose network, so admit private model endpoints the way a
+# self-hosted operator would. Loopback and metadata addresses stay refused.
+ENV FALCON_MCP_ALLOW_PRIVATE_URLS=true
 
 COPY e2e/stack/backend/e2e_clean_signup.py /app/backend/accounts/views/e2e_clean_signup.py
 COPY e2e/stack/backend/settings_e2e.py /app/backend/tfc/settings/e2e.py
