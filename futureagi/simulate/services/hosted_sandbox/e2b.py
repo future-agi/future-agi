@@ -43,6 +43,7 @@ from .session_commands import (
     COMMAND_LOG_OVER_CEILING,
     COMMAND_LOG_READ_TIMEOUT_SECONDS,
     EXIT_FILE_CAP_BYTES,
+    ISOLATION_CAPABILITIES,
     ISOLATION_MARKER,
     command_paths,
     isolated_session_command,
@@ -727,6 +728,7 @@ class E2BProcess:
     _EXIT_PATH = re.compile(re.escape(_COMMAND_DIR) + r"/([0-9a-f]{32})\.exit")
     _EXIT_NAME = re.compile(r"[0-9a-f]{32}\.exit")
     _ISOLATION_MARKER = ISOLATION_MARKER
+    _ISOLATION_CAPABILITIES = ISOLATION_CAPABILITIES
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
