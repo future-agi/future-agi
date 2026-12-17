@@ -4885,6 +4885,299 @@ export interface AgentccShadowResultApi {
   readonly created_at?: string;
 }
 
+export type SIEMDeliveryApiStream =
+  (typeof SIEMDeliveryApiStream)[keyof typeof SIEMDeliveryApiStream];
+
+export const SIEMDeliveryApiStream = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export type SIEMDeliveryApiStatus =
+  (typeof SIEMDeliveryApiStatus)[keyof typeof SIEMDeliveryApiStatus];
+
+export const SIEMDeliveryApiStatus = {
+  pending: "pending",
+  delivered: "delivered",
+  dead_letter: "dead_letter",
+  discarded: "discarded",
+} as const;
+
+export interface SIEMDeliveryApi {
+  id: string;
+  destination_id: string;
+  /** @minLength 1 */
+  destination_name: string;
+  stream: SIEMDeliveryApiStream;
+  event_count: number;
+  status: SIEMDeliveryApiStatus;
+  attempts: number;
+  max_attempts: number;
+  last_response_code: number;
+  /** A status line or an error class only, never a response body. */
+  last_error: string;
+  last_attempt_at: string;
+  next_retry_at: string;
+  created_at: string;
+  delivered_at: string;
+}
+
+export interface SIEMDeliveryListResultApi {
+  deliveries: SIEMDeliveryApi[];
+}
+
+export interface SIEMDeliveryListResponseApi {
+  status: boolean;
+  result: SIEMDeliveryListResultApi;
+}
+
+export interface SIEMDeliveryResponseApi {
+  status: boolean;
+  result: SIEMDeliveryApi;
+}
+
+export type SIEMDestinationApiKind =
+  (typeof SIEMDestinationApiKind)[keyof typeof SIEMDestinationApiKind];
+
+export const SIEMDestinationApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationApiStreamsItem =
+  (typeof SIEMDestinationApiStreamsItem)[keyof typeof SIEMDestinationApiStreamsItem];
+
+export const SIEMDestinationApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  kind: SIEMDestinationApiKind;
+  /** @minLength 1 */
+  url: string;
+  streams: SIEMDestinationApiStreamsItem[];
+  enabled: boolean;
+  auth_header: string;
+  has_secret: boolean;
+  secret_hint: string;
+  created_at: string;
+  updated_at: string;
+  last_delivered_at: string;
+  last_failed_at: string;
+  pending_count: number;
+  dead_letter_count: number;
+}
+
+export interface SIEMDestinationListResultApi {
+  can_manage: boolean;
+  /** Whether this deployment's SIEM export switch is on. */
+  export_available: boolean;
+  destinations: SIEMDestinationApi[];
+}
+
+export interface SIEMDestinationListResponseApi {
+  status: boolean;
+  result: SIEMDestinationListResultApi;
+}
+
+/**
+ * webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.
+ */
+export type SIEMDestinationCreateRequestApiKind =
+  (typeof SIEMDestinationCreateRequestApiKind)[keyof typeof SIEMDestinationCreateRequestApiKind];
+
+export const SIEMDestinationCreateRequestApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationCreateRequestApiStreamsItem =
+  (typeof SIEMDestinationCreateRequestApiStreamsItem)[keyof typeof SIEMDestinationCreateRequestApiStreamsItem];
+
+export const SIEMDestinationCreateRequestApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationCreateRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /** webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint. */
+  kind: SIEMDestinationCreateRequestApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  streams: SIEMDestinationCreateRequestApiStreamsItem[];
+  /**
+   * otlp_http only: the header that carries auth_value.
+   * @maxLength 64
+   */
+  auth_header?: string;
+  /**
+   * otlp_http only: the auth header's value. Write-only.
+   * @maxLength 1024
+   */
+  auth_value?: string;
+}
+
+export type SIEMDestinationWithSecretApiKind =
+  (typeof SIEMDestinationWithSecretApiKind)[keyof typeof SIEMDestinationWithSecretApiKind];
+
+export const SIEMDestinationWithSecretApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationWithSecretApiStreamsItem =
+  (typeof SIEMDestinationWithSecretApiStreamsItem)[keyof typeof SIEMDestinationWithSecretApiStreamsItem];
+
+export const SIEMDestinationWithSecretApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationWithSecretApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  kind: SIEMDestinationWithSecretApiKind;
+  /** @minLength 1 */
+  url: string;
+  streams: SIEMDestinationWithSecretApiStreamsItem[];
+  enabled: boolean;
+  auth_header: string;
+  has_secret: boolean;
+  secret_hint: string;
+  created_at: string;
+  updated_at: string;
+  last_delivered_at: string;
+  last_failed_at: string;
+  pending_count: number;
+  dead_letter_count: number;
+  /**
+   * A webhook's new signing secret (whsec_ + base64), in this answer only.
+   * @minLength 1
+   */
+  signing_secret?: string;
+}
+
+export interface SIEMDestinationSecretResponseApi {
+  status: boolean;
+  result: SIEMDestinationWithSecretApi;
+}
+
+export interface SIEMConnectionTestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token: string;
+}
+
+export interface SIEMConnectionTestResultApi {
+  connected: boolean;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface SIEMConnectionTestResponseApi {
+  status: boolean;
+  result: SIEMConnectionTestResultApi;
+}
+
+export interface SIEMDestinationResponseApi {
+  status: boolean;
+  result: SIEMDestinationApi;
+}
+
+export type SIEMDestinationUpdateRequestApiStreamsItem =
+  (typeof SIEMDestinationUpdateRequestApiStreamsItem)[keyof typeof SIEMDestinationUpdateRequestApiStreamsItem];
+
+export const SIEMDestinationUpdateRequestApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationUpdateRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url?: string;
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  streams?: SIEMDestinationUpdateRequestApiStreamsItem[];
+  /** Turning a destination on needs the deployment's SIEM export switch; both directions are audited. */
+  enabled?: boolean;
+  /** @maxLength 64 */
+  auth_header?: string;
+  /** @maxLength 1024 */
+  auth_value?: string;
+}
+
+export interface SIEMDestinationDeletedResultApi {
+  deleted: boolean;
+}
+
+export interface SIEMDestinationDeletedResponseApi {
+  status: boolean;
+  result: SIEMDestinationDeletedResultApi;
+}
+
+export interface SIEMRotateSecretRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * otlp_http only: the new auth header value. A webhook gets a new signing secret instead.
+   * @maxLength 1024
+   */
+  auth_value?: string;
+}
+
 export type SpendSummaryResultApiPeriod =
   (typeof SpendSummaryResultApiPeriod)[keyof typeof SpendSummaryResultApiPeriod];
 
@@ -73807,6 +74100,21 @@ export type AgentccShadowResultsList200 = {
   previous?: string;
   results: AgentccShadowResultApi[];
 };
+
+export type AgentccSiemDeliveriesListParams = {
+  status?: AgentccSiemDeliveriesListStatus;
+  destination_id?: string;
+};
+
+export type AgentccSiemDeliveriesListStatus =
+  (typeof AgentccSiemDeliveriesListStatus)[keyof typeof AgentccSiemDeliveriesListStatus];
+
+export const AgentccSiemDeliveriesListStatus = {
+  pending: "pending",
+  delivered: "delivered",
+  dead_letter: "dead_letter",
+  discarded: "discarded",
+} as const;
 
 export type AgentccSpendSummaryListParams = {
   period?: AgentccSpendSummaryListPeriod;

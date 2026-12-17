@@ -21,6 +21,7 @@ from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.models.session import AgentccSession
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
+from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
@@ -47,4 +48,6 @@ __all__ = [
     "AgentccShadowResult",
     "AgentccProviderCredential",
     "AgentccAutoReloadConsent",
+    "AgentccSIEMDelivery",
+    "AgentccSIEMDestination",
 ]

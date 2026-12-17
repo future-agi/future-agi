@@ -23,9 +23,6 @@ const gatewayException = (reason) =>
 const GATEWAY_MCP = gatewayException(
   "AI Gateway MCP management, approvals, credentials, tool calls, and registry API; backend Swagger regeneration pending.",
 );
-const GATEWAY_SIEM = gatewayException(
-  "AI Gateway SIEM destinations and delivery log API; backend Swagger regeneration pending.",
-);
 const GATEWAY_CONNECTORS = gatewayException(
   "AI Gateway connectors catalog and OAuth client API; backend Swagger regeneration pending.",
 );
@@ -99,12 +96,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/mcp/credentials/{credential_id}/": GATEWAY_MCP,
   "/agentcc/mcp/credentials/{credential_id}/rotate/": GATEWAY_MCP,
   "/agentcc/mcp/probe/": GATEWAY_MCP,
-  "/agentcc/siem/destinations/": GATEWAY_SIEM,
-  "/agentcc/siem/destinations/test-connection/": GATEWAY_SIEM,
-  "/agentcc/siem/destinations/{id}/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/{id}/retry/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/{id}/discard/": GATEWAY_SIEM,
   "/agentcc/connectors/oauth-clients/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/oauth-clients/{credential_id}/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,

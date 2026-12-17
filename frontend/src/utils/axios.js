@@ -2750,17 +2750,15 @@ export const endpoints = {
       }),
     mcpToolCalls: uncontractedApiPath("/agentcc/mcp/tool-calls/"),
     mcpToolCallsExport: uncontractedApiPath("/agentcc/mcp/tool-calls/export/"),
-    siemDestinations: uncontractedApiPath("/agentcc/siem/destinations/"),
-    siemTestConnection: uncontractedApiPath(
-      "/agentcc/siem/destinations/test-connection/",
-    ),
+    siemDestinations: apiPath("/agentcc/siem/destinations/"),
+    siemTestConnection: apiPath("/agentcc/siem/destinations/test-connection/"),
     siemDestination: (id) =>
-      uncontractedApiPath("/agentcc/siem/destinations/{id}/", { id }),
-    siemDeliveries: uncontractedApiPath("/agentcc/siem/deliveries/"),
+      apiPath("/agentcc/siem/destinations/{id}/", { id }),
+    siemDeliveries: apiPath("/agentcc/siem/deliveries/"),
     siemRetryDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
+      apiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
     siemDiscardDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
+      apiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
     mcpToolCall: (pk) =>
       uncontractedApiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
     mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
