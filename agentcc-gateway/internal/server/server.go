@@ -554,6 +554,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	asyncInspection := s.registerInternalInspection("internal.async", "queued executor inspection is unsupported")
 	asyncProviderFn := func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
 		rc := models.AcquireRequestContext()
+		defer func() {
+			models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
+			rc.Release()
+		}()
 		// Never restore HTTP inspection receipts or creator verdicts from job
 		// metadata. Selected blocking policies refuse this unqualified executor.
 		rc.Inspection = models.NewInspectionState(asyncInspection)
@@ -573,7 +577,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			var bound bool
 			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
 			if !bound {
-				rc.Release()
 				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
 			}
 			delete(rc.Metadata, "authorization")
@@ -582,6 +585,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		if orgID != "" {
 			rc.Metadata["org_id"] = orgID
 		}
@@ -596,8 +600,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
-				models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
-				rc.Release()
 				return nil, nil, err
 			}
 			// Keep rc.Model as the requested model so policy plugins key on
@@ -612,7 +614,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			lockTarget := rc.Metadata["provider_lock_target"]
 			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			rc.Provider = lockTarget
@@ -620,7 +621,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		} else {
 			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			if shouldApplyOrgProviderOverride(rc) {
@@ -647,14 +647,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		err := handlers.engine.Process(ctx, rc, providerCall)
-		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
 		}
-		resp := rc.Response
-		rc.Release()
-		return resp, meta, err
+		return rc.Response, meta, err
 	}
 
 	workerCfg := asyncWorkerConfig(cfg)
