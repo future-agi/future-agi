@@ -189,8 +189,8 @@ GET /simulate/agent-definitions/<agent_id>/versions/<version_id>/diff/<target_ve
 #### Example Response:
 ```json
 {
-  "status": "success",
-  "data": {
+  "status": true,
+  "result": {
     "base_version": {
       "version_number": 1,
       "version_name": "v1.0.0",
