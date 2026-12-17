@@ -51,6 +51,11 @@ class AuditAction:
     WAITLIST_GRANTED = "waitlist.granted"
     WAITLIST_REJECTED = "waitlist.rejected"
 
+    # User eval template changes (model_hub/services/eval_template_audit.py).
+    EVAL_TEMPLATE_CREATED = "eval_template.created"
+    EVAL_TEMPLATE_UPDATED = "eval_template.updated"
+    EVAL_TEMPLATE_DELETED = "eval_template.deleted"
+
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
     ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"

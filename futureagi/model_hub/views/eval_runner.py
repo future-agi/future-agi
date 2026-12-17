@@ -68,6 +68,8 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.services import eval_template_audit
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -4265,20 +4267,30 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                 )
             except KnowledgeBaseUnavailable as exc:
                 return self._gm.bad_request(str(exc))
-            eval_template = EvalTemplate.objects.create(
-                name=validated_data.get("name"),
-                organization=organization,
-                owner=OwnerChoices.USER.value,
-                eval_tags=validated_data.get("eval_tags"),
-                config=stored_config,
-                choices=validated_data.get("choices"),
-                description=validated_data.get("description"),
-                criteria=validated_data.get("criteria"),
-                multi_choice=validated_data.get("multi_choice"),
-                proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
-                visible_ui=validated_data.get("config", {}).get("visible_ui", True),
-                model=validated_data.get("config", {}).get("model", "turing_large"),
-            )
+            # The template and its audit row land in one transaction, so a
+            # template never exists without one.
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    owner=OwnerChoices.USER.value,
+                    eval_tags=validated_data.get("eval_tags"),
+                    config=stored_config,
+                    choices=validated_data.get("choices"),
+                    description=validated_data.get("description"),
+                    criteria=validated_data.get("criteria"),
+                    multi_choice=validated_data.get("multi_choice"),
+                    proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
+                    visible_ui=validated_data.get("config", {}).get("visible_ui", True),
+                    model=validated_data.get("config", {}).get("model", "turing_large"),
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="create-custom-evals",
+                )
 
             # Create v0 version for the new template
             try:
@@ -4356,14 +4368,22 @@ class EvalTemplateCreateView(CreateAPIView):
             except KnowledgeBaseUnavailable as exc:
                 return self._gm.bad_request(str(exc))
 
-            eval_template = EvalTemplate.objects.create(
-                name=validated_data.get("name"),
-                organization=organization,
-                workspace=workspace,
-                owner=owner,
-                eval_tags=validated_data.get("eval_tags"),
-                config=validated_data.get("config"),
-            )
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    workspace=workspace,
+                    owner=owner,
+                    eval_tags=validated_data.get("eval_tags"),
+                    config=validated_data.get("config"),
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="legacy-create",
+                )
             EvalTemplateVersion.objects.create_version(
                 eval_template=eval_template,
                 config_snapshot=eval_template.config,
