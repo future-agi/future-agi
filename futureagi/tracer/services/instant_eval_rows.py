@@ -150,11 +150,14 @@ def window_problem(filters: list[dict]) -> str | None:
 _USER_OPS = {"in", "equals", "not_in", "not_equals", "is_null", "is_not_null"}
 
 
-def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
+def _session_user_filters(
+    project_id: str, filters: list[dict], *, lookup=None
+) -> list[dict]:
     """A User ID filter as the Sessions grid reads it: its view resolves each
     label to the users' ids first (the session builder can't read the label),
     a positive set of no one matching nothing and a negative one restricting
-    nothing."""
+    nothing. ``lookup`` maps a label to its user ids; by default each label
+    is read on its own."""
     from tracer.services.clickhouse.query_builders.base import NIL_UUID
     from tracer.services.clickhouse.v2.end_user_dict_reader import (
         resolve_end_user_ids_by_user_id,
@@ -184,8 +187,12 @@ def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
             ids: list[str] = []
             for value in dict.fromkeys(values):
                 if value not in resolved:
-                    resolved[value] = resolve_end_user_ids_by_user_id(
-                        value, project_id=str(project_id)
+                    resolved[value] = (
+                        lookup(value)
+                        if lookup is not None
+                        else resolve_end_user_ids_by_user_id(
+                            value, project_id=str(project_id)
+                        )
                     )
                 ids.extend(resolved[value])
             negated = op in ("not_in", "not_equals")

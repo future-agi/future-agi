@@ -30,8 +30,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/client.py",
-      "before_sha256": "5ab6c1c9055271764551c8c6ff5b5f014b582dfd1c0521d3b25e29cfe36aa8cd",
-      "after_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
+      "before_sha256": "b694323ba50d17a4da386a2406f2c7ab4385724c789909a039ba9e4c8a24a9f9",
+      "after_sha256": "09e9f24719913f921c1df5a0a4e3bfe1a36b374ac5e5a09bfaa3966655def40b",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -43,8 +43,8 @@
           "clickhouse:tracer_eval_logger",
           "clickhouse:tracer_trace"
         ],
-        "mitigation": "Release edge from main to dev for the ClickHouse client. Read transport and budgets only: no DDL, mutation, table, view, dictionary or schema statement is added or changed, and the existing CREATE DATABASE IF NOT EXISTS is untouched. Dev adds a bounded budget for the optional retained-window metadata read (skipped rather than starving the page read), quiets native driver logs for these reads, restores pooled policy after ping/reconnect, binds outer skill-window bounds only where a statement uses them, and caps retained-lookup max_execution_time at the remaining wall time. Rehearsed 28 Nov 2026 on a single node with 10M spans: every read path completed with 0 errors. Roll back the client code if needed; no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/4263#discussion_r4728236742",
+        "mitigation": "Error logging only: in the native read path's CHError handler, a quiet (non-retained) read logs the error class, code and timing instead of the error text and query prefix, which can quote bound values; the exception is re-raised unchanged. No DDL, mutation, table, view, dictionary, query setting or read budget is added or changed, and the existing CREATE DATABASE IF NOT EXISTS is untouched. Every read sends the same SQL as the base, so the earlier large-volume rehearsal of these reads still covers them. Roll back the client code if needed; no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/8386#discussion_r4963036629",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
