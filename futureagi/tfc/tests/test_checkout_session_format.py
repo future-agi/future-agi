@@ -68,7 +68,7 @@ CARRIERS = ("message", "argument", "extra", "exception", "structured")
 NEAR_MISSES = {
     "tail-23": "cs_test_" + TAIL[:23],
     "other-mode": "cs_prod_" + TAIL,
-    "other-object": "sk_test_" + TAIL,
+    "other-object": "pi_test_" + TAIL,
     "upper-case-prefix": "CS_TEST_" + TAIL,
 }
 

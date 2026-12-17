@@ -282,7 +282,7 @@ export function TestEndpointPanel({
                 bgcolor: "background.neutral",
                 color: "text.primary",
                 fontFamily: MONO,
-                fontSize: 11.5,
+                fontSize: 11,
                 overflowX: "auto",
                 maxHeight: 200,
               }}
@@ -639,14 +639,14 @@ export function DeploymentLiveLogs({ deployment }) {
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: MONO,
-          fontSize: 12.5,
+          fontSize: 12,
           display: "flex",
           flexDirection: "column",
           gap: 0.75,
         }}
       >
         {logs.length === 0 ? (
-          <Typography sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.secondary" }}>
+          <Typography sx={{ fontFamily: MONO, fontSize: 12, color: "text.secondary" }}>
             No matching log entries. Use Test Endpoint to generate live invocations.
           </Typography>
         ) : (
@@ -657,7 +657,7 @@ export function DeploymentLiveLogs({ deployment }) {
             >
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 11.5, color: "text.tertiary", flexShrink: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 11, color: "text.tertiary", flexShrink: 0 }}
               >
                 {entry.ts ? new Date(entry.ts).toLocaleTimeString() : "--:--:--"}
               </Typography>
@@ -681,14 +681,14 @@ export function DeploymentLiveLogs({ deployment }) {
               {entry.revision && (
                 <Typography
                   component="span"
-                  sx={{ fontFamily: MONO, fontSize: 11.5, color: "status.info.fg", flexShrink: 0 }}
+                  sx={{ fontFamily: MONO, fontSize: 11, color: "status.info.fg", flexShrink: 0 }}
                 >
                   [{entry.revision}]
                 </Typography>
               )}
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.primary", wordBreak: "break-word" }}
+                sx={{ fontFamily: MONO, fontSize: 12, color: "text.primary", wordBreak: "break-word" }}
               >
                 {entry.message}
               </Typography>

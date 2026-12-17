@@ -14,7 +14,10 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
 
 // The deployment runs Omega (VITE_OMEGA_CONSOLE=1).
 vi.mock("src/sections/omega/shell/flags", async (importOriginal) => ({

@@ -13,13 +13,17 @@ from mcp_server.models.usage import MCPUsageRecord
 
 
 def test_stdio_rate_limited_call_recorded_and_reported_separately(
-    auth_client, user, organization, workspace
+    auth_client, user, organization, workspace, django_capture_on_commit_callbacks
 ):
     """Admitting one stdio call and throttling the next records one execution
     and one rate-limited attempt without charging quota or distorting metrics."""
     rate_limit_effects = [None, RateLimitExceededError(retry_after=60)]
     mock_emit = MagicMock()
 
+    # Calls to the platform's own MCP server are not billed (the BYO MCP meter
+    # covers customer-owned servers only), so neither call emits a usage event.
+    # The commit callbacks run while emit is still patched (the innermost
+    # context exits first), so a usage event emitted on commit would be counted.
     with (
         patch(
             "mcp_server.views.transport.check_rate_limit",
@@ -30,6 +34,7 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
             return_value={"user": user.email},
         ) as mock_exec,
         patch("ee.usage.services.emitter.emit", mock_emit),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         resp1 = auth_client.post(
             "/mcp/internal/tool-call/",
@@ -48,7 +53,7 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
         assert resp2["Retry-After"] == "60"
 
     assert mock_exec.call_count == 1
-    assert mock_emit.call_count == 1
+    assert mock_emit.call_count == 0
 
     session = MCPSession.objects.get(id=session_id)
     assert session.tool_call_count == 1
@@ -126,7 +131,8 @@ async def test_streamable_http_rate_limited_call_recorded_and_reported(
     assert res2.isError is True
     assert res2.structuredContent["error"]["code"] == "RATE_LIMITED"
     assert mock_exec.await_count == 1
-    assert mock_emit.call_count == 1
+    # A platform MCP call is recorded for audit, never billed.
+    assert mock_emit.call_count == 0
 
     def _assert_records_and_analytics():
         records = MCPUsageRecord.objects.filter(

@@ -128,7 +128,7 @@ export default function LiveStatus({
             data-testid="results-live-pause"
             sx={{ p: 0.25 }}
           >
-            <Iconify icon="mdi:pause" width={16} />
+            <Iconify icon="solar:pause-linear" width={16} />
           </IconButton>
         </CustomTooltip>
       ) : (

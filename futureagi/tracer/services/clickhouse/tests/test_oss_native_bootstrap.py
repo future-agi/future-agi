@@ -878,3 +878,26 @@ def test_current_fact_opt_in_adds_only_packaged_immutable_tables():
 def test_current_fact_bootstrap_option_requires_explicit_boolean(value):
     with pytest.raises(native.NativeBootstrapError):
         native.native_definitions(DATABASE, include_current_lists=value)
+
+
+def test_native_table_contract_errors_preserve_column_names_without_defaults():
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["latency_ms"] = (
+        "Int32",
+        "DEFAULT",
+        "'secret-default-value'",
+    )
+    with pytest.raises(native.NativeBootstrapError) as caught:
+        native.bootstrap_native(client, database=DATABASE)
+    message = str(caught.value)
+    assert "spans: incompatible native table contract" in message
+    assert "spans.latency_ms" in message
+    assert "secret-default-value" not in message
+
+    client2 = MemoryClient(complete=True)
+    client2.columns["spans"]["extra_unexpected_col"] = ("String", "", "")
+    with pytest.raises(native.NativeBootstrapError) as caught2:
+        native.bootstrap_native(client2, database=DATABASE)
+    message2 = str(caught2.value)
+    assert "spans: incompatible native table contract" in message2
+    assert "extra_unexpected_col" in message2

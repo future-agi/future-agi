@@ -541,6 +541,9 @@ def validate_model_working(model_name, api_key, provider):
             # A fixed message; Google's token endpoint reply is not shown.
             logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
             return CustomModelCredentialError(VERTEX_SIGN_IN_FAILED)
+        if isinstance(e, CustomModelCredentialError):
+            # Our own fixed message (e.g. an invalid saved Vertex AI location).
+            return e
         logger.warning(
             "custom_model_validation_failed",
             provider=provider,

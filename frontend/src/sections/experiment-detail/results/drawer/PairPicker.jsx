@@ -69,7 +69,7 @@ const PairPicker = ({
         size="small"
         aria-label={ariaLabel}
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{
           px: 1,
           typography: "s2",
@@ -159,7 +159,7 @@ const PairPicker = ({
                         }}
                         sx={{ p: 0.25, color: "text.secondary" }}
                       >
-                        <Iconify icon="basil:copy-outline" width={14} />
+                        <Iconify icon="solar:copy-linear" width={14} />
                       </IconButton>
                     </CustomTooltip>
                   ) : (

@@ -57,9 +57,29 @@ def _eval_check_quota(usage_key: str, limit: float, amount: float):
         return get_redis().evalsha(_get_lua_sha(reload=True), *args)
 
 
+LEGACY_PAYG_PLANS = frozenset({"payg", "legacy_payg"})
+V2_SUBSCRIPTION_PLANS = frozenset({"developer", "team", "business", "enterprise"})
+
+
 def _get_current_period() -> str:
     """Get current billing period as YYYY-MM string."""
     return datetime.utcnow().strftime("%Y-%m")
+
+
+def lifetime_usage_key(org_id: str, dimension: str) -> str:
+    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector (OME-1595)."""
+    return f"usage:{org_id}:{dimension}:lifetime"
+
+
+def is_v2_first_plan_hint(plan: str | None) -> bool:
+    """Return True only when the cached plan explicitly belongs to Pricing V2.
+
+    OME-2292: Never guess that a legacy PAYG org is V2-first from a cached plan hint.
+    """
+    normalized = str(plan or "").strip().lower()
+    if normalized in LEGACY_PAYG_PLANS:
+        return False
+    return normalized in V2_SUBSCRIPTION_PLANS
 
 
 def _get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
@@ -310,7 +330,14 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             free_allowance_native = float(
                 configured_allowance * dim_config.native_to_display_divisor
             )
-            usage_key = f"usage:{org_id}:{dimension}:{period}"
+            lt_key = lifetime_usage_key(org_id, dimension)
+            if is_v2_first_plan_hint(plan):
+                usage_key = lt_key
+            else:
+                period_key = f"usage:{org_id}:{dimension}:{period}"
+                usage_key = (
+                    lt_key if get_redis().get(lt_key) is not None else period_key
+                )
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
             )
@@ -319,6 +346,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             if current == -1:
                 # Over limit (includes explicit 0 allowance on hard-cap plans)
                 actual_current = float(get_redis().get(usage_key) or 0)
+                is_v2_plan = is_v2_first_plan_hint(plan)
                 return CheckResult(
                     allowed=False,
                     error_code="FREE_TIER_LIMIT",
@@ -330,8 +358,12 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
                     current_usage=actual_current,
                     limit=free_allowance_native,
                     upgrade_cta=UpgradeCTA(
-                        text="Upgrade to Team for pay-as-you-go usage",
-                        plan="team",
+                        text=(
+                            "Upgrade to Team for pay-as-you-go usage"
+                            if is_v2_plan
+                            else "Upgrade to Pay-as-you-go"
+                        ),
+                        plan="team" if is_v2_plan else "payg",
                     ),
                 )
 
