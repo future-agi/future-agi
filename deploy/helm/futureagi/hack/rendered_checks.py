@@ -1052,6 +1052,7 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         for doc in workloads
         for container in containers(doc)
         if component(doc) in ("agentcc-gateway", "backend")
+        and container["name"] == component(doc)
     }
     if len(private_urls) == 2 and len(set(private_urls.values())) != 1:
         failed.append(

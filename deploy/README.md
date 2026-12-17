@@ -793,18 +793,22 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 By default, neither `docker-compose.yml` nor `docker-compose.distributed.yml`
 starts an Omega gateway. With no upstream configured, nginx answers
-`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}` and `/omega/api/*`
-with HTTP 404 JSON.
+`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}`, and both
+`/omega/api/*` and `/omega/console/*` with HTTP 404 JSON.
 
-> **Not usable end to end on this release yet.** This release ships the nginx
-> routes, the Compose overlays (with a source build for `omega-gateway`), the
-> runtime `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection and the
-> Omega pages (the **Agent infrastructure** sidebar group that reads
-> `VITE_OMEGA_CONSOLE`). It does not ship the `/accounts/omega/session-exchange/`
-> endpoint the gateway calls, a published `omega-gateway` image, or Omega EE.
-> Without a reachable gateway, session exchange, and Omega EE (and unless
-> `VITE_OMEGA_CONSOLE=1` is set), the sidebar group stays hidden and the Omega
-> pages say they aren't turned on for this deployment.
+> **External Omega EE required.** This checkout ships the nginx routes, the
+> Compose overlays (with a source build for `omega-gateway`), the gateway's
+> Console listener, `/accounts/omega/session-exchange/`, runtime
+> `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection, and the Omega
+> pages (the **Agent infrastructure** sidebar group). It does not ship a
+> published `omega-gateway` image, a prebuilt Omega Console, or Omega EE:
+> point `OMEGA_REMOTE_BASE_URL` at your Omega EE instance and mount a Console
+> embed build (see [Omega Console](#omega-console)). In auto mode
+> (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
+> `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
+> without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar
+> group stays hidden and the Omega pages say they aren't turned on for this
+> deployment.
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
@@ -854,9 +858,58 @@ endpoint (default `http://host.docker.internal:8787`).
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
-an update). Set `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if
-pulling that tag fails, standard Compose `image` + `build` behaviour builds from
+an update, and pass `--ignore-buildable` to `docker compose ... pull` when the
+overlay is active so Compose does not try to pull the local tag). Set
+`OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
+fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).
+
+### Omega Console
+
+The UI's Console page frames the Console at `/omega/console/?embed=1` on the
+UI's own origin unless `VITE_OMEGA_CONSOLE_URL` points elsewhere. With the
+overlay, the UI's nginx proxies `/omega/console/` to the gateway's Console
+listener (port 8089), which serves the Console build only under
+`/omega/console/`: nginx passes that prefix through unchanged, and leaves the
+UI's own `X-Frame-Options` and `frame-ancestors 'none'` off those responses,
+so the Console's own CSP decides who may frame it. Without
+`OMEGA_CONSOLE_UPSTREAM`, `/omega/console/` answers 404 JSON, which the Console
+page reports as "not configured".
+
+1. Build the Console from Omega EE with its embed base: `apps/console`'s
+   `build:embed` script sets `OMEGA_CONSOLE_BASE=/omega/console/` and writes
+   `apps/console/dist-embed` (`console.html` is the entry, hashed files are
+   under `assets/`). The build can need more Node heap than the default
+   (`NODE_OPTIONS=--max-old-space-size=12288`). Then point
+   `OMEGA_CONSOLE_STATIC_DIR` in `.env` at that directory:
+
+   ```bash
+   # In an Omega EE checkout (a pnpm workspace):
+   pnpm install --frozen-lockfile
+   NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
+   # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
+   ```
+
+2. Leave `OMEGA_CONSOLE_FRAME_ANCESTORS` unset to allow the UI origin in
+   `OMEGA_ALLOWED_ORIGINS` (default `http://localhost:${FRONTEND_PORT:-3000}`),
+   or set it in `.env` (the gateway reads `.env`) to the exact origin users
+   open Future AGI on. The Console's CSP `frame-ancestors` names only that
+   origin.
+3. Start the stack with the overlay and check the Console through the UI
+   (port `3000` by default):
+
+   ```bash
+   curl -sS -o /dev/null -w '%{http_code}\n' 'http://localhost:3000/omega/console/?embed=1'   # 200
+   curl -sSI 'http://localhost:3000/omega/console/?embed=1' | grep -i frame-ancestors     # your UI origin
+   ```
+
+   The UI's Console page loads this URL in its frame.
+
+This same-origin route is for local installs. In production run the Console on
+its own origin (Helm: `omega.gateway.console.enabled` and
+`omega.gateway.console.host`) and point the UI at it with
+`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` (Helm:
+`frontend.extraEnv.VITE_OMEGA_CONSOLE_URL`).
 
 ### Runtime frontend toggle
 
@@ -864,8 +917,10 @@ pulling that tag fails, standard Compose `image` + `build` behaviour builds from
 `/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
 them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 `VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
-(on) or `0`/`false` (off). They turn the Omega pages and the **Agent
-infrastructure** sidebar group on or off.
+(on) or `0`/`false` (off) to turn the Omega pages and the **Agent
+infrastructure** sidebar group on or off. `VITE_OMEGA_CONSOLE_URL` moves the
+Console frame off the default `/omega/console/?embed=1` (see
+[Omega Console](#omega-console)).
 
 ## Omega product rollout admission
 
