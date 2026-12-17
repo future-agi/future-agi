@@ -27,7 +27,6 @@ export default function RunInsightsTab({
   onOpenCall,
   onShowCalls,
   onImproveAgent,
-  onDebugCalls,
 }) {
   const configs = useRunInsightsConfigs(executionId);
   const calls = useRunCallIndex(executionId);
@@ -110,7 +109,6 @@ export default function RunInsightsTab({
         onOpenCall={onOpenCall}
         onShowCalls={onShowCalls}
         onImproveAgent={onImproveAgent}
-        onDebugCalls={onDebugCalls}
       />
     );
 
@@ -150,6 +148,4 @@ RunInsightsTab.propTypes = {
   // A finding's Improve agent: ({callIds, scenarioKeys, brief}). Absent, the
   // button is not shown.
   onImproveAgent: PropTypes.func,
-  // A finding's Debug these N scenarios: (callIds). Absent, not shown.
-  onDebugCalls: PropTypes.func,
 };

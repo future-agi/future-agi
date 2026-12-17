@@ -129,7 +129,6 @@ const handlers = () => ({
   onOpenCall: vi.fn(),
   onShowCalls: vi.fn(),
   onImproveAgent: vi.fn(),
-  onDebugCalls: vi.fn(),
 });
 
 const view = (props = {}) => (

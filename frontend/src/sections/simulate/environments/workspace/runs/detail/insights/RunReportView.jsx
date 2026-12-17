@@ -87,17 +87,10 @@ FailedReport.propTypes = {
 };
 
 /** A finding's next steps, on the trials of its categories. */
-function FindingActions({
-  finding,
-  units,
-  byId,
-  onImproveAgent,
-  onDebugCalls,
-}) {
+function FindingActions({ finding, units, byId, onImproveAgent }) {
   const callIds = callIdsOf(units, finding.categoryIds);
-  if (!callIds.length || (!onImproveAgent && !onDebugCalls)) return null;
+  if (!callIds.length || !onImproveAgent) return null;
   const scenarioKeys = scenarioKeysOf(callIds, byId);
-  const n = scenarioKeys.length || callIds.length;
   return (
     <Stack
       direction="row"
@@ -107,28 +100,16 @@ function FindingActions({
       gap={0.75}
       sx={{ mt: 0.5 }}
     >
-      {onImproveAgent && (
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={() =>
-            onImproveAgent({ callIds, scenarioKeys, brief: briefOf(finding) })
-          }
-        >
-          Improve agent
-        </Button>
-      )}
-      {onDebugCalls && (
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={() => onDebugCalls(callIds)}
-        >
-          {n === 1 ? "Debug this scenario" : `Debug these ${n} scenarios`}
-        </Button>
-      )}
+      <Button
+        size="small"
+        variant="outlined"
+        color="inherit"
+        onClick={() =>
+          onImproveAgent({ callIds, scenarioKeys, brief: briefOf(finding) })
+        }
+      >
+        Improve agent
+      </Button>
     </Stack>
   );
 }
@@ -137,7 +118,6 @@ FindingActions.propTypes = {
   units: PropTypes.array.isRequired,
   byId: PropTypes.instanceOf(Map),
   onImproveAgent: PropTypes.func,
-  onDebugCalls: PropTypes.func,
 };
 
 export default function RunReportView({
@@ -152,7 +132,6 @@ export default function RunReportView({
   onOpenCall,
   onShowCalls,
   onImproveAgent,
-  onDebugCalls,
 }) {
   const queryClient = useQueryClient();
   const configQuery = useRunInsightsConfig(executionId, configId);
@@ -400,7 +379,6 @@ export default function RunReportView({
                     units={unitList}
                     byId={calls?.byId}
                     onImproveAgent={disabledReason ? undefined : onImproveAgent}
-                    onDebugCalls={disabledReason ? undefined : onDebugCalls}
                   />
                 )}
               />
@@ -441,5 +419,4 @@ RunReportView.propTypes = {
   onOpenCall: PropTypes.func.isRequired,
   onShowCalls: PropTypes.func.isRequired,
   onImproveAgent: PropTypes.func,
-  onDebugCalls: PropTypes.func,
 };
