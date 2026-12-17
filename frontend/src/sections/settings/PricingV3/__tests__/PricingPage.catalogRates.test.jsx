@@ -14,27 +14,28 @@ import {
   formatInvoiceLineDescription,
 } from "../../BillingV2/BillingPage";
 
-// Placeholder for a private catalog rate; the real value lives only in the
-// private billing catalog and must never appear in this repository.
-const INTERNAL_RATE = 9.87;
-const INTERNAL_RATE_TEXT = String(INTERNAL_RATE);
+// A unit price and label a catalog entry could carry for usage the pages bill
+// only in credits, such as RL Environments; neither may reach them.
+const CATALOG_UNIT_PRICE = 9.87;
+const CATALOG_UNIT_PRICE_TEXT = String(CATALOG_UNIT_PRICE);
+const CATALOG_LABEL_MARKER = "catalog-only label";
 
 describe("Billing & Pricing customer-facing safety", () => {
-  it("never discloses the internal RL model rate on BillingPage or PricingPage surfaces", () => {
+  it("shows RL Environments usage on BillingPage and PricingPage only as credits", () => {
     const label = formatInvoiceLineDescription({
       dimension: "rl_environment_model_usd",
     });
     expect(label).toBe("RL Environments");
-    for (const forbidden of [INTERNAL_RATE_TEXT, "×", "internal rate"]) {
+    for (const forbidden of [CATALOG_UNIT_PRICE_TEXT, "×", CATALOG_LABEL_MARKER]) {
       expect(label.toLowerCase()).not.toContain(forbidden);
     }
 
     // PricingPage rate-card builder excludes rl_environment_model_usd even if present in catalog
     const rows = buildCatalogUsageRateRows({
       rl_environment_model_usd: {
-        display_name: `RL Environments (internal rate ${INTERNAL_RATE_TEXT}× model usage)`,
+        display_name: `RL Environments (${CATALOG_LABEL_MARKER} ${CATALOG_UNIT_PRICE_TEXT})`,
         display_unit: "usd",
-        tiers: [{ up_to: null, price_per_unit: INTERNAL_RATE }],
+        tiers: [{ up_to: null, price_per_unit: CATALOG_UNIT_PRICE }],
       },
       sandbox_vcpu_hours: {
         display_name: "Sandbox Compute (vCPU-hours)",
@@ -48,7 +49,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     const serialized = JSON.stringify(
       rows.filter((r) => r.key.includes("rl") || r.surface.toLowerCase().includes("rl")),
     ).toLowerCase();
-    for (const forbidden of [INTERNAL_RATE_TEXT, "×", "internal rate"]) {
+    for (const forbidden of [CATALOG_UNIT_PRICE_TEXT, "×", CATALOG_LABEL_MARKER]) {
       expect(serialized).not.toContain(forbidden);
     }
 

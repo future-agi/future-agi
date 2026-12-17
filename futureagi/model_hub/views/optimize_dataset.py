@@ -1664,7 +1664,12 @@ class OptimizeDatasetList(ListAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     serializer_class = OptimizeDatasetKbSerializer
-    queryset = OptimizeDataset.objects.all()
+    queryset = OptimizeDataset.no_workspace_objects.none()
+
+    def get_queryset(self):
+        return scoped_optimize_dataset_queryset(self.request).filter(
+            optimize_type=OptimizeDataset.OptimizeType.RAG_TEMPLATE
+        )
 
     @swagger_auto_schema(
         responses={
@@ -1675,9 +1680,7 @@ class OptimizeDatasetList(ListAPIView):
     def list(self, request, *args, **kwargs):
         try:
             # Fetch all OptimizeDataset instances
-            queryset = scoped_optimize_dataset_queryset(request).filter(
-                optimize_type=OptimizeDataset.OptimizeType.RAG_TEMPLATE
-            )
+            queryset = self.get_queryset()
             serializer = self.get_serializer(queryset, many=True)
 
             return self._gm.success_response(serializer.data)

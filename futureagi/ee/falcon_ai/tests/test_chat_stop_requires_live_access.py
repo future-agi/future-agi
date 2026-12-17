@@ -129,7 +129,8 @@ def test_stop_from_an_account_that_can_use_the_chat_stops_its_turn(
         try:
             task = await start_turn(harness, socket, consumer, running_turn)
             await socket.send_json_to(dict(STOP_FRAME))
-            assert await socket.receive_json_from(timeout=5) == {"type": "stopped"}
+            stopped = await socket.receive_json_from(timeout=5)
+            assert stopped["type"] == "stopped", stopped
             assert task.done()
             assert running_turn.stopped
             assert consumer._agent_task is None

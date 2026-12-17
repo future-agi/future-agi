@@ -33,6 +33,8 @@ OAUTH_LOGIN_TTL_SECONDS = 600
 # another subdomain cannot set it. The plain name is used only over http.
 OAUTH_BROWSER_COOKIE = "fai_oauth_b"
 OAUTH_BROWSER_COOKIE_SECURE = "__Host-fai_oauth_b"
+SAML_BINDER_COOKIE_PREFIX = "fai_saml_b_"
+SAML_BINDER_COOKIE_PREFIX_SECURE = "__Host-fai_saml_b_"
 # Path=/ so the cookie is also sent when the API is published under a path
 # prefix (for example /api/saml2_auth/...).
 OAUTH_COOKIE_PATH = "/"
@@ -46,6 +48,10 @@ _MAX_STATE_LENGTH = 128
 
 class OAuthStateRefused(Exception):
     """The callback does not belong to a sign-in this browser started."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _cookie_secure():
@@ -73,6 +79,20 @@ def cookie_path():
 def browser_cookie_name():
     """The browser cookie's name in this environment."""
     return OAUTH_BROWSER_COOKIE_SECURE if _cookie_secure() else OAUTH_BROWSER_COOKIE
+
+
+def saml_binder_cookie_prefix():
+    """The SAML binder cookie prefix in this environment."""
+    return (
+        SAML_BINDER_COOKIE_PREFIX_SECURE
+        if _cookie_secure()
+        else SAML_BINDER_COOKIE_PREFIX
+    )
+
+
+def saml_binder_cookie_name(attempt_id):
+    """The SAML binder cookie name for a login attempt in this environment."""
+    return f"{saml_binder_cookie_prefix()}{attempt_id.hex[:16]}"
 
 
 @dataclass(frozen=True)
@@ -157,19 +177,24 @@ def consume_oauth_login(request, provider, state):
     """
     if not isinstance(state, str) or not state or len(state) > _MAX_STATE_LENGTH:
         _refuse(provider, "state_missing")
+    # Require the browser cookie before reading the cache, so a requester
+    # without the session cookie gets the same refusal for unknown, expired,
+    # and live sign-in states.
+    browser_value = request.COOKIES.get(browser_cookie_name(), "")
+    if not browser_value:
+        _refuse(provider, "browser_mismatch")
     digest = _digest(state)
     entry = cache.get(_STATE_KEY_PREFIX + digest)
     if not isinstance(entry, dict):
         _refuse(provider, "state_unknown")
     if entry.get("provider") != provider:
         _refuse(provider, "provider_mismatch")
+    # The browser is checked before the state's age, so a browser without this
+    # sign-in's cookie gets the same refusal whether or not the state expired.
+    if not hmac.compare_digest(_digest(browser_value), entry.get("browser_hash", "")):
+        _refuse(provider, "browser_mismatch")
     if not _now() < entry.get("expires_at", 0):
         _refuse(provider, "state_expired")
-    browser_value = request.COOKIES.get(browser_cookie_name(), "")
-    if not browser_value or not hmac.compare_digest(
-        _digest(browser_value), entry.get("browser_hash", "")
-    ):
-        _refuse(provider, "browser_mismatch")
     # Only the first callback to claim the state may continue, even when two
     # arrive at once.
     if not cache.add(_USED_KEY_PREFIX + digest, True, timeout=OAUTH_LOGIN_TTL_SECONDS):

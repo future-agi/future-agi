@@ -249,6 +249,15 @@ class APICallTypeAdmin(admin.ModelAdmin):
     search_fields = ("name", "description", "id")
     readonly_fields = ("created_at", "updated_at")
 
+    # Deleting an API call type cascades into usage history rows.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
 
 @admin.register(Pricing)
 class PricingAdmin(admin.ModelAdmin):
@@ -450,6 +459,15 @@ class APICallLogAdmin(admin.ModelAdmin):
         ),
     )
     date_hierarchy = "created_at"
+
+    # Usage log rows are historical billing records and cannot be deleted via admin.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 # ── NEW BILLING MODELS (Phase 1-6a) ────────────────────────────────────────
@@ -1488,6 +1506,12 @@ class ScopedCreditLedgerEntryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class CustomPricingAdminSite(admin.AdminSite):
+    """Extends the default admin site with custom pricing management page."""
+
+    pass
 
 
 def _build_org_choices(orgs_qs):

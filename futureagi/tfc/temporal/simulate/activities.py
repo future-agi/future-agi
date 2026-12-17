@@ -249,10 +249,9 @@ async def generate_synthetic_data_activity(
                     "source": "simulate_scenario_generation",
                     **token_usage_properties(agent.llm.token_usage),
                 }
+                act_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     act_props["pricing_source"] = "unknown"
-                else:
-                    act_props["raw_cost_usd"] = str(actual_cost)
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
@@ -646,7 +645,7 @@ async def generate_column_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = agent.llm.cost.get("total_cost", 0)
+                actual_cost = (agent.llm.cost or {}).get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
                 emit(
                     UsageEvent(
@@ -1890,7 +1889,7 @@ def _create_dataset_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost", 0)
+                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 emit(
                     UsageEvent(
@@ -2108,7 +2107,7 @@ def _create_script_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost", 0)
+                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -2667,7 +2666,7 @@ def _create_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost", 0)
+                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
                 emit(
                     UsageEvent(
                         org_id=_org_id,
@@ -3087,7 +3086,7 @@ def _setup_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost", 0)
+                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 emit(
                     UsageEvent(
@@ -3388,7 +3387,7 @@ def _extract_intents_sync(
                             except ImportError:
                                 emit = None
 
-                            _total_cost = llm.cost.get("total_cost", 0)
+                            _total_cost = llm.cost.get("total_cost") or 0
                             credits = BillingConfig.get().calculate_ai_credits(
                                 _total_cost
                             )
@@ -3567,7 +3566,7 @@ def _process_branches_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = agent.llm.cost.get("total_cost", 0)
+                _total_cost = agent.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 emit(
                     UsageEvent(
@@ -3835,7 +3834,7 @@ def _generate_cases_for_intent_sync(
                     except ImportError:
                         emit = None
 
-                    _cost = agent.llm.cost.get("total_cost", 0)
+                    _cost = agent.llm.cost.get("total_cost") or 0
                     emit(
                         UsageEvent(
                             org_id=str(_gc_org_id),
@@ -4697,7 +4696,7 @@ def _process_single_branch_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = _branch_llm_cost.get("total_cost", 0)
+                _total_cost = _branch_llm_cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 emit(
                     UsageEvent(

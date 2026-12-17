@@ -16,9 +16,16 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import { ROLES } from "src/utils/rolePermissionMapping";
-import { usePostLoginPath } from "src/hooks/useDeploymentMode";
+import {
+  useDeploymentMode,
+  usePostLoginPath,
+} from "src/hooks/useDeploymentMode";
+import {
+  consumeStoredReturnTo,
+  isFalconRoute,
+  resolvePostLoginTarget,
+} from "src/utils/postLoginTarget";
 import { useSnackbar } from "src/components/snackbar";
-import { safeInAppPath } from "src/utils/safeInAppPath";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
 import { clearRefreshCredential } from "../context/jwt/refresh-credential";
 
@@ -29,6 +36,35 @@ const loginPaths = {
 };
 
 const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
+const SSO_URL_PARAMS = ["sso_token", "is_new_user"];
+
+function stripSsoParamsFromUrl(queryParams, hashParams) {
+  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
+  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
+  if (!hasQueryParam && !hasHashParam) return;
+
+  let nextSearch = window.location.search || "";
+  if (hasQueryParam) {
+    const cleanQuery = new URLSearchParams(queryParams);
+    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
+    const serialized = cleanQuery.toString();
+    nextSearch = serialized ? `?${serialized}` : "";
+  }
+
+  let nextHash = window.location.hash || "";
+  if (hasHashParam) {
+    const cleanHash = new URLSearchParams(hashParams);
+    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
+    const serialized = cleanHash.toString();
+    nextHash = serialized ? `#${serialized}` : "";
+  }
+
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${nextSearch}${nextHash}`,
+  );
+}
 
 // ----------------------------------------------------------------------
 
@@ -48,6 +84,7 @@ function Container({ children }) {
   const router = useRouter();
 
   const { authenticated, method, user, initialize } = useAuthContext();
+  const { isOSS } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
   const { enqueueSnackbar } = useSnackbar();
 
@@ -61,12 +98,17 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(
+      (window.location.hash || "").replace(/^#/, ""),
+    );
+    const queryParams = new URLSearchParams(window.location.search);
     // AWS Marketplace launches no longer put access/refresh tokens in the
     // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
-    const sso_token = queryParams.get("sso_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
+    const sso_token =
+      hashParams.get("sso_token") || queryParams.get("sso_token");
+    const isNewOAuthUser =
+      (hashParams.get("is_new_user") ?? queryParams.get("is_new_user")) ===
+      "true";
 
     if (!authenticated) {
       if (sso_token) {
@@ -79,16 +121,16 @@ function Container({ children }) {
           localStorage.setItem("isNewOAuthSignup", "1");
           localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
         }
+        stripSsoParamsFromUrl(queryParams, hashParams);
         // if (newOrg) {
         //   // redirect to onboarding page
         //   window.location.href = "/auth/jwt/setup-org";
         // } else {
+        const returnTo = consumeStoredReturnTo({ isOSS });
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
           window.location.href = returnTo;
         } else {
-          localStorage.removeItem("redirectUrl");
           window.location.href = window.location.pathname;
         }
         // }
@@ -117,14 +159,19 @@ function Container({ children }) {
 
       const loginPath = loginPaths[method];
 
-      const href = `${loginPath}?${searchParams}`;
+      // Self-hosted builds have no Falcon AI page to come back to.
+      const skipReturnTo = isOSS && isFalconRoute(window.location.pathname);
+      const href = skipReturnTo ? loginPath : `${loginPath}?${searchParams}`;
 
       router.replace(href);
     } else {
+      if (sso_token) {
+        stripSsoParamsFromUrl(queryParams, hashParams);
+      }
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
-        const samlNext = safeInAppPath(storedSamlNext);
+        const samlNext = resolvePostLoginTarget(storedSamlNext, { isOSS });
         if (samlNext) {
           router.replace(samlNext);
           return;
@@ -132,7 +179,7 @@ function Container({ children }) {
       }
       setChecked(true);
     }
-  }, [authenticated, method, router, initialize]);
+  }, [authenticated, method, router, initialize, isOSS]);
 
   useEffect(() => {
     check();

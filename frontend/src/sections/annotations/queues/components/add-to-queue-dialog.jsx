@@ -356,7 +356,7 @@ export default function AddToQueueDialog({
             aria-label="Close annotation queues"
             onClick={onClose}
           >
-            <Iconify icon="mingcute:close-line" width={16} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Box>
         <Box sx={{ p: 1, pt: 0 }} onKeyDown={handleKeyDown}>

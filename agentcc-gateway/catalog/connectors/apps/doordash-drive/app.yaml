@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "doordash-drive"
-version: "1.0.0"
+version: "1.0.1"
 name: "DoorDash Drive"
 description: "Power on-demand white-label local deliveries from stores and restaurants via DoorDash Drive."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.doordash.com/en-US/api/drive/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.doordash.com/en-US/api/drive/"

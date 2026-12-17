@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bluenotary"
-version: "1.0.0"
+version: "1.0.1"
 name: "BlueNotary"
 description: "Remote Online Notarization (RON) platform with biometric KBA proofing and digital notary seals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://bluenotary.us/api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://bluenotary.us/api-docs/"

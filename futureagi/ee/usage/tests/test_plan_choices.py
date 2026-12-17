@@ -72,8 +72,8 @@ class TestPlanChoices:
         assert len(choices) == 7
         assert ("free", "Free") in choices
         assert ("payg", "Pay-as-you-go") in choices
-        assert ("custom", "Custom") in choices
         assert ("startup", "Startup") in choices
+        assert ("custom", "Custom") in choices
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +123,9 @@ class TestTracingBillingModeChoices:
 
 
 class TestBillingIntervalChoices:
+    def test_has_five_values(self):
+        assert len(BillingIntervalChoices) == 5
+
     def test_has_contract_intervals(self):
         assert {c.value for c in BillingIntervalChoices} == {
             "monthly",
@@ -135,8 +138,17 @@ class TestBillingIntervalChoices:
     def test_monthly_value(self):
         assert BillingIntervalChoices.MONTHLY.value == "monthly"
 
+    def test_quarterly_value(self):
+        assert BillingIntervalChoices.QUARTERLY.value == "quarterly"
+
+    def test_semi_annual_value(self):
+        assert BillingIntervalChoices.SEMI_ANNUAL.value == "semi_annual"
+
     def test_annual_value(self):
         assert BillingIntervalChoices.ANNUAL.value == "annual"
+
+    def test_custom_value(self):
+        assert BillingIntervalChoices.CUSTOM.value == "custom"
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import {
   Switch,
   Autocomplete,
   Chip,
+  Alert,
   Divider,
   CircularProgress,
 } from "@mui/material";
@@ -22,21 +23,19 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
 import {
-  CHECK_ACTIONS,
+  MASK_ACTION_WARNING,
+  actionChoicesText,
+  isCloudFutureAgiBaseUrl,
+  isSelfHostedOrigin,
   builtinConfigHelp,
+  checkActionsFor,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
   keywordConfigNeedsJson,
   selectedConfigErrors,
 } from "./guardrailChecks";
 import { scoresOneOnMatch } from "../guardrails/catalog";
-import {
-  RUNS_AS_LOG,
-  actionChoices,
-  actionHelp,
-  actionName,
-  runsAsLog,
-} from "../guardrails/catalog/actions";
+import { RUNS_AS_LOG, actionHelp } from "../guardrails/catalog/actions";
 import {
   parseLineList,
   parseTopicList,
@@ -243,7 +242,7 @@ const GuardrailCheckDialog = ({
   const handleSave = () => {
     // Policies accept only the actions the gateway runs. A saved Mask is not
     // replaced silently: the operator chooses its replacement.
-    if (policyEditor && !CHECK_ACTIONS.includes(form.action)) {
+    if (policyEditor && !checkActionsFor(checkName).includes(form.action)) {
       setActionRefused(true);
       return;
     }
@@ -579,17 +578,31 @@ const GuardrailCheckDialog = ({
 
       default: // text
         return (
-          <TextField
-            key={key}
-            label={label}
-            value={value}
-            onChange={(e) => handleFieldChange(key, e.target.value)}
-            required={required}
-            fullWidth
-            size="small"
-            placeholder={placeholder || field.defaultValue}
-            helperText={helperText}
-          />
+          <Stack key={key} spacing={1}>
+            <TextField
+              label={label}
+              value={value}
+              onChange={(e) => handleFieldChange(key, e.target.value)}
+              required={required}
+              fullWidth
+              size="small"
+              placeholder={placeholder || field.defaultValue}
+              helperText={helperText}
+            />
+            {checkName === "futureagi-eval" &&
+              key === "base_url" &&
+              isSelfHostedOrigin() &&
+              isCloudFutureAgiBaseUrl(value) && (
+                <Alert
+                  severity="warning"
+                  data-testid="selfhost-cloud-base-url-warning"
+                >
+                  This URL points to Future AGI Cloud (*.futureagi.com) from a
+                  self-hosted installation. Leave Base URL empty to evaluate
+                  locally on this platform.
+                </Alert>
+              )}
+          </Stack>
         );
     }
   };
@@ -597,8 +610,33 @@ const GuardrailCheckDialog = ({
   const hideConfidence =
     providerMeta?.hideConfidence === true ||
     scoresOneOnMatch(checkName, initialData);
-  const choices = actionChoices(checkName, form.action);
-  const actionRunsAsLog = runsAsLog(checkName, form.action);
+
+  // A saved unsupported action (such as Mask) stays visible so the rule reads
+  // as stored, but it is never offered as a new choice.
+  const checkActions = checkActionsFor(checkName);
+  const savedMask = form.action === "mask";
+  const unsupportedAction =
+    Boolean(form.action) && !checkActions.includes(form.action);
+  const actionOptions = unsupportedAction
+    ? [...checkActions, form.action]
+    : checkActions;
+  const formatActionLabel = (action) =>
+    action ? action.charAt(0).toUpperCase() + action.slice(1) : action;
+  let actionHelperText;
+  if (savedMask) {
+    actionHelperText = policyEditor
+      ? `${MASK_ACTION_WARNING} Policies accept ${actionChoicesText(checkName)}; choose one to save.`
+      : MASK_ACTION_WARNING;
+  } else if (actionRefused) {
+    actionHelperText = `Choose ${actionChoicesText(checkName)}.`;
+  } else if (unsupportedAction) {
+    actionHelperText = RUNS_AS_LOG;
+  } else {
+    actionHelperText =
+      form.action === "redact"
+        ? "Replace matched spans in the request before forwarding."
+        : actionHelp(form.action);
+  }
 
   return (
     <ClosableDialog
@@ -640,22 +678,12 @@ const GuardrailCheckDialog = ({
             }}
             fullWidth
             error={actionRefused}
-            helperText={
-              actionRefused
-                ? "Choose Block, Warn or Log."
-                : actionRunsAsLog
-                  ? RUNS_AS_LOG
-                  : actionHelp(form.action)
-            }
-            SelectProps={{ renderValue: (action) => actionName(action) }}
+            helperText={actionHelperText}
+            SelectProps={{ renderValue: formatActionLabel }}
           >
-            {choices.map((choice) => (
-              <MenuItem
-                key={choice.value}
-                value={choice.value}
-                disabled={choice.disabled}
-              >
-                {choice.label}
+            {actionOptions.map((a) => (
+              <MenuItem key={a} value={a} disabled={!checkActions.includes(a)}>
+                {formatActionLabel(a)}
               </MenuItem>
             ))}
           </TextField>
@@ -701,7 +729,7 @@ const GuardrailCheckDialog = ({
                   error={Object.keys(keywordErrors).length > 0}
                   helperText={
                     Object.values(keywordErrors).join(" ") ||
-                    'Original configuration is shown without changes. Use a words array, for example {"words":["restricted"]}.'
+                    'Original configuration is shown without changes. Use a words array, a patterns array of Go regular expressions, or both, for example {"words":["restricted"]}.'
                   }
                 />
               ) : (

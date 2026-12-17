@@ -6,8 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+
 from simulate.serializers.harness_usage import HarnessUsageRecordSerializer
 from simulate.services import harness_usage
+from simulate.tests.test_harness_usage import (  # noqa: F401
+    hosted_attempt as hosted_attempt,
+)
 
 
 def test_emit_rl_environment_model_usage_emits_provider_micros():
@@ -92,3 +97,56 @@ def test_harness_usage_record_serializer_accepts_provider_cost_and_rl_action():
     )
     assert ser.is_valid(), ser.errors
     assert ser.validated_data["provider_cost_usd"] == 0.50
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermark(
+    hosted_attempt,  # noqa: F811
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    from ee.usage.services import emitter
+
+    attempt = hosted_attempt.attempt
+    start_ts = datetime(2026, 12, 12, 0, 0, 0, tzinfo=UTC)
+    moment = [start_ts]
+    emitted = []
+    monkeypatch.setattr(harness_usage.timezone, "now", lambda: moment[0])
+    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+    monkeypatch.setattr(
+        harness_usage, "_enforce_run_credit_cap_after_sandbox_tick", lambda *_: False
+    )
+    monkeypatch.setattr(emitter, "emit", emitted.append)
+
+    def tick(at, **kwargs):
+        moment[0] = at
+        with django_capture_on_commit_callbacks(execute=True):
+            harness_usage.record_sandbox_runtime(attempt, **kwargs)
+
+    tick(start_ts, started=True, vcpus=4, ram_gib=8)
+    tick(start_ts + timedelta(seconds=60))
+    tick(start_ts + timedelta(seconds=150), final=True)
+    # Re-calling after final must be a no-op (no double billing).
+    tick(start_ts + timedelta(seconds=180), final=True)
+
+    event_types = [ev.event_type for ev in emitted]
+    assert event_types == [
+        "sandbox_vcpu_seconds",
+        "sandbox_ram_gib_seconds",
+        "sandbox_vcpu_seconds",
+        "sandbox_ram_gib_seconds",
+    ]
+    # Zero dual emission of *_hours events
+    assert "sandbox_vcpu_hours" not in event_types
+    assert "sandbox_ram_gib_hours" not in event_types
+    # First delta: 60s * 4 vCPU = 240, 60s * 8 GiB = 480
+    # Second delta: 90s * 4 vCPU = 360, 90s * 8 GiB = 720
+    assert emitted[0].amount == 240.0
+    assert emitted[1].amount == 480.0
+    assert emitted[2].amount == 360.0
+    assert emitted[3].amount == 720.0
+    # Each interval has its own event ids, so a replayed interval is deduplicated.
+    assert len({ev.event_id for ev in emitted}) == 4
+    attempt.refresh_from_db()
+    assert attempt.sandbox_runtime["billed_seconds"] == 150.0

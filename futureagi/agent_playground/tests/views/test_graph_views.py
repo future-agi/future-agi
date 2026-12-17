@@ -1327,6 +1327,48 @@ class TestGraphBulkDelete:
         assert graph1.deleted is True
         assert graph2.deleted is True
 
+    def test_bulk_delete_select_all_without_workspace_deletes_admin_org_graphs(
+        self, api_client, organization, workspace, user
+    ):
+        """An org admin with workspace=None bulk-deletes workspace-bound graphs in the org."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Workspace Graph",
+            created_by=user,
+        )
+        org_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Org Wide Graph",
+            created_by=user,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = api_client.post(url, data={"select_all": True}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_graph.refresh_from_db()
+        org_graph.refresh_from_db()
+        assert ws_graph.deleted is True
+        assert org_graph.deleted is True
+
     def test_bulk_delete_select_all_with_exclude_ids(
         self, authenticated_client, organization, workspace, user
     ):
@@ -2439,6 +2481,19 @@ class TestGraphReferenceableGraphs:
 
         api_client.force_authenticate(user=user)
         api_client.set_organization(organization)
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
         url = reverse(
             "graph-referenceable-graphs",
             kwargs={"pk": str(legacy_owner.id)},
@@ -2450,8 +2505,11 @@ class TestGraphReferenceableGraphs:
         assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
         assert str(referenced_graph.id) not in graph_ids
 
-        # The same workspace-less request cannot save a reference on a graph
-        # in a workspace. Its picker should give the same answer as save.
+        # A non-admin workspace-less request cannot read or save a reference on
+        # a graph in a workspace. Its picker should give the same answer as save.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
         other_url = reverse(
             "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
         )

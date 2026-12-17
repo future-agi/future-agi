@@ -39,7 +39,8 @@ def _convert(seconds: float) -> bytes:
     )
 
     run_prompt = SimpleNamespace(
-        _get_input_audio_from_messages=lambda: _wav_base64(seconds)
+        organization_id=None,
+        _get_input_audio_from_messages=lambda: _wav_base64(seconds),
     )
 
     def _from_file(buffer, *args, **kwargs):
@@ -70,7 +71,9 @@ def _convert(seconds: float) -> bytes:
         pcm = _load_and_convert_audio(run_prompt)
 
     load_audio.assert_called_once_with(
-        run_prompt._get_input_audio_from_messages(), pad_silence=False
+        run_prompt._get_input_audio_from_messages(),
+        pad_silence=False,
+        organization_id=None,
     )
     load_extra.assert_not_called()
     return pcm
@@ -113,7 +116,8 @@ def test_deepgram_without_ffmpeg_names_the_missing_tool(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PATH", str(tmp_path))
     run_prompt = SimpleNamespace(
-        _get_input_audio_from_messages=lambda: _wav_base64(0.5)
+        organization_id=None,
+        _get_input_audio_from_messages=lambda: _wav_base64(0.5),
     )
     with (
         patch("pydub.AudioSegment.from_file") as from_file,

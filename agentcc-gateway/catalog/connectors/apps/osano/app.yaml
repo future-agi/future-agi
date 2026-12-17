@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "osano"
-version: "1.0.0"
+version: "1.0.1"
 name: "Osano"
 description: "Data privacy platform uniting cookie consent, DSAR workflows, subject rights, and vendor monitoring."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.osano.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.osano.com/"
