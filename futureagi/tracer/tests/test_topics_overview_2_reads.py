@@ -348,6 +348,25 @@ def test_the_falls_short_list_and_its_no_problem_share(world):
     assert result["no_problem"] == {"sessions": 2, "share": pytest.approx(2 / 16)}
 
 
+def test_most_unresolved_sorts_by_the_count_left_unresolved(world):
+    # Refunds left 2 unresolved, Billing 1, New thing none.
+    result = overview(world, sort="unresolved")
+
+    assert [row["name"] for row in result["topics"]] == [
+        "Refunds",
+        "Billing",
+        "New thing",
+    ]
+    rows = [
+        {"name": "Other", "sessions": 9, "outcomes": {"unresolved": 9}},
+        {"name": "Small", "sessions": 2, "outcomes": {"unresolved": 2}},
+        {"name": "Big", "sessions": 8, "outcomes": {"unresolved": 1}},
+        {"name": "Tied", "sessions": 5, "outcomes": {"unresolved": 1}},
+    ]
+    ordered = analytics.sort_rows(rows, "unresolved", hib=True)
+    assert [row["name"] for row in ordered] == ["Small", "Big", "Tied", "Other"]
+
+
 # ── A topic page ────────────────────────────────────────────────────────────
 def detail(world, name="refunds", **kwargs):
     kwargs.setdefault("compare", "prev7")

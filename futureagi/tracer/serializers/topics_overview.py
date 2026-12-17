@@ -23,7 +23,7 @@ from tracer.services.topics import measures as topic_measures
 DEFAULT_WINDOW = timedelta(days=7)
 MAX_WINDOW = timedelta(days=92)
 SOURCES = ("live", "insights_report")
-SORTS = ("sessions", "measure", "change", "name", "position")
+SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 _COMPARE = re.compile(r"^(none|prev7|prev30|release:[0-9a-fA-F-]{36})$")
 UNITS = ("pct", "usd", "ms", "score", "count")
 CARD_KINDS = (

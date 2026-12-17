@@ -388,7 +388,7 @@ describe("Live Topics workspace", () => {
       /^508 sessions$/,
     );
     expect(screen.getByTestId("topics-status")).toHaveAccessibleDescription(
-      /^Live · 508 of 1,200 sessions sorted in the last 7 days · .*Basic/,
+      /^Live: 508 of 1,200 sessions this week counted\. Counts update about every 10 minutes; new topics are proposed once a night and wait for your review\. · .*Basic/,
     );
     // The old status row and its buttons are gone.
     gone("Refresh topics");
@@ -405,7 +405,7 @@ describe("Live Topics workspace", () => {
       /^184k sessions$/,
     );
   });
-  it("holds New topics, Settings, Refresh and Export CSV in one ⋯ menu", async () => {
+  it("holds New topics, Settings, Alerts, Refresh, Export CSV and Copy API call in one ⋯ menu", async () => {
     serveLive();
     setup();
     await ready();
@@ -413,14 +413,20 @@ describe("Live Topics workspace", () => {
     await screen.findAllByRole("link", { name: /^Refunds/ });
     expect(screen.getAllByRole("button", MORE)).toHaveLength(1);
     openMenu();
+    // Each with what it does under its name.
     expect(menuItems()).toEqual([
-      "New topics",
-      "Settings",
+      "New topicsNothing waiting",
+      "SettingsWhat to read, coverage and privacy",
+      "AlertsWhere topic alerts are listed",
       "Refresh",
-      "Export CSV",
+      "Export CSVThis grouping, with the current measure",
+      "Copy API callFetch these topics from your own code",
     ]);
     expect(
-      screen.getByRole("menuitem", { name: "Export CSV" }),
+      screen.getByRole("menuitem", { name: /^Export CSV/ }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: /^Copy API call/ }),
     ).not.toHaveAttribute("aria-disabled", "true");
     const reads = () =>
       state.get.mock.calls.filter(([url]) => url.endsWith("/config/")).length;
@@ -446,7 +452,7 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     openMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Settings/ }));
     expect(
       await screen.findByRole("dialog", { name: "Live Topics" }),
     ).toBeVisible();
@@ -457,7 +463,13 @@ describe("Live Topics workspace", () => {
     setup();
     await ready();
     openMenu();
-    expect(menuItems()).toEqual(["New topics", "Refresh", "Export CSV"]);
+    expect(menuItems()).toEqual([
+      "New topicsNothing waiting",
+      "AlertsWhere topic alerts are listed",
+      "Refresh",
+      "Export CSVThis grouping, with the current measure",
+      "Copy API callFetch these topics from your own code",
+    ]);
   });
   it("keeps New topics waiting and says Paused while sorting is paused", async () => {
     serveLive({ status: "paused_credits" });
@@ -489,7 +501,7 @@ describe("Live Topics workspace", () => {
     gone("Open saved reports");
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Export CSV" }),
+      screen.getByRole("menuitem", { name: /^Export CSV/ }),
     ).toHaveAttribute("aria-disabled", "true");
   });
 });
@@ -511,15 +523,16 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(state.get.mock.calls.every(([url]) => url.endsWith("/config/"))).toBe(
     true,
   );
+  // A spinner and how far the first sort has got.
   expect(screen.getByTestId("topics-status")).toHaveTextContent(
-    /^Sorting · 8 of 50 sessions$/,
+    /^Sorting 16%$/,
   );
   // Settings and Refresh work while sorting; New topics waits, and there is
   // nothing to export yet.
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
   const item = (name) => screen.getByRole("menuitem", { name });
   expect(item(/^New topics/)).toHaveAttribute("aria-disabled", "true");
-  expect(item("Export CSV")).toHaveAttribute("aria-disabled", "true");
+  expect(item(/^Export CSV/)).toHaveAttribute("aria-disabled", "true");
   expect(item("Refresh")).not.toHaveAttribute("aria-disabled", "true");
-  expect(item("Settings")).not.toHaveAttribute("aria-disabled", "true");
+  expect(item(/^Settings/)).not.toHaveAttribute("aria-disabled", "true");
 });

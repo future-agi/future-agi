@@ -6,10 +6,15 @@ import {
   compactCount,
   featureRequest,
   liveCsv,
+  lensOptions,
   liveLenses,
   liveRows,
+  liveSorts,
   liveTopicPath,
   measureChoices,
+  measureMenu,
+  overviewCall,
+  viewMenu,
   newTopicDays,
   opensSavedWhy,
   rankedHighlights,
@@ -683,6 +688,146 @@ describe("smooth chart line", () => {
   it("draws a single point as a start only", () => {
     expect(smoothPath(points, 3, 3)).toBe("M30,10");
     expect(smoothPath([])).toBe("");
+  });
+});
+
+describe("the toolbar's menus", () => {
+  it("says what each grouping holds and how many topics it has, or that it is sorting", () => {
+    const config = {
+      unit_label: { one: "run", many: "runs" },
+      lenses: [{ id: "want" }, { id: "plan", sorting: { done: 1, total: 4 } }],
+    };
+    const options = lensOptions(
+      [
+        { id: "want", name: "What users want", count: 12 },
+        { id: "short", name: "Where AI falls short", count: 1 },
+        { id: "plan", name: "Plan tier", count: null },
+      ],
+      config,
+    );
+    expect(options.map((o) => [o.detail, o.count])).toEqual([
+      ["Groups every run by what the user came to do", "12 topics"],
+      [
+        "Groups runs by the way the AI fell short; runs with no problem are left out",
+        "1 topic",
+      ],
+      ["Your grouping: by plan tier", "Sorting"],
+    ]);
+  });
+
+  it("lists the views under See your topics and Explore, by card title", () => {
+    const menu = viewMenu(
+      [
+        { id: "bars", label: "Outcome bars" },
+        { id: "matrix", label: "Heatmap" },
+        { id: "moved", label: "What moved" },
+        { id: "spend", label: "Spend" },
+      ],
+      { one: "call", many: "calls" },
+      true,
+    );
+    expect(menu.map((o) => o.group ?? o.label)).toEqual([
+      "See your topics",
+      "Outcome bars",
+      "Heatmap",
+      "Explore",
+      "What moved this week",
+      "Where call time goes",
+    ]);
+    expect(menu[2].detail).toBe("Calls per topic, day by day");
+    expect(menu[4]).toMatchObject({
+      id: "moved",
+      icon: "solar:sort-vertical-linear",
+      detail: "Step bars: each topic’s share of the change",
+    });
+  });
+
+  it("groups the measures under the catalog's headings, with what each reads", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "This grouping",
+          items: [{ id: "ended_badly", hint: "Escalated or unresolved" }],
+        },
+        { label: "Detected from behaviour", items: [{ id: "signal_reasked" }] },
+        { label: "Attributes", items: [{ id: "attr:cost" }] },
+      ],
+    };
+    expect(measureMenu(catalog).map((o) => o.group ?? o.id)).toEqual([
+      "This grouping",
+      "ended_badly",
+      "Detected from behaviour",
+      "signal_reasked",
+      "Attributes",
+      "attr:cost",
+    ]);
+    expect(measureMenu(catalog)[1].detail).toBe("Escalated or unresolved");
+    // Basic reads keep what they can read, and drop an emptied heading.
+    expect(measureMenu(catalog, true).map((o) => o.group ?? o.id)).toEqual([
+      "Attributes",
+      "attr:cost",
+    ]);
+  });
+
+  it("names each sort by the measure and the compare", () => {
+    const resolution = { label: "Resolution rate", higher_is_better: true };
+    const labels = (args) => liveSorts(args).map((s) => s.label);
+    expect(
+      labels({
+        measure: resolution,
+        compare: { id: "prev7" },
+        words: { many: "sessions" },
+        unresolved: "Unresolved",
+      }),
+    ).toEqual([
+      "Most sessions",
+      "Most unresolved sessions",
+      "Lowest resolution rate",
+      "Biggest drop vs last week",
+      "Name A–Z",
+    ]);
+    const ended = { label: "Ended badly", higher_is_better: false };
+    expect(
+      labels({
+        measure: ended,
+        compare: { id: "release:x", label: "Before v2.4" },
+        words: { many: "runs" },
+        unresolved: "Failed",
+      }),
+    ).toEqual([
+      "Most runs",
+      "Most failed runs",
+      "Highest ended badly",
+      "Biggest rise vs before v2.4",
+      "Name A–Z",
+    ]);
+    // With no compare there is no change to sort by.
+    const none = liveSorts({ measure: resolution, compare: { id: "none" } });
+    expect(none.find((s) => s.id === "change").disabled).toBe(true);
+  });
+
+  it("copies the list's own read as a command signed with an API key pair", () => {
+    const call = overviewCall(
+      {
+        project_id: "p1",
+        lens: "want",
+        measure: "resolution_rate",
+        start: "2026-12-09T14:00:00.000Z",
+        end: "2026-12-16T14:00:00.000Z",
+        filters: [],
+        compare: "prev7",
+        sort: "sessions",
+        with_why: 0,
+      },
+      "https://api.example.com/",
+    );
+    expect(call).toBe(
+      'curl -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" ' +
+        '"https://api.example.com/tracer/topics/overview/?project_id=p1&lens=want' +
+        "&measure=resolution_rate&start=2026-12-09T14%3A00%3A00.000Z" +
+        "&end=2026-12-16T14%3A00%3A00.000Z&compare=prev7&sort=sessions" +
+        '&with_why=0"',
+    );
   });
 });
 

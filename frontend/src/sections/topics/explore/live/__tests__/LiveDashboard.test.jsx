@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -595,6 +596,169 @@ describe("the toolbar and the Explore strip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to topics" }));
     await table();
     expect(mapTile()).not.toHaveAttribute("aria-current");
+  });
+});
+
+describe("the toolbar's menus", () => {
+  const menu = (name) => screen.getByRole("menu", { name });
+  const open = (name) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("groups View into your topics and the Explore views, each with what it shows", async () => {
+    setup();
+    await table();
+    open("View: Outcome bars");
+    const view = within(menu("View"));
+    expect(
+      view.getByText(
+        "Pictures of the same topics; each Explore view answers one question.",
+      ),
+    ).toBeVisible();
+    expect(view.getByText("See your topics")).toBeVisible();
+    expect(view.getByText("Explore")).toBeVisible();
+    expect(
+      view.getByRole("menuitem", { name: /^Who is hit hardest/ }),
+    ).toHaveTextContent("Ranked gaps: one group against the rest of its topic");
+    expect(
+      view.getByRole("menuitem", { name: /^Outcome bars/ }),
+    ).toHaveTextContent("Size and how each topic ended");
+    fireEvent.click(view.getByRole("menuitem", { name: /^What to fix first/ }));
+    expect(
+      await screen.findByRole("button", { name: "View: What to fix first" }),
+    ).toBeVisible();
+  });
+
+  it("lists the measures by group with what each reads, and finds one by name", async () => {
+    serve({
+      measures: () =>
+        ok({
+          default: "resolution_rate",
+          caption:
+            "Options come from this project’s evals and span attributes.",
+          groups: [
+            {
+              id: "builtin",
+              label: "Built in",
+              items: [{ ...MEASURE, hint: "Ended with what the user wanted" }],
+            },
+            {
+              id: "behaviour",
+              label: "Detected from behaviour",
+              items: [
+                {
+                  id: "signal_reasked",
+                  label: "Re-asked",
+                  unit: "pct",
+                  higher_is_better: false,
+                  hint: "Asked the same thing again",
+                },
+              ],
+            },
+          ],
+        }),
+    });
+    setup();
+    await table();
+    open("Measure: Resolution rate");
+    const measures = within(menu("Measure"));
+    expect(
+      measures.getByText(
+        "Options come from this project’s evals and span attributes.",
+      ),
+    ).toBeVisible();
+    expect(measures.getByText(/^Does not change: New, growing/)).toBeVisible();
+    expect(measures.getByText("Detected from behaviour")).toBeVisible();
+    expect(
+      measures.getByRole("menuitem", { name: /^Re-asked/ }),
+    ).toHaveTextContent("Asked the same thing again");
+    fireEvent.change(
+      measures.getByRole("textbox", { name: "Search measures" }),
+      {
+        target: { value: "re-ask" },
+      },
+    );
+    expect(
+      measures.queryByRole("menuitem", { name: /^Resolution rate/ }),
+    ).toBeNull();
+    expect(measures.getByRole("menuitem", { name: /^Re-asked/ })).toBeVisible();
+    expect(measures.queryByText("Built in")).toBeNull();
+  });
+
+  it("offers the releases of the last 30 days in Compare", async () => {
+    const at = new Date(Date.now() - 3 * 86400000).toISOString();
+    const id = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d";
+    serve({
+      markers: () =>
+        ok({ markers: [{ id, name: "Prompt v2.4", at, kind: "release" }] }),
+    });
+    setup();
+    await table();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    const release = await compare.findByRole("menuitem", {
+      name: /^Before Prompt v2.4/,
+    });
+    expect(release).toHaveTextContent(/Released \w{3} \d{1,2}/);
+    fireEvent.click(release);
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config.params.compare === `release:${id}`,
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
+    setup();
+    await table();
+    open("Sort: Most sessions");
+    const sorts = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(sorts).toEqual([
+      expect.stringMatching(/^Most sessions/),
+      expect.stringMatching(/^Most unresolved sessions/),
+      expect.stringMatching(/^Lowest resolution rate/),
+      expect.stringMatching(/^Biggest drop vs last week/),
+      "Name A–Z",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Most unresolved sessions/ }),
+    );
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") && config.params.sort === "unresolved",
+        ),
+      ).toBe(true),
+    );
+    cleanup();
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+  });
+
+  it("finds a topic by name, totals what matches, and says when nothing does", async () => {
+    setup();
+    await table();
+    open("Find a topic by name");
+    const box = screen.getByRole("textbox", { name: "Find a topic by name" });
+    fireEvent.change(box, { target: { value: "ref" } });
+    expect(await screen.findByTestId("topics-found")).toHaveTextContent(
+      "508 sessions · “ref”",
+    );
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(
+      await screen.findByText("No topic name contains “zzz”"),
+    ).toBeVisible();
+    // The box's own × and the empty state's link both clear it.
+    expect(
+      screen.getAllByRole("button", { name: "Clear search" }),
+    ).toHaveLength(2);
   });
 });
 

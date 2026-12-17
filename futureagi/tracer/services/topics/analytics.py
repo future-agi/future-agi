@@ -79,7 +79,7 @@ ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "fro
 
 SIGNAL_KEYS = measures.SIGNALS
 FEELING_KEYS = measures.FEELINGS
-SORTS = ("sessions", "measure", "change", "name", "position")
+SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 
 
 class CompareError(ValueError):
@@ -785,7 +785,16 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
             return (1, 0.0)
         return (0, value if ascending else -value)
 
-    if sort == "measure":
+    if sort == "unresolved":
+        # Most units left unresolved first: a count, not a rate.
+        ordered = sorted(
+            rows,
+            key=lambda r: (
+                -int((r.get("outcomes") or {}).get("unresolved") or 0),
+                by_sessions(r),
+            ),
+        )
+    elif sort == "measure":
         ordered = sorted(
             rows, key=lambda r: (number(r["measure"]["value"], hib), by_sessions(r))
         )
