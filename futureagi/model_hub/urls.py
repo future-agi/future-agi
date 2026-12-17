@@ -8,6 +8,7 @@ from model_hub.views.annotation_queues import (
     AutomationRuleViewSet,
     QueueItemViewSet,
 )
+from model_hub.views.best_of import DatasetBestOfView
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -19,6 +20,7 @@ from model_hub.views.custom_model import (
     UpdateMetricCustomAIModelView,
 )
 from model_hub.views.dataset_audit import DatasetAuditView
+from model_hub.views.dataset_classification import DatasetClassificationView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.dataset_results import DatasetResultsView
 from model_hub.views.dataset_runs import DatasetBaselineView
@@ -59,6 +61,7 @@ from model_hub.views.datasets.create.synthetic import (
     GetSyntheticDatasetConfigView,
     UpdateSyntheticDatasetConfigView,
 )
+from model_hub.views.derived_metrics import DatasetDerivedMetricsView
 from model_hub.views.derived_variables import (
     extract_derived_variables,
     get_dataset_derived_variables_view,
@@ -212,6 +215,8 @@ from model_hub.views.prompt_template import (  # UserResponseSchemaView,
     UploadFileView,
     UserResponseSchemaViewSet,
 )
+from model_hub.views.result_columns import ResultColumnsView, ResultColumnValuesView
+from model_hub.views.results_analysis import ResultsAnalysisView
 from model_hub.views.results_runs import ResultsRunsView
 from model_hub.views.results_to_dataset import (
     NewResultsToDatasetView,
@@ -1417,6 +1422,38 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/ci-summary/comment/",
         ExperimentCICommentView.as_view(),
         name="experiment-ci-comment",
+    ),
+    # Datasets V2 results analysis, classification, derived metrics,
+    # best-of and result columns.
+    path(
+        "datasets/<uuid:dataset_id>/results/analysis/",
+        ResultsAnalysisView.as_view(),
+        name="dataset-results-analysis",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/classification/",
+        DatasetClassificationView.as_view(),
+        name="dataset-classification",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/derived-metrics/",
+        DatasetDerivedMetricsView.as_view(),
+        name="dataset-derived-metrics",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/best-of/",
+        DatasetBestOfView.as_view(),
+        name="dataset-best-of",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-columns/",
+        ResultColumnsView.as_view(),
+        name="dataset-result-columns",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-columns/values/",
+        ResultColumnValuesView.as_view(),
+        name="dataset-result-column-values",
     ),
     # V2 Experiment APIs
     path(
