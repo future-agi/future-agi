@@ -295,10 +295,36 @@ describe("live topics table", () => {
     expect(names()[0]).toBe("Track an order");
     fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
     expect(names()[0]).toBe("Change delivery address");
+    // The measure and its change sort worst first: the lowest rate, the
+    // biggest drop.
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Resolution rate" }),
+    );
+    expect(names()[0]).toBe("Change delivery address");
     fireEvent.click(
       within(table).getByRole("button", { name: "Resolution rate" }),
     );
     expect(names()[0]).toBe("Track an order");
+    fireEvent.click(within(table).getByRole("button", { name: "Change" }));
+    expect(names()[0]).toBe("Refund status");
+  });
+
+  it("says New where a new topic's change would be", () => {
+    renderTable(
+      { source: "live" },
+      [
+        row("cancel", "Cancel subscription", 7200, 0.29, null, {
+          chips: ["new"],
+          measure: { value: 0.29, previous: null, delta: null },
+        }),
+      ],
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    const [, first] = within(table).getAllByRole("row");
+    // Topic, Sessions, Share, the measure, then Change.
+    const change = within(first).getAllByRole("cell")[4];
+    expect(change).toHaveTextContent(/^New$/);
   });
 
   it("names the colours without shares, which it still reads out", async () => {

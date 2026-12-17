@@ -113,11 +113,21 @@ export default function LiveTopicTable({
             : seeWhyTip(topic.why),
         }
       : {};
+  // A first click on the measure or its change puts the worst first: the
+  // lowest rate and the biggest drop where higher is better, the highest
+  // where lower is better.
+  const worstFirst = measure.higher_is_better === false ? "desc" : "asc";
+  const firstDirection = (key) =>
+    key === "name"
+      ? "asc"
+      : key === "measure" || key === "change"
+        ? worstFirst
+        : "desc";
   const choose = (key) =>
     setSort((before) =>
       before.key === key
         ? { key, direction: before.direction === "desc" ? "asc" : "desc" }
-        : { key, direction: key === "name" ? "asc" : "desc" },
+        : { key, direction: firstDirection(key) },
     );
   return (
     <Box sx={{ overflowX: "auto" }}>
@@ -234,6 +244,16 @@ export default function LiveTopicTable({
                       color="text.secondary"
                     >
                       {deltaText(delta, measure.unit)}
+                    </Typography>
+                  ) : (topic.chips ?? []).includes("new") &&
+                    topic.measure?.previous == null ? (
+                    // Nothing before it to compare with.
+                    <Typography
+                      component="span"
+                      variant="s1"
+                      color="text.secondary"
+                    >
+                      New
                     </Typography>
                   ) : (
                     "–"
