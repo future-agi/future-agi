@@ -538,30 +538,6 @@ export function loadConfig(env = process.env) {
     // Required in cloud mode (above); optional on loopback.
     assertionIssuer: issuer,
     assertionPublicKeys,
-    // Short-lived bounded LRU cache of minted API-key assertions so admitted hot-path calls
-    // avoid synchronous session-exchange round-trips while keeping revocation windows <= 60 s.
-    assertionCache: {
-      maxEntries: Math.floor(
-        boundedNumber(
-          env.OMEGA_GATEWAY_ASSERTION_CACHE_MAX_ENTRIES,
-          4_096,
-          1,
-          100_000,
-        ),
-      ),
-      ttlMs: boundedNumber(
-        env.OMEGA_GATEWAY_ASSERTION_CACHE_TTL_MS,
-        60_000,
-        0,
-        60_000,
-      ),
-      refreshSkewMs: boundedNumber(
-        env.OMEGA_GATEWAY_ASSERTION_CACHE_REFRESH_SKEW_MS,
-        20_000,
-        0,
-        30_000,
-      ),
-    },
     // Pre-exchange API-key-digest LRU limiter. When capacity and perSecond are unset, each
     // request aligns to the target route's active identity rate class; env overrides let
     // operators tune the ceiling or table bound.
