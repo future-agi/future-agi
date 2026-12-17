@@ -56,11 +56,18 @@ export default function LivePill({ env, building }) {
     !isCancelling &&
     (Boolean(env?.awaitingApproval) ||
       env?.status === ENV_STATUS.AWAITING_APPROVAL);
+  const isWaitingForCapacity =
+    !isCancelled &&
+    !isCancelling &&
+    !isExpired &&
+    !isSourceFailed &&
+    env?.status === ENV_STATUS.WAITING_FOR_CAPACITY;
   // A design's first build streams into the workspace without being a job
   // build, so it names itself ("Building v1").
   const isBuilding =
-    building ??
-    (env?.buildStatus === BUILD_STATUS.BUILDING || !!env?.buildingLabel);
+    !isWaitingForCapacity &&
+    (building ??
+      (env?.buildStatus === BUILD_STATUS.BUILDING || !!env?.buildingLabel));
   const isFailed =
     !isBuilding &&
     !isNeedsInput &&
@@ -121,8 +128,10 @@ export default function LivePill({ env, building }) {
                           ? ENV_STATUS.FINALIZING
                           : isReading
                             ? ENV_STATUS.READING
-                            : isBuilding
-                              ? ENV_STATUS.BUILDING
+                            : isWaitingForCapacity
+                              ? ENV_STATUS.WAITING_FOR_CAPACITY
+                              : isBuilding
+                                ? ENV_STATUS.BUILDING
                               : isRunning
                                 ? ENV_STATUS.RUNNING
                                 : isNeedsAgent
@@ -158,9 +167,12 @@ export default function LivePill({ env, building }) {
                           ? WORKSPACE_COPY.finalizingLabel
                           : isReading
                             ? env?.statusLabel || WORKSPACE_COPY.readingLabel
-                            : isBuilding
-                              ? env?.buildingLabel ||
-                                WORKSPACE_COPY.buildingLabel
+                            : isWaitingForCapacity
+                              ? env?.statusLabel ||
+                                STATUS_META.waiting_for_capacity.label
+                              : isBuilding
+                                ? env?.buildingLabel ||
+                                  WORKSPACE_COPY.buildingLabel
                               : isRunning
                                 ? STATUS_META.running.label
                                 : isNeedsAgent
@@ -199,9 +211,12 @@ export default function LivePill({ env, building }) {
                           : isReading
                             ? env?.statusTooltip ||
                               WORKSPACE_COPY.readingTooltip
-                            : isBuilding
-                              ? env?.buildingTooltip ||
-                                WORKSPACE_COPY.buildingTooltip
+                            : isWaitingForCapacity
+                              ? env?.statusTooltip ||
+                                "Waiting for capacity. Starts automatically when a slot frees up."
+                              : isBuilding
+                                ? env?.buildingTooltip ||
+                                  WORKSPACE_COPY.buildingTooltip
                               : isRunning
                                 ? WORKSPACE_COPY.runningTooltip
                                 : isNeedsAgent

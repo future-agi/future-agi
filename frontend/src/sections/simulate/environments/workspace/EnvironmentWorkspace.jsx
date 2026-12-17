@@ -1406,12 +1406,26 @@ export default function EnvironmentWorkspace() {
   const renamed = Boolean(env && backed && backedName);
   const addingApprovedSources =
     addingSources && approvedSourceReview?.state !== "accepted";
+  const waitingForCapacity =
+    building &&
+    !stopping &&
+    jobStatus?.capacity_queue?.state === "waiting_for_capacity";
   const displayEnv =
-    renamed || composition || designJob || addingSources
+    renamed || composition || designJob || addingSources || waitingForCapacity
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(waitingForCapacity
+            ? {
+                status: ENV_STATUS.WAITING_FOR_CAPACITY,
+                statusLabel: STATUS_META.waiting_for_capacity.label,
+                statusTooltip:
+                  jobStatus?.capacity_queue?.reason === "org_capacity"
+                    ? "Waiting for capacity for your organization. Starts automatically when a slot frees up."
+                    : "Waiting for capacity. Starts automatically when a sandbox frees up.",
+              }
+            : {}),
           ...(addingSources
             ? {
                 status: addingApprovedSources
