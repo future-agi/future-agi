@@ -307,6 +307,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -8981,8 +8982,6 @@ class GetEvalStructureView(APIView):
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
 
-        from model_hub.utils.eval_list import instance_description_from_config
-
         eval_data = {
             "id": str(eval.id),
             "template_id": str(template.id),
@@ -17147,8 +17146,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:

@@ -35,7 +35,10 @@ import RulePromptInput from "./RulePromptInput";
 import ListInput from "./ListInput";
 import EvaluationTest from "./EvaluationTest";
 import { generateValidationSchema } from "./validation";
-import { readInstanceDescription } from "./instanceDescription";
+import {
+  configDescriptionField,
+  readInstanceDescription,
+} from "./instanceDescription";
 import ModelSelectInput from "./ModelSelectInput";
 import {
   allowedColumnFilter,
@@ -243,6 +246,10 @@ const EvaluationConfigureFormChild = ({
   setIsFormDirty,
   isPhone = false,
 }) => {
+  // Dataset bindings persist "" so an edit can clear a saved note. Prompt,
+  // compare, and experiment hosts send a note only when non-empty.
+  const persistEmptyDescription =
+    module !== "prompt" && module !== "observe" && !experimentEval;
   const allowedColumns = useMemo(
     () => allowedColumnFilter(evalConfig, allColumns),
     [allColumns, evalConfig],
@@ -333,7 +340,10 @@ const EvaluationConfigureFormChild = ({
       config: {
         ...configRest,
         // Instance notes belong to the binding, not the shared eval template.
-        ...(description !== undefined && { description }),
+        ...configDescriptionField(
+          description,
+          persistEmptyDescription || Boolean(description),
+        ),
         ...(reasonColumn !== undefined && { reason_column: reasonColumn }),
       },
     };
@@ -416,7 +426,10 @@ const EvaluationConfigureFormChild = ({
       mapping: data.config.mapping,
       id: selectedEval?.id,
       name: data.name,
-      description: data.description,
+      ...configDescriptionField(
+        data.description,
+        persistEmptyDescription || Boolean(data.description),
+      ),
     };
     setEvalsConfigs([...evalsConfigs, config]);
     if (handleLabelsAdd) handleLabelsAdd(null);
@@ -507,6 +520,7 @@ const EvaluationConfigureFormChild = ({
         control={control}
         label="Description"
         placeholder="Describe this evaluation (optional)"
+        helperText="Optional. Saved with this evaluation."
         multiline
         minRows={3}
       />
@@ -810,19 +824,21 @@ const EvaluationConfigureFormChild = ({
                   return;
                 }
                 if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
+                  handleSubmit((formData) => {
+                    const { description, ...formRest } = formData;
                     onFormSave({
-                      ...formData,
+                      ...formRest,
                       config: {
                         ...formData.config,
-                        ...(formData.description !== undefined && {
-                          description: formData.description,
-                        }),
+                        ...configDescriptionField(
+                          description,
+                          persistEmptyDescription || Boolean(description),
+                        ),
                       },
                       selectedEval,
                       run: false,
-                    }),
-                  )();
+                    });
+                  })();
                   return;
                 }
                 editMode
@@ -842,19 +858,21 @@ const EvaluationConfigureFormChild = ({
               color="primary"
               onClick={() => {
                 if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
+                  handleSubmit((formData) => {
+                    const { description, ...formRest } = formData;
                     onFormSave({
-                      ...formData,
+                      ...formRest,
                       config: {
                         ...formData.config,
-                        ...(formData.description !== undefined && {
-                          description: formData.description,
-                        }),
+                        ...configDescriptionField(
+                          description,
+                          persistEmptyDescription || Boolean(description),
+                        ),
                       },
                       selectedEval,
                       run: true,
-                    }),
-                  )();
+                    });
+                  })();
                   return;
                 }
                 editMode
