@@ -98,7 +98,7 @@ class SandboxSlot(BaseModel):
             models.Index(
                 fields=["kind", "owner_id", "-released_at"],
                 condition=Q(deleted=False, state="released"),
-                name="idx_sandbox_slot_released_owner",
+                name="idx_sbx_slot_rel_owner",
             ),
             models.Index(
                 fields=["lease_expires_at"],

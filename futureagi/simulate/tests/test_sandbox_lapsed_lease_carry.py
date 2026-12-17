@@ -217,11 +217,11 @@ def test_a_rate_limit_deferral_after_a_lapse_keeps_the_place(org):
 @pytest.mark.django_db
 def test_the_lookup_has_an_index_it_can_use():
     names = {index.name for index in SandboxSlot._meta.indexes}
-    assert "idx_sandbox_slot_released_owner" in names
+    assert "idx_sbx_slot_rel_owner" in names
     index = next(
         i
         for i in SandboxSlot._meta.indexes
-        if i.name == "idx_sandbox_slot_released_owner"
+        if i.name == "idx_sbx_slot_rel_owner"
     )
     assert list(index.fields) == ["kind", "owner_id", "-released_at"]
     assert "released" in str(index.condition)
