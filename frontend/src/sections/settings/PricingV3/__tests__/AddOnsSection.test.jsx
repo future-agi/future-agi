@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import AddOnsSection, { AddOnDialog } from "../AddOnsSection";
+import { resolveCatalogAddons, SECURITY_PACK_ADDON } from "../hostedSandboxPricing";
 
 describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => {
   it("renders honest Dedicated Warm Pool copy with zero legacy '+50 concurrent sandboxes' concurrency-tax text", () => {
@@ -176,6 +177,83 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(removeDialog).toHaveTextContent(/prorated on your next invoice/i);
     expect(removeDialog.textContent).not.toMatch(/\bSCIM\b/i);
     expect(removeDialog.textContent).not.toMatch(/end of.*billing period/i);
+  });
+
+  it("does not advertise IP allow-listing, which no Security Pack entitlement enforces", () => {
+    render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive
+        warmPools={0}
+        onRequest={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("security-pack-card").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+    expect(SECURITY_PACK_ADDON.bullets.join(" ")).not.toMatch(/allow-?list/i);
+
+    const { rerender } = render(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "Adds SAML single sign-on, a HIPAA BAA, custom roles, PII masking and audit-log export to your Business plan.",
+    );
+    expect(screen.getByTestId("addon-dialog").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "remove" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "SAML SSO, the HIPAA BAA, custom roles, PII masking, and audit-log export turn off immediately.",
+    );
+    expect(screen.getByTestId("addon-dialog").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+
+    const entitledPricingV2 = {
+      addons: [
+        {
+          key: "security_pack",
+          monthly_usd: 250,
+          features: ["saml_sso", "ip_allowlist"],
+        },
+      ],
+    };
+    expect(
+      resolveCatalogAddons(entitledPricingV2).securityPack.bullets.join(" "),
+    ).toMatch(/IP allow-list/);
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        pricingV2={entitledPricingV2}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "IP allow-listing",
+    );
   });
 });
 
