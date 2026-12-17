@@ -16,6 +16,18 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
+def owned_connections(user, organization):
+    """Owner + tenant boundary, including legacy NULL-workspace rows.
+
+    Workspace compatibility/default-manager rules are not an ownership check.
+    Callers may further narrow this queryset, but may never omit either owner.
+    """
+    queryset = MCPConnection.no_workspace_objects.all()
+    if not user or not user.is_authenticated or not organization:
+        return queryset.none()
+    return queryset.filter(user=user, organization=organization, deleted=False)
+
+
 class MCPConnectionOrganizationConflictError(ValueError):
     """Raised when a (user, workspace) MCPConnection belongs to another organization."""
 
@@ -326,11 +338,18 @@ def _param_name(key: object) -> str:
 
 def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
+    from tfc.telemetry.middleware import PRIVATE_SEARCH_PARAMS
 
     name = _param_name(key)
     return any(
         part in name
-        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+        for part in (
+            *SENSITIVE_KEY_SUBSTRINGS,
+            *PRIVATE_SEARCH_PARAMS,
+            "credential",
+            "headers",
+            "config_json",
+        )
     )
 
 

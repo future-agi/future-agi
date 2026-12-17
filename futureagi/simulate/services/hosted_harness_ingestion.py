@@ -1083,7 +1083,11 @@ def _store_event(
         attempt.job.save(
             update_fields=["current_stage", "content_updated_at", "updated_at"]
         )
-    if rejection is None and event["type"] == "scenario_started":
+    if (
+        rejection is None
+        and event["type"] == "scenario_started"
+        and attempt.cleanup_verified_at is None
+    ):
         scenario_key = event["payload"]["scenario_key"]
         execution = HostedHarnessExecution.no_workspace_objects.filter(
             job=attempt.job, execution_key=scenario_key

@@ -122,14 +122,17 @@ def _authenticate_and_set_context(
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
+    from accounts.services.org_api_key_secret import get_org_api_key_for_secret
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
         # Use no_workspace_objects to skip BaseModelManager workspace filtering.
         # Not filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = OrgApiKey.no_workspace_objects.select_related("organization").get(
-            api_key=api_key, secret_key=secret_key, deleted=False
+        org_api_key = get_org_api_key_for_secret(
+            OrgApiKey.no_workspace_objects.select_related("organization"),
+            api_key,
+            secret_key,
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -243,6 +246,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,
@@ -252,8 +256,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         connection_is_usable,
         resolve_accessible_workspace,
     )
-    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
+    from mcp_server.oauth_utils import (
+        decrypt_oauth_token,
+        is_canonical_oauth_token,
+        session_hash_matches,
+    )
 
+    if not is_canonical_oauth_token(token):
+        return None
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
@@ -268,6 +278,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         logger.warning(
             "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
         )
+        return None
+    if MCPOAuthAccessRevocation.is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked_db", user_id=payload.get("user_id"))
         return None
 
     try:
