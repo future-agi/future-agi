@@ -94,15 +94,19 @@ func applyPreviousSecret(key *APIKey, sk SyncedKey) {
 // previous_key_expires_at). The new key keeps what the store tracks about
 // the old one: creation time, admin-set expiry, last use, credit balance and
 // its place in the sync grace window. A config, ephemeral or delegated key
-// is never replaced, a revoked key never comes back, and a push naming the
-// secret this key already rotated away from is an older push and is ignored.
+// is never replaced, a revoked key never comes back, and a push naming a
+// secret this key already rotated away from (any number of rotations back)
+// is an older push and is ignored.
 // The caller holds ks.mu for writing. Reports whether sk was loaded.
 func (ks *KeyStore) rotateLocked(existing *APIKey, sk SyncedKey) bool {
 	if existing == nil || sk.PrevExpiresAt == nil || existing.Source != "sync" ||
 		existing.Status == "revoked" || existing.KeyHash == sk.KeyHash {
 		return false
 	}
-	if existing.PrevKeyHash != "" && existing.PrevKeyHash == sk.KeyHash {
+	// A push naming a secret this key has rotated away from, one rotation
+	// back or more, is an older push.
+	if (existing.PrevKeyHash != "" && existing.PrevKeyHash == sk.KeyHash) ||
+		ks.retiredHashes[sk.KeyHash] == existing.ID {
 		return false
 	}
 	key := syncedKeyToAPIKey(sk, existing.ID)
@@ -125,6 +129,10 @@ func (ks *KeyStore) rotateLocked(existing *APIKey, sk SyncedKey) bool {
 	if ks.byHash[existing.KeyHash] == existing {
 		delete(ks.byHash, existing.KeyHash)
 	}
+	if ks.retiredHashes == nil {
+		ks.retiredHashes = make(map[string]string)
+	}
+	ks.retiredHashes[existing.KeyHash] = existing.ID
 	ks.byHash[sk.KeyHash] = key
 	ks.byID[key.ID] = key
 	ks.indexPrevLocked(key)

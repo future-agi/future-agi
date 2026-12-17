@@ -1,5 +1,6 @@
 import structlog
 from django.http import Http404
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -14,17 +15,20 @@ from agentcc.permissions import (
 )
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
-    AgentccAPIKeyResponseSerializer,
+    AgentccAPIKeyDetailResponseSerializer,
+    AgentccAPIKeyDetailSerializer,
+    AgentccAPIKeyEndGracePeriodResponseSerializer,
     AgentccAPIKeyRotateSecretResponseSerializer,
+    AgentccAPIKeyRotateSecretResultSerializer,
     AgentccAPIKeyRotateSecretSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
+    AgentccAPIKeyWithWarningSerializer,
 )
 from agentcc.services import auth_bridge
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.key_rotation import previous_secret_usage
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
@@ -105,11 +109,11 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_list_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    @swagger_auto_schema(responses={200: AgentccAPIKeyDetailResponseSerializer})
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
-            data = AgentccAPIKeySerializer(instance).data
-            data.update(previous_secret_usage(instance))
+            data = AgentccAPIKeyDetailSerializer(instance).data
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("API key not found")
@@ -296,21 +300,6 @@ class AgentccAPIKeyViewSet(
             api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
                 api_key, grace=grace
             )
-            self._audit_secret_event(
-                request,
-                api_key,
-                "GATEWAY_KEY_SECRET_ROTATED",
-                {"grace_period": grace, "gateway_failed": gateway_failed},
-            )
-            data = AgentccAPIKeySerializer(api_key).data
-            data["key"] = raw_key  # Only returned by this response.
-            data["grace_period"] = grace
-            if gateway_failed:
-                data["warning"] = (
-                    "Secret rotated, but the gateway could not be reached. The "
-                    "gateway accepts the new secret after its next sync."
-                )
-            return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("API key not found")
         except SecretRotationRefused as e:
@@ -318,10 +307,51 @@ class AgentccAPIKeyViewSet(
         except Exception as e:
             logger.exception("api_key_rotate_secret_error", error=str(e))
             return self._gm.bad_request(str(e))
+        # The new secret is committed. From here on, nothing may turn this
+        # into an error: the secret would be lost, and rotating again to
+        # recover would end the secret every app still uses.
+        return self._gm.success_response(
+            self._rotated_secret_result(
+                request, api_key, raw_key, grace, gateway_failed
+            )
+        )
+
+    def _rotated_secret_result(self, request, api_key, raw_key, grace, gateway_failed):
+        try:
+            self._audit_secret_event(
+                request,
+                api_key,
+                "GATEWAY_KEY_SECRET_ROTATED",
+                {"grace_period": grace, "gateway_failed": gateway_failed},
+            )
+        except Exception as e:
+            logger.exception("api_key_rotate_secret_audit_error", error=str(e))
+        warning = (
+            "Secret rotated, but the gateway could not be reached. The "
+            "gateway accepts the new secret after its next sync."
+            if gateway_failed
+            else ""
+        )
+        context = {"raw_key": raw_key, "grace_period": grace, "warning": warning}
+        try:
+            return AgentccAPIKeyRotateSecretResultSerializer(
+                api_key, context=context
+            ).data
+        except Exception as e:
+            logger.exception("api_key_rotate_secret_serialize_error", error=str(e))
+            result = {
+                "id": str(api_key.id),
+                "key": raw_key,
+                "grace_period": grace,
+                "key_prefix": api_key.key_prefix,
+            }
+            if warning:
+                result["warning"] = warning
+            return result
 
     @validated_request(
         EmptyRequestSerializer,
-        responses={200: AgentccAPIKeyResponseSerializer},
+        responses={200: AgentccAPIKeyEndGracePeriodResponseSerializer},
     )
     @action(detail=True, methods=["post"], url_path="end-grace-period")
     def end_grace_period(self, request, pk=None):
@@ -329,19 +359,6 @@ class AgentccAPIKeyViewSet(
         try:
             api_key = self.get_object()
             api_key, gateway_failed = auth_bridge.end_previous_secret(api_key)
-            self._audit_secret_event(
-                request,
-                api_key,
-                "GATEWAY_KEY_SECRET_GRACE_ENDED",
-                {"gateway_failed": gateway_failed},
-            )
-            data = AgentccAPIKeySerializer(api_key).data
-            if gateway_failed:
-                data["warning"] = (
-                    "Grace period ended, but the gateway could not be reached. "
-                    "The previous secret stops working after the gateway's next sync."
-                )
-            return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("API key not found")
         except SecretRotationRefused as e:
@@ -349,6 +366,26 @@ class AgentccAPIKeyViewSet(
         except Exception as e:
             logger.exception("api_key_end_grace_period_error", error=str(e))
             return self._gm.bad_request(str(e))
+        # Committed: an audit failure must not report the change as refused.
+        try:
+            self._audit_secret_event(
+                request,
+                api_key,
+                "GATEWAY_KEY_SECRET_GRACE_ENDED",
+                {"gateway_failed": gateway_failed},
+            )
+        except Exception as e:
+            logger.exception("api_key_end_grace_period_audit_error", error=str(e))
+        warning = (
+            "Grace period ended, but the gateway could not be reached. "
+            "The previous secret stops working after the gateway's next sync."
+            if gateway_failed
+            else ""
+        )
+        data = AgentccAPIKeyWithWarningSerializer(
+            api_key, context={"warning": warning}
+        ).data
+        return self._gm.success_response(data)
 
     def _audit_secret_event(self, request, api_key, action, extra):
         """Audit a rotation event: who acted, the key and the grace expiry.

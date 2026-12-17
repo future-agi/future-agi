@@ -627,9 +627,19 @@ class SecretRotationRefused(Exception):
     """The key cannot have its secret rotated in its current state."""
 
 
-def _generate_gateway_secret():
-    raw_key = _GATEWAY_KEY_PREFIX + secrets.token_hex(24)
-    return raw_key, raw_key[:12] + "...", hashlib.sha256(raw_key.encode()).hexdigest()
+# A rotated secret's display prefix shows six hex characters, not the one the
+# gateway's 12-character prefix leaves after "sk-agentcc-", so the current and
+# previous secret of a key can be told apart (it fits key_prefix's 20).
+_ROTATED_SECRET_PREFIX_LEN = len(_GATEWAY_KEY_PREFIX) + 6
+
+
+def _generate_gateway_secret(avoid_prefixes=()):
+    while True:
+        raw_key = _GATEWAY_KEY_PREFIX + secrets.token_hex(24)
+        key_prefix = raw_key[:_ROTATED_SECRET_PREFIX_LEN] + "..."
+        if key_prefix not in avoid_prefixes:
+            break
+    return raw_key, key_prefix, hashlib.sha256(raw_key.encode()).hexdigest()
 
 
 def _push_rotated_key(client, api_key) -> bool:
@@ -639,14 +649,17 @@ def _push_rotated_key(client, api_key) -> bool:
     gateway's next key sync pull then loads the same state, as for a revoke
     the gateway missed.
     """
+    # It runs after the rotation is committed: any failure here, not only a
+    # GatewayClientError (a transport error, a 2xx that is not JSON), is the
+    # gateway missing the change, never an error that loses the new secret.
     try:
         client.import_keys([gateway_key_payload(api_key)])
-    except GatewayClientError as exc:
+    except Exception as exc:
         logger.warning(
             "gateway_unreachable_on_secret_rotation",
             key_id=api_key.gateway_key_id,
             error_class=type(exc).__name__,
-            error_code=exc.error_code,
+            error_code=getattr(exc, "error_code", None),
         )
         return False
     return True
@@ -682,6 +695,10 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
             raise SecretRotationRefused(
                 "Only an active key can have its secret rotated"
             )
+        if key_prefix == locked.key_prefix:
+            raw_key, key_prefix, key_hash = _generate_gateway_secret(
+                {locked.key_prefix}
+            )
         grace_period = SECRET_ROTATION_GRACE_PERIODS[grace]
         keep_previous = bool(grace_period) and bool(locked.key_hash)
         locked.previous_key_hash = locked.key_hash if keep_previous else ""
@@ -701,7 +718,16 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
                 "updated_at",
             ]
         )
-    gateway_failed = not _push_rotated_key(get_gateway_client(), locked)
+    try:
+        client = get_gateway_client()
+    except Exception as exc:
+        logger.warning(
+            "gateway_client_unavailable_on_secret_rotation",
+            key_id=locked.gateway_key_id,
+            error_class=type(exc).__name__,
+        )
+        return locked, raw_key, True
+    gateway_failed = not _push_rotated_key(client, locked)
     return locked, raw_key, gateway_failed
 
 
@@ -1113,11 +1139,12 @@ def sync_keys(org=None):
             elif (
                 local_key.status == AgentccAPIKey.ACTIVE
                 and local_key.key_hash
-                and gk.get("key_prefix")
-                and gk.get("key_prefix") != local_key.key_prefix
+                and local_key.secret_rotated_at is not None
             ):
-                # A secret rotation the gateway missed: it still holds the
-                # key by the secret the rotation replaced.
+                # A rotated key is pushed again on every sync, so a rotation
+                # the gateway missed reaches it. Comparing display prefixes
+                # cannot tell: two secrets can share one. The push is
+                # additive and idempotent.
                 _push_rotated_key(client, local_key)
             if update_fields:
                 update_fields.append("updated_at")

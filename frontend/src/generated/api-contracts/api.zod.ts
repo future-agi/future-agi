@@ -5655,33 +5655,41 @@ export const AgentccApiKeysReadParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this agentcc api key."),
 });
 
-export const agentccApiKeysReadResponseNameMax = 255;
+export const agentccApiKeysReadResponseResultNameMax = 255;
 
-export const agentccApiKeysReadResponseOwnerMax = 255;
+export const agentccApiKeysReadResponseResultOwnerMax = 255;
 
 export const AgentccApiKeysReadResponse = zod.object({
-  id: zod.guid().optional(),
-  project: zod.guid().optional(),
-  user: zod.guid().optional(),
-  gateway_key_id: zod.string().min(1).optional(),
-  key_prefix: zod.string().min(1).optional(),
-  name: zod.string().min(1).max(agentccApiKeysReadResponseNameMax),
-  owner: zod.string().max(agentccApiKeysReadResponseOwnerMax).optional(),
-  status: zod.enum(["active", "revoked", "expired"]).optional(),
-  allowed_models: zod.looseObject({}).optional(),
-  allowed_providers: zod.looseObject({}).optional(),
-  metadata: zod.looseObject({}).optional(),
-  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
-  last_used_at: zod.iso.datetime({ offset: true }).optional(),
-  expires_at: zod.iso.datetime({ offset: true }).optional(),
-  previous_key_prefix: zod.string().min(1).optional(),
-  previous_key_expires_at: zod.iso.datetime({ offset: true }).optional(),
-  previous_secret_active: zod.string().optional(),
-  secret_rotated_at: zod.iso.datetime({ offset: true }).optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid().optional(),
+    project: zod.guid().optional(),
+    user: zod.guid().optional(),
+    gateway_key_id: zod.string().min(1).optional(),
+    key_prefix: zod.string().min(1).optional(),
+    name: zod.string().min(1).max(agentccApiKeysReadResponseResultNameMax),
+    owner: zod
+      .string()
+      .max(agentccApiKeysReadResponseResultOwnerMax)
+      .optional(),
+    status: zod.enum(["active", "revoked", "expired"]).optional(),
+    allowed_models: zod.looseObject({}).optional(),
+    allowed_providers: zod.looseObject({}).optional(),
+    metadata: zod.looseObject({}).optional(),
+    metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
+    last_used_at: zod.iso.datetime({ offset: true }).optional(),
+    expires_at: zod.iso.datetime({ offset: true }).optional(),
+    previous_key_prefix: zod.string().min(1).optional(),
+    previous_key_expires_at: zod.iso.datetime({ offset: true }).optional(),
+    previous_secret_active: zod.string().optional(),
+    secret_rotated_at: zod.iso.datetime({ offset: true }).optional(),
+    organization: zod.guid().optional(),
+    workspace: zod.guid().optional(),
+    created_at: zod.iso.datetime({ offset: true }).optional(),
+    updated_at: zod.iso.datetime({ offset: true }).optional(),
+    previous_secret_last_used_at: zod.iso.datetime({ offset: true }).optional(),
+    previous_secret_request_count: zod.number().optional(),
+  }),
 });
 
 export const AgentccApiKeysUpdateParams = zod.object({
@@ -5835,6 +5843,7 @@ export const AgentccApiKeysEndGracePeriodResponse = zod.object({
     workspace: zod.guid().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
+    warning: zod.string().min(1).optional(),
   }),
 });
 
@@ -5912,9 +5921,9 @@ export const AgentccApiKeysRotateSecretResponse = zod.object({
     workspace: zod.guid().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
+    warning: zod.string().min(1).optional(),
     key: zod.string().min(1).optional(),
     grace_period: zod.string().min(1).optional(),
-    warning: zod.string().min(1).optional(),
   }),
 });
 

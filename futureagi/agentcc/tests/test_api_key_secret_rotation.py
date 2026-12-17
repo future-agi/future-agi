@@ -90,6 +90,39 @@ def test_grace_periods_offered():
     assert auth_bridge.DEFAULT_SECRET_ROTATION_GRACE == "24h"
 
 
+def test_a_rotated_secret_shows_a_prefix_that_tells_it_apart():
+    raw_key, key_prefix, key_hash = auth_bridge._generate_gateway_secret()
+    # "sk-agentcc-" plus six hex characters, within key_prefix's 20.
+    assert key_prefix == raw_key[:17] + "..."
+    assert len(key_prefix) == 20
+    assert key_hash == _sha(raw_key)
+
+
+def test_a_rotated_secret_never_reuses_the_prefix_it_must_avoid():
+    tokens = iter(["0" * 48, "0" * 48, "1" * 48])
+    with patch.object(auth_bridge.secrets, "token_hex", lambda _n: next(tokens)):
+        _, key_prefix, _ = auth_bridge._generate_gateway_secret(
+            {"sk-agentcc-000000..."}
+        )
+    assert key_prefix == "sk-agentcc-111111..."
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        GatewayClientError("down", status_code=503),
+        ConnectionError("connection reset"),
+        ValueError("Expecting value: line 1 column 1 (char 0)"),
+    ],
+)
+def test_any_push_failure_after_the_commit_is_reported_as_gateway_failed(failure):
+    client = MagicMock()
+    client.import_keys.side_effect = failure
+    key = SimpleNamespace(gateway_key_id="key_rotating")
+    with patch.object(auth_bridge, "gateway_key_payload", return_value={}):
+        assert auth_bridge._push_rotated_key(client, key) is False
+
+
 # --- Service ------------------------------------------------------------------
 
 
@@ -145,7 +178,7 @@ def test_rotation_changes_only_the_secret(organization):
     assert raw_key.startswith("sk-agentcc-") and len(raw_key) == len(OLD_RAW)
     assert raw_key != OLD_RAW
     assert rotated.key_hash == _sha(raw_key)
-    assert rotated.key_prefix == raw_key[:12] + "..."
+    assert rotated.key_prefix == raw_key[:17] + "..."
     assert rotated.previous_key_hash == OLD_HASH
     assert rotated.previous_key_prefix == OLD_RAW[:12] + "..."
     assert rotated.secret_rotated_at is not None
@@ -317,6 +350,51 @@ def test_sync_pushes_a_rotation_the_gateway_missed(organization):
     assert payload["previous_key_hash"] == OLD_HASH
 
 
+@pytest.mark.django_db
+def test_sync_pushes_a_rotated_key_even_when_the_prefixes_match(organization):
+    """A display prefix cannot tell two secrets apart: every rotated key is
+    pushed again on sync, whatever prefix the gateway reports."""
+    key = _make_key(organization)
+    with patch.object(auth_bridge, "get_gateway_client", return_value=_gateway()):
+        rotated, _, _ = rotate_key_secret(key)
+    gateway = _gateway()
+    gateway.list_keys.return_value = {
+        "data": [
+            {
+                "id": key.gateway_key_id,
+                "source": "sync",
+                "status": "active",
+                "key_prefix": rotated.key_prefix,
+                "metadata": {"org_id": str(organization.id)},
+            }
+        ]
+    }
+    with patch.object(auth_bridge, "get_gateway_client", return_value=gateway):
+        auth_bridge.sync_keys(org=organization)
+    (payload,) = gateway.import_keys.call_args.args[0]
+    assert payload["key_hash"] == rotated.key_hash
+
+
+@pytest.mark.django_db
+def test_sync_does_not_push_a_key_never_rotated(organization):
+    key = _make_key(organization)
+    gateway = _gateway()
+    gateway.list_keys.return_value = {
+        "data": [
+            {
+                "id": key.gateway_key_id,
+                "source": "sync",
+                "status": "active",
+                "key_prefix": key.key_prefix,
+                "metadata": {"org_id": str(organization.id)},
+            }
+        ]
+    }
+    with patch.object(auth_bridge, "get_gateway_client", return_value=gateway):
+        auth_bridge.sync_keys(org=organization)
+    gateway.import_keys.assert_not_called()
+
+
 # --- API ----------------------------------------------------------------------
 
 
@@ -401,6 +479,54 @@ def test_rotate_secret_warns_when_the_gateway_is_unreachable(auth_client, user):
         resp = auth_client.post(f"{API_KEYS_URL}{key.id}/rotate-secret/")
     assert resp.status_code == status.HTTP_200_OK, resp.content
     assert "next sync" in resp.json()["result"]["warning"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "failure",
+    [ConnectionError("connection reset"), ValueError("not JSON")],
+)
+def test_rotate_secret_returns_the_secret_whatever_the_push_failure(
+    auth_client, user, failure
+):
+    """After the commit, the secret is never lost to a 400."""
+    key = _make_key(user.organization)
+    gateway = _gateway()
+    gateway.import_keys.side_effect = failure
+    with patch.object(auth_bridge, "get_gateway_client", return_value=gateway):
+        resp = auth_client.post(f"{API_KEYS_URL}{key.id}/rotate-secret/")
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    result = resp.json()["result"]
+    key.refresh_from_db()
+    assert _sha(result["key"]) == key.key_hash
+    assert "next sync" in result["warning"]
+
+
+@pytest.mark.django_db
+def test_rotate_secret_returns_the_secret_when_the_audit_fails(auth_client, user):
+    from agentcc.views.api_key import AgentccAPIKeyViewSet
+
+    key = _make_key(user.organization)
+    with (
+        patch.object(auth_bridge, "get_gateway_client", return_value=_gateway()),
+        patch.object(
+            AgentccAPIKeyViewSet,
+            "_audit_secret_event",
+            side_effect=RuntimeError("audit store down"),
+        ),
+    ):
+        resp = auth_client.post(f"{API_KEYS_URL}{key.id}/rotate-secret/")
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    key.refresh_from_db()
+    assert _sha(resp.json()["result"]["key"]) == key.key_hash
+
+
+@pytest.mark.django_db
+def test_detail_of_a_key_never_rotated_has_no_previous_secret_use(auth_client, user):
+    key = _make_key(user.organization)
+    detail = auth_client.get(f"{API_KEYS_URL}{key.id}/").json()["result"]
+    assert detail["previous_secret_last_used_at"] is None
+    assert detail["previous_secret_request_count"] is None
 
 
 @pytest.mark.django_db

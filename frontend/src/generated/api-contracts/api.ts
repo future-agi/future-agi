@@ -190,7 +190,8 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
-  AgentccAPIKeyResponseApi,
+  AgentccAPIKeyDetailResponseApi,
+  AgentccAPIKeyEndGracePeriodResponseApi,
   AgentccAPIKeyRotateSecretApi,
   AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
@@ -14299,7 +14300,7 @@ export const agentccApiKeysSync = async (
 };
 
 export type agentccApiKeysReadResponse200 = {
-  data: AgentccAPIKeyApi;
+  data: AgentccAPIKeyDetailResponseApi;
   status: 200;
 };
 
@@ -14462,7 +14463,7 @@ export const agentccApiKeysDelete = async (
 };
 
 export type agentccApiKeysEndGracePeriodResponse200 = {
-  data: AgentccAPIKeyResponseApi;
+  data: AgentccAPIKeyEndGracePeriodResponseApi;
   status: 200;
 };
 

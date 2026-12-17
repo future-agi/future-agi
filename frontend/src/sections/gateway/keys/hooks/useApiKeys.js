@@ -35,16 +35,14 @@ export function normalizeApiKey(key) {
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
     expiresAt,
-    previousKeyPrefix: key.previousKeyPrefix ?? key.previous_key_prefix ?? "",
-    previousKeyExpiresAt:
-      key.previousKeyExpiresAt ?? key.previous_key_expires_at ?? null,
-    previousSecretActive:
-      key.previousSecretActive ?? key.previous_secret_active ?? false,
-    secretRotatedAt: key.secretRotatedAt ?? key.secret_rotated_at ?? null,
-    previousSecretLastUsedAt:
-      key.previousSecretLastUsedAt ?? key.previous_secret_last_used_at ?? null,
-    previousSecretRequestCount:
-      key.previousSecretRequestCount ?? key.previous_secret_request_count ?? 0,
+    // Secret rotation (TH-14033): declared by the API key serializers, so
+    // they arrive camelCased like every other field.
+    previousKeyPrefix: key.previousKeyPrefix ?? "",
+    previousKeyExpiresAt: key.previousKeyExpiresAt ?? null,
+    previousSecretActive: key.previousSecretActive ?? false,
+    secretRotatedAt: key.secretRotatedAt ?? null,
+    previousSecretLastUsedAt: key.previousSecretLastUsedAt ?? null,
+    previousSecretRequestCount: key.previousSecretRequestCount ?? 0,
   };
 }
 

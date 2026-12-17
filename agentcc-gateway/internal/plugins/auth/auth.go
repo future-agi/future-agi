@@ -66,9 +66,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		} else if sk := authpkg.ScheduledKey(ctx); sk != nil {
 			scheduledPrincipal = true
-			cur := p.keyStore.Get(sk.ID)
-			if cur == nil || cur.ID != sk.ID || cur.KeyHash != sk.KeyHash ||
-				cur.Metadata["org_id"] != sk.Metadata["org_id"] {
+			// The job's secret may be the key's current one or, during a
+			// rotation's grace period, the one it replaced (TH-14033).
+			cur, honoured := p.keyStore.ScheduledKeyNow(ctx)
+			if cur == nil || !honoured {
 				return pipeline.ResultError(models.ErrServiceUnavailable("Scheduled key identity could not be confirmed; try again"))
 			}
 			if !cur.IsActive() {

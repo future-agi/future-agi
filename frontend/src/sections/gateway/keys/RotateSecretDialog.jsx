@@ -25,11 +25,13 @@ import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { useRotateApiKeySecret } from "./hooks/useApiKeys";
-import { keyReferenceName } from "./key-format";
+import { keyPrefixLabel, keyReferenceName } from "./key-format";
 import {
   DEFAULT_GRACE_PERIOD,
   GRACE_PERIOD_OPTIONS,
+  NO_GRACE_WARNING,
   ROTATE_SECRET_MESSAGE,
+  previousSecretActive,
 } from "./secretRotation";
 
 function errorText(error) {
@@ -43,7 +45,9 @@ function errorText(error) {
 
 // Rotate secret (TH-14033): pick how long the old secret keeps working, then
 // copy the new secret, which this dialog shows once. The secret lives only in
-// this dialog's state and is dropped when it closes.
+// this dialog's state and is dropped when it closes. While it is shown, only
+// Done closes the dialog: a backdrop click, Escape or a close cross would lose
+// it, and rotating again to recover ends the secret every app still uses.
 export default function RotateSecretDialog({ open, keyData, onClose }) {
   const [grace, setGrace] = useState(DEFAULT_GRACE_PERIOD);
   const [result, setResult] = useState(null);
@@ -65,6 +69,9 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
 
   const name = keyData ? keyReferenceName(keyData) : "key";
   const pending = mutation.isPending;
+  // A grace period already running ends the moment the key is rotated again:
+  // only the secret in use now becomes the previous one.
+  const graceRunning = !result && previousSecretActive(keyData);
 
   const handleClose = () => {
     if (pending) return;
@@ -99,7 +106,7 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
   return (
     <ClosableDialog
       open={open}
-      onClose={pending ? undefined : handleClose}
+      onClose={pending || result ? undefined : handleClose}
       disableEscapeKeyDown={pending || Boolean(result)}
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 640 } }}
@@ -177,6 +184,21 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
           <DialogContentText id={messageId} sx={{ mb: 2 }}>
             {ROTATE_SECRET_MESSAGE}
           </DialogContentText>
+          {graceRunning && (
+            <Alert
+              severity="warning"
+              sx={{ mb: 2 }}
+              data-testid="rotate-ends-running-grace"
+            >
+              A grace period is already running: the previous secret{" "}
+              <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
+                {keyPrefixLabel(keyData.previousKeyPrefix)}
+              </Box>{" "}
+              works until <EventTime value={keyData.previousKeyExpiresAt} />.
+              Rotating again ends it immediately. Apps still using it get 401
+              errors.
+            </Alert>
+          )}
           <FormControl>
             <FormLabel id={graceLabelId}>
               Grace period for the old secret
@@ -204,8 +226,7 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
           </FormControl>
           {grace === "none" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
-              Apps that still use the old secret get 401 errors as soon as you
-              rotate.
+              {NO_GRACE_WARNING}
             </Alert>
           )}
           {mutation.isError && (

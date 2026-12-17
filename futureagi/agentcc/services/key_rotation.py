@@ -17,7 +17,8 @@ PREVIOUS_SECRET_SLOT = "previous"
 def previous_secret_usage(api_key):
     """The previous secret's last use and request count since the rotation.
 
-    Empty for a key that was never rotated.
+    Returns ``{"last_used_at": datetime | None, "request_count": int}``, or an
+    empty dict for a key that was never rotated.
     """
     if api_key.secret_rotated_at is None:
         return {}
@@ -29,10 +30,7 @@ def previous_secret_usage(api_key):
         # jsonb containment, which the metadata GIN index serves.
         metadata__contains={AUTH_KEY_SLOT_METADATA: PREVIOUS_SECRET_SLOT},
     ).aggregate(last_used_at=Max("started_at"), request_count=Count("id"))
-    last_used_at = rows["last_used_at"]
     return {
-        "previous_secret_last_used_at": (
-            last_used_at.isoformat() if last_used_at else None
-        ),
-        "previous_secret_request_count": rows["request_count"] or 0,
+        "last_used_at": rows["last_used_at"],
+        "request_count": rows["request_count"] or 0,
     }

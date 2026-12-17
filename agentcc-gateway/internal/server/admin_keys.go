@@ -312,7 +312,7 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 			Code: "config_key_not_revocable", Message: "Remove deployment keys from operator configuration"})
 		return
 	}
-	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
+	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
 
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be
@@ -320,6 +320,11 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	var publishErr error
 	if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
 		publishErr = pub.PublishCredentialWithError(r.Context(), keyID, keyHash)
+		// A rotated key's previous secret is tombstoned too, so a replica that
+		// has not pulled the rotation stops accepting it now (TH-14033).
+		if publishErr == nil && prevHash != "" {
+			publishErr = pub.PublishCredentialWithError(r.Context(), keyID, prevHash)
+		}
 	} else if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
 		publishErr = pub.PublishWithError(r.Context(), keyID)
 	} else if h.revocationPublisher != nil {

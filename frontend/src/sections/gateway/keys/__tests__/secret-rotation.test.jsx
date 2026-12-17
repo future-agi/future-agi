@@ -156,8 +156,102 @@ describe("RotateSecretDialog", () => {
     render(<RotateSecretDialog open keyData={KEY} onClose={vi.fn()} />);
     await user.click(screen.getByLabelText("None"));
     expect(
-      screen.getByText(/get 401 errors as soon as you rotate/),
+      screen.getByText(/start getting 401 errors within about a minute/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/revoke the key instead/)).toBeInTheDocument();
+  });
+
+  it("keeps the new secret on screen: backdrop, Escape and no close cross", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    state.rotate.mockImplementation((vars, { onSuccess }) =>
+      onSuccess({
+        secret: "sk-agentcc-keep-me",
+        gracePeriod: "24h",
+        key: {
+          ...KEY,
+          previousSecretActive: true,
+          previousKeyExpiresAt: IN_A_DAY,
+        },
+        warning: null,
+      }),
+    );
+    render(<RotateSecretDialog open keyData={KEY} onClose={onClose} />);
+    // Before the rotation the dialog closes like any other.
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Rotate secret" }));
+    expect(screen.getByTestId("rotated-secret")).toHaveTextContent(
+      "sk-agentcc-keep-me",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Close" }),
+    ).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    const backdrop = document.querySelector(".MuiBackdrop-root");
+    expect(backdrop).toBeTruthy();
+    await user.click(backdrop);
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("rotated-secret")).toHaveTextContent(
+      "sk-agentcc-keep-me",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape before anything is rotated", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<RotateSecretDialog open keyData={KEY} onClose={onClose} />);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledWith(null);
+    expect(state.rotate).not.toHaveBeenCalled();
+  });
+
+  it("warns that rotating again ends a grace period that is running", () => {
+    render(
+      <RotateSecretDialog
+        open
+        keyData={{
+          ...KEY,
+          previousKeyPrefix: "sk-agentcc-a1b2c3...",
+          previousKeyExpiresAt: IN_A_DAY,
+          previousSecretActive: true,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    const warning = screen.getByTestId("rotate-ends-running-grace");
+    expect(warning).toHaveTextContent(/A grace period is already running/);
+    expect(warning).toHaveTextContent("sk-agentcc-a1b2c3...");
+    expect(warning).toHaveTextContent(/Rotating again ends it immediately/);
+  });
+
+  it("does not warn about a grace period when none is running", () => {
+    const { rerender } = render(
+      <RotateSecretDialog open keyData={KEY} onClose={vi.fn()} />,
+    );
+    expect(
+      screen.queryByTestId("rotate-ends-running-grace"),
+    ).not.toBeInTheDocument();
+    rerender(
+      <RotateSecretDialog
+        open
+        keyData={{
+          ...KEY,
+          previousKeyPrefix: "sk-agentcc-a1b2c3...",
+          previousKeyExpiresAt: new Date(Date.now() - 1000).toISOString(),
+          previousSecretActive: false,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByTestId("rotate-ends-running-grace"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the gateway warning when the gateway was not reached", async () => {

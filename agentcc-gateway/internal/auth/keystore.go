@@ -195,9 +195,13 @@ type KeyStore struct {
 	// byPrevHash indexes the previous secret of rotated keys (previous hash
 	// → key); see keystore_rotation.go. Guarded by mu.
 	byPrevHash map[string]*APIKey
-	counter    int
-	delegation delegatedEligibility
-	revocation *keyRevocationCheck // guarded by mu; nil only in single-instance mode
+	// retiredHashes records, per key ID, every hash a rotation replaced on
+	// this process (hash → key ID). A secret is never issued twice, so a
+	// push naming one is older than what the store holds. Guarded by mu.
+	retiredHashes map[string]string
+	counter       int
+	delegation    delegatedEligibility
+	revocation    *keyRevocationCheck // guarded by mu; nil only in single-instance mode
 
 	// syncGrace is how long a key Create made survives key syncs whose list
 	// lacks it (see SetSyncGrace). Guarded by mu.
