@@ -5,6 +5,7 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   Link,
   Stack,
   Table,
@@ -17,6 +18,7 @@ import {
 } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { RouterLink } from "src/routes/components";
+import { GatewayIcon } from "../../shell/gateway-icons";
 import { catalogBrowseState } from "../catalog/queryState";
 import { copyText } from "../copyText";
 import { modelPath } from "../modelLinks";
@@ -52,7 +54,7 @@ export default function ModelCompareDrawer({ data }) {
         "aria-modal": true,
         "aria-labelledby": titleId,
         sx: {
-          width: { xs: "100%", md: 1120 },
+          width: { xs: "100%", md: 960 },
           maxWidth: "100%",
           bgcolor: "background.paper",
         },
@@ -71,9 +73,14 @@ export default function ModelCompareDrawer({ data }) {
           <Typography id={titleId} component="h2" typography="h6">
             Compare models
           </Typography>
-          <Button size="small" onClick={close}>
-            Close comparison
-          </Button>
+          <IconButton
+            size="small"
+            edge="end"
+            onClick={close}
+            aria-label="Close comparison"
+          >
+            <GatewayIcon name="close" size={16} />
+          </IconButton>
         </Stack>
         <Typography typography="s2" color="text.secondary">
           Catalog facts, side by side. Prices are provider list prices in USD
