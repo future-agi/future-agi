@@ -290,6 +290,7 @@ describe("Connectors & MCP unified hub controls on dev", () => {
 
     renderHub("/dashboard/gateway/connectors");
 
+    fireEvent.click(await screen.findByTestId("connectors-more-actions-btn"));
     fireEvent.click(await screen.findByTestId("open-tool-router-btn"));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(
