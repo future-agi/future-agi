@@ -536,6 +536,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/add_columns/": ["post"],
       "/model-hub/develops/{dataset_id}/add_empty_columns/": ["post"],
       "/model-hub/develops/{dataset_id}/add_empty_rows/": ["post"],
+      "/model-hub/develops/{dataset_id}/add_expression_column/": ["post"],
       "/model-hub/develops/{dataset_id}/add_multiple_static_columns/": ["post"],
       "/model-hub/develops/{dataset_id}/add_rows/": ["post"],
       "/model-hub/develops/{dataset_id}/add_rows_from_existing_dataset/": [
@@ -2708,6 +2709,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/add_columns/": ["post"],
   "/model-hub/develops/{dataset_id}/add_empty_columns/": ["post"],
   "/model-hub/develops/{dataset_id}/add_empty_rows/": ["post"],
+  "/model-hub/develops/{dataset_id}/add_expression_column/": ["post"],
   "/model-hub/develops/{dataset_id}/add_multiple_static_columns/": ["post"],
   "/model-hub/develops/{dataset_id}/add_rows/": ["post"],
   "/model-hub/develops/{dataset_id}/add_rows_from_existing_dataset/": ["post"],

@@ -688,6 +688,9 @@ import type {
   ExportSchedulePatchApi,
   ExportScheduleReadApi,
   ExportScheduleWriteApi,
+  ExpressionColumnErrorApi,
+  ExpressionColumnRequestApi,
+  ExpressionColumnResponseApi,
   ExtractEntitiesRequestApi,
   ExtractJsonColumnRequestApi,
   FailingCasesResponseApi,
@@ -39846,6 +39849,70 @@ export const modelHubDevelopsAddEmptyRowsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(datasetAddEmptyRowsRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse200 = {
+  data: ExpressionColumnResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse400 = {
+  data: ExpressionColumnErrorApi;
+  status: 400;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse403 = {
+  data: ExpressionColumnErrorApi;
+  status: 403;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse404 = {
+  data: ExpressionColumnErrorApi;
+  status: 404;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponseSuccess =
+  modelHubDevelopsAddExpressionColumnCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsAddExpressionColumnCreateResponseError = (
+  | modelHubDevelopsAddExpressionColumnCreateResponse400
+  | modelHubDevelopsAddExpressionColumnCreateResponse403
+  | modelHubDevelopsAddExpressionColumnCreateResponse404
+  | modelHubDevelopsAddExpressionColumnCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsAddExpressionColumnCreateResponse =
+  | modelHubDevelopsAddExpressionColumnCreateResponseSuccess
+  | modelHubDevelopsAddExpressionColumnCreateResponseError;
+
+export const getModelHubDevelopsAddExpressionColumnCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/add_expression_column/`;
+};
+
+export const modelHubDevelopsAddExpressionColumnCreate = async (
+  datasetId: string,
+  expressionColumnRequestApi: ExpressionColumnRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsAddExpressionColumnCreateResponse> => {
+  return apiMutator<modelHubDevelopsAddExpressionColumnCreateResponse>(
+    getModelHubDevelopsAddExpressionColumnCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(expressionColumnRequestApi),
     },
   );
 };

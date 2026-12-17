@@ -18083,6 +18083,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/develops/{dataset_id}/add_expression_column/": {
+      post: {
+        operationId: "model-hub_develops_add_expression_column_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ExpressionColumnRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExpressionColumnResponse",
+          },
+          400: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          403: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          404: {
+            $ref: "#/definitions/ExpressionColumnError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/develops/{dataset_id}/add_multiple_static_columns/": {
       post: {
         operationId: "model-hub_develops_add_multiple_static_columns_create",
@@ -99783,6 +99811,87 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExpressionColumnError: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ExpressionColumnRequest: {
+      required: ["expr"],
+      type: "object",
+      properties: {
+        new_column_name: {
+          title: "New column name",
+          type: "string",
+          maxLength: 255,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+        },
+        expr: {
+          title: "Expr",
+          type: "string",
+          maxLength: 2000,
+        },
+        reads: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 1000,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+        first_n_rows: {
+          title: "First n rows",
+          type: "integer",
+          default: 3,
+          maximum: 100,
+          minimum: 1,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+          default: "all",
+        },
+      },
+    },
+    ExpressionColumnResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/ExpressionColumnResult",
+        },
+      },
+    },
     ExtractEntitiesRequest: {
       required: ["column_id", "instruction"],
       type: "object",
@@ -160169,6 +160278,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExpressionColumnResult: {
+      required: ["data_type"],
+      type: "object",
+      properties: {
+        data_type: {
+          title: "Data type",
+          type: "string",
+          enum: ["text", "integer", "float", "boolean", "json"],
+        },
+        preview_results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExpressionPreviewCell",
+          },
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        column_id: {
+          title: "Column id",
+          type: "string",
+          format: "uuid",
+        },
+        cells: {
+          title: "Cells",
+          type: "integer",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          enum: ["all", "changed", "failed"],
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+      },
+    },
     FailingCaseRow: {
       required: [
         "scenario",
@@ -205626,6 +205780,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           additionalProperties: {
             type: "string",
           },
+        },
+      },
+    },
+    ExpressionPreviewCell: {
+      required: ["row_id", "row_number", "output", "status", "error"],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_number: {
+          title: "Row number",
+          type: "integer",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pass", "error"],
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
