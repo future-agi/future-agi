@@ -1406,9 +1406,7 @@ function ReadyDashboard({
             handoffs={handoffs}
             releases={releases}
             highlight={hovered}
-            noProblem={
-              !query && lensId === "short" ? source?.no_problem : null
-            }
+            noProblem={!query && lensId === "short" ? source?.no_problem : null}
             crossScope={crossable ? crossScope : null}
           />
         )}
