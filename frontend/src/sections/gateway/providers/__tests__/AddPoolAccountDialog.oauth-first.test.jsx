@@ -124,6 +124,9 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(isSupportedOmegaCliLoginCommand("omega login devin")).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("omega login meta")).toBe(false);
     expect(isSupportedOmegaCliLoginCommand("omega login google --oauth")).toBe(true);
+    expect(isSupportedOmegaCliLoginCommand("claude setup-token")).toBe(true);
+    expect(isSupportedOmegaCliLoginCommand("claude setup-token --gateway https://gw.example")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("claude login")).toBe(false);
   });
 
   it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {
