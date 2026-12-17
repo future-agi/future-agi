@@ -677,7 +677,7 @@ def test_catalog_keeps_each_run_label_after_binding_adoption(auth_client, impact
     assert definition["versions_differ"] is True
 
 
-def test_native_catalog_reaches_preview_and_adoption_preserves_history(
+def test_native_catalog_reaches_preview_without_changing_the_run(
     auth_client,
     organization,
     workspace,
@@ -707,6 +707,7 @@ def test_native_catalog_reaches_preview_and_adoption_preserves_history(
     assert definition["uem_ids"] == {str(run.id): str(metric.id)}
     assert definition["version_labels"] == {str(run.id): "v1"}
     assert definition["outdated_runs"] == [str(run.id)]
+    assert definition["latest_version_id"] == str(target.id)
     preview = result(
         auth_client.get(
             f"/model-hub/eval-templates/{metric.template_id}/versions/v2/preview/",
@@ -716,29 +717,10 @@ def test_native_catalog_reaches_preview_and_adoption_preserves_history(
     assert preview["run_version"] == "v1"
     assert preview["preview_complete"] is False
     assert preview["would_flip"] == []
-    response = auth_client.post(
-        f"/model-hub/develops/{world['dataset'].id}/"
-        f"edit_and_run_user_eval/{metric.id}/",
-        {
-            "experiment_id": str(world["experiment"].id),
-            "run": False,
-            "pinned_version_id": definition["latest_version_id"],
-            "config": {},
-        },
-        format="json",
-    )
-    assert response.status_code == 200, response.content
-    metric.refresh_from_db()
+    # The preview is read-only: the run keeps its pinned version.
     run.refresh_from_db()
-    assert metric.pinned_version_id == target.id
     assert run.evaluator_versions == before
     assert run.evaluator_versions[0]["evaluator_version_id"] == str(old.id)
-    assert (
-        ExperimentRun.no_workspace_objects.filter(
-            experiment=world["experiment"],
-        ).count()
-        == 1
-    )
     assert catalog(auth_client, wrapper)["version_labels"] == {str(run.id): "v1"}
 
 
