@@ -2315,7 +2315,8 @@ class TestAgentDomainAndEgressAttribution:
         assert verdict is not None
         assert verdict.attribution == Attribution.USER_ACTIONABLE
         assert verdict.code == "agent_crashed_on_start"
-        assert verdict.evidence_source == "guest"        assert attempt_agent.failure_attribution == Attribution.USER_ACTIONABLE
+        assert verdict.evidence_source == "guest"
+        assert attempt_agent.failure_attribution == Attribution.USER_ACTIONABLE
         assert attempt_agent.incident_ref is None
         assert attempt_agent.terminal_failure["public_code"] == "agent_crashed_on_start"
 
