@@ -55,9 +55,10 @@ ARG TEMPORAL_CLI_SHA256=faf13c8ca4a158a3f25915d4959ee750f4d912e02ba7b6c67b4582d4
 ARG TEMPORAL_XNET_VERSION=v0.64.0
 # Frozen S3-compatible object-storage binary (pinned by digest, matching
 # docker-compose.distributed.yml). Upstream MinIO archived community releases;
-# in standalone this binary runs as the app's unprivileged uid (10001,
-# MINIO_BROWSER=off, no capabilities) listening on loopback 127.0.0.1:9007
-# behind nginx on 127.0.0.1:9005 with advisory header mitigations. Production deployments should use external managed S3/GCS/Azure
+# in standalone this binary is strictly confined to an unprivileged `objects`
+# uid (18061, HOME=/nonexistent, MINIO_BROWSER=off, no capabilities) listening
+# on loopback 127.0.0.1:9007 behind nginx on loopback 127.0.0.1:9005 with
+# advisory header mitigations. Production deployments should use external managed S3/GCS/Azure
 # object storage via STORAGE_BACKEND=s3 (or override MINIO_IMAGE).
 ARG MINIO_IMAGE=ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
 
@@ -120,6 +121,9 @@ RUN apt-get update \
         || pip install --no-cache-dir --no-deps channels-redis==4.3.0) \
     && useradd --system --uid 18060 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
+    && groupadd --system --gid 18061 objects \
+    && useradd --system --uid 18061 --gid objects --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin objects \
     && groupadd --system --gid 10001 futureagi \
     && useradd --system --uid 10001 --gid futureagi --create-home \
         --home-dir /home/futureagi --shell /usr/sbin/nologin futureagi \
@@ -127,8 +131,10 @@ RUN apt-get update \
     && install -d -m 0755 -o futureagi -g futureagi /run/futureagi \
     && mkdir -p /var/lib/nginx /var/log/nginx \
     && chown -R futureagi:futureagi /var/lib/nginx /var/log/nginx \
+    && install -d -m 0710 -o futureagi -g objects /data \
     && install -d -m 0700 -o futureagi -g futureagi \
-        /data /data/temporal /data/objects /data/collector /data/telemetry
+        /data/temporal /data/collector /data/telemetry \
+    && install -d -m 0700 -o objects -g objects /data/objects
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
 # Indexes the attributes of spans stored while nothing collected them

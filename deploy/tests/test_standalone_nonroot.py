@@ -91,6 +91,7 @@ class RootSupervisorConfig(unittest.TestCase):
             parser = configparser.RawConfigParser()
             parser.read(dst, encoding="utf-8")
             self.assertEqual(parser["supervisord"]["user"], "root")
+            self.assertEqual(parser["program:objects"]["user"], "objects")
             stock = configparser.RawConfigParser()
             stock.read(CONF, encoding="utf-8")
             self.assertEqual(set(parser.sections()), set(stock.sections()))
@@ -107,6 +108,21 @@ class RootSupervisorConfig(unittest.TestCase):
             self.assertIn("--workers 3 ", generated["program:api"]["command"])
             self.assertNotIn("program:sandbox", generated.sections())
             self.assertIn("program:worker", generated.sections())
+
+    def test_isolated_objects_mode_omits_duplicate_supervisor_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "run" / "supervisord-isolated.conf"
+            result = run_bash(
+                'source "$1"; write_without_objects_supervisor_conf "$2" "$3"',
+                str(CONF),
+                str(dst),
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parser = configparser.RawConfigParser()
+            parser.read(dst, encoding="utf-8")
+            self.assertNotIn("program:objects", parser.sections())
+            self.assertIn("program:api", parser.sections())
+            self.assertIn("program:gateway", parser.sections())
 
     def test_root_mode_refuses_a_config_without_a_supervisord_section(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,7 +287,7 @@ class ImageUsers(unittest.TestCase):
         self.assertRegex(final, r"^ARG BACKEND_IMAGE\n(#.*\n)*USER root\n")
         # A fresh named volume copies the image's /data, ownership included;
         # changes after VOLUME would be discarded.
-        owned = final.index("install -d -m 0700 -o futureagi -g futureagi \\\n        /data ")
+        owned = final.index("install -d -m 0710 -o futureagi -g objects /data")
         self.assertLess(owned, final.index('VOLUME ["/data"]'))
 
     def test_builds_from_the_backend_image_start_as_root(self):

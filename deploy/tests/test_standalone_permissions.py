@@ -10,16 +10,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class StandalonePermissionsTests(unittest.TestCase):
-    def test_dockerfile_runs_everything_as_one_service_user(self):
-        # A non-root supervisord cannot switch uids: one user,
-        # uid and gid 10001, runs every program; no `objects` user.
+    def test_dockerfile_defines_service_user_and_isolated_objects_user(self):
+        # Non-root supervisord runs as uid 10001 while bundled object storage
+        # stays confined to its own unprivileged uid 18061 (`objects`).
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
         self.assertIn("groupadd --system --gid 10001 futureagi", dockerfile)
         self.assertIn("useradd --system --uid 10001 --gid futureagi", dockerfile)
-        self.assertNotIn("usermod -aG objects", dockerfile)
-        self.assertNotIn("--uid 18061", dockerfile)
+        self.assertIn("groupadd --system --gid 18061 objects", dockerfile)
+        self.assertIn("useradd --system --uid 18061 --gid objects", dockerfile)
+        self.assertIn("install -d -m 0710 -o futureagi -g objects /data", dockerfile)
+        self.assertIn("install -d -m 0700 -o objects -g objects /data/objects", dockerfile)
         self.assertEqual(
             re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
         )
@@ -28,14 +30,15 @@ class StandalonePermissionsTests(unittest.TestCase):
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
-        # Only what is not the service user's yet: a restart only walks /data.
+        # Only what is not owned yet: a restart only walks /data.
         self.assertIn(
-            'find "$dir" \\( ! -user "$uid" -o ! -group "$gid" \\) -exec chown -h "$uid:$gid" {} +',
+            'find "$dir/objects" \\( ! -user objects -o ! -group objects \\) -exec chown -h objects:objects {} +',
             start_script,
         )
+        self.assertIn('chmod 710 "$dir"', start_script)
+        self.assertIn("start_isolated_objects", start_script)
         self.assertIn('hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"', start_script)
         self.assertIn("exec setpriv --reuid=", start_script)
-        self.assertNotIn("chown root:objects", start_script)
         self.assertNotIn("appuser", start_script)
         self.assertIn("AGENTCC_CONFIG_FILE", start_script)
         self.assertIn("STANDALONE_VERTEX_CREDENTIALS", start_script)

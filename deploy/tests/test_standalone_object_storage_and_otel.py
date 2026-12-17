@@ -12,12 +12,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class StandaloneObjectStorageHardeningTests(unittest.TestCase):
     def test_minio_runs_unprivileged_and_loopback_only_in_standalone(self):
-        # Unprivileged as the container's service user (uid 10001, no
-        # capabilities): the image's final USER, and no section of
-        # the non-root supervisord switches uids.
+        # Bundled MinIO runs under its own unprivileged `objects` uid (18061),
+        # separate from the container's service user (uid 10001), with no
+        # capabilities, while the baked non-root supervisord sets no user=.
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
+        self.assertIn("groupadd --system --gid 18061 objects", dockerfile)
+        self.assertIn("--uid 18061", dockerfile)
+        self.assertIn(" objects", dockerfile)
         self.assertEqual(
             re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
         )
@@ -33,6 +36,20 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertNotIn("user=", section)
         self.assertIn("--address 127.0.0.1:9007", section)
         self.assertNotIn("--address :9005", section)
+
+        start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("OBJECTS_UID=18061", start_script)
+        self.assertIn(
+            '--reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups',
+            start_script,
+        )
+        self.assertIn("env -i", start_script)
+        self.assertIn(
+            'find "$dir/objects" \\( ! -user objects -o ! -group objects \\) -exec chown -h objects:objects {} +',
+            start_script,
+        )
 
     def test_standalone_nginx_proxies_9005_and_blocks_cve_2026_40344_headers(self):
         main_nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(

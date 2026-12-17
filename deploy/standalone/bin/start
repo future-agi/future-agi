@@ -17,9 +17,11 @@
 # (docker-compose.dev.yml): supervisord as root for bind-mounted hot reload.
 set -euo pipefail
 
-# The image's `futureagi` user (deploy/standalone/Dockerfile).
+# The image's `futureagi` and `objects` users (deploy/standalone/Dockerfile).
 STANDALONE_UID=10001
 STANDALONE_GID=10001
+OBJECTS_UID=18061
+OBJECTS_GID=18061
 # docker-compose.yml bind-mounts the gateway config and the GCP key here.
 STANDALONE_SECRETS_DIR=/etc/futureagi/secrets
 
@@ -35,13 +37,59 @@ is_true() {
   esac
 }
 
-# Root step: gives the service user everything under the data dir that is not
-# its own yet (an upgrade from a root image), so a later start only walks the
-# tree. The subdirectories exist first, so none is created root-owned.
+# Root step: gives the service user its subdirs under the data dir and confines
+# /data/objects to the unprivileged `objects` uid (18061) when present, with
+# /data 0710 ($uid:objects) so `objects` can traverse into /data/objects without
+# listing /data or touching sibling service data.
 hand_over_data() {
   local dir="$1" uid="$2" gid="$3"
   mkdir -p "$dir/temporal" "$dir/objects" "$dir/collector" "$dir/telemetry"
-  find "$dir" \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+  if id -u objects >/dev/null 2>&1; then
+    find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+    find "$dir" -maxdepth 1 -mindepth 1 ! -name objects ! -name temporal ! -name collector ! -name telemetry \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+    if ! chown -h "$uid:objects" "$dir" 2>/dev/null; then
+      fail "cannot set ownership of $dir to ${uid}:objects; check $dir volume mount permissions (e.g. root_squash NFS or read-only mount)"
+    fi
+    chmod 710 "$dir" || fail "cannot set permissions 0710 on $dir"
+    if ! find "$dir/objects" \( ! -user objects -o ! -group objects \) -exec chown -h objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $dir/objects to objects:objects; check $dir volume mount permissions"
+    fi
+    chmod 700 "$dir/objects" || fail "cannot set permissions 0700 on $dir/objects"
+    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry"
+  else
+    find "$dir" \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+  fi
+}
+
+# Root step: launch bundled object storage under its own unprivileged uid
+# (18061) with a minimal environment and no capabilities before dropping to
+# uid 10001. Because uid 10001 has no CAP_SETUID and no-new-privileges is set,
+# supervisord cannot switch to uid 18061 after the drop; starting it here keeps
+# zero root processes while isolating object storage from /etc/futureagi/secrets
+# and the API's /proc/<pid>/environ.
+start_isolated_objects() {
+  local -a env_args=(
+    "PATH=$PATH"
+    "HOME=/nonexistent"
+    "GOMEMLIMIT=384MiB"
+    "MINIO_BROWSER=off"
+  )
+  if [ -n "${MINIO_ROOT_USER:-}" ]; then
+    env_args+=("MINIO_ROOT_USER=$MINIO_ROOT_USER")
+  fi
+  if [ -n "${MINIO_ROOT_PASSWORD:-}" ]; then
+    env_args+=("MINIO_ROOT_PASSWORD=$MINIO_ROOT_PASSWORD")
+  fi
+  if [ -n "${MINIO_SITE_REGION:-}" ]; then
+    env_args+=("MINIO_SITE_REGION=$MINIO_SITE_REGION")
+  fi
+  setpriv --reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups \
+    --inh-caps=-all --bounding-set=-all -- \
+    env -i "${env_args[@]}" \
+    sh -c 'while true; do minio server /data/objects --address 127.0.0.1:9007 --console-address 127.0.0.1:9006 --quiet; sleep 1; done' &
+  export FI_OBJECTS_ISOLATED="true"
 }
 
 # Root step: a bind-mounted secret the service uid cannot read (the host file
@@ -90,19 +138,34 @@ require_readable_mount() {
 }
 
 # Legacy root mode (FI_STANDALONE_RUN_AS_ROOT=true): the stock config plus
-# user=root (supervisord asks for it when it runs as root).
+# user=root on [supervisord] and user=objects on [program:objects] so bundled
+# object storage stays confined to uid 18061 even in dev/root mode.
 write_root_supervisor_conf() {
   local src="$1" dst="$2"
   install -d -m 0755 "$(dirname "$dst")"
   awk '
     { print }
     $0 == "[supervisord]" { print "user=root"; found = 1 }
+    $0 == "[program:objects]" { print "user=objects" }
     END {
       if (!found) {
         print "[start] no [supervisord] section to run as root" > "/dev/stderr"
         exit 1
       }
     }
+  ' "$src" > "$dst"
+  chmod 0644 "$dst"
+}
+
+# Non-root mode when bundled object storage was already started under its own
+# uid (18061): omit [program:objects] so uid-10001 supervisord does not spawn a
+# duplicate server on 127.0.0.1:9007.
+write_without_objects_supervisor_conf() {
+  local src="$1" dst="$2"
+  install -d -m 0755 "$(dirname "$dst")"
+  awk '
+    /^\[/ { skip = ($0 == "[program:objects]") }
+    !skip { print }
   ' "$src" > "$dst"
   chmod 0644 "$dst"
 }
@@ -347,6 +410,9 @@ if [ "$(id -u)" = 0 ]; then
       hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
       stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"
+      if id -u objects >/dev/null 2>&1; then
+        start_isolated_objects
+      fi
     fi
     # stdout and stderr are the pipes (or the tty) Docker made for a root
     # process; supervisord re-opens /dev/stdout and /dev/stderr for the
@@ -371,11 +437,28 @@ if [ "$RUN_AS_ROOT" != "true" ]; then
   require_writable /data /run/futureagi /etc/futureagi/secrets /var/lib/nginx \
     /srv/frontend/config.js
 fi
-# Keep stored state private to the service user.
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chmod 700 /data /data/temporal /data/objects /data/collector /data/telemetry
-if [ "$RUN_AS_ROOT" != "true" ]; then
-  require_writable /data/temporal /data/objects /data/collector /data/telemetry
+# Keep stored state private to the service user (and /data/objects confined to
+# uid 18061 when isolated object storage is active).
+mkdir -p /data/temporal /data/collector /data/telemetry
+if [ "${FI_OBJECTS_ISOLATED:-false}" = "true" ]; then
+  chmod 710 /data
+  chmod 700 /data/temporal /data/collector /data/telemetry
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_writable /data/temporal /data/collector /data/telemetry
+  fi
+elif [ "$RUN_AS_ROOT" = "true" ] && id -u objects >/dev/null 2>&1; then
+  mkdir -p /data/objects
+  chown root:objects /data 2>/dev/null || fail "cannot set ownership of /data to root:objects"
+  chmod 710 /data || fail "cannot set permissions 0710 on /data"
+  find /data/objects \( ! -user objects -o ! -group objects \) -exec chown -h objects:objects {} + 2>/dev/null || fail "cannot set ownership of /data/objects to objects:objects"
+  chmod 700 /data/objects || fail "cannot set permissions 0700 on /data/objects"
+  chmod 700 /data/temporal /data/collector /data/telemetry
+else
+  mkdir -p /data/objects
+  chmod 700 /data /data/temporal /data/objects /data/collector /data/telemetry
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_writable /data/temporal /data/objects /data/collector /data/telemetry
+  fi
 fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
@@ -598,6 +681,9 @@ supervisor_conf=/etc/futureagi/supervisord.conf
 if [ "$RUN_AS_ROOT" = "true" ]; then
   write_root_supervisor_conf "$supervisor_conf" /run/futureagi/supervisord-root.conf
   supervisor_conf=/run/futureagi/supervisord-root.conf
+elif [ "${FI_OBJECTS_ISOLATED:-false}" = "true" ]; then
+  write_without_objects_supervisor_conf "$supervisor_conf" /run/futureagi/supervisord-isolated-objects.conf
+  supervisor_conf=/run/futureagi/supervisord-isolated-objects.conf
 fi
 if [ "$SPLIT_WORKER" = "true" ]; then
   write_split_worker_supervisor_conf \
