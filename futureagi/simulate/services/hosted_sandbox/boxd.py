@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,6 +17,7 @@ from .base import (
     SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxConflictError,
     SandboxExecResult,
@@ -454,11 +456,19 @@ class BoxdProcess:
                 exit_code=result.exit_code,
                 status="finished",
             )
-        command_token = uuid.uuid4().hex
+        command_token = (request.recovery_token or uuid.uuid4()).hex
         log_path, exit_path = command_paths(command_token)
         isolate = False
         if request.steps:
-            isolate = self.exec(f"test -f {ISOLATION_MARKER}").exit_code == 0
+            try:
+                probe = self.exec(f"test -f {ISOLATION_MARKER}")
+            except Exception as exc:
+                # The entrypoint itself was never sent, so nothing started.
+                raise SandboxCommandNotSentError(
+                    "isolation probe failed before the command was sent",
+                    status_code=getattr(exc, "status_code", None),
+                ) from exc
+            isolate = probe.exit_code == 0
             if not isolate:
                 if request.require_isolation:
                     raise SandboxIsolationUnavailable("isolation marker missing")
@@ -493,10 +503,94 @@ class BoxdProcess:
         pid, separator, token = str(command_id).partition(":")
         if not separator or not token or not re.fullmatch(r"[0-9a-f]+", token):
             raise ValueError("invalid boxd command identifier")
-        # Only a process id: no sign, no spaces, never 0.
-        if not (pid.isascii() and pid.isdigit()) or int(pid) <= 0:
+        # Only a process id: no sign, no spaces. 0 alone is a recovered command that
+        # had finished, whose pid is never asked for.
+        if not (pid.isascii() and pid.isdigit()) or (pid != "0" and int(pid) <= 0):
             raise ValueError("invalid boxd command identifier")
         return int(pid), token
+
+    def recover_command_id(
+        self,
+        _session_id: str,
+        token: uuid.UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
+    ) -> str | None:
+        # Even if the worker never received the pid, the wrapper wrote its status
+        # and logs under the token allocated before submission. No pid is needed
+        # to inspect a finished command. A running one carries the token in its
+        # command line. Until either shows, its outcome is unknown.
+        _, exit_path = command_paths(token.hex)
+        status = self.exec(
+            f"[ ! -e {exit_path} ] || head -c {EXIT_FILE_CAP_BYTES + 1} {exit_path}",
+            timeout=request_timeout,
+        )
+        if status.exit_code != 0:
+            raise SandboxProviderError(
+                f"boxd could not read the exit marker of command {token.hex}"
+            )
+        if status.stdout.strip():
+            return f"0:{token.hex}"
+        # Listed by a command line without the token, so the listing never finds itself.
+        processes = self._processes(request_timeout)
+        for pid, line in processes:
+            if token.hex in line:
+                return f"{pid}:{token.hex}"
+        if legacy_others is None:
+            return None
+        return self._legacy_command_id(processes, legacy_others, request_timeout)
+
+    def _processes(self, request_timeout: int) -> list[tuple[int, str]]:
+        """The container's processes, as their pid and command line."""
+        listing = self.exec("ps -ww -eo pid=,args=", timeout=request_timeout)
+        if listing.exit_code != 0:
+            raise SandboxProviderError("boxd could not list the sandbox's processes")
+        processes = []
+        for line in listing.stdout.splitlines():
+            pid, _, command_line = line.strip().partition(" ")
+            if pid.isascii() and pid.isdigit():
+                processes.append((int(pid), command_line))
+        return processes
+
+    def _legacy_command_id(
+        self,
+        processes: list[tuple[int, str]],
+        others: Collection[str],
+        request_timeout: int,
+    ) -> str | None:
+        """The command submitted before commands carried a recovery token, whose wrapper
+        named a random token of its own. ``others`` identifies the sandbox's other
+        commands, by command id or by part of their command line. The one wrapper left,
+        running or else finished, is taken; with none or several the outcome stays
+        unknown, as a wrong command would be read as the entrypoint's."""
+        command_dir = posixpath.dirname(command_paths("")[1])
+        exit_path = re.compile(re.escape(command_dir) + r"/([0-9a-f]{32})\.exit")
+        exit_name = re.compile(r"[0-9a-f]{32}\.exit")
+        skip = {other.partition(":")[2] or other for other in others}
+        running: dict[str, int] = {}
+        for pid, line in processes:
+            if any(part in line for part in skip):
+                continue
+            for found in exit_path.findall(line):
+                running[found] = pid
+        if running:
+            if len(running) != 1:
+                return None
+            ((found, pid),) = running.items()
+            return f"{pid}:{found}"
+        listing = self.exec(
+            f"ls -1 {shlex.quote(command_dir)} 2>/dev/null",
+            timeout=request_timeout,
+        )
+        finished = {
+            name.removesuffix(".exit")
+            for name in listing.stdout.split()
+            if exit_name.fullmatch(name)
+        } - skip
+        if len(finished) != 1:
+            return None
+        return f"0:{finished.pop()}"
 
     def get_session_command(
         self,

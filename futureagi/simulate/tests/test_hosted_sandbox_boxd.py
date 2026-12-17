@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ import pytest
 from simulate.services.hosted_sandbox import (
     BoxdSandboxRuntimeProvider,
     SandboxCapacityError,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxFileNotFoundError,
@@ -829,7 +831,6 @@ def test_boxd_session_command_id_is_checked_before_it_reaches_a_shell(boxd):
     [
         "-1:abc123",
         "+42:abc123",
-        "0:abc123",
         "00:abc123",
         " 42:abc123",
         "42 :abc123",
@@ -837,7 +838,7 @@ def test_boxd_session_command_id_is_checked_before_it_reaches_a_shell(boxd):
         ":abc123",
     ],
 )
-def test_boxd_session_command_pid_is_a_positive_process_id(boxd, command_id):
+def test_boxd_session_command_pid_is_a_process_id(boxd, command_id):
     process = _sandbox(boxd).process
 
     with pytest.raises(ValueError, match="invalid boxd command identifier"):
@@ -985,3 +986,192 @@ def test_boxd_an_upload_whose_target_never_takes_the_data_stops(
         sandbox.fs.upload_file(b"secret", str(fifo))
 
     assert not list((boxd.home / ".futureagi-staging").iterdir())
+
+
+def _start(boxd, token, *, steps=_STEPS):
+    """Submits the entrypoint with ``token`` as its recovery token; the start is scripted."""
+    _scripted(boxd, marker=True)
+    command = _sandbox(boxd).process.execute_session_command(
+        "alk-harness",
+        SandboxCommandRequest(
+            command=steps[0].command,
+            run_async=True,
+            steps=steps,
+            recovery_token=token,
+        ),
+    )
+    boxd.script = None
+    return command
+
+
+def _tokenless_wrapper(command_dir, token: str) -> str:
+    """The background command as it was submitted before commands carried a recovery
+    token: its log and exit file are named by a random token of its own."""
+    return (
+        f"set +e; ( sleep 30 ) > {command_dir}/{token}.log 2>&1; "
+        "_futureagi_code=$?; "
+        f"printf '%s' \"$_futureagi_code\" > {command_dir}/{token}.exit; "
+        'exit "$_futureagi_code"'
+    )
+
+
+def _running(*command_lines):
+    """Local processes whose command lines are ``command_lines``, as ps lists them."""
+    return [subprocess.Popen(["/bin/sh", "-c", line]) for line in command_lines]
+
+
+def _stop(processes):
+    for process in processes:
+        process.kill()
+        process.wait()
+
+
+def test_boxd_session_command_is_named_by_its_recovery_token(boxd):
+    token = uuid.uuid4()
+
+    command = _start(boxd, token)
+
+    assert command.cmd_id == f"4242:{token.hex}"
+    started = next(s for s in boxd.streams if "setsid nohup" in s.command)
+    assert f"/run/futureagi/provider-commands/{token.hex}.exit" in started.command
+
+
+def test_boxd_recovers_finished_entrypoint_without_its_submission_reply(
+    boxd, command_dir
+):
+    token = uuid.uuid4()
+    command = _start(boxd, token)
+    submitted = len(boxd.streams)
+
+    # A different worker has only the persisted attempt id, not the pid.
+    process = _sandbox(boxd).process
+    assert process.recover_command_id("entry", token, request_timeout=5) is None
+    (command_dir / f"{token.hex}.exit").write_text("4")
+    recovered = process.recover_command_id("entry", token, request_timeout=5)
+
+    assert recovered == f"0:{token.hex}"
+    assert not any("setsid nohup" in s.command for s in boxd.streams[submitted:])
+    assert process.get_session_command("entry", recovered).exit_code == 4
+    assert process.get_session_command("entry", command.cmd_id).exit_code == 4
+
+
+def test_boxd_recovers_a_running_entrypoint_by_its_token(boxd, command_dir):
+    token = uuid.uuid4()
+    _start(boxd, token)
+    # The submission reply was lost while the wrapper still runs.
+    alive = _running("sleep 30; true", f"sleep 30; echo {command_dir}/{token.hex}.exit")
+    try:
+        process = _sandbox(boxd).process
+        recovered = process.recover_command_id("entry", token, request_timeout=5)
+
+        assert recovered == f"{alive[1].pid}:{token.hex}"
+        assert process.get_session_command("entry", recovered).status == "running"
+    finally:
+        _stop(alive)
+    # The listing names no token, so it never finds itself.
+    listing = next(s for s in boxd.streams if "ps -ww -eo" in s.command)
+    assert token.hex not in listing.command
+
+
+def test_boxd_recovers_a_running_entrypoint_submitted_without_a_token(
+    boxd, command_dir
+):
+    legacy, chat = uuid.uuid4().hex, uuid.uuid4().hex
+    alive = _running(
+        f"sleep 30; echo hosted_chat_entrypoint {command_dir}/{chat}.exit",
+        _tokenless_wrapper(command_dir, legacy),
+    )
+    try:
+        process = _sandbox(boxd).process
+        attempt = uuid.uuid4()
+
+        # Looked for only by the attempt's token, the token-less command is not found.
+        assert process.recover_command_id("entry", attempt, request_timeout=5) is None
+        recovered = process.recover_command_id(
+            "entry",
+            attempt,
+            request_timeout=5,
+            legacy_others=["hosted_chat_entrypoint"],
+        )
+
+        # The chat runtime's command is told apart; the one wrapper left is the entrypoint.
+        assert recovered == f"{alive[1].pid}:{legacy}"
+        assert process.get_session_command("entry", recovered).status == "running"
+        # With both wrappers left, the entrypoint is not guessed.
+        assert (
+            process.recover_command_id(
+                "entry", attempt, request_timeout=5, legacy_others=[]
+            )
+            is None
+        )
+    finally:
+        _stop(alive)
+
+
+def test_boxd_recovers_a_finished_entrypoint_submitted_without_a_token(
+    boxd, command_dir
+):
+    legacy, chat = uuid.uuid4().hex, uuid.uuid4().hex
+    for name in (f"{chat}.exit", f"{chat}.log", f"{legacy}.log"):
+        (command_dir / name).write_text("0")
+    (command_dir / f"{legacy}.exit").write_text("3")
+    process = _sandbox(boxd).process
+    attempt = uuid.uuid4()
+
+    recovered = process.recover_command_id(
+        "entry",
+        attempt,
+        request_timeout=5,
+        legacy_others=["hosted_chat_entrypoint", f"41:{chat}"],
+    )
+
+    assert recovered == f"0:{legacy}"
+    assert process.get_session_command("entry", recovered).exit_code == 3
+    # Two finished commands neither of which is known as the chat's: the entrypoint is
+    # not guessed.
+    assert (
+        process.recover_command_id(
+            "entry",
+            attempt,
+            request_timeout=5,
+            legacy_others=["hosted_chat_entrypoint"],
+        )
+        is None
+    )
+
+
+def test_boxd_recovered_finished_command_without_its_exit_file_is_gone(
+    boxd, command_dir
+):
+    # A recovered finished command has no pid: it is never reported as running.
+    with pytest.raises(SandboxProviderError, match="disappeared"):
+        _sandbox(boxd).process.get_session_command("entry", "0:aa11")
+
+
+def test_boxd_recovery_on_a_deleted_machine_is_not_found(boxd):
+    process = _sandbox(boxd).process
+    boxd.missing = True
+
+    with pytest.raises(SandboxNotFoundError):
+        process.recover_command_id("entry", uuid.uuid4(), request_timeout=5)
+
+
+def test_boxd_isolation_probe_failure_is_not_a_sent_command(boxd):
+    def script(stream):
+        if "test -f /opt/alk/process-isolation" in stream.command:
+            raise TimeoutError("probe timed out")
+        if "setsid nohup" in stream.command:
+            return 0, b"4242\n", b""
+        return None
+
+    boxd.script = script
+
+    with pytest.raises(SandboxCommandNotSentError):
+        _sandbox(boxd).process.execute_session_command(
+            "alk-harness",
+            SandboxCommandRequest(
+                command=_STEPS[0].command, run_async=True, steps=_STEPS
+            ),
+        )
+    # The entrypoint itself never ran.
+    assert not any("setsid nohup" in s.command for s in boxd.streams)

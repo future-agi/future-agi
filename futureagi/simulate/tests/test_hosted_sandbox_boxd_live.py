@@ -22,6 +22,7 @@ import hashlib
 import os
 import subprocess
 import time
+import uuid
 
 import pytest
 
@@ -191,6 +192,35 @@ def test_live_isolated_session_drops_to_the_sandbox_user(sandbox):
     assert finished.exit_code == 0
     logs = process.get_session_command_logs("live", started.cmd_id).output
     assert logs.strip().splitlines()[-1] == "svc-control required"
+
+
+def test_live_session_command_is_recovered_by_its_token(sandbox):
+    # A worker that lost the submission reply has only the token it sent.
+    step = SandboxCommandStep("sleep 6; echo recovered; exit 3", harness=True)
+    token = uuid.uuid4()
+    process = sandbox.process
+    started = process.execute_session_command(
+        "live",
+        SandboxCommandRequest(
+            command=step.command,
+            run_async=True,
+            steps=(step,),
+            recovery_token=token,
+        ),
+    )
+    assert started.cmd_id.endswith(f":{token.hex}")
+
+    running = process.recover_command_id("live", token, request_timeout=60)
+    assert running == started.cmd_id
+    assert process.get_session_command("live", running).status == "running"
+    _wait(process, started.cmd_id)
+
+    finished = process.recover_command_id("live", token, request_timeout=60)
+    assert finished == f"0:{token.hex}"
+    assert process.get_session_command("live", finished).exit_code == 3
+    logs = process.get_session_command_logs("live", finished).output
+    assert logs.strip().splitlines()[-1] == "recovered"
+    assert process.recover_command_id("live", uuid.uuid4(), request_timeout=60) is None
 
 
 def test_live_lease_renewal_moves_the_deadline(provider, sandbox):
