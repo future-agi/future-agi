@@ -6061,6 +6061,7 @@ tracer/services/clickhouse/v2/query_builders/trace_detail.py:0: error: Need type
 tracer/services/clickhouse/v2/query_builders/trace_detail.py:0: error: Need type annotation for "span_map" (hint: "span_map: dict[<type>, <type>] = ...")  [var-annotated]
 tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "TABLE"  [attr-defined]
 tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "TABLE"  [attr-defined]
+tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "TABLE"  [attr-defined]
 tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "_trace_tags_join_sql"; maybe "_trace_rollup_join_sql"?  [attr-defined]
 tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "_trace_tags_select_sql"  [attr-defined]
 tracer/services/clickhouse/v2/query_builders/trace_list.py:0: error: "_TraceRootReplayV2" has no attribute "params"  [attr-defined]

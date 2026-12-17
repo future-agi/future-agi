@@ -6152,6 +6152,158 @@ export const AgentccGatewaysProtectTemplatesResponse = zod.object({
 });
 
 /**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const AgentccGatewaysMcpAnalyticsListParams = zod.object({
+  gateway_id: zod.string(),
+});
+
+export const agentccGatewaysMcpAnalyticsListQueryRangeDefault = `7d`;
+
+export const agentccGatewaysMcpAnalyticsListQueryScopeDefault = `all`;
+
+export const AgentccGatewaysMcpAnalyticsListQueryParams = zod.object({
+  range: zod
+    .string()
+    .min(1)
+    .default(agentccGatewaysMcpAnalyticsListQueryRangeDefault)
+    .describe("Time window: one of 24h, 7d, 30d."),
+  scope: zod
+    .string()
+    .min(1)
+    .default(agentccGatewaysMcpAnalyticsListQueryScopeDefault)
+    .describe("Credential scope filter: one of all, personal, workspace."),
+  connector_id: zod.string().optional(),
+  server_id: zod.string().optional(),
+  api_key_id: zod.string().optional(),
+  user_id: zod.string().optional(),
+  gateway_id: zod.string().optional(),
+});
+
+export const AgentccGatewaysMcpAnalyticsListResponse = zod.object({
+  source: zod.string().min(1),
+  range: zod.string().min(1),
+  scope: zod.string().min(1),
+  gateway_id: zod.string().optional(),
+  summary: zod.object({
+    total_calls: zod.number(),
+    success_rate: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    guardrail_blocks: zod.number(),
+    errors: zod.number(),
+    error_count: zod.number(),
+    unique_users: zod.number(),
+    unique_api_keys: zod.number(),
+    active_connectors: zod.number(),
+    estimated_spend_usd: zod.number(),
+    byo_calls: zod.number(),
+    managed_oauth_calls: zod.number(),
+  }),
+  buckets: zod.array(
+    zod.object({
+      ts: zod.string().min(1),
+      label: zod.string().min(1),
+      total_calls: zod.number(),
+      success_calls: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_clients: zod.array(
+    zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  by_user: zod.array(
+    zod.object({
+      user_id: zod.string().min(1),
+      email: zod.string(),
+      display_name: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  by_api_key: zod.array(
+    zod.object({
+      api_key_id: zod.string().min(1),
+      key_name: zod.string(),
+      key_prefix: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  recent_calls: zod.array(
+    zod.object({
+      id: zod.number(),
+      created_at: zod.string(),
+      connector_id: zod.string().min(1),
+      connector_name: zod.string().min(1),
+      tool_name: zod.string(),
+      api_key_id: zod.string(),
+      api_key_name: zod.string(),
+      user_id: zod.string(),
+      user_email: zod.string(),
+      status: zod.string().min(1),
+      decision: zod.string().min(1),
+      latency_ms: zod.number(),
+      error_code: zod.string(),
+    }),
+  ),
+});
+
+/**
  * Accept any pk and ignore it — there is only one gateway.
  */
 export const AgentccGatewaysReadParams = zod.object({
@@ -6251,6 +6403,10 @@ export const AgentccGatewaysConfigResponse = zod.object({
     ),
     gateway: zod.object({
       status: zod.string().min(1),
+      deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
+      mcp_enabled: zod.boolean().optional(),
+      tools_enabled: zod.boolean().optional(),
+      triggers_enabled: zod.boolean().optional(),
     }),
   }),
 });
@@ -6370,6 +6526,11 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
       .describe(
         "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
       ),
+    reason: zod.string().min(1).optional(),
+    deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
+    gateway_mcp_enabled: zod.boolean().optional(),
+    gateway_tools_enabled: zod.boolean().optional(),
+    gateway_triggers_enabled: zod.boolean().optional(),
   }),
 });
 
@@ -6423,6 +6584,7 @@ export const AgentccGatewaysProvidersResponse = zod.object({
         error_rate: zod.number().optional(),
       }),
     ),
+    gateway_models: zod.array(zod.looseObject({})).optional(),
   }),
 });
 
@@ -7697,6 +7859,154 @@ export const AgentccMcpRegistryDeleteResponse = zod.object({
     deleted: zod.boolean(),
     id: zod.number(),
   }),
+});
+
+/**
+ * GET /agentcc/mcp/analytics/ and GET /agentcc/gateways/<gateway_id>/mcp-analytics/
+ */
+export const agentccMcpAnalyticsListQueryRangeDefault = `7d`;
+
+export const agentccMcpAnalyticsListQueryScopeDefault = `all`;
+
+export const AgentccMcpAnalyticsListQueryParams = zod.object({
+  range: zod
+    .string()
+    .min(1)
+    .default(agentccMcpAnalyticsListQueryRangeDefault)
+    .describe("Time window: one of 24h, 7d, 30d."),
+  scope: zod
+    .string()
+    .min(1)
+    .default(agentccMcpAnalyticsListQueryScopeDefault)
+    .describe("Credential scope filter: one of all, personal, workspace."),
+  connector_id: zod.string().optional(),
+  server_id: zod.string().optional(),
+  api_key_id: zod.string().optional(),
+  user_id: zod.string().optional(),
+  gateway_id: zod.string().optional(),
+});
+
+export const AgentccMcpAnalyticsListResponse = zod.object({
+  source: zod.string().min(1),
+  range: zod.string().min(1),
+  scope: zod.string().min(1),
+  gateway_id: zod.string().optional(),
+  summary: zod.object({
+    total_calls: zod.number(),
+    success_rate: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    guardrail_blocks: zod.number(),
+    errors: zod.number(),
+    error_count: zod.number(),
+    unique_users: zod.number(),
+    unique_api_keys: zod.number(),
+    active_connectors: zod.number(),
+    estimated_spend_usd: zod.number(),
+    byo_calls: zod.number(),
+    managed_oauth_calls: zod.number(),
+  }),
+  buckets: zod.array(
+    zod.object({
+      ts: zod.string().min(1),
+      label: zod.string().min(1),
+      total_calls: zod.number(),
+      success_calls: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_apps: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      scope: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+      guardrail_blocks: zod.number(),
+      errors: zod.number(),
+      top_tool: zod.string(),
+      unique_users: zod.number(),
+      unique_api_keys: zod.number(),
+    }),
+  ),
+  top_clients: zod.array(
+    zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      p50_latency_ms: zod.number(),
+      p95_latency_ms: zod.number(),
+    }),
+  ),
+  by_user: zod.array(
+    zod.object({
+      user_id: zod.string().min(1),
+      email: zod.string(),
+      display_name: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  by_api_key: zod.array(
+    zod.object({
+      api_key_id: zod.string().min(1),
+      key_name: zod.string(),
+      key_prefix: zod.string(),
+      calls: zod.number(),
+      success_rate: zod.number(),
+      errors: zod.number(),
+      guardrail_blocks: zod.number(),
+      top_connector: zod.string(),
+      top_tool: zod.string(),
+      last_called_at: zod.string(),
+    }),
+  ),
+  recent_calls: zod.array(
+    zod.object({
+      id: zod.number(),
+      created_at: zod.string(),
+      connector_id: zod.string().min(1),
+      connector_name: zod.string().min(1),
+      tool_name: zod.string(),
+      api_key_id: zod.string(),
+      api_key_name: zod.string(),
+      user_id: zod.string(),
+      user_email: zod.string(),
+      status: zod.string().min(1),
+      decision: zod.string().min(1),
+      latency_ms: zod.number(),
+      error_code: zod.string(),
+    }),
+  ),
 });
 
 /**
@@ -27016,6 +27326,582 @@ export const ModelHubExperimentDetailListResponse = zod.object({
   ),
 });
 
+/**
+ * Compare compatible persisted runs. Requires the same dataset version, exact example/trial plan and selected evaluator binding. At most 10,000 planned and recorded items per run; excess evidence is rejected, never truncated. Tenant and workspace scope comes from authentication. Optional metadata_equals and split_name selectors select whole case/trial identities when either side matches; the response preserves both sides and reports selected/total counts. Optional include_trial_stability returns per-example counts, observed assessed-score population standard deviations and paired candidate-minus-baseline deltas; deviations are null below two assessed trials and imply no statistical significance. An optional release_gate derives a case-level verdict requiring valid evidence for the complete plan on both sides; a failed gate still returns 200. Optional diff_case returns one bounded canonical output comparison for an exact pinned case/trial; it does not read traces or make writes. This endpoint does not execute tasks or attest caller-supplied evidence.
+ */
+export const experimentRunsCompareBodyHigherIsBetterDefault = true;
+export const experimentRunsCompareBodyIncludeTrialStabilityDefault = false;
+export const experimentRunsCompareBodyReleaseGateMaxRegressionsDefault = 0;
+export const experimentRunsCompareBodyReleaseGateMaxRegressionsMin = 0;
+
+export const experimentRunsCompareBodyReleaseGateCriticalCasesItemTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareBodyReleaseGateCriticalCasesDefault = [];
+export const experimentRunsCompareBodyReleaseGateCriticalCasesMax = 10000;
+
+export const experimentRunsCompareBodyDiffCaseTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareBodySplitNameMax = 255;
+
+export const ExperimentRunsCompareBody = zod.object({
+  baseline_run_id: zod.guid(),
+  candidate_run_id: zod.guid(),
+  metric_id: zod.guid(),
+  passing_score: zod.number().optional(),
+  higher_is_better: zod
+    .boolean()
+    .default(experimentRunsCompareBodyHigherIsBetterDefault),
+  include_trial_stability: zod
+    .boolean()
+    .default(experimentRunsCompareBodyIncludeTrialStabilityDefault),
+  release_gate: zod
+    .object({
+      max_regressions: zod
+        .number()
+        .min(experimentRunsCompareBodyReleaseGateMaxRegressionsMin)
+        .default(experimentRunsCompareBodyReleaseGateMaxRegressionsDefault),
+      critical_cases: zod
+        .array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod
+              .number()
+              .min(1)
+              .max(
+                experimentRunsCompareBodyReleaseGateCriticalCasesItemTrialNumberMax,
+              ),
+          }),
+        )
+        .max(experimentRunsCompareBodyReleaseGateCriticalCasesMax)
+        .default(experimentRunsCompareBodyReleaseGateCriticalCasesDefault),
+    })
+    .optional(),
+  diff_case: zod
+    .object({
+      example_id: zod.guid(),
+      trial_number: zod
+        .number()
+        .min(1)
+        .max(experimentRunsCompareBodyDiffCaseTrialNumberMax),
+    })
+    .optional(),
+  metadata_equals: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  split_name: zod
+    .string()
+    .min(1)
+    .max(experimentRunsCompareBodySplitNameMax)
+    .optional(),
+});
+
+export const experimentRunsCompareResponseResultComparisonBaselineItemCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineCompletedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineFailedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineScoreCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselinePassCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonBaselineScoreStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateItemCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateCompletedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateFailedCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateScoreCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidatePassCountMin = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonCandidateScoreStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonStatusCountsMinOne = 0;
+
+export const experimentRunsCompareResponseResultComparisonComparableCountMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsExpectedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsRecordedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsMissingMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsCompletedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsFailedMin = 0;
+
+export const experimentRunsCompareResponseResultBaselineCountsAssessedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsExpectedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsRecordedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsMissingMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsCompletedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsFailedMin = 0;
+
+export const experimentRunsCompareResponseResultCandidateCountsAssessedMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateExpectedCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateComparableCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGateRegressionCountMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsDefault = 0;
+export const experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsMin = 0;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesItemTrialNumberMax = 2147483647;
+
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesDefault =
+  [];
+export const experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesMax = 10000;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineRecordedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineMissingTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemBaselineAssessedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateRecordedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateMissingTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemCandidateAssessedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultTrialStabilityItemPairedPairedTrialCountMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffBaselineOutputBytesMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffCandidateOutputBytesMin = 0;
+
+export const experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathsMax = 100;
+
+export const experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathCountMin = 0;
+
+export const experimentRunsCompareResponseResultSelectionTotalPlanCountMin = 0;
+
+export const experimentRunsCompareResponseResultSelectionSelectedCountMin = 0;
+
+export const ExperimentRunsCompareResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    baseline_run_id: zod.guid(),
+    candidate_run_id: zod.guid(),
+    dataset_version_id: zod.guid(),
+    metric_id: zod.guid(),
+    evaluator_version_id: zod.guid(),
+    comparison: zod.object({
+      baseline: zod.object({
+        item_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineItemCountMin,
+          ),
+        completed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineCompletedCountMin,
+          ),
+        failed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineFailedCountMin,
+          ),
+        score_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselineScoreCountMin,
+          ),
+        score_average: zod.number(),
+        score_min: zod.number(),
+        score_max: zod.number(),
+        pass_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonBaselinePassCountMin,
+          ),
+        pass_rate: zod.number(),
+        status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonBaselineStatusCountsMinOne,
+            ),
+        ),
+        score_status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonBaselineScoreStatusCountsMinOne,
+            ),
+        ),
+      }),
+      candidate: zod.object({
+        item_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateItemCountMin,
+          ),
+        completed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateCompletedCountMin,
+          ),
+        failed_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateFailedCountMin,
+          ),
+        score_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidateScoreCountMin,
+          ),
+        score_average: zod.number(),
+        score_min: zod.number(),
+        score_max: zod.number(),
+        pass_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultComparisonCandidatePassCountMin,
+          ),
+        pass_rate: zod.number(),
+        status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonCandidateStatusCountsMinOne,
+            ),
+        ),
+        score_status_counts: zod.record(
+          zod.string(),
+          zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultComparisonCandidateScoreStatusCountsMinOne,
+            ),
+        ),
+      }),
+      cases: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+          status: zod.enum([
+            "improved",
+            "regressed",
+            "tie",
+            "missing",
+            "duplicate",
+            "invalid",
+            "error",
+            "unknown",
+            "unsupported",
+            "not_assessed",
+          ]),
+          baseline_status: zod.string().min(1),
+          candidate_status: zod.string().min(1),
+          baseline_score: zod.number(),
+          candidate_score: zod.number(),
+          score_delta: zod.number(),
+          missing_side: zod.enum(["baseline", "candidate"]),
+        }),
+      ),
+      status_counts: zod.record(
+        zod.string(),
+        zod
+          .number()
+          .min(experimentRunsCompareResponseResultComparisonStatusCountsMinOne),
+      ),
+      comparable_count: zod
+        .number()
+        .min(experimentRunsCompareResponseResultComparisonComparableCountMin),
+    }),
+    baseline_counts: zod.object({
+      expected: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsExpectedMin),
+      recorded: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsRecordedMin),
+      missing: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsMissingMin),
+      completed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsCompletedMin),
+      failed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsFailedMin),
+      assessed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultBaselineCountsAssessedMin),
+    }),
+    candidate_counts: zod.object({
+      expected: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsExpectedMin),
+      recorded: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsRecordedMin),
+      missing: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsMissingMin),
+      completed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsCompletedMin),
+      failed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsFailedMin),
+      assessed: zod
+        .number()
+        .min(experimentRunsCompareResponseResultCandidateCountsAssessedMin),
+    }),
+    missing_by_side: zod.object({
+      baseline: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+        }),
+      ),
+      candidate: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number().min(1),
+        }),
+      ),
+    }),
+    trace_refs: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod.number().min(1),
+        baseline: zod.object({
+          run_item_id: zod.guid(),
+          trace_id: zod.string(),
+          root_span_id: zod.string(),
+        }),
+        candidate: zod.object({
+          run_item_id: zod.guid(),
+          trace_id: zod.string(),
+          root_span_id: zod.string(),
+        }),
+      }),
+    ),
+    release_gate: zod
+      .object({
+        verdict: zod.enum(["pass", "fail"]),
+        expected_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultReleaseGateExpectedCountMin),
+        comparable_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultReleaseGateComparableCountMin,
+          ),
+        regression_count: zod
+          .number()
+          .min(
+            experimentRunsCompareResponseResultReleaseGateRegressionCountMin,
+          ),
+        policy: zod.object({
+          max_regressions: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsMin,
+            )
+            .default(
+              experimentRunsCompareResponseResultReleaseGatePolicyMaxRegressionsDefault,
+            ),
+          critical_cases: zod
+            .array(
+              zod.object({
+                example_id: zod.guid(),
+                trial_number: zod
+                  .number()
+                  .min(1)
+                  .max(
+                    experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesItemTrialNumberMax,
+                  ),
+              }),
+            )
+            .max(
+              experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesMax,
+            )
+            .default(
+              experimentRunsCompareResponseResultReleaseGatePolicyCriticalCasesDefault,
+            ),
+        }),
+        passing_score: zod.number(),
+        higher_is_better: zod.boolean(),
+        blockers: zod.array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod.number().min(1),
+            reason: zod.enum([
+              "missing",
+              "duplicate",
+              "invalid",
+              "error",
+              "unknown",
+              "unsupported",
+              "not_assessed",
+              "critical_regression",
+              "critical_threshold",
+              "regression_limit_exceeded",
+              "empty_plan",
+            ]),
+          }),
+        ),
+      })
+      .optional(),
+    trial_stability: zod
+      .array(
+        zod.object({
+          example_id: zod.guid(),
+          expected_trial_count: zod.number().min(1),
+          baseline: zod.object({
+            recorded_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineRecordedTrialCountMin,
+              ),
+            missing_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineMissingTrialCountMin,
+              ),
+            assessed_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemBaselineAssessedTrialCountMin,
+              ),
+            score_average: zod.number(),
+            score_min: zod.number(),
+            score_max: zod.number(),
+            score_stddev: zod.number(),
+          }),
+          candidate: zod.object({
+            recorded_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateRecordedTrialCountMin,
+              ),
+            missing_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateMissingTrialCountMin,
+              ),
+            assessed_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemCandidateAssessedTrialCountMin,
+              ),
+            score_average: zod.number(),
+            score_min: zod.number(),
+            score_max: zod.number(),
+            score_stddev: zod.number(),
+          }),
+          paired: zod.object({
+            paired_trial_count: zod
+              .number()
+              .min(
+                experimentRunsCompareResponseResultTrialStabilityItemPairedPairedTrialCountMin,
+              ),
+            delta_average: zod.number(),
+            delta_stddev: zod.number(),
+          }),
+        }),
+      )
+      .optional(),
+    case_diff: zod
+      .object({
+        example_id: zod.guid(),
+        trial_number: zod.number().min(1),
+        baseline: zod.object({
+          item_id: zod.guid(),
+          status: zod.string().min(1),
+          output_state: zod.enum([
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ]),
+          output_digest: zod.string(),
+          output_bytes: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffBaselineOutputBytesMin,
+            ),
+          output_preview: zod.looseObject({}).describe("Any valid JSON value."),
+          preview_omitted: zod.boolean(),
+        }),
+        candidate: zod.object({
+          item_id: zod.guid(),
+          status: zod.string().min(1),
+          output_state: zod.enum([
+            "missing",
+            "unavailable",
+            "over_limit",
+            "invalid",
+            "available",
+          ]),
+          output_digest: zod.string(),
+          output_bytes: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffCandidateOutputBytesMin,
+            ),
+          output_preview: zod.looseObject({}).describe("Any valid JSON value."),
+          preview_omitted: zod.boolean(),
+        }),
+        output_comparison: zod.object({
+          status: zod.enum(["unchanged", "changed", "not_comparable"]),
+          missing_side: zod.enum(["baseline", "candidate", "both"]),
+          changed_paths: zod
+            .array(zod.string().min(1))
+            .max(
+              experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathsMax,
+            ),
+          changed_path_count: zod
+            .number()
+            .min(
+              experimentRunsCompareResponseResultCaseDiffOutputComparisonChangedPathCountMin,
+            ),
+          truncated: zod.boolean(),
+        }),
+      })
+      .optional(),
+    selection: zod
+      .object({
+        total_plan_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultSelectionTotalPlanCountMin),
+        selected_count: zod
+          .number()
+          .min(experimentRunsCompareResponseResultSelectionSelectedCountMin),
+        metadata_equals: zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+        split_name: zod.string().min(1),
+      })
+      .optional(),
+  }),
+});
+
 export const modelHubExperimentsListResponseResultNameMax = 255;
 
 export const ModelHubExperimentsListResponse = zod.object({
@@ -28215,6 +29101,134 @@ export const ModelHubExperimentsV2RowsReadResponse = zod.object({
     output_format: zod.string().optional(),
     status: zod.string().optional(),
     next_row_ids: zod.array(zod.guid()).optional(),
+  }),
+});
+
+/**
+ * Read the experiment's saved schedule configuration. An experiment with no saved schedule reads as frequency off. Non-admin members receive a masked webhook_url. Automated run dispatch and alerts are not triggered by this CRUD endpoint and require the schedule dispatcher worker. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const ExperimentScheduleReadParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleReadResponseResultWeekdayMin = 0;
+export const experimentScheduleReadResponseResultWeekdayMax = 6;
+
+export const experimentScheduleReadResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleReadResponseResultWeekdayMin)
+      .max(experimentScheduleReadResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleReadResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Create or replace the experiment's saved schedule configuration (timetable, threshold, emails, and https webhook URL). Setting frequency to off clears the saved schedule. Saving configuration does not start scheduled runs or deliver alerts on its own; execution and alerting follow in the schedule dispatcher. Requires a workspace Owner, Admin, or workspace admin.
+ */
+export const ExperimentScheduleWriteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleWriteBodyTimeDefault = `09:00`;
+
+export const experimentScheduleWriteBodyWeekdayDefault = 0;
+export const experimentScheduleWriteBodyWeekdayMin = 0;
+export const experimentScheduleWriteBodyWeekdayMax = 6;
+
+export const experimentScheduleWriteBodyThresholdDefault = 0;
+export const experimentScheduleWriteBodyThresholdMin = 0;
+
+export const experimentScheduleWriteBodyNotificationEmailsDefault = [];
+export const experimentScheduleWriteBodyNotificationEmailsMax = 10;
+
+export const ExperimentScheduleWriteBody = zod.object({
+  frequency: zod.enum(["off", "daily", "weekly"]),
+  time: zod.string().min(1).default(experimentScheduleWriteBodyTimeDefault),
+  weekday: zod
+    .number()
+    .min(experimentScheduleWriteBodyWeekdayMin)
+    .max(experimentScheduleWriteBodyWeekdayMax)
+    .default(experimentScheduleWriteBodyWeekdayDefault),
+  timezone: zod.string().min(1).optional(),
+  threshold: zod
+    .number()
+    .min(experimentScheduleWriteBodyThresholdMin)
+    .default(experimentScheduleWriteBodyThresholdDefault),
+  notification_emails: zod
+    .array(zod.email().min(1))
+    .max(experimentScheduleWriteBodyNotificationEmailsMax)
+    .default(experimentScheduleWriteBodyNotificationEmailsDefault),
+  webhook_url: zod.string().optional(),
+});
+
+export const experimentScheduleWriteResponseResultWeekdayMin = 0;
+export const experimentScheduleWriteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleWriteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleWriteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultWeekdayMin)
+      .max(experimentScheduleWriteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleWriteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * Clear the experiment's saved schedule configuration and reset frequency to off. Requires a workspace Owner, Admin, or workspace admin. An experiment outside the caller's organization or workspace returns 404.
+ */
+export const ExperimentScheduleDeleteParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentScheduleDeleteResponseResultWeekdayMin = 0;
+export const experimentScheduleDeleteResponseResultWeekdayMax = 6;
+
+export const experimentScheduleDeleteResponseResultThresholdMin = 0;
+
+export const ExperimentScheduleDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    frequency: zod.enum(["off", "daily", "weekly"]),
+    time: zod.string().min(1),
+    weekday: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultWeekdayMin)
+      .max(experimentScheduleDeleteResponseResultWeekdayMax),
+    timezone: zod.string().min(1),
+    threshold: zod
+      .number()
+      .min(experimentScheduleDeleteResponseResultThresholdMin),
+    notification_emails: zod.array(zod.email().min(1)),
+    webhook_url: zod.string().min(1),
+    next_run_at: zod.iso.datetime({ offset: true }),
+    last_run_at: zod.iso.datetime({ offset: true }),
   }),
 });
 
@@ -117454,7 +118468,10 @@ export const SimulateTestExecutionsOptimiserAnalysisListResponse = zod.object({
     .boolean()
     .default(simulateTestExecutionsOptimiserAnalysisListResponseStatusDefault),
   result: zod.object({
-    response: zod.record(zod.string(), zod.looseObject({})),
+    response: zod.union([
+      zod.record(zod.string(), zod.looseObject({})),
+      zod.null(),
+    ]),
     status: zod.string().min(1),
     last_updated: zod.iso.datetime({ offset: true }).optional(),
     message: zod.string().optional(),

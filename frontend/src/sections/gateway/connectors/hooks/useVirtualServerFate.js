@@ -77,3 +77,119 @@ export function useVirtualServerFate(app, server, { gatewayId, enabled } = {}) {
   });
   return virtualServerFate(app, server, config);
 }
+
+function normalizeBundleName(entry, fallbackTitle, slug) {
+  const fromEntry = typeof entry?.title === "string" ? entry.title.trim() : "";
+  if (fromEntry) return fromEntry;
+  const fromCard =
+    typeof fallbackTitle === "string" ? fallbackTitle.trim() : "";
+  return fromCard || slug;
+}
+
+/**
+ * Inspect the org's gateway virtual server bundles and determine every bundle
+ * referencing any of the disconnecting app's servers.
+ */
+export function affectedVirtualServerBundles(
+  app,
+  config,
+  { serverIds, requireCurrent = true } = {},
+) {
+  const cards = Array.isArray(app?.servers) ? app.servers : [];
+  const hasExplicitServerIds = Array.isArray(serverIds);
+  const ids = new Set(
+    (hasExplicitServerIds
+      ? serverIds
+      : cards.map((card) => card?.server_id)
+    ).filter(Boolean),
+  );
+  const cardBundles = new Map();
+  for (const card of cards) {
+    if (hasExplicitServerIds && !ids.has(card?.server_id)) continue;
+    const slug = card?.virtual_server?.slug;
+    if (typeof slug === "string" && slug && !cardBundles.has(slug)) {
+      cardBundles.set(slug, card?.virtual_server?.title || "");
+    }
+  }
+
+  const virtualServers = config?.data?.mcp?.virtual_servers;
+  const unresolved =
+    !config ||
+    Boolean(config.isError) ||
+    (requireCurrent && Boolean(config.isPending || config.isFetching)) ||
+    !virtualServers ||
+    typeof virtualServers !== "object";
+
+  if (unresolved) {
+    return {
+      resolved: false,
+      pending: Boolean(config?.isPending || config?.isFetching),
+      bundles: Array.from(cardBundles, ([slug, title]) => ({
+        id: slug,
+        name: normalizeBundleName(null, title, slug),
+        impact: "unknown",
+        ownServer: ids.has(slug),
+      })),
+    };
+  }
+
+  const bundles = [];
+  const seen = new Set();
+  for (const [slug, entry] of Object.entries(virtualServers)) {
+    const members = entry?.members;
+    const validArray = Array.isArray(members);
+    const completeMembers =
+      validArray &&
+      members.every((member) => typeof member === "string" && member);
+    const matchesServer = validArray
+      ? members.some(
+          (member) =>
+            typeof member === "string" &&
+            ids.has(member.split("@", 1)[0]),
+        )
+      : false;
+    if (!matchesServer && !cardBundles.has(slug)) continue;
+    seen.add(slug);
+    let impact = "unknown";
+    if (validArray && (!requireCurrent || completeMembers)) {
+      const others = members.filter(
+        (member) => !ids.has(String(member).split("@", 1)[0]),
+      );
+      impact = others.length > 0 ? "loses_tools" : "left_empty";
+    }
+    bundles.push({
+      id: slug,
+      name: normalizeBundleName(entry, cardBundles.get(slug), slug),
+      impact,
+      ownServer: ids.has(slug),
+    });
+  }
+
+  for (const [slug, title] of cardBundles) {
+    if (seen.has(slug)) continue;
+    bundles.push({
+      id: slug,
+      name: normalizeBundleName(null, title, slug),
+      impact: "unknown",
+      ownServer: ids.has(slug),
+    });
+  }
+
+  return { resolved: true, pending: false, bundles };
+}
+
+export function useAffectedVirtualServerBundles(
+  app,
+  { gatewayId, enabled = true, serverIds, requireCurrent = true } = {},
+) {
+  const gateway = useContext(GatewayContext);
+  const id = gatewayId || gateway?.gatewayId || undefined;
+  const config = useGatewayConfig(id, {
+    enabled: Boolean(id) && Boolean(enabled),
+    meta: { errorHandled: true },
+  });
+  return affectedVirtualServerBundles(app, config, {
+    serverIds,
+    requireCurrent,
+  });
+}

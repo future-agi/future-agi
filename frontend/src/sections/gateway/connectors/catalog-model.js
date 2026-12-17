@@ -765,7 +765,7 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
 ]);
 
 export const CONNECTORS_RUNTIME_DOCS_URL =
-  "https://docs.futureagi.com/gateway/connectors#connectors-runtime";
+  "https://docs.futureagi.com/docs/command-center/features/connectors";
 
 export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
@@ -849,7 +849,7 @@ export function heldBadgeLabel(app) {
   if (isRestRuntimeUnconfigured(app)) {
     return "Requires connectors runtime";
   }
-  return "Not available yet";
+  return "Not available in this release";
 }
 
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
@@ -1307,6 +1307,48 @@ export function summarizeCatalogCounts(apps) {
   };
 }
 
+export function summarizeCatalogVariantCounts(apps) {
+  const list = Array.isArray(apps) ? apps : [];
+  const base = summarizeCatalogCounts(list);
+  let connectionMethods = 0;
+  let readyConnectionMethods = 0;
+  const uniqueKeys = new Set();
+
+  for (const app of list) {
+    if (!app) continue;
+    const canonical = app.canonicalId || canonicalProductKey(app);
+    if (canonical) uniqueKeys.add(canonical);
+
+    const providers = Array.isArray(app.providers) ? app.providers : [];
+    const explicitMethods = Array.isArray(app.connectionMethods)
+      ? app.connectionMethods
+      : null;
+
+    if (
+      explicitMethods &&
+      explicitMethods.length > 0 &&
+      explicitMethods.length >= providers.length
+    ) {
+      connectionMethods += explicitMethods.length;
+      readyConnectionMethods += explicitMethods.filter((m) => m?.ready).length;
+    } else if (providers.length > 0) {
+      connectionMethods += providers.length;
+      for (const entry of providers) {
+        if (isProviderMethodReady(app, entry)) {
+          readyConnectionMethods += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    ...base,
+    uniqueApps: uniqueKeys.size || list.length,
+    connectionMethods,
+    readyConnectionMethods,
+  };
+}
+
 // Verbs that can only change an app's data. A tool whose name opens with one
 // (create_issue, merge_pull_request, add_issue_comment) is never shown as
 // Read, even when a feed marks it read-only by mistake: an access screen that
@@ -1554,8 +1596,27 @@ function matchApp(app, { query, word, wordPrefix }) {
   if (vendor && word.test(vendor)) {
     return match(SEARCH_RANK.VENDOR, `Matches vendor: ${vendor}`);
   }
+  if (Array.isArray(app.variantNames)) {
+    for (const variantName of app.variantNames) {
+      if (!variantName || variantName === name) continue;
+      if (variantName.toLowerCase().startsWith(query)) {
+        return match(SEARCH_RANK.NAME_PREFIX, `Includes method: ${variantName}`);
+      }
+      if (word.test(variantName)) {
+        return match(SEARCH_RANK.NAME_WORD, `Includes method: ${variantName}`);
+      }
+    }
+  }
   if (app.id && word.test(app.id)) {
     return match(SEARCH_RANK.ID, `Matches id: ${app.id}`);
+  }
+  if (Array.isArray(app.variantIds)) {
+    const matchedVariantId = app.variantIds.find(
+      (vid) => vid && vid !== app.id && word.test(vid),
+    );
+    if (matchedVariantId) {
+      return match(SEARCH_RANK.ID, `Matches id: ${matchedVariantId}`);
+    }
   }
 
   const related = RELATED_SEARCH_CATEGORIES.get(query);
@@ -1708,76 +1769,342 @@ export function confirmedAppCount(apps, confirmed) {
 }
 
 
-const VARIANT_SUFFIX_RE = /(_mcp|-mcp|_api|-api|_rest|-rest|_oauth|-oauth)$/i;
+const VARIANT_SUFFIX_RE =
+  /(?:[-_](?:remote[-_]?mcp|local[-_]?mcp|hosted[-_]?mcp|cloud[-_]?mcp|mcp|local|hosted|remote|api|rest|oauth))+$/i;
+const CLOUD_SUFFIX_RE = /[-_]cloud$/i;
+const VARIANT_NAME_SUFFIX_RE = /\s+(?:remote\s+)?(?:mcp|local|hosted|api|rest)$/i;
 
 export function canonicalProductKey(app) {
-  const id = String(app?.id || "").trim().toLowerCase();
+  const id = String(app?.canonicalId || app?.id || "")
+    .trim()
+    .toLowerCase();
   if (!id) return "";
   const stripped = id.replace(VARIANT_SUFFIX_RE, "");
   return stripped || id;
 }
 
+function isProviderMethodReady(app, provider) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (isConnected(app)) return true;
+  if (!provider) return false;
+  if (provider?.connect?.served === false) return false;
+  if (provider?.connect?.served === true) return true;
+  if (isManagedVendorCredential(provider?.credential)) {
+    return (
+      provider?.managed_ready === true ||
+      provider?.credential?.managed_ready === true
+    );
+  }
+  if (isSignInCredential(provider?.credential)) {
+    return signInServed(provider);
+  }
+  const mode = provider?.credential?.mode;
+  return mode === "shared" || mode === "none";
+}
+
+function methodSurfaceLabel(variant, provider) {
+  const id = String(variant?.id || "").toLowerCase();
+  const kind = String(provider?.kind || "").toLowerCase();
+  if (
+    variant?.local_only === true ||
+    variant?.transport === "stdio" ||
+    /[-_]local(?:[-_]|$)/.test(id)
+  ) {
+    return "Local runtime";
+  }
+  if (kind.includes("mcp") || /[-_]mcp$/.test(id)) {
+    return "Hosted MCP";
+  }
+  if (kind === "rest_openapi" || variant?.runtime === "rest") {
+    return "Connectors runtime";
+  }
+  if (isManagedVendorCredential(provider?.credential)) {
+    return "Managed cloud";
+  }
+  return "Gateway connector";
+}
+
+export function describeConnectionMethodRuntime(variant, provider) {
+  if (
+    variant?.status === APP_STATUS.COMING_SOON ||
+    provider?.connect?.served === false
+  ) {
+    return heldReason(variant);
+  }
+  if (isConnected(variant)) {
+    return "Connected and ready via gateway";
+  }
+  const surface = methodSurfaceLabel(variant, provider);
+  if (provider?.credential) {
+    return `${surface} · ${placementText(provider.credential)}`;
+  }
+  if (provider?.auth_type === "oauth2" || provider?.auth_type === "oauth") {
+    return `${surface} · OAuth sign-in`;
+  }
+  return `${surface} · Ready via gateway`;
+}
+
+function methodRank(method) {
+  if (method.status !== APP_STATUS.COMING_SOON && method.ready) return 0;
+  if (method.status !== APP_STATUS.COMING_SOON) return 1;
+  return 2;
+}
+
+function sameVendor(left, right) {
+  const leftName = String(left?.vendor?.name || "")
+    .trim()
+    .toLowerCase();
+  const rightName = String(right?.vendor?.name || "")
+    .trim()
+    .toLowerCase();
+  if (leftName && rightName && leftName === rightName) return true;
+  const leftDomains = new Set(
+    (left?.vendor?.domains || []).map((d) => String(d).toLowerCase()),
+  );
+  return (right?.vendor?.domains || []).some((d) =>
+    leftDomains.has(String(d).toLowerCase()),
+  );
+}
+
+function preferredDisplayName(variants, primary) {
+  const cleanVariant = variants.find(
+    (v) =>
+      v?.status !== APP_STATUS.COMING_SOON &&
+      v?.name &&
+      !VARIANT_NAME_SUFFIX_RE.test(v.name),
+  );
+  if (cleanVariant?.name) return cleanVariant.name;
+  const baseClean = variants.find(
+    (v) => v?.name && !VARIANT_NAME_SUFFIX_RE.test(v.name),
+  );
+  if (baseClean?.name) return baseClean.name;
+  return primary?.name || primary?.id || "";
+}
+
+function buildConnectionMethods(variants, providers) {
+  if (variants.length <= 1 && providers.length > 1) {
+    const single = variants[0];
+    return providers
+      .map((provider) => {
+        const ready = isProviderMethodReady(single, provider);
+        const isHeldProvider =
+          single.status === APP_STATUS.COMING_SOON ||
+          provider?.connect?.served === false;
+        return {
+          id: provider.id || single.id,
+          name: provider.name || authName(provider?.credential) || provider.id,
+          status: isHeldProvider
+            ? APP_STATUS.COMING_SOON
+            : APP_STATUS.AVAILABLE,
+          ready,
+          auth: provider?.credential
+            ? authName(provider.credential)
+            : appAuthText(single),
+          runtime: describeConnectionMethodRuntime(
+            isHeldProvider ? { ...single, status: APP_STATUS.COMING_SOON } : single,
+            provider,
+          ),
+          providerId: provider.id || null,
+        };
+      })
+      .sort((a, b) => methodRank(a) - methodRank(b));
+  }
+
+  return variants
+    .map((variant) => {
+      const primary = currentProvider(variant) || variant.providers?.[0] || null;
+      const ready =
+        variant.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(variant) ||
+          (variant.providers || []).some((p) =>
+            isProviderMethodReady(variant, p),
+          ));
+      return {
+        id: variant.id,
+        name: variant.name || variant.id,
+        status: variant.status || APP_STATUS.AVAILABLE,
+        ready,
+        auth: appAuthText(variant),
+        runtime: describeConnectionMethodRuntime(variant, primary),
+        providerId: primary?.id || null,
+      };
+    })
+    .sort((a, b) => methodRank(a) - methodRank(b));
+}
+
 /**
- * Group sibling vendor variants (for example `linear` + `linear_mcp`) under one
- * app entry with explicit connection methods ordered ready-first.
+ * Group sibling vendor variants (for example `linear` + `linear_mcp` or
+ * `grafana` + `grafana-local`) under one app entry with explicit connection
+ * methods ordered ready-first.
  */
 export function groupCatalogVariants(apps) {
-  const list = Array.isArray(apps) ? apps : [];
-  const byKey = new Map();
+  const list = Array.isArray(apps) ? apps.filter(Boolean) : [];
+  if (list.length === 0) return [];
+
+  const byId = new Map(list.map((app) => [String(app.id || "").toLowerCase(), app]));
+  const buckets = new Map();
   const order = [];
 
-  const methodRank = (method) => {
-    if (method.status !== APP_STATUS.COMING_SOON && method.ready) return 0;
-    if (method.status !== APP_STATUS.COMING_SOON) return 1;
-    return 2;
-  };
-
   for (const app of list) {
-    if (!app) continue;
-    const key = canonicalProductKey(app);
+    const rawId = String(app.id || "").trim().toLowerCase();
+    const replaced = String(
+      app?.lifecycle?.replacedBy ||
+        app?.lifecycle?.replaced_by ||
+        app?.replacedBy ||
+        app?.replaced_by ||
+        "",
+    )
+      .trim()
+      .toLowerCase();
+    let key =
+      replaced && byId.has(replaced)
+        ? canonicalProductKey(byId.get(replaced))
+        : canonicalProductKey(app);
     if (!key) continue;
-    const primary = currentProvider(app);
-    const method = {
-      id: app.id,
-      name: app.name || app.id,
-      status: app.status || APP_STATUS.AVAILABLE,
-      ready: Boolean(primary && signInServed(primary)),
-      auth: appAuthText(app),
-    };
-    if (!byKey.has(key)) {
-      byKey.set(key, {
-        ...app,
-        canonicalId: key,
-        variantIds: [app.id],
-        connectionMethods: [method],
-        providers: [...(app.providers || [])],
-      });
+
+    if (CLOUD_SUFFIX_RE.test(rawId)) {
+      const cloudBase = rawId.replace(CLOUD_SUFFIX_RE, "");
+      const existing = buckets.get(cloudBase);
+      if (existing && sameVendor(existing[0], app)) {
+        key = cloudBase;
+      }
+    }
+
+    if (!buckets.has(key)) {
+      buckets.set(key, [app]);
       order.push(key);
     } else {
-      const entry = byKey.get(key);
-      if (!entry.variantIds.includes(app.id)) {
-        entry.variantIds.push(app.id);
-        entry.connectionMethods.push(method);
-      }
-      const seen = new Set(entry.providers.map((p) => p?.id));
-      for (const p of app.providers || []) {
-        if (!seen.has(p?.id)) {
-          entry.providers.push(p);
-          seen.add(p?.id);
-        }
-      }
-      if (
-        entry.status === APP_STATUS.COMING_SOON &&
-        app.status !== APP_STATUS.COMING_SOON
-      ) {
-        entry.status = app.status;
+      buckets.get(key).push(app);
+    }
+  }
+
+  // Handle `-cloud` variant appearing before its `-local` sibling.
+  for (let i = 0; i < order.length; i += 1) {
+    const key = order[i];
+    if (!CLOUD_SUFFIX_RE.test(key)) continue;
+    const baseKey = key.replace(CLOUD_SUFFIX_RE, "");
+    if (buckets.has(baseKey) && buckets.has(key)) {
+      const target = buckets.get(baseKey);
+      const source = buckets.get(key);
+      if (sameVendor(target[0], source[0])) {
+        target.push(...source);
+        buckets.delete(key);
       }
     }
   }
 
-  return order.map((key) => {
-    const entry = byKey.get(key);
-    entry.connectionMethods.sort((a, b) => methodRank(a) - methodRank(b));
-    return entry;
-  });
+  const results = [];
+  for (const key of order) {
+    const variants = buckets.get(key);
+    if (!variants) continue;
+
+    if (variants.length === 1) {
+      const only = variants[0];
+      const providers = Array.isArray(only.providers) ? only.providers : [];
+      if (providers.length <= 1) {
+        const primary = currentProvider(only) || providers[0] || null;
+        results.push({
+          ...only,
+          canonicalId: key,
+          variantIds: [only.id],
+          connectionMethods: buildConnectionMethods(variants, providers),
+          ...(primary && !only.connectionMethods ? {} : {}),
+        });
+      } else {
+        results.push({
+          ...only,
+          canonicalId: key,
+          variantIds: [only.id],
+          connectionMethods: buildConnectionMethods(variants, providers),
+        });
+      }
+      continue;
+    }
+
+    // Multiple variants: pick primary variant (ready first, then available, then base).
+    const rankedVariants = [...variants].sort((a, b) => {
+      const aReady =
+        a.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(a) ||
+          (a.providers || []).some((p) => isProviderMethodReady(a, p)));
+      const bReady =
+        b.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(b) ||
+          (b.providers || []).some((p) => isProviderMethodReady(b, p)));
+      const aScore = aReady ? 0 : a.status !== APP_STATUS.COMING_SOON ? 1 : 2;
+      const bScore = bReady ? 0 : b.status !== APP_STATUS.COMING_SOON ? 1 : 2;
+      if (aScore !== bScore) return aScore - bScore;
+      if (String(a.id).toLowerCase() === key) return -1;
+      if (String(b.id).toLowerCase() === key) return 1;
+      return 0;
+    });
+
+    const primary = rankedVariants[0];
+    const seenProviders = new Set();
+    const mergedProviders = [];
+    for (const v of rankedVariants) {
+      for (const p of v.providers || []) {
+        const pid = p?.id || JSON.stringify(p);
+        if (!seenProviders.has(pid)) {
+          seenProviders.add(pid);
+          mergedProviders.push(p);
+        }
+      }
+    }
+
+    const seenServers = new Set();
+    const mergedServers = [];
+    for (const v of rankedVariants) {
+      for (const s of v.servers || []) {
+        const sid = s?.server_id || JSON.stringify(s);
+        if (!seenServers.has(sid)) {
+          seenServers.add(sid);
+          mergedServers.push(s);
+        }
+      }
+    }
+
+    const variantIds = [];
+    const variantNames = [];
+    for (const v of variants) {
+      if (v.id && !variantIds.includes(v.id)) variantIds.push(v.id);
+      if (v.name && !variantNames.includes(v.name)) variantNames.push(v.name);
+    }
+
+    const anyAvailable = variants.some(
+      (v) => v.status !== APP_STATUS.COMING_SOON,
+    );
+    const mergedDescription =
+      primary.description?.trim() ||
+      variants.find((v) => v.description?.trim())?.description ||
+      "";
+    const mergedIcon =
+      primary.icon || variants.find((v) => v.icon)?.icon || undefined;
+    const defaultProviderId =
+      primary.default_provider &&
+      mergedProviders.some((p) => p.id === primary.default_provider)
+        ? primary.default_provider
+        : mergedProviders[0]?.id ?? null;
+
+    results.push({
+      ...primary,
+      name: preferredDisplayName(variants, primary),
+      description: mergedDescription,
+      ...(mergedIcon ? { icon: mergedIcon } : {}),
+      status: anyAvailable
+        ? primary.status === APP_STATUS.COMING_SOON
+          ? APP_STATUS.AVAILABLE
+          : primary.status || APP_STATUS.AVAILABLE
+        : APP_STATUS.COMING_SOON,
+      default_provider: defaultProviderId,
+      providers: mergedProviders,
+      servers: mergedServers,
+      canonicalId: key,
+      variantIds,
+      variantNames,
+      connectionMethods: buildConnectionMethods(variants, mergedProviders),
+    });
+  }
+
+  return results;
 }

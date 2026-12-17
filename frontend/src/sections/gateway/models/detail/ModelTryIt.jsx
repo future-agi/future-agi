@@ -31,6 +31,8 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
 import GatewayEndpointAlert from "./GatewayEndpointAlert";
 import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
+import { ACCESS } from "../catalogRows";
+import { extractGatewayModelPricing } from "../orgServed";
 
 const STARTER_PROMPTS = [
   {
@@ -63,15 +65,6 @@ const STARTER_PROMPTS = [
   },
 ];
 
-const DEFAULT_COMPARE_MODELS = [
-  { id: "openai/gpt-4o-mini", name: "GPT-4o Mini", vendor: "openai", inputPerM: 0.15, outputPerM: 0.6 },
-  { id: "openai/gpt-5", name: "GPT-5", vendor: "openai", inputPerM: 1.25, outputPerM: 10.0 },
-  { id: "anthropic/claude-haiku-4.5", name: "Claude Haiku 4.5", vendor: "anthropic", inputPerM: 1.0, outputPerM: 5.0 },
-  { id: "anthropic/claude-sonnet-4-5", name: "Claude Sonnet 4.5", vendor: "anthropic", inputPerM: 3.0, outputPerM: 15.0 },
-  { id: "x-ai/grok-4.6", name: "Grok 4.6", vendor: "x-ai", inputPerM: 2.0, outputPerM: 10.0 },
-  { id: "deepseek/deepseek-r1", name: "DeepSeek R1", vendor: "deepseek", inputPerM: 0.55, outputPerM: 2.19 },
-];
-
 export const createTryState = () => ({
   prompt: "",
   system: "You are a concise, expert AI engineering assistant.",
@@ -79,7 +72,7 @@ export const createTryState = () => ({
   maxTokens: 1024,
   toolsEnabled: false,
   compareEnabled: false,
-  compareModelId: "openai/gpt-4o-mini",
+  compareModelId: "",
   showControls: false,
   runs: {},
 });
@@ -98,11 +91,10 @@ function sanitizeTryErrorMessage(raw, fallback = "Gateway request failed.") {
 }
 
 function resolveModelRatePerMillion(row, side) {
+  const extracted = extractGatewayModelPricing(row?.model)[side];
+  if (extracted != null) return extracted;
   const m = row?.model || {};
-  const direct =
-    side === "input"
-      ? (m.input_per_mtok ?? m.pricing?.input_per_m_tokens ?? row?.input)
-      : (m.output_per_mtok ?? m.pricing?.output_per_m_tokens ?? row?.output);
+  const direct = side === "input" ? row?.input : row?.output;
   if (direct != null && direct !== "" && Number.isFinite(Number(direct))) {
     return Number(direct);
   }
@@ -115,6 +107,10 @@ function resolveModelRatePerMillion(row, side) {
 
 function estimateCost(inTok, outTok, inputPerM, outputPerM) {
   if (
+    inTok == null ||
+    outTok == null ||
+    inputPerM == null ||
+    outputPerM == null ||
     !Number.isFinite(inTok) ||
     !Number.isFinite(outTok) ||
     !Number.isFinite(inputPerM) ||
@@ -790,19 +786,18 @@ export default function ModelTryIt({
 
   const compareOptions = useMemo(() => {
     const map = new Map();
-    DEFAULT_COMPARE_MODELS.forEach((m) => map.set(m.id, m));
     (Array.isArray(catalogRows) ? catalogRows : []).forEach((r) => {
-      if (r?.id && r.id !== row.id && !map.has(r.id)) {
-        map.set(r.id, {
-          id: r.id,
-          name: r.name || r.id,
-          vendor: r.vendorName || r.id.split("/")[0],
-          inputPerM: resolveModelRatePerMillion(r, "input"),
-          outputPerM: resolveModelRatePerMillion(r, "output"),
-        });
-      }
+      if (!r?.id || r.id === row.id || map.has(r.id)) return;
+      if (r.access === ACCESS.NONE || r.access === ACCESS.UNKNOWN) return;
+      if (r.providerAccessState && r.providerAccessState !== "ready") return;
+      map.set(r.id, {
+        id: r.id,
+        name: r.name || r.id,
+        vendor: r.vendorName || r.id.split("/")[0],
+        inputPerM: resolveModelRatePerMillion(r, "input"),
+        outputPerM: resolveModelRatePerMillion(r, "output"),
+      });
     });
-    map.delete(row.id);
     return [...map.values()];
   }, [catalogRows, row.id]);
 
@@ -974,7 +969,8 @@ export default function ModelTryIt({
             control={
               <Switch
                 size="small"
-                checked={Boolean(current.compareEnabled)}
+                disabled={compareOptions.length === 0}
+                checked={Boolean(current.compareEnabled) && compareOptions.length > 0}
                 onChange={(e) => patch({ compareEnabled: e.target.checked })}
                 inputProps={{ "data-testid": "compare-mode-toggle" }}
               />
