@@ -17093,6 +17093,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/datasets/{dataset_id}/transfer/": {
+      post: {
+        operationId: "model-hub_datasets_transfer_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DatasetTransferRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetTransferResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/DatasetLimitCheckFailedError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/delete-eval-template/": {
       post: {
         operationId: "model-hub_delete-eval-template_create",
@@ -93484,6 +93521,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetTransferRequest: {
+      required: ["to_workspace_id", "mode"],
+      type: "object",
+      properties: {
+        to_workspace_id: {
+          title: "To workspace id",
+          type: "string",
+          format: "uuid",
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["copy", "move"],
+        },
+        new_dataset_name: {
+          title: "New dataset name",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    DatasetTransferResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetTransferResult",
+        },
+      },
+    },
     DatasetUpdateCellValueRequest: {
       required: ["row_id", "column_id"],
       type: "object",
@@ -154764,6 +154841,55 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetTransferResult: {
+      required: [
+        "mode",
+        "dry_run",
+        "source_dataset_id",
+        "dataset_id",
+        "dataset_name",
+        "from_workspace",
+        "to_workspace",
+        "plan",
+      ],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["copy", "move"],
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+        source_dataset_id: {
+          title: "Source dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_name: {
+          title: "Dataset name",
+          type: "string",
+          minLength: 1,
+        },
+        from_workspace: {
+          $ref: "#/definitions/DatasetTransferWorkspace",
+        },
+        to_workspace: {
+          $ref: "#/definitions/DatasetTransferWorkspace",
+        },
+        plan: {
+          $ref: "#/definitions/DatasetTransferPlan",
+        },
+      },
+    },
     DeactivateUserResult: {
       required: ["message", "user_id", "user_email", "user_name"],
       type: "object",
@@ -203062,6 +203188,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uuid",
         },
       },
+    },
+    DatasetTransferPlan: {
+      required: ["rows", "columns", "columns_left_out", "leaves_folder"],
+      type: "object",
+      properties: {
+        rows: {
+          title: "Rows",
+          type: "integer",
+        },
+        columns: {
+          title: "Columns",
+          type: "integer",
+        },
+        columns_left_out: {
+          title: "Columns left out",
+          type: "integer",
+        },
+        leaves_folder: {
+          title: "Leaves folder",
+          type: "boolean",
+        },
+      },
+    },
+    DatasetTransferWorkspace: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     Recommendation: {
       required: [
