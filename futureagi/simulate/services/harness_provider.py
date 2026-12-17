@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
@@ -6325,7 +6326,7 @@ class HostedHarnessProvider:
         )
         from simulate.services.harness_usage import is_cloud_billing_active
 
-        inherited_max_credits: int | None = (
+        inherited_max_credits: Decimal | int | None = (
             job.max_credits
             if job.environment_id is not None
             and job.max_credits is not None
