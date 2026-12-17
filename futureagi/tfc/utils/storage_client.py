@@ -971,7 +971,16 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
         if _tighten_existing_bucket_policy(client, target_bucket):
             _checked_bucket_policies.add(target_bucket)
             return True
-    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+    except (
+        S3Error,
+        OSError,
+        RuntimeError,
+        ValueError,
+        # A refused or timed-out connection reaches here as urllib3's MaxRetryError
+        # (not an OSError). Offline callers hit this: the update rehearsal's loader
+        # runs django.setup() with no network and no storage.
+        urllib3.exceptions.HTTPError,
+    ) as exc:
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
             bucket=target_bucket,

@@ -1,3 +1,5 @@
+import pytest
+
 from tfc.utils.storage_client import PRIVATE_PREFIXES, _private_objects_statement
 
 
@@ -65,3 +67,42 @@ def test_startup_tighten_protects_existing_bundled_bucket(monkeypatch):
     )
     assert "startup-bucket" in storage_client._checked_bucket_policies
     client.set_bucket_policy.assert_called_once()
+
+
+def _unreachable_storage_errors():
+    import urllib3
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ReadTimeoutError
+
+    pool = urllib3.HTTPConnectionPool("127.0.0.1", port=9005)
+    refused = NewConnectionError(pool, "Failed to establish a new connection")
+    return [
+        MaxRetryError(pool, "/futureagi", refused),
+        refused,
+        ReadTimeoutError(pool, "/futureagi", "Read timed out"),
+    ]
+
+
+@pytest.mark.parametrize("error_index", [0, 1, 2])
+def test_startup_tighten_survives_unreachable_storage(monkeypatch, error_index):
+    """Offline callers (the update rehearsal's loader runs django.setup() with no
+    network) reach storage that is not there. The startup tighten never raises: urllib3
+    reports a refused connection as MaxRetryError, which is not an OSError."""
+    from unittest.mock import MagicMock
+
+    from tfc.utils import storage_client
+
+    storage_client._checked_bucket_policies.discard("offline-bucket")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = _unreachable_storage_errors()[error_index]
+    monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("offline-bucket")
+        is False
+    )
+    # Not marked checked, so the next startup with storage up still tightens it.
+    assert "offline-bucket" not in storage_client._checked_bucket_policies
+    client.set_bucket_policy.assert_not_called()
