@@ -6947,10 +6947,21 @@ export const AgentccGatewaysMcpPromptsGetMcpPromptBody = zod.object({
 
 export const AgentccGatewaysMcpPromptsGetMcpPromptResponse = zod.object({
   status: zod.boolean(),
-  result: zod.record(
-    zod.string(),
-    zod.looseObject({}).describe("Any valid JSON value."),
-  ),
+  result: zod.object({
+    description: zod.string().optional(),
+    messages: zod
+      .array(
+        zod.object({
+          role: zod.string().min(1),
+          content: zod.record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          ),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+  }),
 });
 
 /**
@@ -6984,10 +6995,19 @@ export const AgentccGatewaysMcpResourcesReadMcpResourceBody = zod.object({
 
 export const AgentccGatewaysMcpResourcesReadMcpResourceResponse = zod.object({
   status: zod.boolean(),
-  result: zod.record(
-    zod.string(),
-    zod.looseObject({}).describe("Any valid JSON value."),
-  ),
+  result: zod.object({
+    contents: zod
+      .array(
+        zod.object({
+          uri: zod.string().min(1),
+          mimeType: zod.string().optional(),
+          text: zod.string().optional(),
+          blob: zod.string().optional(),
+        }),
+      )
+      .optional(),
+    error: zod.string().optional(),
+  }),
 });
 
 /**

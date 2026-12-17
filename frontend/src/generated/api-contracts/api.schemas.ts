@@ -3690,13 +3690,25 @@ export interface GatewayMCPPromptGetRequestApi {
   arguments?: GatewayMCPPromptGetRequestApiArguments;
 }
 
-export type GatewayMCPPromptGetResponseApiResult = {
+export type GatewayMCPPromptMessageApiContent = {
   [key: string]: { [key: string]: unknown };
 };
 
+export interface GatewayMCPPromptMessageApi {
+  /** @minLength 1 */
+  role: string;
+  content: GatewayMCPPromptMessageApiContent;
+}
+
+export interface GatewayMCPPromptGetResultApi {
+  description?: string;
+  messages?: GatewayMCPPromptMessageApi[];
+  error?: string;
+}
+
 export interface GatewayMCPPromptGetResponseApi {
   status: boolean;
-  result: GatewayMCPPromptGetResponseApiResult;
+  result: GatewayMCPPromptGetResultApi;
 }
 
 export interface GatewayMCPResourceReadRequestApi {
@@ -3707,13 +3719,22 @@ export interface GatewayMCPResourceReadRequestApi {
   uri: string;
 }
 
-export type GatewayMCPResourceReadResponseApiResult = {
-  [key: string]: { [key: string]: unknown };
-};
+export interface GatewayMCPResourceContentApi {
+  /** @minLength 1 */
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface GatewayMCPResourceReadResultApi {
+  contents?: GatewayMCPResourceContentApi[];
+  error?: string;
+}
 
 export interface GatewayMCPResourceReadResponseApi {
   status: boolean;
-  result: GatewayMCPResourceReadResponseApiResult;
+  result: GatewayMCPResourceReadResultApi;
 }
 
 export type GatewayMCPStatusResultApiDeploymentProfile =

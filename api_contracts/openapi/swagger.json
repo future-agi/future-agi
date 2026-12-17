@@ -146096,6 +146096,48 @@
                 }
             }
         },
+        "GatewayMCPPromptMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "GatewayMCPPromptGetResult": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPPromptMessage"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
         "GatewayMCPPromptGetResponse": {
             "required": [
                 "status",
@@ -146108,13 +146150,7 @@
                     "type": "boolean"
                 },
                 "result": {
-                    "title": "Result",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
+                    "$ref": "#/definitions/GatewayMCPPromptGetResult"
                 }
             }
         },
@@ -146132,6 +146168,46 @@
                 }
             }
         },
+        "GatewayMCPResourceContent": {
+            "required": [
+                "uri"
+            ],
+            "type": "object",
+            "properties": {
+                "uri": {
+                    "title": "Uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mimeType": {
+                    "title": "Mimetype",
+                    "type": "string"
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string"
+                },
+                "blob": {
+                    "title": "Blob",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPResourceReadResult": {
+            "type": "object",
+            "properties": {
+                "contents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPResourceContent"
+                    }
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                }
+            }
+        },
         "GatewayMCPResourceReadResponse": {
             "required": [
                 "status",
@@ -146144,13 +146220,7 @@
                     "type": "boolean"
                 },
                 "result": {
-                    "title": "Result",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
+                    "$ref": "#/definitions/GatewayMCPResourceReadResult"
                 }
             }
         },
