@@ -15,7 +15,6 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -230,7 +229,7 @@ def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
         return False
     try:
         parsed = MCPServerOrgConfig.model_validate(raw)
-    except PydanticValidationError:
+    except ValueError:  # pydantic's ValidationError is a ValueError
         return False
     return parsed.trusted_annotations is True
 
