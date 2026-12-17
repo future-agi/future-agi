@@ -101,7 +101,7 @@ def _get_fernet():
         secret_key_bytes = secret_key
     else:
         secret_key_bytes = secret_key.encode()
-    key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret_key_bytes).digest())
     return Fernet(key)
 
 
