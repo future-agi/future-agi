@@ -5,6 +5,11 @@ from __future__ import annotations
 import pytest
 from django.test import override_settings
 
+from accounts.services.handoff_exchange import (
+    BINDER_COOKIE_HOST_PREFIX,
+    BINDER_COOKIE_PREFIX,
+    binder_cookie_name,
+)
 from saml2_auth.oauth_state import (
     SAML_BINDER_COOKIE_PREFIX,
     SAML_BINDER_COOKIE_PREFIX_SECURE,
@@ -55,9 +60,22 @@ def test_binder_cookie_scheme_prefix_and_round_trip(
             ),
         )
         completion = complete(api_client, candidate_key)
+        assert completion.status_code == 302
+        location = completion["Location"]
+        assert "sso_code=" in location
+        assert "sso_token=" not in location
+        from urllib.parse import parse_qs, urlparse
 
-    assert completion.status_code == 302
-    assert "sso_token=" in completion["Location"]
+        sso_code = parse_qs(urlparse(location).query)["sso_code"][0]
+        handoff_cookie_name = binder_cookie_name(sso_code)
+        expected_handoff_prefix = (
+            f"{BINDER_COOKIE_HOST_PREFIX}{BINDER_COOKIE_PREFIX}"
+            if secure
+            else BINDER_COOKIE_PREFIX
+        )
+        assert handoff_cookie_name.startswith(expected_handoff_prefix)
+        assert handoff_cookie_name in completion.cookies
+        assert bool(completion.cookies[handoff_cookie_name]["secure"]) is secure
     cleared = completion.cookies[name]
     assert cleared["path"] == "/"
     assert cleared["max-age"] == 0
