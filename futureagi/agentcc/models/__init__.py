@@ -10,9 +10,21 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
+from agentcc.models.mcp_connect_generation import (
+    AgentccMCPConnectGeneration,
+    AgentccMCPSharedConnectGeneration,
+)
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
+from agentcc.models.mcp_upstream_oauth import (
+    AgentccMCPConnectState,
+    AgentccMCPPersonalKey,
+    AgentccMCPRegistrationHost,
+    AgentccMCPUpstreamClient,
+    AgentccMCPUpstreamTokenAudit,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -34,7 +46,15 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccMCPCleanupReceipt",
+    "AgentccMCPConnectGeneration",
+    "AgentccMCPSharedConnectGeneration",
     "AgentccMCPCredential",
+    "AgentccMCPConnectState",
+    "AgentccMCPPersonalKey",
+    "AgentccMCPRegistrationHost",
+    "AgentccMCPUpstreamClient",
+    "AgentccMCPUpstreamTokenAudit",
     "AgentccMCPRegistryEntry",
     "AgentccToolCall",
     "AgentccBlocklist",

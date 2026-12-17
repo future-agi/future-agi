@@ -2593,9 +2593,9 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
     mcpToolCall: (pk) =>
       uncontractedApiPath("/agentcc/mcp/tool-calls/{pk}/", { pk }),
-    mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
+    mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
-      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
+      apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
         server_id: serverId,
       }),
     mcpCredentials: apiPath("/agentcc/mcp/credentials/"),

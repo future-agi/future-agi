@@ -1346,7 +1346,32 @@ def revoke_server_credentials(
         rows = rows.filter(scope=scope)
     ids = list(rows.values_list("pk", flat=True))
     shared_static = list(rows.filter(scope=Scope.SHARED, kind__in=STATIC_KINDS))
+    from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+    from agentcc.services.mcp_connection_cleanup import mark_revoked
 
+    # OAuth cleanup cannot be hidden by a status-only bulk update. Record it
+    # before removing the issuing app; the person's list retains these rows.
+    oauth_rows = (
+        AgentccMCPCredential.objects.select_for_update()
+        .filter(
+            organization=org,
+            server_id=server_id,
+            kind=Kind.OAUTH,
+        )
+        .exclude(status=Status.REVOKED)
+    )
+    if scope is not None:
+        oauth_rows = oauth_rows.filter(scope=scope)
+    for row in oauth_rows:
+        mark_revoked(row, trigger="server_removed", record=True)
+        if row.pk not in ids:
+            ids.append(row.pk)
+    states = AgentccMCPConnectState.objects.filter(
+        organization=org, server_id=server_id
+    )
+    if scope is not None:
+        states = states.filter(mode=scope)
+    states.delete()
     rows.update(status=Status.REVOKED)
     # Every gateway replica stops these grants once the config write commits.
     evict_shared_after_commit(shared_static)
@@ -1996,6 +2021,12 @@ def _unsealed(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
 
 def _decrypted(row: AgentccMCPCredential) -> str | None:
     try:
+        if row.kind in (Kind.OAUTH, Kind.OAUTH_CLIENT):
+            from agentcc.services.microsoft_client_identity import deny_if_excluded
+
+            deny_if_excluded(
+                row.oauth_client_id, origins=(row.origin, row.oauth_issuer)
+            )
         value = decrypt_token(row.encrypted_secret)
     except Exception as e:  # noqa: BLE001 - boundary exception handling
         # Logged by type only: a message could quote ciphertext or a value.
