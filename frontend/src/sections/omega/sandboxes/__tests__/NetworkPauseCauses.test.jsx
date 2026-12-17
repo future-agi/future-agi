@@ -43,7 +43,7 @@ beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
-// EE's caps when network "full" is left out, one per cause (OME-1392).
+// EE's caps when network "full" is left out, one per cause.
 const EE_REASONS = {
   workspace_network_disabled:
     'Network "full" is disabled for this workspace: a workspace owner or admin must enable allowNetwork via PUT /workspace/sandboxes/settings before creating network-on sandboxes.',
