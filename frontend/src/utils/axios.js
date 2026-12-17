@@ -2598,16 +2598,16 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
         server_id: serverId,
       }),
-    mcpCredentials: uncontractedApiPath("/agentcc/mcp/credentials/"),
+    mcpCredentials: apiPath("/agentcc/mcp/credentials/"),
     mcpCredential: (credentialId) =>
-      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/", {
+      apiPath("/agentcc/mcp/credentials/{credential_id}/", {
         credential_id: credentialId,
       }),
     mcpRotateCredential: (credentialId) =>
-      uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
+      apiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
         credential_id: credentialId,
       }),
-    mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
+    mcpProbe: apiPath("/agentcc/mcp/probe/"),
     mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
       apiPath("/agentcc/mcp-registry/{entry_id}/", {

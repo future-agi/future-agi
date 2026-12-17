@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
 from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlpatterns
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
+from agentcc.urls_mcp_credentials import urlpatterns as mcp_credentials_urlpatterns
 from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
@@ -112,6 +113,7 @@ urlpatterns = [
         name="agentcc-internal-mcp-tool-price-cards",
     ),
     *mcp_analytics_urlpatterns,
+    *mcp_credentials_urlpatterns,
     *mcp_registry_urlpatterns,
     *connector_catalog_urlpatterns,
     *account_pools_urlpatterns,
