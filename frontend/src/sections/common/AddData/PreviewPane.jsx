@@ -212,7 +212,7 @@ const ItemCard = ({
                 color: dark ? "warning.light" : "warning.dark",
               }}
             >
-              <Iconify icon="mdi:alert-outline" width={16} />
+              <Iconify icon="solar:danger-triangle-linear" width={16} />
             </Box>
           </CustomTooltip>
         ))}
@@ -247,7 +247,7 @@ const ItemCard = ({
                 sx={{ p: 0.25 }}
               >
                 <Iconify
-                  icon={editing ? "mdi:check" : "mdi:pencil-outline"}
+                  icon={editing ? "solar:check-linear" : "solar:pen-2-linear"}
                   width={16}
                 />
               </IconButton>
@@ -564,7 +564,7 @@ const PreviewPane = ({
             sx={{ py: 3, alignItems: "center", textAlign: "center" }}
           >
             <Iconify
-              icon="mdi:tray-remove"
+              icon="solar:inbox-linear"
               width={28}
               sx={{ color: "text.disabled" }}
             />
