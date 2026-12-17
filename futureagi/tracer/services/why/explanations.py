@@ -97,6 +97,8 @@ NOT_FOUND = "not_found"
 SESSIONS_ONLY = "sessions_only"
 UNAVAILABLE = "unavailable"
 TOO_MANY_SEGMENTS = "too_many_segments"
+# A topic's behaviour part reads every topic's runs, and says so.
+PROJECT_RUNS = "project"
 # A split with no value of its key in the windows, or one value only.
 NO_SEGMENTS = "no_segments"
 ONE_SEGMENT = "one_segment"
@@ -740,18 +742,26 @@ def topic_candidates(found: list[dict], onset: datetime, bucket: str) -> list[di
     seen: set[tuple[str, str]] = set()
     for event in near:
         key = (event["kind"], str(event.get("ref")))
-        if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
+        if key in seen or not _named_version(event):
             continue
-        if key in seen or str(event["id"]).startswith("prompt:label-"):
-            continue
-        if event["kind"] == "prompt":
-            try:
-                UUID(str(event["ref"]))
-            except ValueError:
-                continue
         seen.add(key)
         picked.append(event)
     return picked[:MAX_COMPARED]
+
+
+def _named_version(event: dict) -> bool:
+    """A prompt version Prompts knows by its id, or a model: what a topic's
+    sessions record they ran. A label moved onto a version is not one."""
+    if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
+        return False
+    if str(event["id"]).startswith("prompt:label-"):
+        return False
+    if event["kind"] == "prompt":
+        try:
+            UUID(str(event["ref"]))
+        except ValueError:
+            return False
+    return True
 
 
 def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
@@ -1226,12 +1236,15 @@ def summarise_behaviour(explanation_id: str) -> None:
     onset = _onset(_change_back(result.get("change") or {}))
     summary: dict | None = None
     reason: str | None = None
-    if (
-        scope_filters(explanation.request)
-        or explanation.request["metric"]["type"] == topic_series.TYPE
-    ):
+    metric = explanation.request["metric"]
+    # A topic's leading change is read across every topic's runs: the runs
+    # keep which version or model they ran, not which topic they are in. The
+    # part says so ("across"). A report's sample has no runs of its own.
+    is_topic = metric["type"] == topic_series.TYPE
+    usable = _named_version if is_topic else _comparable
+    if scope_filters(explanation.request) or (is_topic and metric.get("run_id")):
         reason = SCOPE_NOT_SUPPORTED
-    elif event is None or onset is None or not _comparable(event):
+    elif event is None or onset is None or not usable(event):
         reason = NO_LEAD
     else:
         module = _behaviour()
@@ -1250,11 +1263,10 @@ def summarise_behaviour(explanation_id: str) -> None:
                 if not _unavailable(exc):
                     raise
                 reason = UNAVAILABLE
-    _keep_behaviour(
-        explanation,
-        {"event_id": lead, "summary": summary, "reason": reason},
-        generation,
-    )
+    part: dict = {"event_id": lead, "summary": summary, "reason": reason}
+    if is_topic and summary is not None:
+        part["across"] = PROJECT_RUNS
+    _keep_behaviour(explanation, part, generation)
 
 
 def save(explanation_id: str, now: datetime | None = None) -> None:

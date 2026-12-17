@@ -116,6 +116,14 @@ afterEach(() => {
 });
 
 describe("The behaviour rows", () => {
+  it("says a topic's change was read across every topic's runs", () => {
+    state.query = withResult({ behaviour: behaviour({ across: "project" }) });
+    renderPage();
+    expect(section()).toHaveTextContent(
+      "Across every topic's runs, with and without it",
+    );
+  });
+
   it("colours only the row with the largest standardised change", () => {
     // Out of order: the page finds the largest change itself.
     state.query = withResult({

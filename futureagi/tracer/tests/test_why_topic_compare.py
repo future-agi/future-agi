@@ -6,6 +6,7 @@ percentile is not compared, and a topic explanation whose drop follows a
 prompt version names that version as its cause."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -294,6 +295,35 @@ def test_a_topic_drop_that_follows_a_prompt_version_names_it_the_cause(story):
     assert "·" not in sentence
     same_days = next(c for c in result["checks"] if c["id"] == "same_days")
     assert same_days["state"] == "pass"
+
+
+def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
+    story, monkeypatch
+):
+    event = _prompt_event(story["new"])
+    explanation = _stored(story, event)
+    explanations.compare_candidates(str(explanation.id))
+    explanations.decide(str(explanation.id))
+    read = []
+
+    def summarise(project, start, end, candidate, run=None, **_):
+        read.append(candidate)
+        return {"rows": [], "path": None, "traces": {"a": 40, "b": 40}}
+
+    module = SimpleNamespace(
+        prompt_candidate=lambda project, value: {"kind": "prompt", "value": value},
+        model_candidate=lambda value: {"kind": "model", "value": value},
+        summarise=summarise,
+    )
+    monkeypatch.setattr(explanations, "_behaviour", lambda: module)
+    explanations.summarise_behaviour(str(explanation.id))
+    explanation.refresh_from_db()
+    part = explanation.result["behaviour"]
+    assert read == [{"kind": "prompt", "value": str(story["new"].id)}]
+    assert part["event_id"] == event["id"]
+    assert part["reason"] is None
+    # The runs keep their version, not their topic: the part says so.
+    assert part["across"] == explanations.PROJECT_RUNS
 
 
 def test_a_percentile_keeps_why_it_was_not_compared(story):
