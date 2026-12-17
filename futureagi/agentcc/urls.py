@@ -10,6 +10,7 @@ from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from agentcc.views.blocklist import AgentccBlocklistViewSet
+from agentcc.views.cap_daily import CapDailyView
 from agentcc.views.console_models import ConsoleModelsView
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
@@ -107,6 +108,7 @@ urlpatterns = [
         name="agentcc-console-models",
     ),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
+    path("caps/daily/", CapDailyView.as_view(), name="agentcc-cap-daily"),
     path(
         "internal/mcp/tool-price-cards/",
         ManagedToolPriceCardsInternalView.as_view(),

@@ -804,6 +804,10 @@ def _ingest_org_logs(org, logs):
             metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
             if is_cache_hit and not metadata.get("cost_source"):
                 metadata["cost_source"] = "cache_hit"
+            # The gateway sends the refusal code top level; the daily cap
+            # reader counts refusals by metadata.error_code.
+            if entry.get("error_code") in BUDGET_ERROR_CODES:
+                metadata["error_code"] = entry["error_code"]
 
             obj = AgentccRequestLog(
                 organization=org,
