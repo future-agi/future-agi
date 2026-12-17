@@ -8,6 +8,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from tfc.utils.base_viewset import no_workspace_q
 
 logger = structlog.get_logger(__name__)
@@ -25,12 +26,11 @@ from model_hub.utils.utils import (
     load_hf_dataset_with_retries,
 )
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
-from model_hub.views.utils.hugginface import process_huggingface_dataset
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -161,7 +161,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     call_log_row is None
                     or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---

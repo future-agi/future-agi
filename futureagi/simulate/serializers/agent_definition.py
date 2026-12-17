@@ -12,6 +12,7 @@ from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
     validate_connect_fields,
     validate_livekit_url_value,
+    validate_storable_json_text,
 )
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
@@ -22,6 +23,7 @@ from simulate.services.agent_definition import (
     MASKED_VALUE,
     CredentialsNeedReentry,
     WebsocketFields,
+    has_vapi_public_key,
     is_masked,
     merge_websocket_secrets,
     scoped_knowledge_base_queryset,
@@ -86,7 +88,7 @@ def _extract_credentials_input(
         validated_data, validated_data, fallback_provider
     )
     for key in result.model_fields_set:
-        if key.startswith("livekit_"):
+        if key.startswith("livekit_") or key == "vapi_public_key":
             validated_data.pop(key, None)
     return result
 
@@ -145,7 +147,7 @@ def _edit_credentials(instance, values, submitted):
             workspace=scope_workspace(instance.workspace, instance.organization_id),
         ):
             for key in list(values):
-                if key.startswith("livekit_"):
+                if key.startswith("livekit_") or key == "vapi_public_key":
                     values.pop(key)
             yield
     except CredentialsNeedReentry as error:
@@ -159,6 +161,14 @@ def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
         )
     except CredentialsNeedReentry as error:
         raise serializers.ValidationError(error.message, code=error.code) from error
+
+
+def _validate_credential_input(value):
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
 
 
 class AgentDefinitionOperationSerializer(serializers.Serializer):
@@ -179,6 +189,9 @@ class AgentDefinitionOperationSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_null=True)
     prompt = serializers.CharField(required=False, allow_null=True)
     commit_message = serializers.CharField(required=False, allow_null=True)
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
 
 
 class AgentDefinitionSerializer(serializers.ModelSerializer):
@@ -214,6 +227,13 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     )
     livekit_max_concurrency = serializers.IntegerField(
         write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
+    vapi_public_key = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
     )
     websocket_url = WebsocketUrlField(
         max_length=500,
@@ -266,6 +286,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
         ]
         read_only_fields = [
             "id",
@@ -330,6 +351,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 "" if hide_keys else _mask_stored_api_key(data.get("api_key"))
             )
         data.pop("livekit_api_secret", None)
+        data["has_vapi_public_key"] = has_vapi_public_key(creds)
         return data
 
     def validate_agent_name(self, value):
@@ -337,6 +359,15 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if not value or not value.strip():
             raise serializers.ValidationError("Agent name is required")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_language(self, value):
         """Ensure language is a valid choice"""
@@ -368,6 +399,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_inbound(self, value):
         if value:  # inbound True → no extra checks
@@ -690,6 +727,13 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
     livekit_max_concurrency = serializers.IntegerField(
         write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    vapi_public_key = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
+    )
 
     class Meta:
         model = AgentDefinition
@@ -714,6 +758,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -731,6 +776,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 "The configuration snapshot is read only."
             )
         return super().to_internal_value(data)
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     @primary_required
     @transaction.atomic
@@ -756,3 +807,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             )
         data.pop("livekit_api_secret", None)
         return data
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)

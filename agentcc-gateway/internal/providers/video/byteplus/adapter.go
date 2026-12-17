@@ -158,7 +158,7 @@ func (a *Adapter) Poll(ctx context.Context, ref video.ProviderRef) (video.Observ
 	if e != nil {
 		return video.Observation{}, e
 	}
-	obs, e := task.observation()
+	obs, e := task.observation(a.cfg.Provider.APIKey)
 	if e != nil {
 		return obs, e
 	}
@@ -255,7 +255,7 @@ func (a *Adapter) Fetch(ctx context.Context, ref video.ProviderRef, idx int) (io
 	if meta.ContentType == "" {
 		meta.ContentType = resp.Header.Get("Content-Type")
 	}
-	return &downloadBody{ReadCloser: resp.Body, cancel: cancel, left: a.maxDownloadBytes}, meta, nil
+	return &downloadBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, left: a.maxDownloadBytes}, meta, nil
 }
 func (a *Adapter) countDownload(id string, idx int) error {
 	if !validID(id) {
@@ -289,6 +289,7 @@ func (a *Adapter) DownloadAttempts(id string, idx int) int {
 
 type downloadBody struct {
 	io.ReadCloser
+	ctx    context.Context
 	cancel context.CancelFunc
 	left   int64
 }
@@ -303,6 +304,9 @@ func (b *downloadBody) Read(p []byte) (int, error) {
 		if n > 0 {
 			return 0, fmt.Errorf("video output exceeds byte cap")
 		}
+		if e == io.EOF && b.ctx != nil && b.ctx.Err() != nil {
+			return 0, b.ctx.Err()
+		}
 		return 0, e
 	}
 	if int64(len(p)) > b.left {
@@ -310,6 +314,9 @@ func (b *downloadBody) Read(p []byte) (int, error) {
 	}
 	n, e := b.ReadCloser.Read(p)
 	b.left -= int64(n)
+	if e == io.EOF && b.ctx != nil && b.ctx.Err() != nil {
+		return n, b.ctx.Err()
+	}
 	return n, e
 }
 func (b *downloadBody) Close() error { b.cancel(); return b.ReadCloser.Close() }

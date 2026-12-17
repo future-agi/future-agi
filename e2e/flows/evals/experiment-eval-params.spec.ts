@@ -38,16 +38,16 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
 
   // 1. Upload dataset
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  await page.getByRole('button', { name: /^new dataset$/i }).first().click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploaded = page.waitForResponse(
     (r) => new URL(r.url()).pathname === UPLOAD && r.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const uploadResp = await uploaded;
   expect(uploadResp.status()).toBe(200);
   const datasetId: string = (await uploadResp.json()).result.dataset_id;
@@ -92,8 +92,8 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   await page.getByRole('button', { name: 'Next', exact: true }).click();
 
   // Step 3: Evaluation — add word_count_in_range with min_words=1, max_words=30
-  await expect(page.getByRole('button', { name: 'Add Evaluations', exact: true }).first()).toBeVisible({ timeout: UI_READY });
-  await page.getByRole('button', { name: 'Add Evaluations', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: /^Add evaluations$/i }).first()).toBeVisible({ timeout: UI_READY });
+  await page.getByRole('button', { name: /^Add evaluations$/i }).first().click();
   await page.getByPlaceholder('Search evaluations...', { exact: true }).fill('word_count_in_range');
   const wizRow = page.getByRole('row').filter({ has: page.getByText('word_count_in_range', { exact: true }) });
   await wizRow.getByRole('button', { name: 'Add', exact: true }).click();
@@ -168,8 +168,8 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   // 4. Open Experiment Detail page and add a second word_count_in_range via Manage Evals drawer
   await page.goto(`/dashboard/develop/${datasetId}?tab=experiments`, { waitUntil: 'domcontentloaded' });
   await page.getByText(expName, { exact: true }).first().click();
-  await expect(page.getByRole('button', { name: 'Add Evaluations', exact: true }).first()).toBeVisible({ timeout: UI_READY });
-  await page.getByRole('button', { name: 'Add Evaluations', exact: true }).first().click();
+  await expect(page.getByRole('button', { name: /^Add evaluations$/i }).first()).toBeVisible({ timeout: UI_READY });
+  await page.getByRole('button', { name: /^Add evaluations$/i }).first().click();
 
   const headerAdd = page.getByText(/^(?:Evals \(\d+\)|\d+ of \d+ selected)$/).locator('..')
     .getByRole('button', { name: 'Add', exact: true });

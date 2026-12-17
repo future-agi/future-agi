@@ -1,0 +1,84 @@
+# Optional Omega gateway overlay for the Standalone self-host install.
+# Never included in the default 3-container stack.
+#
+# Usage (builds the gateway from services/omega-gateway unless OMEGA_GATEWAY_IMAGE is set):
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.omega.standalone.yml --profile omega up -d
+#
+# See deploy/README.md ("Omega gateway (--profile omega, optional)") for the
+# image, the key and policy files it mounts, and what this release does not
+# ship yet.
+
+services:
+  app:
+    environment:
+      # Auto-wire standalone nginx to the omega-gateway sidecar when this overlay is active.
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-http://omega-gateway:8088}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
+
+  omega-gateway:
+    # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
+    # Compose builds the gateway from this checkout's services/omega-gateway and
+    # tags it futureagi/omega-gateway:local; set OMEGA_GATEWAY_IMAGE to run an
+    # image you can pull instead (deploy/README.md). Paths are relative to the
+    # repository root, the directory of the first -f file.
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    build:
+      context: ./services/omega-gateway
+      dockerfile: Dockerfile
+    profiles: ["omega"]
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:${OMEGA_GATEWAY_PORT:-8088}:8088"
+      - "127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}:8089"
+    environment:
+      OMEGA_GATEWAY_MODE: ${OMEGA_GATEWAY_MODE:-local-container}
+      HOST: "0.0.0.0"
+      PORT: "8088"
+      OMEGA_GATEWAY_BASE_PATH: /omega/api
+      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,app}
+      OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
+      OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://app:8000/accounts/omega/session-exchange/}
+      OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
+      OMEGA_ASSERTION_ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
+      OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: ${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}
+      OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}}
+      OMEGA_CONSOLE_PORT: "8089"
+      OMEGA_ASSERTION_JWKS_FILE: /etc/omega-gateway/jwks.json
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-gateway/host-events-secrets.json
+      OMEGA_GATEWAY_ROUTE_POLICY_FILE: /etc/omega-gateway/route-policy.json
+      OMEGA_CONSOLE_STATIC_DIR: /srv/omega-console
+    # In local-container mode the gateway does not start without these files.
+    # The container is read_only, so they are mounted read-only from the host;
+    # the host paths are set in .env (deploy/README.md).
+    volumes:
+      - ${OMEGA_ASSERTION_JWKS_FILE:?set OMEGA_ASSERTION_JWKS_FILE to the Omega issuer JWKS file}:/etc/omega-gateway/jwks.json:ro
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-gateway/host-events-secrets.json:ro
+      - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?set OMEGA_GATEWAY_ROUTE_POLICY_FILE to the gateway route policy file}:/etc/omega-gateway/route-policy.json:ro
+      - ${OMEGA_CONSOLE_STATIC_DIR:?set OMEGA_CONSOLE_STATIC_DIR to the built Omega Console directory}:/srv/omega-console:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8088/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1"
+    restart: unless-stopped

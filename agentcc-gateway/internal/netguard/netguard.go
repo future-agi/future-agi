@@ -36,14 +36,17 @@ const (
 
 var (
 	forbiddenNets = mustParseCIDRs(
-		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
+		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+		// Discard-only (RFC 6666).
+		"100::/64",
 		// ::/8 holds ::, deprecated IPv4-compatible (::/96), IPv4-translated
 		// SIIT (::ffff:0:0/96), local-use NAT64 (64:ff9b:1::/48), and the rest
 		// of the zero block. ::1 matches loopbackNets first, IPv4-mapped
 		// ::ffff:0.0.0.0/96 is unmapped by net.IP.To4, and well-known NAT64
 		// (64:ff9b::/96) is unwrapped before this list runs.
 		"::/8", "fe80::/10", "ff00::/8",
-		"100.100.100.200/32", "fd00:ec2::/32", "fd00:c1::a9fe:a9fe/128", "fd20:ce::254/128",
+		"100.100.100.200/32", "192.0.0.192/32", "fd00:ec2::/32", "fd00:c1::a9fe:a9fe/128",
+		"fd20:ce::254/128",
 		"168.63.129.16/32",
 		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
 		// network, so the address it reaches cannot be told.
@@ -176,6 +179,14 @@ func DialContext(d net.Dialer, allowPrivate bool) func(ctx context.Context, netw
 		return check(address, allowPrivate)
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		// Fail closed on cloud metadata hostnames before any DNS lookup so
+		// neither DNS exfiltration nor a poisoned resolver can reach them.
+		if host, _, splitErr := net.SplitHostPort(address); splitErr == nil && IsMetadataHost(host) {
+			blocked := &BlockedError{Class: Forbidden}
+			slog.Warn("refused an outbound connection",
+				"address", address, "host", host, "class", blocked.Class)
+			return nil, &refusedError{blocked}
+		}
 		conn, err := d.DialContext(ctx, network, address)
 		var blocked *BlockedError
 		if errors.As(err, &blocked) {

@@ -8,7 +8,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
   SUB_GOAL_SUBJECT_KIND,
+  SUB_GOAL_VERDICT,
   findMatchingSubGoal,
+  resolveSubGoalVerdict,
   subGoalKey,
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
@@ -185,12 +187,15 @@ export function mapCallRow(row, evalColumns = []) {
       trialIndex: trial.trial_index,
       callId: trial.call_id,
       outcome: trial.outcome,
+      subGoalResults: trial.sub_goal_results ?? [],
     })),
     cause: row?.cause ?? null,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
     conversationBranch: row?.conversation_branch ?? null,
     persona: row?.persona || row?.customer_name || null,
+    personaAttribution:
+      row?.persona_attribution ?? row?.call_metadata?.persona_attribution ?? null,
     personaDetails: row?.persona_details ?? {
       name: row?.persona || row?.customer_name || null,
       voice: null,
@@ -434,12 +439,31 @@ export function scenarioEvaluation(evaluation) {
 }
 
 // Each sub-goal over the trials: failed if any trial failed it, passed if all
-// that judged it passed.
-function scenarioSubGoals(trialRows) {
+// that judged it passed. With more than one trial, each also carries `trials`:
+// how many met it, failed it and ran it, and which trials failed it.
+export function scenarioSubGoals(trialRows) {
   const byGoal = new Map();
-  trialRows.forEach((row) =>
+  const tally = new Map();
+  trialRows.forEach((row, position) =>
     (row.sub_goal_results ?? []).forEach((goal) => {
       const key = subGoalKey(goal);
+      const count = tally.get(key) ?? {
+        met: 0,
+        failed: 0,
+        total: 0,
+        failedIn: [],
+      };
+      const verdict = resolveSubGoalVerdict({
+        verdict: goal.verdict,
+        passed: goal.passed,
+      });
+      count.total += 1;
+      if (verdict === SUB_GOAL_VERDICT.PASSED) count.met += 1;
+      if (verdict === SUB_GOAL_VERDICT.FAILED) {
+        count.failed += 1;
+        count.failedIn.push(row.trial_index ?? position + 1);
+      }
+      tally.set(key, count);
       const seen = byGoal.get(key);
       if (!seen) {
         byGoal.set(key, { ...goal });
@@ -459,7 +483,11 @@ function scenarioSubGoals(trialRows) {
       }
     }),
   );
-  return [...byGoal.values()];
+  if (trialRows.length < 2) return [...byGoal.values()];
+  return [...byGoal.entries()].map(([key, goal]) => ({
+    ...goal,
+    trials: tally.get(key),
+  }));
 }
 
 /**
@@ -497,6 +525,9 @@ export function toScenarioRows(data) {
         trial_index: trial.trial_index,
         call_id: trial.call_execution_id,
         outcome: trial.outcome,
+        // The trial's own sub-goals, for the row's trial chips.
+        sub_goal_results:
+          calls.get(trial.call_execution_id)?.sub_goal_results ?? [],
       })),
       cause: scenario.cause ?? null,
       ...scenarioScores(scenario, trials, calls),
@@ -587,23 +618,42 @@ export function runCallsQueryOptions(executionId, opts = {}) {
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
   const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
+  const queryOptions = runCallsQueryOptions(executionId, listOpts);
   const query = useQuery({
-    ...runCallsQueryOptions(executionId, listOpts),
+    ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
     enabled: !!executionId && enabled,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    // If clearing a filter restores a cached unfiltered page that predates a
+    // newer active/scoring header snapshot, keep polling until it catches up.
+    refetchInterval: (q) => {
+      if (
+        ACTIVE_EXECUTION_STATUSES.has(q.state.data?.execution?.status) ||
+        q.state.data?.summary?.scoring?.pending > 0
+      ) {
+        return 3000;
+      }
+      if (wholeRun) {
+        const header = queryClient.getQueryData(runSummaryKey(executionId));
+        if (
+          header?.requestedAt != null &&
+          q.state.data?.requestedAt != null &&
+          header.requestedAt > q.state.data.requestedAt &&
+          (ACTIVE_EXECUTION_STATUSES.has(header?.execution?.status) ||
+            header?.summary?.scoring?.pending > 0)
+        ) {
+          return 3000;
+        }
+      }
+      return false;
+    },
   });
 
   const data = query.data;
   const { dataUpdatedAt, isPlaceholderData } = query;
-  const queryClient = useQueryClient();
-  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
     // A page kept on screen while the next loads answers the query before
     // this one, whose counts may not be the whole run's.
@@ -612,19 +662,44 @@ export function useRunCalls(executionId, opts = {}) {
     const key = runSummaryKey(executionId);
     const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt) {
+      // Clearing a filter within staleTime can restore an older cached
+      // unfiltered page that says completed while the header knows the run is
+      // still active or scoring; refetch that page so the header can settle.
+      if (
+        wholeRun &&
+        header.requestedAt > data.requestedAt &&
+        (ACTIVE_EXECUTION_STATUSES.has(header.execution?.status) ||
+          header.summary?.scoring?.pending > 0) &&
+        !ACTIVE_EXECUTION_STATUSES.has(data.execution?.status) &&
+        !(data.summary?.scoring?.pending > 0)
+      ) {
+        queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
+      }
       return;
+    }
     if (!wholeRun) {
       // A search or filter counts only the calls it matches, so the header
       // reads the run itself. It reads again when this page saw what it
-      // hasn't: the run in another state, or calls still scoring.
+      // hasn't: the run in another state, or calls still scoring. Also
+      // invalidate any active whole-run table query in case the table owns the
+      // header cache (making the header's own query disabled).
       if (
         header &&
         (data.execution.status !== header.execution?.status ||
           (data.summary?.scoring?.pending > 0 &&
             !(header.summary?.scoring?.pending > 0)))
-      )
+      ) {
         queryClient.invalidateQueries({ queryKey: key });
+        queryClient.invalidateQueries({
+          queryKey: ["simulation-run-results-v3", executionId],
+          predicate: (q) =>
+            countsWholeRun({
+              search: q.queryKey[4],
+              filters: q.queryKey[5],
+            }),
+        });
+      }
       return;
     }
     queryClient.setQueryData(
@@ -645,6 +720,7 @@ export function useRunCalls(executionId, opts = {}) {
     executionId,
     isPlaceholderData,
     queryClient,
+    queryOptions.queryKey,
     wholeRun,
   ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =

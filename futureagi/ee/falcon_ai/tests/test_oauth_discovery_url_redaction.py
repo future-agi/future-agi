@@ -237,8 +237,10 @@ class TestAuthenticateViewOAuthDiscoveryRedaction:
     ):
         server_url = "https://alice:s3cr3t@mcp.example.com:8443/mcp"
         connector = self._connector(user, workspace, server_url)
+        requested_urls: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
+            requested_urls.append(str(request.url))
             if failure_kind == "connect_error":
                 raise httpx.ConnectError(
                     f"dial failed for {server_url}", request=request
@@ -259,8 +261,14 @@ class TestAuthenticateViewOAuthDiscoveryRedaction:
 
         assert response.status_code == 502
         body = response.content.decode()
-        assert "https://mcp.example.com:8443" in body
+        assert "OAuth setup failed" in body
+        assert any(
+            url.startswith("https://mcp.example.com:8443/") for url in requested_urls
+        )
+        if failure_kind == "connect_error":
+            assert "https://mcp.example.com:8443" in str(oauth_log.mock_calls)
         for marker in ("alice", "s3cr3t", "@"):
             assert marker not in body
+            assert all(marker not in url for url in requested_urls)
             assert marker not in str(oauth_log.mock_calls)
             assert marker not in str(view_log.mock_calls)

@@ -1,7 +1,9 @@
+from functools import partial
+
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
-from django.contrib.auth.forms import AdminPasswordChangeForm
+from django.contrib.auth.forms import AdminPasswordChangeForm, UserChangeForm
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -22,12 +24,106 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
+from tfc.constants.levels import Level
 
 from .models import (
     Organization,
     OrgApiKey,
     User,
 )
+
+LAST_USABLE_OWNER_REFUSAL = (
+    "Cannot deactivate or delete the last active Owner of an organization "
+    "({orgs}): its system API keys would have no usable Owner."
+)
+SYSTEM_KEY_NO_OWNER_REFUSAL = (
+    "Cannot enable a system API key for an organization that has no active Owner."
+)
+
+
+def _organization_has_usable_owner(
+    organization, *, exclude_user_ids: set | None = None
+) -> bool:
+    """Return True when ``organization`` has at least one active Owner account."""
+    if organization is None:
+        return False
+    excluded = exclude_user_ids or set()
+    owner_q = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    if (
+        OrganizationMembership.all_objects.filter(
+            owner_q,
+            organization=organization,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .exclude(user_id__in=excluded)
+        .exists()
+    ):
+        return True
+
+    # Legacy accounts without any membership row in this organization.
+    member_user_ids = OrganizationMembership.all_objects.filter(
+        organization=organization
+    ).values_list("user_id", flat=True)
+    return (
+        User.objects.filter(
+            organization=organization,
+            organization_role="Owner",
+            is_active=True,
+        )
+        .exclude(pk__in=member_user_ids)
+        .exclude(pk__in=excluded)
+        .exists()
+    )
+
+
+def _orgs_losing_last_usable_owner(users) -> list[Organization]:
+    """Return organizations that would have no active Owner if ``users`` were deactivated/deleted."""
+    user_list = list(users)
+    if not user_list:
+        return []
+    user_ids = {u.pk for u in user_list if u.pk is not None}
+    if not user_ids:
+        return []
+    owner_q = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    org_ids = set(
+        OrganizationMembership.all_objects.filter(
+            owner_q,
+            user_id__in=user_ids,
+            is_active=True,
+            deleted=False,
+        ).values_list("organization_id", flat=True)
+    )
+    for u in user_list:
+        if u.organization_id and u.organization_role == "Owner":
+            org_ids.add(u.organization_id)
+    if not org_ids:
+        return []
+    affected: list[Organization] = []
+    for org in Organization.objects.filter(pk__in=org_ids).order_by("name"):
+        if not _organization_has_usable_owner(org, exclude_user_ids=user_ids):
+            affected.append(org)
+    return affected
+
+
+class CustomUserAdminChangeForm(UserChangeForm):
+    """Refuses deactivating an organization's last active Owner."""
+
+    def clean(self):
+        cleaned_data = super().clean() or {}
+        if (
+            self.instance.pk
+            and self.instance.is_active
+            and cleaned_data.get("is_active") is False
+        ):
+            orgs = _orgs_losing_last_usable_owner([self.instance])
+            if orgs:
+                names = ", ".join(org.name for org in orgs)
+                raise forms.ValidationError(
+                    LAST_USABLE_OWNER_REFUSAL.format(orgs=names)
+                )
+        return cleaned_data
 
 
 @admin.register(Organization)
@@ -70,6 +166,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
+    form = CustomUserAdminChangeForm
     list_display = [
         "email",
         "name",
@@ -155,6 +252,20 @@ class CustomUserAdmin(UserAdmin):
 
     change_password_form = _PasswordOnlyAdminChangeForm
 
+    def delete_model(self, request, obj):
+        orgs = _orgs_losing_last_usable_owner([obj])
+        if orgs:
+            names = ", ".join(org.name for org in orgs)
+            raise PermissionDenied(LAST_USABLE_OWNER_REFUSAL.format(orgs=names))
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        orgs = _orgs_losing_last_usable_owner(queryset)
+        if orgs:
+            names = ", ".join(org.name for org in orgs)
+            raise PermissionDenied(LAST_USABLE_OWNER_REFUSAL.format(orgs=names))
+        super().delete_queryset(request, queryset)
+
     def save_model(self, request, obj, form, change):
         if change and not obj.is_active:
             # Unticking "active" on an account that is on records staff as
@@ -203,6 +314,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request).select_related("organization", "created_by")
         )
+
+    # Workspaces are deactivated or soft-deleted rather than removed from the
+    # admin, so child datasets, evaluations, and usage rows are not cascaded.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(WorkspaceMembership)
@@ -257,12 +378,34 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         ("Metadata", {"fields": ("id",)}),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for field_name in ("user", "organization"):
+                if field_name not in fields:
+                    fields.append(field_name)
+        return fields
+
     def get_queryset(self, request):
         return (
             super()
             .get_queryset(request)
             .select_related("user", "organization", "invited_by")
         )
+
+    def save_model(self, request, obj, form, change):
+        if change and "is_active" in form.changed_data and not obj.is_active:
+            from django.db import transaction
+
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=obj.user_id,
+                    workspace__organization_id=obj.organization_id,
+                    is_active=True,
+                ).update(is_active=False)
+            return
+        super().save_model(request, obj, form, change)
 
 
 DELETED_WHILE_OPEN = (
@@ -275,13 +418,23 @@ class OrgApiKeyAdminForm(forms.ModelForm):
 
     class Meta:
         model = OrgApiKey
-        fields = "__all__"
+        exclude = ("secret_key", "secret_key_hash", "secret_key_hint")
 
     def clean(self):
-        cleaned_data = super().clean()
+        cleaned_data = super().clean() or {}
         deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
         if self.instance.pk and deleted.exists():
             raise forms.ValidationError(DELETED_WHILE_OPEN)
+        key_type = cleaned_data.get("type")
+        enabled = cleaned_data.get("enabled")
+        organization = cleaned_data.get("organization")
+        if (
+            key_type == "system"
+            and enabled
+            and organization is not None
+            and not _organization_has_usable_owner(organization)
+        ):
+            raise forms.ValidationError(SYSTEM_KEY_NO_OWNER_REFUSAL)
         return cleaned_data
 
 
@@ -299,16 +452,26 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
+    readonly_fields = ["id", "api_key", "masked_secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("api_key", "secret_key")}),
+        ("Keys", {"fields": ("api_key", "masked_secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
+
+    @admin.display(description="Secret key")
+    def masked_secret_key(self, obj):
+        from model_hub.models.api_key import mask_key
+
+        if getattr(obj, "secret_key_hint", None):
+            return obj.secret_key_hint
+        if obj.secret_key:
+            return mask_key(obj.secret_key)
+        return "****"
 
     def get_queryset(self, request):
         return (
@@ -348,6 +511,18 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             ]
             if changed:
                 obj.save(update_fields=[*changed, "updated_at"])
+
+    def delete_queryset(self, request, queryset):
+        from accounts.key_cache import publish_key_revocation
+
+        with transaction.atomic():
+            pairs = list(queryset.values_list("api_key", "secret_key"))
+            super().delete_queryset(request, queryset)
+            for api_key, secret_key in pairs:
+                if api_key:
+                    transaction.on_commit(
+                        partial(publish_key_revocation, api_key, secret_key)
+                    )
 
     def response_change(self, request, obj):
         # A save refused above leaves only its error message: no "changed

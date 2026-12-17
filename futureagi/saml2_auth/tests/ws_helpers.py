@@ -6,6 +6,7 @@ import sys
 import types
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import quote
 
 try:
     from channels.testing import WebsocketCommunicator
@@ -46,14 +47,21 @@ def _load_asgi_application() -> Any:
         return application
 
 
-async def graph_socket(token: str) -> WebsocketCommunicator:
-    """Connect to the real graph route through ``tfc.asgi.application``."""
+async def connect_socket(token: str) -> WebsocketCommunicator:
+    """Connect to the real ``/ws/connect/`` route through ``tfc.asgi.application``."""
 
     application = _load_asgi_application()
-    communicator = WebsocketCommunicator(application, f"/ws/graphs/?token={token}")
+    communicator = WebsocketCommunicator(
+        application,
+        "/ws/connect/",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
+    )
     connected, detail = await communicator.connect()
-    assert connected, f"graph websocket was rejected: {detail!r}"
+    assert connected, f"connect websocket was rejected: {detail!r}"
     return communicator
+
+
+graph_socket = connect_socket
 
 
 async def receive_close_code(

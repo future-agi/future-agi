@@ -5,6 +5,7 @@ preview what the extractor produces on a few units before a full run."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from ee.agenthub.insights import agent as insight_agent
 from ee.agenthub.insights.facets import clean_attributes, extract, included, lens_for
@@ -79,12 +80,36 @@ def preview(
     instructions: str,
     attributes: list[dict],
     unit_ids: list[str],
+    since: datetime | None = None,
+    until: datetime | None = None,
     spend: Spend | None = None,
+    engine: dict | None = None,
+    read_options: dict | None = None,
 ) -> list[dict]:
-    loaded = load_units(unit, project_id, unit_ids[:3])
+    """``engine`` is the engine the preview runs on (the server's choice for a
+    simulation run); without it, the agent when one is configured. A unit that
+    could not be read is not previewed."""
+    loaded = load_units(
+        unit,
+        project_id,
+        unit_ids[:3],
+        since=since,
+        until=until,
+        **(read_options or {}),
+    )
+    loaded = {
+        key: text
+        for key, text in loaded.items()
+        if not (getattr(text, "metrics", None) or {}).get("unreadable")
+    }
     attributes = clean_attributes(attributes)
     spend = spend if spend is not None else Spend()
-    if insight_agent.enabled():
+    on_agent = (
+        insight_agent.is_omega(engine)
+        if engine is not None
+        else insight_agent.enabled()
+    )
+    if on_agent:
         context = insight_agent.run_context(
             {
                 "lens": lens_key,

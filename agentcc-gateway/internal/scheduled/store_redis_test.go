@@ -36,6 +36,17 @@ type memLease struct {
 	expires time.Time
 }
 
+func (s *memLeaseStore) GetForOrg(id, orgID string) (*ScheduledJob, error) {
+	j, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if j.OrgID != orgID {
+		return nil, ErrJobNotFound
+	}
+	return j, nil
+}
+
 func newMemLeaseStore(maxPendingJobs int) *memLeaseStore {
 	if maxPendingJobs <= 0 {
 		maxPendingJobs = 1000

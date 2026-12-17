@@ -82,6 +82,8 @@ bin/e2e test flows/error-feed/  # Slack alert creation, delivery, and management
 E2E_RECORD_VIDEO=1 bin/e2e test flows/error-feed/  # save browser recordings in test-results
 ```
 
+Set `E2E_GRANIAN_WORKERS` / `E2E_GRANIAN_THREADS` (default 2 / 2) before `bin/e2e up` to tune the API's Granian workers and threads.
+
 `bin/e2e up` composes `docker-compose.distributed.yml` (the distributed topology) with `e2e/stack/docker-compose.e2e.yml`, using
 `e2e/stack/e2e.env` and the Compose project name `futureagi-e2e` (override with
 `E2E_COMPOSE_PROJECT` to keep a separate test volume). It starts an explicit service
@@ -389,8 +391,10 @@ test(
   fixture it uses now.
 - **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
   with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
-  so the test image allows Instant eval, Insights and the Turing models for its organization
-  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  so the test image allows Instant eval, Insights, the Turing models, Error Feed and Epoch
+  for its organization (`stack/backend/settings_e2e.py`); every other organization gets the
+  unlicensed answer. `lib/licensed-customer.ts` also gives `licensedScopeTest`, the
+  `lib/scope-actors.ts` test with licensed owners. The browser still starts signed out and the flow calls
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.
@@ -632,6 +636,12 @@ yourself — the `feat`-in-an-uncovered-area signal reads it, and nothing else p
 yarn coverage --base origin/<base> --title "<branch or PR title>" --body <file>
 ```
 
+CI runs the same classifier on every non-draft PR into `dev` and `main`
+(`.github/workflows/e2e-coverage.yml`). When the verdict is UNDETERMINED, the output names the
+behaviour files that caused it. The workflow re-runs on `edited`, so correcting the `E2E:` line
+in the PR body re-checks it without a push. Release-please PRs and PRs whose head is `dev` or
+`main` are skipped.
+
 ---
 
 ## Quarantine and the flake policy
@@ -691,7 +701,7 @@ passing the live-LLM filter on the command line would silently un-quarantine eve
 ## CI
 
 `.github/workflows/e2e-ci.yml` runs on PRs to and pushes on `dev`/`main`, plus merge queue entries.
-The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). On a pull
+The suite runs as several Distributed and Standalone shards (counts in [Shards](#shards) below). On a pull
 request each shard builds the images from the PR's code (tagged `:e2e-ci`) with the registry layer cache.
 On merge groups, pushes, the nightly run and dispatches, the `e2e-images` jobs build each image once
 and every shard loads it from the run's artifacts (`.github/scripts/e2e_images.py`); a shard that
@@ -804,7 +814,7 @@ not move already queued jobs; do not cancel `merge_group` runs by hand.
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
-leg (`E2E_SHARDS` in the workflow, currently 8 for Distributed; `E2E_STANDALONE_SHARDS`, currently 6
+leg (`E2E_SHARDS` in the workflow, currently 14 for Distributed; `E2E_STANDALONE_SHARDS`, currently 10
 for Standalone); it works locally too:
 
 ```bash
@@ -838,6 +848,11 @@ runners in November 2026:
   the durations file was 2,400 s short of the measured suite. With refreshed durations the plan puts
   about 1,380 test-seconds on each of eight Distributed shards. Standalone legs finished 5 to 10
   minutes before Distributed, so Standalone stays at six.
+- On 14 December the counts went from eight Distributed and six Standalone to 14 and 10 (#10251).
+  Over three queue runs each way, the slowest Distributed leg fell from 1,160-1,184 s to 906-936 s
+  and the slowest Standalone leg from 1,087-1,142 s to 736-766 s, about four and six minutes off.
+  Every leg of a run started within two minutes, so the extra legs did not wait for runners; each
+  still pays the fixed cost, about ten more legs per run.
 
 **Parity is a gate, not an assumption.** The `report` job lists the suite without `E2E_SHARD` and
 compares that with the merged results (`scripts/shard-report.mjs parity`). It fails when a listed

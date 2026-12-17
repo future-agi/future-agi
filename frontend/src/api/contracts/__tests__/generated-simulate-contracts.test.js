@@ -12,6 +12,7 @@ import {
   SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse,
   SimulateApiHarnessEnvironmentsVersionsResponse,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse,
+  SimulateTestExecutionsOptimiserAnalysisListResponse,
   SimulateV3CallExecutionDetailResponse,
   SimulateV3TestExecutionCallsResponse,
 } from "src/generated/api-contracts/api.zod";
@@ -206,6 +207,13 @@ describe("generated launch options contract", () => {
 
     expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(body)).toEqual(
       body,
+    );
+    const withMax = {
+      ...body,
+      limits: { ...body.limits, variations_per_case_max: 6 },
+    };
+    expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(withMax)).toEqual(
+      withMax,
     );
   });
 });
@@ -410,4 +418,29 @@ describe("generated design review approve body", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("generated optimiser analysis response contract", () => {
+  it("parses the no-analysis response with null result.response", () => {
+    const payload = {
+      status: true,
+      result: { response: null, status: "completed" },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
+
+  it("parses a populated analysis response", () => {
+    const payload = {
+      status: true,
+      result: {
+        response: { summary: { notes: "ok" } },
+        status: "completed",
+      },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
 });

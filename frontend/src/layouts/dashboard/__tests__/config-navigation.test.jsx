@@ -20,7 +20,10 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
 
 let queryClient;
 afterEach(() => {
@@ -46,7 +49,7 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
 
 function simulateItems(capabilities) {
   const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "Simulate").items;
+  return result.current.find((s) => s.subheader === "Environments").items;
 }
 
 function simulateTitles(capabilities) {
@@ -62,6 +65,13 @@ describe("Simulate menu", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
     axios.get.mockReset();
+  });
+
+  it("labels the section Environments, not the retired Simulate name", () => {
+    const { result } = renderNavigation(WITH_EPOCHS);
+    const subheaders = result.current.map((s) => s.subheader);
+    expect(subheaders).toContain("Environments");
+    expect(subheaders).not.toContain("Simulate");
   });
 
   it("keeps Evals in Build and places Metrics directly above Dashboards in Observe", () => {
@@ -187,15 +197,16 @@ describe("Simulate menu", () => {
     await waitFor(() => expect(titles()).not.toContain("Metrics"));
   });
 
-  it("shows only Environment to an org restricted to Environments", () => {
+  it("shows only Environments and RL training to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles()).toEqual(["Environment"]);
+    expect(simulateTitles()).toEqual(["Environments", "RL training"]);
   });
 
-  it("lists Epochs right after Environment, opening the Epochs page", () => {
+  it("lists Epochs right after Environments, opening the Epochs page", () => {
     expect(simulateTitles(WITH_EPOCHS)).toEqual([
-      "Environment",
+      "Environments",
       "Epochs",
+      "RL training",
       "Scenarios",
       "Run Simulation",
     ]);
@@ -207,7 +218,11 @@ describe("Simulate menu", () => {
 
   it("shows Epochs to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
+    expect(simulateTitles(WITH_EPOCHS)).toEqual([
+      "Environments",
+      "Epochs",
+      "RL training",
+    ]);
   });
 
   it.each([
@@ -222,7 +237,8 @@ describe("Simulate menu", () => {
     (flag) => {
       authState.user.restrict_simulate_to_environments = flag;
       expect(simulateTitles()).toEqual([
-        "Environment",
+        "Environments",
+        "RL training",
         "Scenarios",
         "Run Simulation",
       ]);

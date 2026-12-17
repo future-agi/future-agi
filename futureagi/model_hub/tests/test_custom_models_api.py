@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from rest_framework import status
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
@@ -141,8 +141,11 @@ class CustomModelsAPITestCase(APITestCase):
 
     def setUp(self):
         """Set up for each test method."""
-        self.client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
         self._model_volume_patcher = patch(
             "model_hub.views.custom_model.get_model_volume", return_value=(0, 0)
         )
@@ -154,6 +157,7 @@ class CustomModelsAPITestCase(APITestCase):
 
     def tearDown(self):
         """Clean up workspace context after each test."""
+        self.client.stop_workspace_injection()
         self._model_volume_patcher.stop()
         clear_workspace_context()
 
@@ -474,7 +478,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
                 "output_token_cost": 0,
                 "config_json": {
                     "key": "sk-local",
-                    "api_base": "http://llm.internal:8000/v1",
+                    "api_base": "https://llm.example.test/v1",
                 },
             },
             format="json",
@@ -1021,7 +1025,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "output_token_cost": 0.0,
             "config_json": {
                 "key": "not-needed",
-                "api_base": "http://localhost:8000/v1",
+                "api_base": "https://llm.example.test/v1",
             },
         }
 
@@ -1271,6 +1275,7 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,
@@ -1582,8 +1587,8 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
 
         def mutate_validation_config(model_name, api_key, provider):
             del model_name, provider
-            api_key["config_json"].pop("api_base")
-            api_key["config_json"].pop("headers")
+            api_key.pop("api_base")
+            api_key.pop("headers")
             return "ok"
 
         mock_validate.side_effect = mutate_validation_config
@@ -1769,6 +1774,7 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,

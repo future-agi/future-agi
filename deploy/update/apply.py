@@ -57,6 +57,7 @@ from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, M
 
 from . import envfile
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
+from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
 from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_directory_hash, component_tag, hash_path,
                        is_version, parse_image_ref, parse_version, read_deployment_file_list)
@@ -75,6 +76,8 @@ ROLLBACKABLE = ("succeeded",) + RESUMABLE_STATUSES + (STAGED,)
 FINISHED_STATUSES = ("succeeded", STAGED, "rolled_back")
 JOURNAL_NOTE = "an interrupted bin/update run will be recovered by the next apply or rollback"
 BACKUP_SETTING = "FUTURE_AGI_UPDATE_BACKUP_COMMAND"
+BACKUP_ATTEMPT = "FUTURE_AGI_UPDATE_BACKUP_ATTEMPT_ID"
+BACKUP_ATTESTATION = "FUTURE_AGI_UPDATE_BACKUP_ATTESTATION_FILE"
 # How long a stopped backup hook's process group gets between SIGTERM and SIGKILL.
 HOOK_STOP_GRACE_SECONDS = 5.0
 # How long Popen gets to collect the stopped hook before it is reaped directly (see _reap).
@@ -836,6 +839,9 @@ class Updater:
         timeout = self.settings.integer("FUTURE_AGI_UPDATE_BACKUP_TIMEOUT_SECONDS", 1, 86400)
         self.say(f"Running the backup hook: {argv[0]}")
         env = dict(os.environ) if self.automation_guard is None else dict(self.installation.environ)
+        # These capabilities belong only to the current manual stage, never its caller.
+        env.pop(BACKUP_ATTEMPT, None)
+        env.pop(BACKUP_ATTESTATION, None)
         env.update(context)
         if self.automation_guard is not None:
             env.update(getattr(self._automation_context, 'backup_environment', {}))
@@ -850,6 +856,22 @@ class Updater:
             raise FailedBeforeRollout(
                 f"the backup hook exited with code {result.returncode} (output above); nothing was changed")
         return {"ran": True, "command": argv[0], "seconds": round(time.monotonic() - started, 1)}
+
+    def _manual_stage_backup(self, command: Optional[str], allow_no_backup: bool,
+                             context: Dict[str, str], attempt: str) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Offer a fresh return channel; timestamp only the hook's explicit response."""
+        with tempfile.TemporaryDirectory(prefix='update-backup-') as directory:
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as response:
+                context.update({BACKUP_ATTEMPT: attempt, BACKUP_ATTESTATION: response.name})
+                backup = self._backup(command, allow_no_backup, context)
+                expected = (attempt + '\n').encode('ascii')
+                # Read the original file, not a replacement path or arbitrary hook output.
+                data = response.read(len(expected) + 1)
+                if not data:
+                    return backup, None
+                if data != expected or not backup['ran']:
+                    raise FailedBeforeRollout('invalid backup hook attestation; nothing was changed')
+                return backup, _now()
 
     # --------------------------------------------------------- shared steps --
     @staticmethod
@@ -887,7 +909,34 @@ class Updater:
                 raise UpdateError(
                     f"after the env change, service {service['service']} resolves to {service['image']}, "
                     f"not tag {want}. Something else (a compose override, or an exported variable) sets its image")
+        self._check_floating(inst, config, services)
         return config, services
+
+    def _check_floating(self, inst: Installation, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
+        """Refuse an apply while another service would run a `latest` or untagged image (floating.py).
+
+        FI_ALLOW_FLOATING_IMAGES=1 (shell or env file) turns the refusal into a
+        warning. A rollback and an automatic run only warn: a rollback restores
+        a release that already ran, and releases up to v1.66.0 ship an untagged
+        temporalio/admin-tools, so refusing would strand the stack mid-way.
+        """
+
+        floating = floating_images(config, skip={s["service"] for s in services})
+        if not floating:
+            return
+        listed = ", ".join(f"{name} ({image})" for name, image in floating)
+        record = self.active_record or {}
+        allowed = floating_allowed(getattr(inst, "environ", None), getattr(inst, "env", None))
+        if allowed or record.get("kind") != "apply" or record.get("automatic_transaction"):
+            reason = (f"{ALLOW_VARIABLE} is set" if allowed else "an automatic update only warns"
+                      if record.get("automatic_transaction") else f"a {record.get('kind') or 'rollback'} only warns")
+            self.say(f"Warning: these services run a latest or untagged image, so the registry decides what they "
+                     f"run: {listed}. {reason}")
+            return
+        raise UpdateError(
+            f"these services run a latest or untagged image, so the registry decides what they run: {listed}. "
+            f"Pin each to a release tag in your compose override or env file, or set {ALLOW_VARIABLE}=1 in the "
+            "shell or the env file to update anyway")
 
     def _pull_missing(self, config: Mapping[str, Any], services: List[Dict[str, Any]]) -> None:
         """Pull the other services' images (postgres, clickhouse, ...) that are not on this host yet.
@@ -1614,16 +1663,20 @@ class Updater:
         refreshes backup freshness/proof: it cannot restart or authorize rollout.
         """
         from datetime import datetime, timezone
-        from .orchestrator import GuardRefused
+        from .orchestrator import GuardRefused, StageConfigurationChanged
         saved = self.state.read_private('stage', staged['run_id']) if staged.get('run_id') else None
         if saved is None:
             if stage_only or not acknowledge:
                 raise GuardRefused(ReasonCode.STALE_STAGE)
             return
-        keys = ('manifest_hash', 'manifest_sha256', 'bundle_sha256', 'installation_fingerprint',
-                'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint')
-        if any(not saved.get(key) or saved[key] != binding.get(key) for key in keys):
-            raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        # Check release bytes first: configuration recovery does not explain a
+        # mismatched manifest or bundle, even if host settings changed too.
+        for key in ('manifest_hash', 'manifest_sha256', 'bundle_sha256'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        for key in ('installation_fingerprint', 'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise StageConfigurationChanged()
         if stage_only:
             return
         try:
@@ -1631,7 +1684,7 @@ class Updater:
             age = (datetime.now(timezone.utc) - created).total_seconds()
             # A manual hook without the attempt-bound attestation is explicitly
             # legacy/absent, not automatically upgraded by another successful hook.
-            proof_time = saved.get('backup_completed_at')
+            proof_time = saved.get('backup_completed_at') if saved.get('backup_proof_state') == 'verified' else None
             proof_age = None if proof_time is None else (datetime.now(timezone.utc) - datetime.strptime(
                 proof_time, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)).total_seconds()
             stale = age < 0 or age > 86400 or proof_age is None or not 0 <= proof_age <= 3600
@@ -1792,7 +1845,7 @@ class Updater:
                 roster = runtime.create(dict(backup.b['images']), previous=True)
         else:
             roster = doc.get('previous_roster')
-            require(isinstance(roster, dict) and set(roster) == {'app', 'postgres', 'clickhouse'},
+            require(isinstance(roster, dict) and set(roster) == set(backup.b['images']),
                     ReasonCode.RECOVERY_REQUIRED)
         # Restore I/O and previous-container creation may outlast discovery's
         # short verification window. Reverify the retained signed source under
@@ -1835,7 +1888,7 @@ class Updater:
                 started_at=doc['expectation']['reserved_at'], finished_at=utc(observation.facts.now).strftime('%Y-%m-%dT%H:%M:%SZ'),
                 from_version=expected.source_version, target_version=lifecycle.target.version,
                 manifest_hash=expected.target_manifest_hash, **self._identity(),
-                target_image_ids={'app': doc['previous_roster']['app']['Image']})
+                target_image_ids={s: doc['previous_roster'][s]['Image'] for s in ('app', 'code-executor') if s in doc['previous_roster']})
             ledger.checkpoint(restore_record=saved)
         path = self._automatic_receipt_locked(saved, ledger, 'restore_receipt')
         if self.state.read_journal() is not None:
@@ -2014,7 +2067,7 @@ class Updater:
                 components=self._component_records(plan['components'], None), env_changes=changes,
                 found_values={k: self.installation.env.get(k) for k in changes},
                 previous_values={k: self.installation.env.get(k) for k in changes},
-                previous_images=self._snapshot_images(['app'], containers),
+                previous_images=self._snapshot_images(['app', 'code-executor'], containers),
                 automatic_transaction=True, stage='prepare', status='running')
             self.active_record = record
             self._guard('before_backup')  # reserves attempt + run + ledger BEFORE any stop
@@ -2174,17 +2227,23 @@ class Updater:
             target = plan["target_version"]
             items = plan["components"]
             services = sorted({s for item in items for s in item["services"]})
+            run_id = _run_id()
+            backup_completed_at = None
             if resumed:
                 backup = self._skip_backup(resumed, target, history)
             else:
-                backup = self._backup(backup_command, allow_no_backup, {
+                context = {
                     "FUTURE_AGI_UPDATE_ROOT": str(self.installation.root),
                     "FUTURE_AGI_UPDATE_MODE": self.installation.mode,
                     "FUTURE_AGI_UPDATE_PROJECT": self.installation.project,
                     "FUTURE_AGI_UPDATE_ENV_FILE": str(self.installation.env_file),
                     "FUTURE_AGI_UPDATE_FROM_VERSION": ",".join(plan["current_versions"]),
                     "FUTURE_AGI_UPDATE_TO_VERSION": target,
-                })
+                }
+                if stage and release_binding and self.automation_guard is None:
+                    backup, backup_completed_at = self._manual_stage_backup(backup_command, allow_no_backup, context, run_id)
+                else:
+                    backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
@@ -2195,7 +2254,7 @@ class Updater:
             record: Dict[str, Any] = {
                 "kind": "apply",
                 "started_at": _now(),
-                "run_id": _run_id(),
+                "run_id": run_id,
                 **{field: identity[field] for field in IDENTITY_FIELDS},
                 "target_version": target,
                 "from_versions": plan["current_versions"],
@@ -2221,6 +2280,8 @@ class Updater:
                                  if resumed and resumed.get('run_id') else None)
                 record['stage_binding'] = (saved_binding if saved_binding is not None else
                                            dict(release_binding, created_at=_now(), backup_proof_state='legacy_absent'))
+                if backup_completed_at is not None:
+                    record['stage_binding'].update(backup_completed_at=backup_completed_at, backup_proof_state='verified')
             if resumed:
                 record["resumes"] = resumed.get("_path")
             digests = {item["component"]: item["target_digest"] for item in items}
@@ -2248,6 +2309,13 @@ class Updater:
                                  on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
             if stage:
                 self.say(self._staged_text(target, expected, path))
+                if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':
+                    self.say(f"Notice: no verified backup completion was recorded for this stage. "
+                             f"Plain `{self._command('apply')}` will refuse this stage as stale. "
+                             f"To finish with backup proof, drop this stage and run "
+                             f"`{self._command('apply --stage')}` with a backup hook that attests completion. "
+                             f"To finish this stage without proof, run "
+                             f"`{self._command('apply --acknowledge-stale-stage')}`.")
             else:
                 self.say(f"Updated to {target}. Receipt: {path}")
             return path

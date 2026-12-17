@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://height-api.xyz",
+    "sha256": "8b1a464e8db37d54f1490aa937b0635141a20fa010d95f1e73f37449ae605173"
+  },
+  "tools": [
+    {
+      "name": "list_height_tasks",
+      "title": "List Height height tasks",
+      "description": "Retrieve a paginated list of height tasks from Height.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum height tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_height_task",
+      "title": "Get Height height task",
+      "description": "Fetch full details for one Height height task by height_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/{height_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "height_task_id": {
+            "type": "string",
+            "description": "Height height task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "height_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_height_task",
+      "title": "Create Height height task",
+      "description": "Create a new height task record in Height.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Parent list UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "Task status slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "name",
+          "list_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_height_task",
+      "title": "Update Height height task",
+      "description": "Update fields on an existing Height height task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tasks/{height_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "height_task_id": {
+            "type": "string",
+            "description": "Height height task identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Parent list UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "Task status slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "height_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_height_task",
+      "title": "Delete Height height task",
+      "description": "Permanently delete a height task from Height.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tasks/{height_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "height_task_id": {
+            "type": "string",
+            "description": "Height height task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "height_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_height_lists",
+      "title": "List Height height lists",
+      "description": "Retrieve a paginated list of height lists from Height.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum height lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_height_list",
+      "title": "Get Height height list",
+      "description": "Fetch full details for one Height height list by height_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/lists/{height_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "height_list_id": {
+            "type": "string",
+            "description": "Height height list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "height_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_height_list",
+      "title": "Create Height height list",
+      "description": "Create a new height list record in Height.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "List name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "list or smartlist"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "name",
+          "list_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_height_list",
+      "title": "Update Height height list",
+      "description": "Update fields on an existing Height height list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/lists/{height_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "height_list_id": {
+            "type": "string",
+            "description": "Height height list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "List name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "list or smartlist"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "height_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_field_templates",
+      "title": "List Height field templates",
+      "description": "Retrieve a paginated list of field templates from Height.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fieldTemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum field templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_field_template",
+      "title": "Get Height field template",
+      "description": "Fetch full details for one Height field template by field_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fieldTemplates/{field_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_template_id": {
+            "type": "string",
+            "description": "Height field template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "field_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_field_template",
+      "title": "Create Height field template",
+      "description": "Create a new field template record in Height.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fieldTemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom attribute name"
+          },
+          "type": {
+            "type": "string",
+            "description": "select, text, or date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_field_template",
+      "title": "Update Height field template",
+      "description": "Update fields on an existing Height field template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fieldTemplates/{field_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_template_id": {
+            "type": "string",
+            "description": "Height field template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom attribute name"
+          },
+          "type": {
+            "type": "string",
+            "description": "select, text, or date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "field_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_task_activities",
+      "title": "List Height task activities",
+      "description": "Retrieve a paginated list of task activities from Height.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum task activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_task_activity",
+      "title": "Get Height task activity",
+      "description": "Fetch full details for one Height task activity by task_activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/activities/{task_activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_activity_id": {
+            "type": "string",
+            "description": "Height task activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "task_activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_task_activity",
+      "title": "Create Height task activity",
+      "description": "Create a new task activity record in Height.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task UUID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Comment markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "task_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_height_tasks",
+      "title": "Batch move Height tasks",
+      "description": "Move or update status on multiple Height tasks in one operation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tasks/move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_ids": {
+            "type": "array",
+            "description": "Task UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "target_list_id": {
+            "type": "string",
+            "description": "Destination list UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "task_ids",
+          "target_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_height_workspace",
+      "title": "Search Height tasks",
+      "description": "Run structured filter queries over Height tasks and attributes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "string",
+            "description": "JSON filter expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.height.app",
+        "required": [
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

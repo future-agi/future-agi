@@ -15,7 +15,10 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
+import PropTypes from "prop-types";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { LoadingScreen } from "src/components/loading-screen";
 import React, {
@@ -26,6 +29,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
@@ -56,6 +60,10 @@ import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
+import FewShotExamplesEditor, {
+  mergeFewShotPayload,
+  partitionFewShotItems,
+} from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -68,6 +76,10 @@ import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
+import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
+import TypedEvalDetail from "../types/TypedEvalDetail";
+import { hasTypedDetail } from "../types/typedViews";
+import AgreementTab from "../alignment/AgreementTab";
 import BulkDeleteDialog from "./BulkDeleteDialog";
 import { EVAL_TAGS } from "../constant";
 import CustomTagInput from "./CustomTagInput";
@@ -100,11 +112,57 @@ import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerCon
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import AllowNaSwitch from "src/sections/common/EvalPicker/AllowNaSwitch";
+import { allowNaApplies } from "src/sections/common/EvalPicker/allowNaModel";
+import { isDecisionModel as isDecisionJudgeModel } from "src/sections/common/DecisionJudges/decisionModels";
 
 const ERROR_LOCALIZER_LOCKED_TOOLTIP =
   "Error Localization isn't enabled for this workspace.";
 
+const NO_MEDIA_MATCH = {
+  matches: false,
+  addListener: () => {},
+  removeListener: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: () => false,
+};
+const matchMediaOrWide = (query) =>
+  (typeof window !== "undefined" && window.matchMedia?.(query)) ||
+  NO_MEDIA_MATCH;
+
+// On a phone the eval form and the Test pane stack in one column, each at the
+// full page width (the page scrolls); from sm up they sit side by side in the
+// resizable split.
+const DetailsSplit = ({ stacked, leftPanel, rightPanel, ...splitProps }) =>
+  stacked ? (
+    <Box
+      data-layout="phone-stack"
+      sx={{ display: "flex", flexDirection: "column", gap: 3, pb: 2 }}
+    >
+      {leftPanel}
+      {rightPanel}
+    </Box>
+  ) : (
+    <ResizablePanels
+      {...splitProps}
+      leftPanel={leftPanel}
+      rightPanel={rightPanel}
+    />
+  );
+
+DetailsSplit.propTypes = {
+  stacked: PropTypes.bool.isRequired,
+  leftPanel: PropTypes.node.isRequired,
+  rightPanel: PropTypes.node.isRequired,
+};
+
 const EvalDetailPage = () => {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"), {
+    defaultMatches: false,
+    matchMedia: matchMediaOrWide,
+  });
   const { evalId } = useParams();
   const navigate = useNavigate();
   const { role } = useAuthContext();
@@ -152,6 +210,7 @@ const EvalDetailPage = () => {
   const [jevMapping, setJevMapping] = useState({});
   const [outputType, setOutputType] = useState("pass_fail");
   const [passThreshold, setPassThreshold] = useState(0.5);
+  const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
@@ -165,6 +224,7 @@ const EvalDetailPage = () => {
   const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
+  const [inlineFewShotExamples, setInlineFewShotExamples] = useState([]);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -252,6 +312,7 @@ const EvalDetailPage = () => {
 
   // Track dirty state
   const [isDirty, setIsDirty] = useState(false);
+  useEvalDrawerDirty(isDirty);
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
   // When true, suppress auto-dirty marking because we're programmatically
@@ -365,7 +426,12 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    setFewShotExamples(nextForm.fewShotExamples);
+    const { datasets: dsExamples, inlineExamples } = partitionFewShotItems(
+      nextForm.fewShotExamples || [],
+    );
+    setFewShotExamples(dsExamples);
+    setInlineFewShotExamples(inlineExamples);
+    setAllowNa(Boolean(nextForm.allowNa));
   }, []);
 
   useEffect(() => {
@@ -491,6 +557,9 @@ const EvalDetailPage = () => {
       }
 
       const nextForm = deriveEvalFormStateFromVersion(versionToLoad, evalData);
+      Object.assign(nextForm, {
+        allowNa: Boolean(config.allow_na ?? evalData?.config?.allow_na),
+      });
       applyFormState(nextForm);
       if (version?.activated) {
         baselineFormStateRef.current = nextForm;
@@ -567,7 +636,17 @@ const EvalDetailPage = () => {
         return;
       }
       const isCustom = evalData.owner !== "system";
-      const urlVersion = searchParams.get("v");
+      // During an in-place navigation to another eval under React Router v7
+      // BrowserRouter (which updates location in a transition), searchParams
+      // can briefly hold the outgoing eval's ?v= while window.location has
+      // already moved to the new eval's URL.
+      const windowHasCurrentEval =
+        typeof window !== "undefined" &&
+        evalId &&
+        window.location.pathname.endsWith(`/${evalId}`);
+      const urlVersion = windowHasCurrentEval
+        ? new URLSearchParams(window.location.search).get("v")
+        : searchParams.get("v");
       if (urlVersion && !initialLoadDone.current) {
         if (!versionsData) return;
         const match = (versionsData?.versions || []).find(
@@ -622,7 +701,15 @@ const EvalDetailPage = () => {
   const evalType = viewingVersion
     ? resolveVersionEvalType(viewingVersion, evalData)
     : evalData?.eval_type || "llm";
+  const showTypedDetail = isTypedEvalType(evalType) && hasTypedDetail(evalType);
+  const agreementTabs = AgreementTab.ready ? ["agreement"] : [];
   const isSystemEval = evalData?.owner === "system";
+  const allowNaShown = allowNaApplies({
+    evalType,
+    isSystemEval,
+    decisionModel: isDecisionJudgeModel(model) ? model : null,
+    supportsNa: evalData?.supports_na,
+  });
 
   const hasDataInjection =
     evalType === "agent" &&
@@ -640,11 +727,17 @@ const EvalDetailPage = () => {
     !isComposite &&
     !hasTemplateVariable;
 
-  const variableTooltip = !instructions?.trim()
-    ? "Instructions are required"
-    : needsTemplateVariable
-      ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
-      : "";
+  // A code eval has no Instructions field: its hint is about the code.
+  const variableTooltip =
+    evalType === "code"
+      ? !code?.trim()
+        ? "Code is required"
+        : ""
+      : !instructions?.trim()
+        ? "Instructions are required"
+        : needsTemplateVariable
+          ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
+          : "";
 
   const updateComposite = useUpdateCompositeEval(evalId);
 
@@ -726,7 +819,14 @@ const EvalDetailPage = () => {
       templateVars = matches.map((m) => m.replace(/\{\{|\}\}/g, "").trim());
     }
     return [...new Set([...requiredKeys, ...templateVars])];
-  }, [instructions, evalData, evalType, isComposite, compositeDetail]);
+  }, [
+    instructions,
+    templateFormat,
+    evalData,
+    evalType,
+    isComposite,
+    compositeDetail,
+  ]);
 
   // The existing mapping/editor props retain their legacy names on the wire.
   const isJevModel = isDecisionModel(model);
@@ -836,7 +936,10 @@ const EvalDetailPage = () => {
         contextOptions,
         errorLocalizerEnabled,
         messages,
-        fewShotExamples,
+        fewShotExamples: mergeFewShotPayload(
+          fewShotExamples,
+          inlineFewShotExamples,
+        ),
       };
       // Update the template first
       const payload = {
@@ -844,6 +947,7 @@ const EvalDetailPage = () => {
           errorLocalizerAvailable,
           agentEvalLocked,
         }),
+        allow_na: allowNaShown ? allowNa : undefined,
         description: description || null,
         tags: tagsToSave,
       };
@@ -879,7 +983,11 @@ const EvalDetailPage = () => {
         error_localizer_enabled: errorLocalizerActive,
         template_format: templateFormat,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
+        few_shot_examples:
+          evalType === "llm"
+            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+            : undefined,
+        allow_na: allowNaShown ? allowNa : undefined,
       };
       const newVersion = await createVersion.mutateAsync({
         config_snapshot: configSnapshot,
@@ -946,6 +1054,9 @@ const EvalDetailPage = () => {
     jevMapping,
     messages,
     fewShotExamples,
+    inlineFewShotExamples,
+    allowNa,
+    allowNaShown,
     updateEval,
     createVersion,
     enqueueSnackbar,
@@ -1043,11 +1154,22 @@ const EvalDetailPage = () => {
         const baselineFormState =
           baselineFormStateRef.current || deriveEvalFormStateFromRow(evalData);
         const buildFlags = { errorLocalizerAvailable, agentEvalLocked };
+        const effectiveFewShot =
+          evalType === "llm"
+            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
+            : fewShotExamples;
         const diffPayload = diffEvalUpdatePayload(
           buildEvalUpdatePayload(baselineFormState, buildFlags),
-          buildEvalUpdatePayload(currentFormState, buildFlags),
+          buildEvalUpdatePayload(
+            { ...currentFormState, fewShotExamples: effectiveFewShot },
+            buildFlags,
+          ),
           evalType,
         );
+        const savedCfg = evalData?.config || {};
+        if (allowNaShown && allowNa !== Boolean(savedCfg.allow_na)) {
+          diffPayload.allow_na = allowNa;
+        }
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
         stopViewingVersion();
@@ -1107,6 +1229,9 @@ const EvalDetailPage = () => {
     contextOptions,
     messages,
     fewShotExamples,
+    inlineFewShotExamples,
+    allowNa,
+    allowNaShown,
     updateEval,
     updateComposite,
     handleTestResult,
@@ -1207,8 +1332,15 @@ const EvalDetailPage = () => {
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <Breadcrumbs>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            ...(isPhone && { minWidth: 0, flexWrap: "wrap", rowGap: 0.5 }),
+          }}
+        >
+          <Breadcrumbs sx={isPhone ? { minWidth: 0 } : undefined}>
             <Link
               underline="hover"
               color="text.secondary"
@@ -1217,7 +1349,11 @@ const EvalDetailPage = () => {
             >
               Evals List
             </Link>
-            <Typography color="text.primary" fontWeight={600}>
+            <Typography
+              color="text.primary"
+              fontWeight={600}
+              sx={isPhone ? { overflowWrap: "anywhere" } : undefined}
+            >
               {evalData.name}
             </Typography>
           </Breadcrumbs>
@@ -1377,24 +1513,39 @@ const EvalDetailPage = () => {
         onChange={handleTabChange}
         sx={{ mb: 1.5, flexShrink: 0, width: "fit-content" }}
       >
-        {(evalType === "code" || isComposite
-          ? ["details", "usage"]
-          : ["details", "usage", "feedback", "ground_truth"]
+        {(evalType === "code" || isComposite || isTypedEvalType(evalType)
+          ? ["details", "usage", ...agreementTabs]
+          : ["details", "usage", "feedback", "ground_truth", ...agreementTabs]
         ).map((tab) => {
           const labels = {
             details: "Eval Details",
             usage: "Usage",
             feedback: "Feedback",
             ground_truth: "Ground Truth",
+            agreement: "Agreement",
           };
           return <Tab key={tab} value={tab} label={labels[tab]} />;
         })}
       </SegmentedTabs>
 
+      {/* ═══ W7: a typed eval's own Details ═══ */}
+      {activeTab === "details" && showTypedDetail && (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <TypedEvalDetail
+            evalType={evalType}
+            templateId={evalId}
+            evalData={evalData}
+          />
+        </Box>
+      )}
+
       {/* ═══ Eval Details Tab — playground layout ═══ */}
-      {activeTab === "details" && (
-        <Box sx={{ flex: 1, minHeight: 0 }}>
-          <ResizablePanels
+      {activeTab === "details" && !showTypedDetail && (
+        <Box
+          sx={{ flex: 1, minHeight: 0, ...(isPhone && { overflowY: "auto" }) }}
+        >
+          <DetailsSplit
+            stacked={isPhone}
             initialLeftWidth={55}
             minLeftWidth={35}
             maxLeftWidth={75}
@@ -1406,7 +1557,7 @@ const EvalDetailPage = () => {
                   flexDirection: "column",
                   gap: 2.5,
                   px: 0.5,
-                  pr: 2,
+                  pr: isPhone ? 0.5 : 2,
                   py: 0.5,
                   height: "100%",
                   // System evals: show not-allowed cursor on all disabled MUI inputs
@@ -1618,6 +1769,17 @@ const EvalDetailPage = () => {
                       }}
                       disabled={isSystemEval}
                     />
+                    {!isJevModel && (
+                      <FewShotExamplesEditor
+                        examples={inlineFewShotExamples}
+                        outputType={outputType}
+                        disabled={isSystemEval}
+                        onChange={(v) => {
+                          setInlineFewShotExamples(v);
+                          markDirty();
+                        }}
+                      />
+                    )}
                   </>
                 )}
 
@@ -1728,6 +1890,16 @@ const EvalDetailPage = () => {
                       categoryLocked={true}
                     />
                   ))}
+
+                {allowNaShown && !isComposite && (
+                  <AllowNaSwitch
+                    checked={allowNa}
+                    onChange={(v) => {
+                      setAllowNa(v);
+                      markDirty();
+                    }}
+                  />
+                )}
 
                 {errorLocalizerAvailable &&
                   !isComposite &&
@@ -1935,8 +2107,8 @@ const EvalDetailPage = () => {
             rightPanel={
               <Box
                 sx={{
-                  pl: 2,
-                  height: "100%",
+                  pl: isPhone ? 0 : 2,
+                  height: isPhone ? "auto" : "100%",
                   display: "flex",
                   flexDirection: "column",
                 }}
@@ -2182,6 +2354,13 @@ const EvalDetailPage = () => {
       {activeTab === "feedback" && (
         <Box sx={{ flex: 1, minHeight: 0 }}>
           <EvalFeedbackTab templateId={evalId} />
+        </Box>
+      )}
+
+      {/* ═══ W7: Agreement Tab ═══ */}
+      {activeTab === "agreement" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <AgreementTab templateId={evalId} evalData={evalData} />
         </Box>
       )}
 

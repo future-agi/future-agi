@@ -12,7 +12,7 @@ import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { useAuthContext } from "src/auth/hooks";
-import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
+import { adoptRefreshCookie, setSession } from "src/auth/context/jwt/utils";
 
 import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
@@ -51,6 +51,7 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import {
   useDeploymentMode,
@@ -86,7 +87,23 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = safeInAppPath(searchParams.get("returnTo"));
+  // Only apply OSS treatment on a confirmed "oss" response; a failed
+  // deployment-info read falls back to the full login (social/SSO shown).
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
+  const showSocial = !(modeConfirmed && isOSS);
+  const requireWorkEmail = modeConfirmed && isCloud;
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
+  const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
+    isOSS,
+  });
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
@@ -114,12 +131,6 @@ export default function JwtLoginView() {
     localStorage.removeItem("redirectUrl");
     navigateAfterSignIn(returnTo || postLoginPath);
   };
-
-  // Only apply OSS treatment on a confirmed "oss" response; a failed
-  // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isCloud, isSuccess: modeConfirmed } = useDeploymentMode();
-  const showSocial = !(modeConfirmed && isOSS);
-  const requireWorkEmail = modeConfirmed && isCloud;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -316,7 +327,8 @@ export default function JwtLoginView() {
         // User was removed from their org — redirect to org-removed page
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
-          if (response.data.refresh) setRefreshToken(response.data.refresh);
+          // The API keeps the refresh token in its HttpOnly cookie.
+          if (!response.data.refresh) adoptRefreshCookie();
           // This sign-in's account is read on the next page load; an id the
           // tab kept from an earlier account must not name it until then.
           sessionStorage.removeItem(SS_KEY_USER_ID);
@@ -603,21 +615,31 @@ export default function JwtLoginView() {
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
   const noAccount = errorMsg === NO_ACCOUNT;
-  const showPasskey = showSocial && browserSupportsWebAuthn();
-  // Google and GitHub go when a Marketplace refusal is held; the rest fill
-  // the row.
-  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  const showPasskey = browserSupportsWebAuthn();
+  const showSso = showSocial;
+  const showGoogle = showSocialSignIn && oauthProviders.google;
+  const showGithub = showSocialSignIn && oauthProviders.github;
+  // Google and GitHub go when unconfigured or a Marketplace refusal is held;
+  // the remaining providers fill the row. On OSS/self-hosted installs where
+  // social sign-in is off, passkey sign-in still stays available whenever the
+  // browser supports WebAuthn.
+  const providerCount =
+    (showGoogle ? 1 : 0) +
+    (showGithub ? 1 : 0) +
+    (showSso ? 1 : 0) +
+    (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
-  const renderProviders = showSocial && (
+  const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
-        {showSocialSignIn && (
+        {showGoogle && (
           <Provider
             icon={Ic.google(16)}
             label="Google"
@@ -628,7 +650,7 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("google")}
           />
         )}
-        {showSocialSignIn && (
+        {showGithub && (
           <Provider
             icon={Ic.github(16)}
             label="GitHub"
@@ -639,14 +661,16 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("github")}
           />
         )}
-        <Provider
-          icon={Ic.sso(16)}
-          label="SSO"
-          ariaLabel="Continue with SSO/SAML"
-          last={lastUsed === "sso"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={handleSsoLogin}
-        />
+        {showSso && (
+          <Provider
+            icon={Ic.sso(16)}
+            label="SSO"
+            ariaLabel="Continue with SSO/SAML"
+            last={lastUsed === "sso"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={handleSsoLogin}
+          />
+        )}
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}
@@ -776,11 +800,15 @@ export default function JwtLoginView() {
         autoComplete="email"
         error={
           noAccount ? (
-            <>
-              No account found with this email. Please{" "}
-              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-              to create one.
-            </>
+            selfHostedSignupClosed ? (
+              "No account found with this email. Ask your workspace admin for an invite."
+            ) : (
+              <>
+                No account found with this email. Please{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+                to create one.
+              </>
+            )
           ) : undefined
         }
       />
@@ -809,14 +837,19 @@ export default function JwtLoginView() {
       <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
         Log in
       </Button>
-      {!marketplaceRefusal && (
-        <p className="sg-foot">
-          New to Future AGI?{" "}
-          <LinkBtn to={paths.auth.jwt.register + search}>
-            Create an account
-          </LinkBtn>
-        </p>
-      )}
+      {!marketplaceRefusal &&
+        (selfHostedSignupClosed ? (
+          <p className="sg-foot">
+            Need an account? Ask your workspace admin for an invite.
+          </p>
+        ) : (
+          <p className="sg-foot">
+            New to Future AGI?{" "}
+            <LinkBtn to={paths.auth.jwt.register + search}>
+              Create an account
+            </LinkBtn>
+          </p>
+        ))}
     </>
   );
 

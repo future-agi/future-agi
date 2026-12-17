@@ -57,6 +57,7 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
     # Use the actual local subprocess executor, not a mocked evaluator result.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
     try:
         with monkeypatch.context() as old_install:
@@ -80,7 +81,9 @@ def test_map_upgrade_preserves_catalog_and_repeat_seed_is_idempotent(
         }
         assert after[187]["id"] == before[187]["id"]
         assert after[187]["config"] == next(
-            item["config"] for item in definitions if item["eval_id"] == 187
+            seeder._yaml_to_template_fields(item)["config"]
+            for item in definitions
+            if item["eval_id"] == 187
         )
         assert cache.get("system_evals_version") == seeder.SYSTEM_EVALS_VERSION
         new_code = after[187]["config"]["code"]
@@ -150,7 +153,10 @@ def test_retrieval_params_reach_an_installed_catalog(monkeypatch):
         after = _rows()
         assert set(after) == set(before)
         assert _other_rows(after) == _other_rows(before)
-        current = {item["eval_id"]: item["config"] for item in definitions}
+        current = {
+            item["eval_id"]: seeder._yaml_to_template_fields(item)["config"]
+            for item in definitions
+        }
         for eval_id in RETRIEVAL_PARAM_IDS:
             assert after[eval_id]["id"] == before[eval_id]["id"]
             assert after[eval_id]["config"] == current[eval_id]

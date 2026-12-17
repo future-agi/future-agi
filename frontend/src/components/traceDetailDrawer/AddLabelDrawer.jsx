@@ -5,13 +5,12 @@ import {
   Button,
   Checkbox,
   Chip,
-  Drawer,
   IconButton,
   InputAdornment,
   TextField,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import {
   useInfiniteAnnotationLabelsList,
@@ -378,15 +377,13 @@ const AddLabelDrawer = ({
   agentDefinitionId,
   onLabelsChanged,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
-        sx: { width: 480, zIndex: 20 },
+        sx: { zIndex: 20 },
       }}
       ModalProps={{
         BackdropProps: {
@@ -403,7 +400,7 @@ const AddLabelDrawer = ({
           onLabelsChanged={onLabelsChanged}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -23,7 +23,6 @@ import asyncio
 import json
 import traceback
 from functools import partial
-from itertools import chain
 from uuid import uuid4
 
 import structlog
@@ -34,7 +33,15 @@ from django.utils import timezone
 from temporalio import activity
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from evaluations.usage_step import (
+    UsageStep,
+    error_localizer_step,
+    log_unreadable_step,
+    step_event_id,
+    usage_event_id_kwargs,
+)
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -62,12 +69,49 @@ from simulate.utils.test_execution_utils import (
 )
 from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
+from tfc.logging.temporal import try_activity_info
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
 logger = structlog.get_logger(__name__)
+
+
+def _usage_run() -> tuple[str, str] | None:
+    """The call workflow run this activity is part of, or None when it cannot
+    be read.
+
+    A retry of the activity is in the run of its first attempt. A rerun a
+    person starts is a new run, also when it reuses the call's row and the
+    workflow's id. With no run to key them to, the usage events of this
+    attempt get fresh event ids and are billed.
+    """
+    try:
+        info = try_activity_info()
+        if info is None or not (info.workflow_id and info.workflow_run_id):
+            return None
+        return info.workflow_id, info.workflow_run_id
+    except Exception:  # noqa: BLE001 - fail open so step-id lookup never blocks eval billing
+        log_unreadable_step()
+        return None
+
+
+def _usage_step(
+    call_execution, usage_run: tuple[str, str] | None, evaluator: tuple[str, str]
+) -> UsageStep | None:
+    """One evaluation step of a call, as its usage events are keyed: the call,
+    the call workflow run that evaluates it and what evaluates it (an
+    evaluation config, or a tool call by its place in the call). None when the
+    run is unknown; the step's events then get fresh event ids."""
+    if usage_run is None:
+        return None
+    return {
+        "evaluated": ("simulate_call", str(call_execution.id)),
+        "run": usage_run,
+        "evaluator": evaluator,
+    }
+
 
 # ============================================================================
 # EVALUATION ACTIVITIES
@@ -143,6 +187,25 @@ async def run_simulate_evaluations(
                 "scenario",
             ).aget(id=input.call_execution_id)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing evaluations for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunSimulateEvaluationsOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Update status to ANALYZING to indicate evaluation is in progress
             call_execution.status = CallExecution.CallStatus.ANALYZING
             await call_execution.asave(update_fields=["status"])
@@ -161,12 +224,14 @@ async def run_simulate_evaluations(
 
             # Run evaluations standalone (no TestExecutor)
             heartbeater.details = ("running_evaluations", input.call_execution_id)
+            usage_run = _usage_run()
 
             def run_evaluations_sync():
                 _run_evaluations_standalone(
                     call_execution,
                     eval_config_ids=input.eval_config_ids,
                     skip_existing=input.skip_existing,
+                    usage_run=usage_run,
                 )
 
             await sync_to_async(run_evaluations_sync, thread_sensitive=False)()
@@ -196,15 +261,17 @@ async def run_simulate_evaluations(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running simulate evaluations for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_evaluations_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunSimulateEvaluationsOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -831,17 +898,26 @@ def build_simulation_context_map(call_execution, agent_version):
     return ctx, subjects
 
 
-def _run_single_evaluation(eval_config, call_execution, transcript_data):
+def _run_single_evaluation(
+    eval_config, call_execution, transcript_data, usage_run=None
+):
     """
     Run a single SimulateEvalConfig evaluation.
 
     Replicates TestExecutor._run_single_simulate_evaluation() logic.
+    ``usage_run`` is the call workflow run the evaluation is part of. Its
+    usage event is keyed to the call, that run and the config, so an
+    evaluation the activity runs again after a retry is billed once. So is
+    the localization of each error localization task it makes (the playground
+    task run_eval_func makes and the call's own task), each keyed to that
+    step and its task source.
     """
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Cell, Column
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
     from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
     from simulate.models import Scenarios
+    from simulate.models.scenarios import run_test_scenario_scope
 
     try:
         close_old_connections()
@@ -852,13 +928,24 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         mapping = effective_simulation_mapping(eval_template, eval_config.mapping or {})
 
         # Get scenario column order
-        scenario_ids = call_execution.test_execution.scenario_ids
+        scenario_ids = call_execution.test_execution.scenario_ids or []
         scenario_column_order_qs = (
-            Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            Scenarios.objects.filter(
+                run_test_scenario_scope(call_execution.test_execution.run_test),
+                id__in=scenario_ids,
+                deleted=False,
+            )
             .select_related("dataset")
             .values_list("dataset__column_order", flat=True)
+            if scenario_ids
+            else ()
         )
-        scenario_column_order_list = list(chain.from_iterable(scenario_column_order_qs))
+        scenario_column_order_list = [
+            col
+            for order in scenario_column_order_qs
+            if isinstance(order, (list, tuple))
+            for col in order
+        ]
 
         # Get agent_version with fallback
         # Prefer test_execution.agent_definition, fallback to run_test.agent_definition
@@ -908,8 +995,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
-        metadata = call_execution.call_metadata
-        row_id = metadata.get("row_id") if metadata else None
+        metadata = call_execution.call_metadata or {}
+        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -930,14 +1017,23 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         ]
         scenario_by_dataset = {}
         if dataset_ids:
-            for scn in Scenarios.objects.filter(dataset_id__in=dataset_ids):
+            for scn in Scenarios.objects.filter(
+                run_test_scenario_scope(call_execution.test_execution.run_test),
+                dataset_id__in=dataset_ids,
+            ):
                 scenario_by_dataset[scn.dataset_id] = scn
 
         # Pre-fetch test scenario names (used in mismatch error messages)
-        test_scenarios = list(
-            Scenarios.objects.filter(id__in=scenario_ids, deleted=False).values_list(
-                "name", flat=True
+        test_scenarios = (
+            list(
+                Scenarios.objects.filter(
+                    run_test_scenario_scope(call_execution.test_execution.run_test),
+                    id__in=scenario_ids,
+                    deleted=False,
+                ).values_list("name", flat=True)
             )
+            if scenario_ids
+            else []
         )
         test_scenarios_str = (
             ", ".join(test_scenarios) if test_scenarios else "unknown scenarios"
@@ -1097,18 +1193,24 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         source = eval_source(call_execution.test_execution_id)
         # A fix's check run counts what its evals bill, and nobody reads its localizer.
         check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
+        usage_step = _usage_step(
+            call_execution,
+            usage_run,
+            ("simulate_eval_config", str(eval_config.id)),
+        )
         eval_result = run_eval_func(
             config=config,
             mappings=updated_mapping,
             template=eval_template,
             org=organization,
             model=eval_config.model,
-            kb_id=eval_config.kb_id,
+            kb_id=resolve_eval_config_kb_id(eval_config),
             error_localizer=eval_config.error_localizer and not check_run,
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
             call_context=_call_context,
             on_billed=partial(accrue_run_eval_cost, call_execution.test_execution_id),
+            usage_step=usage_step,
         )
 
         if isinstance(eval_result, str):
@@ -1159,6 +1261,9 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                         mapping=updated_mapping,
                         eval_explanation=eval_reason,
                         log_id=None,
+                        usage_event_id=step_event_id(
+                            error_localizer_step(usage_step, "simulate")
+                        ),
                     )
                 except Exception as e:
                     logger.error(
@@ -1313,7 +1418,7 @@ def _check_eval_completion(call_execution, eval_config_ids=None, run_test=None):
 
 
 def _run_evaluations_standalone(
-    call_execution, eval_config_ids=None, skip_existing=False
+    call_execution, eval_config_ids=None, skip_existing=False, usage_run=None
 ):
     """
     Standalone evaluation orchestrator — replaces TestExecutor._run_simulate_evaluations().
@@ -1324,6 +1429,8 @@ def _run_evaluations_standalone(
     With ``skip_existing`` on, a config that already holds a sealed verdict
     is neither re-graded nor rewritten, mirroring
     ``TestExecutor._run_simulate_evaluations``'s guard.
+    ``usage_run`` is the call workflow run the evaluations are part of; each
+    evaluation's usage event is keyed to it.
     """
     from simulate.models import SimulateEvalConfig, TestExecution
 
@@ -1426,7 +1533,12 @@ def _run_evaluations_standalone(
                     TestExecution.ExecutionStatus.CANCELLED,
                     TestExecution.ExecutionStatus.CANCELLING,
                 ]:
-                    _run_single_evaluation(eval_config, call_execution, transcript_data)
+                    _run_single_evaluation(
+                        eval_config,
+                        call_execution,
+                        transcript_data,
+                        usage_run=usage_run,
+                    )
                     logger.info(
                         f"Successfully ran evaluation {eval_config.name} ({eval_config.id}) "
                         f"on call execution {call_execution.id}"
@@ -1458,8 +1570,12 @@ def _run_evaluations_standalone(
             )
         except Exception:
             pass
-        logger.error(f"Error in _run_evaluations_standalone: {str(e)}")
-        traceback.print_exc()
+        logger.error(
+            "simulate_evaluations_standalone_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
 
 # ============================================================================
@@ -1522,14 +1638,36 @@ async def run_tool_call_evaluation(
                 )
                 return RunToolCallEvaluationOutput(success=True)
 
+            try:
+                from ee.voice.services.result_verification import (
+                    verify_stored_call_result_for_eval,
+                )
+            except ImportError:
+                unverified_reason = None
+            else:
+                unverified_reason = verify_stored_call_result_for_eval(call_execution)
+            if unverified_reason is not None:
+                activity.logger.warning(
+                    "Refusing tool evaluation for unverified call %s: %s",
+                    input.call_execution_id,
+                    unverified_reason,
+                )
+                return RunToolCallEvaluationOutput(
+                    success=False,
+                    error=unverified_reason,
+                )
+
             # Run tool evaluation in sync context
             heartbeater.details = (
                 "running_tool_evaluation",
                 input.call_execution_id,
             )
+            usage_run = _usage_run()
 
             def run_tool_eval_sync():
-                _run_tool_evaluation_standalone(call_execution, test_execution)
+                _run_tool_evaluation_standalone(
+                    call_execution, test_execution, usage_run=usage_run
+                )
 
             await sync_to_async(run_tool_eval_sync, thread_sensitive=False)()
 
@@ -1554,15 +1692,17 @@ async def run_tool_call_evaluation(
             )
 
         except Exception as e:
-            activity.logger.error(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
-            )
-            activity.logger.exception(
-                f"Error running tool call evaluation for call execution {input.call_execution_id}: {str(e)}"
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            logger.error(
+                "simulate_tool_call_evaluation_activity_failed",
+                call_execution_id=str(input.call_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
             )
             return RunToolCallEvaluationOutput(
                 success=False,
-                error=str(e),
+                error=failed_evaluation_reason(e),
             )
 
         finally:
@@ -1581,9 +1721,11 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
 
     from simulate.models.test_execution import CallTranscript
 
-    artifact = client_raw_data.get("artifact", {})
-    messages = artifact.get("messages", [])
-    if not messages:
+    artifact = client_raw_data.get("artifact")
+    if not isinstance(artifact, dict):
+        return
+    messages = artifact.get("messages") or []
+    if not isinstance(messages, list) or not messages:
         return
 
     transcript_records = []
@@ -1627,19 +1769,44 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
             )
 
     if transcript_records:
-        await CallTranscript.objects.abulk_create(transcript_records)
-        activity.logger.info(
-            f"Injected {len(transcript_records)} tool call transcript(s) "
-            f"for call_id={call.id}"
+        tool_roles = (
+            CallTranscript.SpeakerRole.TOOL_CALLS,
+            CallTranscript.SpeakerRole.TOOL_CALL_RESULT,
         )
 
+        def persist_tool_calls() -> bool:
+            with transaction.atomic():
+                # Take the same CallExecution row lock as VapiService persist()
+                # so enrichment retries replace tool-call rows once.
+                locked = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(pk=call.pk)
+                    .values_list("pk", flat=True)
+                )
+                if not locked:
+                    return False
+                CallTranscript.objects.filter(
+                    call_execution_id=call.pk,
+                    speaker_role__in=tool_roles,
+                ).delete()
+                CallTranscript.objects.bulk_create(transcript_records)
+                return True
 
-def _run_tool_evaluation_standalone(call_execution, test_execution):
+        if await sync_to_async(persist_tool_calls)():
+            activity.logger.info(
+                f"Injected {len(transcript_records)} tool call transcript(s) "
+                f"for call_id={call.id}"
+            )
+
+
+def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=None):
     """
     Standalone tool evaluation — replaces TestExecutor._run_tool_evaluation().
 
     Uses customer_call_id already set on CallExecution by fetch_client_call_data (Phase 5).
     Does NOT call find_client_call_id again.
+    ``usage_run`` is the call workflow run the evaluation is part of; each
+    tool call's usage event is keyed to the call, that run and the tool call.
     """
     try:
         from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
@@ -1866,9 +2033,12 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    f"Error initializing tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_call_init_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
         if new_tool_columns:
             append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
@@ -1911,7 +2081,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(
                     organization=organization,
@@ -2011,9 +2181,17 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
                     )
                     actual_cost = max(0.0, cost_after - cost_before)
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                    step_id = step_event_id(
+                        _usage_step(
+                            call_execution,
+                            usage_run,
+                            ("simulate_tool_evaluation", str(idx)),
+                        )
+                    )
 
                     emit(
                         UsageEvent(
+                            **usage_event_id_kwargs(step_id),
                             org_id=str(organization.id),
                             event_type=api_call_type,
                             amount=credits,

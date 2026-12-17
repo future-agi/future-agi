@@ -367,10 +367,9 @@ PY_JWT = (
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}"
     r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
-GO_PRIVATE_KEY = r"-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----"
-# Same texts: 'ws+ X? ws*' equals 'ws+ (X ws*)?', and no two quantifiers
-# share one whitespace run.
-PY_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP)\s*)?PRIVATE\s+KEY-----"
+GO_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----"
+# Go and Python share the same linear private_key pattern.
+PY_PRIVATE_KEY = GO_PRIVATE_KEY
 GO_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:a|an)?\s*(?:evil|unrestricted|unfiltered)"
@@ -380,7 +379,7 @@ PY_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:an?\s*)?(?:evil|unrestricted|unfiltered)"
 )
-SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT, GO_PRIVATE_KEY: PY_PRIVATE_KEY}
+SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT}
 INJECTION_LINEAR_COPIES = {GO_PRETEND: PY_PRETEND}
 # prompt_boundary is eval-only (no Go copy). Under re.search, '-{3}' finds every
 # text '-{3,}' finds, without retrying each run length from each start.
@@ -542,9 +541,19 @@ def test_injection_patterns_match_the_gateway():
     """Shared categories equal injection.go, except the documented linear copies."""
     gateway = {}
     body = _go_body("injection/injection.go", "defaultDetectors")
+    # defaultDetectors declares named []string slices and passes them to compileAll(...).
+    slices = {
+        m.group(1): re.findall(r"`([^`]*)`", m.group(2))
+        for m in re.finditer(r"(\w+)\s*:=\s*\[\]string\{(.*?)\n\s*\}", body, re.S)
+    }
     for block in body.split("category:")[1:]:
         name = re.match(r'\s*"([a-z_]+)"', block).group(1)
-        gateway[name] = re.findall(r"`([^`]*)`", block)
+        inline = re.findall(r"`([^`]*)`", block)
+        if inline:
+            gateway[name] = inline
+        else:
+            ref = re.search(r"compileAll\((\w+)\)", block)
+            gateway[name] = slices.get(ref.group(1), []) if ref else []
     ours = functions._INJECTION_PATTERNS
     assert set(ours) - set(gateway) == {"prompt_boundary"}
     assert set(gateway) - set(ours) == {"encoding_bypass", "structured_role_injection"}
@@ -605,6 +614,7 @@ def _run_restricted_fallback(monkeypatch, settings, name, text, detect_types):
     # some code that plain exec accepts, such as names with a leading underscore.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
     code = yaml.safe_load((YAML_DIR / f"{name}.yaml").read_text())["config"]["code"]
     return functions.custom_code_eval(code, text=text, detect_types=detect_types)

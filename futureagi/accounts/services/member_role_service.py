@@ -9,10 +9,14 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
-from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
 
@@ -135,11 +139,18 @@ def update_member_role(
     workspace_id: Optional[UUID] = None,
     workspace_access: Optional[list[dict]] = None,
     workspace_access_provided: bool = False,
+    require_active_membership: bool = False,
+    min_actor_level: int | None = None,
 ) -> dict[str, Any]:
     """Apply an org-level and/or workspace-level role update for a target user.
 
     ``workspace_access_provided`` distinguishes "key omitted" from "key sent
     empty"; the DRF serializer defaults to ``[]`` so the caller has to tell us.
+
+    ``min_actor_level`` is for a caller that admits only actors at that
+    organization level and, below Owner, only targets below the actor (the
+    assistant's workspace grant). Both are read again under the locks, so a
+    demotion or promotion committed meanwhile refuses the update.
 
     Returns a ``changes`` dict for audit log + response.
     """
@@ -156,6 +167,9 @@ def update_member_role(
     ):
         raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
 
+    workspace_access = _strip_stale_invite_workspace_ids(
+        workspace_access, organization, target_user_id
+    )
     _validate_workspace_access_in_org(workspace_access, organization)
     if ws_level is not None and workspace_id is not None:
         _validate_workspace_in_org(workspace_id, organization)
@@ -186,6 +200,7 @@ def update_member_role(
             lock_invites=org_level is not None,
             lock_seats=bool(workspace_access)
             or workspace_access_provided
+            or (org_level is not None and org_level < Level.ADMIN)
             or (ws_level is not None and workspace_id is not None),
         )
         if not locked_state.active_by_id.get(actor.pk):
@@ -209,6 +224,10 @@ def update_member_role(
         if target_row is None or target_row.deleted:
             raise MemberRoleUpdateError("MEMBER_NOT_IN_ORG")
         target_membership.refresh_from_db(fields=["level", "role", "is_active"])
+        # The Members page can edit a pending invitation. A workspace grant
+        # to an existing member needs an active row even if an invite exists.
+        if require_active_membership and not target_membership.is_active:
+            raise MemberRoleUpdateError("MEMBER_DEACTIVATED_ROLE_UPDATE")
         if not target_membership.is_active and not _has_pending_invite(
             organization, target_user_id
         ):
@@ -216,6 +235,17 @@ def update_member_role(
 
         actor_membership = get_org_membership(actor, organization=organization)
         actor_level = actor_membership.level_or_legacy if actor_membership else 0
+        if min_actor_level is not None:
+            locked_actor_level = locked_org_level(
+                actor, organization, locked_state.org_memberships
+            )
+            if locked_actor_level < min_actor_level:
+                raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
+            if (
+                locked_actor_level < Level.OWNER
+                and target_membership.level_or_legacy >= locked_actor_level
+            ):
+                raise MemberRoleUpdateError("UNAUTHORIZED_ACCESS", status_code=403)
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,
@@ -246,14 +276,67 @@ def update_member_role(
 
 
 def _has_pending_invite(organization: Organization, target_user_id: UUID) -> bool:
-    target_user = User.objects.filter(id=target_user_id).first()
-    if not target_user:
-        return False
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    ).exists()
+    return bool(_pending_invites(organization, target_user_id).exists())
+
+
+def _strip_stale_invite_workspace_ids(
+    workspace_access: list[dict] | None,
+    organization: Organization,
+    target_user_id: UUID,
+) -> list[dict] | None:
+    """Drop stale workspace ids that are still stored on the target's pending
+    invite in ``organization`` after that workspace left ``organization``.
+
+    Foreign-org workspace ids and unknown ids not already recorded on the
+    target's pending invite are kept intact so ``_validate_workspace_access_in_org``
+    still rejects them with ``WS_NOT_IN_ORG``.
+    """
+    if not workspace_access:
+        return workspace_access
+    ws_ids = [
+        str(entry["workspace_id"])
+        for entry in workspace_access
+        if entry.get("workspace_id")
+    ]
+    if not ws_ids:
+        return workspace_access
+    active_org_ids = {
+        str(ws_id)
+        for ws_id in Workspace.objects.filter(
+            id__in=ws_ids, organization=organization
+        ).values_list("id", flat=True)
+    }
+    missing_ids = [ws_id for ws_id in set(ws_ids) if ws_id not in active_org_ids]
+    if not missing_ids:
+        return workspace_access
+
+    invite_ws_ids: set[str] = set()
+    for stored_access in _pending_invites(organization, target_user_id).values_list(
+        "workspace_access", flat=True
+    ):
+        for entry in stored_access or []:
+            if isinstance(entry, dict) and entry.get("workspace_id"):
+                invite_ws_ids.add(str(entry["workspace_id"]))
+
+    candidates = [ws_id for ws_id in missing_ids if ws_id in invite_ws_ids]
+    if not candidates:
+        return workspace_access
+
+    foreign_ids = {
+        str(ws_id)
+        for ws_id in Workspace.no_workspace_objects.filter(id__in=candidates)
+        .exclude(organization=organization)
+        .values_list("id", flat=True)
+    }
+    stale_ids = {ws_id for ws_id in candidates if ws_id not in foreign_ids}
+    if not stale_ids:
+        return workspace_access
+
+    return [
+        entry
+        for entry in workspace_access
+        if not entry.get("workspace_id") or str(entry["workspace_id"]) not in stale_ids
+    ]
 
 
 def _validate_workspace_access_in_org(
@@ -283,11 +366,7 @@ def _pending_invites(organization: Organization, target_user_id: UUID):
     target_user = User.objects.filter(id=target_user_id).first()
     if not target_user:
         return OrganizationInvite.objects.none()
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    )
+    return OrganizationInvite.pending_for(target_user).filter(organization=organization)
 
 
 def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -> None:
@@ -354,27 +433,25 @@ def _check_sub_admin_level_change(
     ws_level: int | None,
     workspace_id: UUID | None,
 ) -> None:
-    """Below org Admin, nobody's organization level changes: ``org_level`` may
-    only repeat the target's current level, and that of any invite pending for
-    them. A single workspace level (``ws_level`` + ``workspace_id``) is set only
-    in a workspace the actor administers, below Workspace Admin, and never on
-    a member who is a Workspace Admin there. Anything else refuses the whole
-    request before any write.
+    """Enforce the pending-invite and sub-admin outrank rule before any write.
+
+    Pending-invite outrank rules:
+    - Owners (``Level.OWNER``) may edit any pending invite in the organization.
+    - Organization Admins (``Level.ADMIN``) may edit only targets strictly below
+      Admin and may never promote to Owner.
+    - Below Organization Admin (Workspace Admins / Members / Viewers), nobody's
+      organization level may change: ``org_level`` may only repeat both the
+      target's current membership level and every pending invite's stored level.
+      Workspace edits are restricted to workspaces the actor administers, at a
+      level strictly below Workspace Admin, and never on a peer Workspace Admin.
     """
     scope = _revocable_workspace_ids(organization, actor)
     if scope is None:
         return
 
     if org_level is not None:
-        target_user = User.objects.filter(id=target_user_id).first()
-        invite_levels = (
-            OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).values_list("level", flat=True)
-            if target_user
-            else []
+        invite_levels = _pending_invites(organization, target_user_id).values_list(
+            "level", flat=True
         )
         level_changes = target_membership.level_or_legacy != org_level or any(
             level != org_level for level in invite_levels
@@ -434,6 +511,7 @@ def _merge_invite_workspace_access(
     existing: Optional[list[dict]],
     desired: list[dict],
     revoke_scope: Optional[set[UUID]],
+    valid_org_ws_ids: set[str] | None = None,
 ) -> list[dict]:
     """The ``workspace_access`` to write onto a pending invite, honoring the
     actor's revoke scope (the same rule the active-membership revoke uses).
@@ -442,6 +520,8 @@ def _merge_invite_workspace_access(
     - otherwise the actor may only drop workspaces they administer, so existing
       invite entries for workspaces **outside** that scope (and not re-granted by
       ``desired``) are preserved rather than revoked on the invite path.
+    - When ``valid_org_ws_ids`` is supplied, stale workspace ids that are no
+      longer active in the organization are dropped from ``preserved``.
     """
     if revoke_scope is None:
         return desired
@@ -453,6 +533,7 @@ def _merge_invite_workspace_access(
         if entry.get("workspace_id")
         and str(entry["workspace_id"]) not in desired_ids
         and str(entry["workspace_id"]) not in scope_strs
+        and (valid_org_ws_ids is None or str(entry["workspace_id"]) in valid_org_ws_ids)
     ]
     return desired + preserved
 
@@ -566,6 +647,7 @@ def _apply_org_level_change(
             actor_level=actor_level,
             target_user_id=target_user_id,
             target_membership=target_membership,
+            old_level=old_level,
             new_level=new_level,
             workspace_access=workspace_access,
             workspace_access_provided=workspace_access_provided,
@@ -582,10 +664,8 @@ def _apply_org_level_change(
 
     target_user = User.objects.filter(id=target_user_id).first()
     if target_user:
-        pending_invites = OrganizationInvite.objects.filter(
-            organization=organization,
-            target_email__iexact=target_user.email,
-            status=InviteStatus.PENDING,
+        pending_invites = OrganizationInvite.pending_for(target_user).filter(
+            organization=organization
         )
         # Only the invites locked above; one created since keeps the level
         # and access its creator wrote.
@@ -610,12 +690,23 @@ def _apply_org_level_change(
             # than silently revoked on the invite path. (≤1 pending invite per
             # org+email by unique constraint, so per-row save is cheap.)
             revoke_scope = _revocable_workspace_ids(organization, actor)
+            valid_org_ws_ids = (
+                {
+                    str(ws_id)
+                    for ws_id in Workspace.objects.filter(
+                        organization=organization
+                    ).values_list("id", flat=True)
+                }
+                if revoke_scope is not None
+                else None
+            )
             for invite in pending_invites:
                 invite.level = new_level
                 invite.workspace_access = _merge_invite_workspace_access(
                     existing=invite.workspace_access,
                     desired=desired,
                     revoke_scope=revoke_scope,
+                    valid_org_ws_ids=valid_org_ws_ids,
                 )
                 invite.save(update_fields=["level", "workspace_access"])
 
@@ -727,6 +818,7 @@ def _apply_workspace_access(
     actor_level: int,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
+    old_level: int,
     new_level: int,
     workspace_access: list[dict],
     workspace_access_provided: bool,
@@ -736,10 +828,12 @@ def _apply_workspace_access(
     default_ws_level = (
         Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
     )
+    explicit_ws_ids: set = set()
     for ws_entry in workspace_access:
         ws_id = ws_entry.get("workspace_id")
         ws_level = ws_entry.get("level", default_ws_level)
         if ws_id:
+            explicit_ws_ids.add(ws_id)
             _apply_ws_level_change(
                 actor=actor,
                 actor_level=actor_level,
@@ -749,6 +843,33 @@ def _apply_workspace_access(
             )
 
     if not workspace_access_provided:
+        if old_level >= Level.ADMIN and new_level < Level.ADMIN:
+            exclude_ids = set(explicit_ws_ids)
+            if also_keep_ws_id is not None:
+                exclude_ids.add(also_keep_ws_id)
+            candidate_seats = WorkspaceMembership._base_manager.filter(
+                user_id=target_user_id,
+                workspace__organization=organization,
+                is_active=True,
+                deleted=False,
+            )
+            if exclude_ids:
+                candidate_seats = candidate_seats.exclude(workspace_id__in=exclude_ids)
+            seat_pks_to_lower = [
+                seat.pk
+                for seat in candidate_seats.only("pk", "level", "role")
+                if seat.level_or_legacy > default_ws_level
+            ]
+            if seat_pks_to_lower:
+                lowered = WorkspaceMembership._base_manager.filter(
+                    pk__in=seat_pks_to_lower
+                ).update(
+                    level=default_ws_level,
+                    role=Level.to_ws_role(default_ws_level),
+                    updated_at=timezone.now(),
+                )
+                if lowered:
+                    changes["lowered_workspaces"] = lowered
         return
 
     desired_ws_ids: set = {
@@ -826,11 +947,7 @@ def _revocable_workspace_ids(
         workspace__organization=organization,
         is_active=True,
     ).only("workspace_id", "level", "role")
-    return {
-        m.workspace_id
-        for m in memberships
-        if m.level_or_legacy >= Level.WORKSPACE_ADMIN
-    }
+    return {m.workspace_id for m in memberships if seat_admits_workspace_admin(m)}
 
 
 def _apply_ws_level_change(
@@ -842,6 +959,28 @@ def _apply_ws_level_change(
     ws_level: int,
 ) -> int | None:
     """Set one seat's level in the role edit transaction and return its old level."""
+    if actor_level < Level.ADMIN:
+        if ws_level >= Level.WORKSPACE_ADMIN:
+            raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        locked_seats = list(
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .filter(
+                workspace_id=workspace_id,
+                user_id__in=[actor.pk, target_membership.user_id],
+            )
+            .order_by("pk")
+        )
+        actor_seat = next(
+            (
+                row
+                for row in locked_seats
+                if row.user_id == actor.pk and row.is_active and not row.deleted
+            ),
+            None,
+        )
+        if actor_seat is None or not seat_admits_workspace_admin(actor_seat):
+            raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
     # get_or_create retries on the same locking queryset if another insert wins.

@@ -8,26 +8,49 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import asyncio
+import gc
 import json
 import os
 
 # Must set DJANGO_SETTINGS_MODULE before any Django or telemetry imports
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 
+
+def _asgi_telemetry_enabled() -> bool:
+    """Keep ASGI import-time telemetry off under test settings."""
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test":
+        return False
+    from django.conf import settings as django_settings
+
+    if django_settings.configured:
+        if not getattr(django_settings, "ASGI_TELEMETRY_ENABLED", True):
+            return False
+        if getattr(django_settings, "TESTING", False):
+            return False
+    return True
+
+
+def _init_asgi_telemetry() -> None:
+    """Initialize OpenTelemetry instrumentation before Django starts."""
+    if not _asgi_telemetry_enabled():
+        return
+    try:
+        from tfc.telemetry import init_telemetry, instrument_for_django
+
+        provider = init_telemetry(component="django-asgi")
+        if provider:
+            instrument_for_django()
+    except ImportError as e:
+        import logging
+
+        logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
+
+
 # OpenTelemetry instrumentation - must be initialized before Django
 # This enables distributed tracing including LLM spans
-try:
-    from tfc.telemetry import init_telemetry, instrument_for_django
+_init_asgi_telemetry()
 
-    provider = init_telemetry(component="django-asgi")
-    if provider:
-        instrument_for_django()
-except ImportError as e:
-    import logging
-
-    logging.getLogger(__name__).warning(f"Failed to initialize telemetry: {e}")
-
-import django
+import django  # noqa: E402
 
 django.setup()
 
@@ -37,7 +60,9 @@ from django.conf import settings  # noqa: E402
 # Import necessary modules AFTER setting up Django
 from django.core.asgi import get_asgi_application  # noqa: E402
 
+from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402
 from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
+from omega_hub.body_limit import HubBodyLimit  # noqa: E402
 from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
 from sockets.routing import websocket_urlpatterns  # noqa: E402
 from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402
@@ -46,7 +71,9 @@ from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
 
 # Django ASGI app for standard HTTP requests
-_django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+_django_app = HubBodyLimit(
+    SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+)
 # Granian constructs the middleware stack while importing this module, but
 # Django leaves ROOT_URLCONF lazy until the first HTTP request. Materialize the
 # complete route graph now so a newly spawned worker cannot charge broad view
@@ -54,6 +81,11 @@ _django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
 warm_http_urlconf()
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
+if not getattr(settings, "TESTING", False) and hasattr(gc, "freeze"):
+    # Exclude immortalized Django/URLconf startup objects from future cyclic GC
+    # sweeps so generation-2 collections do not stall the GIL under load.
+    gc.collect()
+    gc.freeze()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None
@@ -114,6 +146,9 @@ def _get_oauth_app():
 
             logging.getLogger(__name__).warning("MCP OAuth routes not available")
             _oauth_app = _django_app  # Fallback to Django
+        # GHSA-82w8-qh3p-5jfq: these root paths are unauthenticated, so a body over
+        # MCP_OAUTH_MAX_BODY_BYTES gets 413 before Starlette parses it.
+        _oauth_app = OAuthBodyLimit(_oauth_app)
     return _oauth_app
 
 

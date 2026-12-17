@@ -22,10 +22,15 @@ from .agent_setup import (
 )
 from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
+from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
-from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
+from .chat_simulator import (
+    ChatSimulatorAssistant,
+    ChatSimulatorSession,
+    SDKPromptChatSend,
+)
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
@@ -102,8 +107,10 @@ from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
+from .rl_training_run import RlTrainingRun
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
+from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
 from .simulation_phone_number import SimulationPhoneNumber
@@ -139,6 +146,7 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "ALKSimulateIdempotency",
     "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
@@ -188,6 +196,7 @@ __all__ = [
     "RlEvaluation",
     "RlEvaluationTrial",
     "RlSession",
+    "RlTrainingRun",
     "RunTest",
     "SimulateEvalConfig",
     "SimulateEvalConfigRemovedKeys",
@@ -205,6 +214,7 @@ __all__ = [
     "ChatMessageModel",
     "ChatSimulatorAssistant",
     "ChatSimulatorSession",
+    "SDKPromptChatSend",
     "TrialItemResult",
     "HostedHarnessArtifact",
     "HostedHarnessAttempt",
@@ -224,5 +234,6 @@ __all__ = [
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
+    "SandboxSlot",
     "SimulationRunPolicy",
 ]

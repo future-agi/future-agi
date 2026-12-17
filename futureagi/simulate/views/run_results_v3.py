@@ -13,7 +13,7 @@ from typing import Any, get_args
 
 import structlog
 from django.db.models import QuerySet
-from django.http import Http404, StreamingHttpResponse
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -24,6 +24,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.models import CallExecution, TestExecution
@@ -62,6 +66,7 @@ from simulate.serializers.call_workers_v3 import (
 )
 from simulate.serializers.harness_environment import HarnessCapabilityReportSerializer
 from simulate.serializers.harness_job import (
+    CapacityQueueSerializer,
     HarnessRunReadinessSelectionSerializer,
     RunCostSummarySerializer,
     RunStopSerializer,
@@ -533,6 +538,11 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
+    capacity_queue = CapacityQueueSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Capacity queue state and ordinal position while waiting for a sandbox; null otherwise.",
+    )
     # The run's scenarios with no filter, as its runs list row counts them; sent
     # by the calls endpoint.
     scenarios_total = serializers.IntegerField(required=False)
@@ -630,6 +640,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)
@@ -1195,6 +1206,14 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    from simulate.services.sandbox_admission import get_capacity_queue_summary
+
+    return get_capacity_queue_summary(job)
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1206,6 +1225,7 @@ def _execution_payload(
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
     cost: dict[str, Any] | None = _UNSET,
+    capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
     version = run_agent_version(execution)
@@ -1295,6 +1315,11 @@ def _execution_payload(
         else None,
         "regrade_available": None if coding_agent else regrade_available,
         "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
+        "capacity_queue": (
+            _execution_capacity_queue(job)
+            if capacity_queue is _UNSET
+            else capacity_queue
+        ),
     }
 
 
@@ -1315,6 +1340,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(
@@ -1488,7 +1514,11 @@ class RunCallsV3View(APIView):
             "count": count,
             "page": page,
             "page_size": page_size,
-            "total_pages": max(1, (count + page_size - 1) // page_size),
+            "total_pages": (
+                max(1, (count + page_size - 1) // page_size)
+                if scenarios is not None
+                else calls_page["total_pages"]
+            ),
             "results": page_rows,
             "groups": (
                 scenarios["groups"]
@@ -1819,6 +1849,12 @@ class RunReliabilityV3View(APIView):
         return Response(reliability)
 
 
+_CSV_UNSCORED_LABELS = {
+    "not_applicable": "Not applicable",
+    "unmeasured": "Not measured",
+}
+
+
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
@@ -1921,14 +1957,20 @@ def _csv_rows(
         evaluations = {item["id"]: item for item in row["evaluations"]}
         sub_goals = []
         for goal in row["sub_goal_results"]:
-            verdict = (
-                "passed"
-                if goal["passed"] is True
-                else "failed"
-                if goal["passed"] is False
-                else "inconclusive"
-            )
-            sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+            # passed is None for three different verdicts; result tells them apart.
+            if goal.get("result") in _CSV_UNSCORED_LABELS:
+                label = _CSV_UNSCORED_LABELS[goal["result"]]
+            else:
+                verdict = (
+                    "passed"
+                    if goal["passed"] is True
+                    else "failed"
+                    if goal["passed"] is False
+                    else "inconclusive"
+                )
+                label = OUTCOME_LABELS[verdict]
+            # display_name carries the worker, so same-named checks stay distinct.
+            sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
@@ -2008,8 +2050,12 @@ class RunExportV3View(APIView):
         export_format = data.get("format") or "csv"
         queryset = apply_run_call_query(run_calls_queryset(execution), data)
         if export_format == "csv":
-            response = StreamingHttpResponse(
-                _csv_rows_from_queryset(execution, queryset),
+            response = IncrementalStreamingHttpResponse(
+                stream_while_member(
+                    _csv_rows_from_queryset(execution, queryset),
+                    request,
+                    execution.run_test.organization_id,
+                ),
                 content_type="text/csv; charset=utf-8",
                 status=status.HTTP_200_OK,
             )
@@ -2038,8 +2084,12 @@ class RunExportV3View(APIView):
             )
             filename = f"simulation-run-{execution.id}.sft.jsonl"
 
-        response = StreamingHttpResponse(
-            stream,
+        response = IncrementalStreamingHttpResponse(
+            stream_while_member(
+                stream,
+                request,
+                execution.run_test.organization_id,
+            ),
             content_type="application/x-ndjson; charset=utf-8",
             status=status.HTTP_200_OK,
         )

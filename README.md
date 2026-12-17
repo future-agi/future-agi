@@ -362,7 +362,7 @@ The core is Apache 2.0. Code in directories named `ee/` is under the [Future AGI
 
 ### Telemetry
 
-Self-hosted installs send deployment telemetry, **on by default**: one registration that includes the **email addresses and email domains of the install's owner, admin and staff accounts**, then usage counts on a schedule. **No traces, prompts, completions, datasets or API keys, ever.** To opt out, install with `./bin/install --no-telemetry` or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` (`config.telemetry=false` on Helm). An opted-out install still sends one registration without email addresses; block `api.futureagi.com` to send nothing. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
+Self-hosted installs can send deployment telemetry. Docker Compose installs leave it off unless you opt in by setting `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env`; on Helm, `config.telemetry` turns it on or off. When it is on, it sends one registration that includes the **email addresses and email domains of the install's owner, admin and staff accounts**, then usage counts on a schedule. **No traces, prompts, completions, datasets or API keys, ever.** To turn it off, install with `./bin/install --no-telemetry`, set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`, or set `config.telemetry=false` on Helm. When it is off, nothing is sent, not even a registration. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
 
 ## Support
 
@@ -384,7 +384,7 @@ Support channels:
 
 Contributions are welcome:
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr).
 - Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/future-agi/future-agi/discussions).
 - See what's next on the [public roadmap](https://futureagi.com/roadmap?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=roadmap), in [releases](https://github.com/future-agi/future-agi/releases) and in the [changelog](CHANGELOG.md).
 

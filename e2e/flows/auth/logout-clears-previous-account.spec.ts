@@ -20,6 +20,10 @@ const ORG_SETUP = '/accounts/team/users/';
 // frontend/src/utils/axios.js endpoints.errorFeed.list; its `search` param comes
 // from useErrorFeedStore.searchQuery (pages/dashboard/error-feed/store.js).
 const FEED = '/tracer/feed/issues/';
+// Error Feed is Enterprise-gated in OSS; use e2e-licensed-* accounts here
+// (e2e/stack/backend/settings_e2e.py) so both accounts can open and search
+// Error Feed while ordinary orgs stay locked for SET-E2E-009.
+const LICENSED_EMAIL_PREFIX = 'e2e-licensed-';
 const OSS_VALIDATION_DONE = 'oss_validation_done';
 const UI_READY = 60_000; // README Writing a flow: browser action/first-paint budget.
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
@@ -62,8 +66,12 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
 
   // ---- seed two accounts in two organizations -------------------------------
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
-  const a = await provisionActor(req, 'auth5a');
-  const b = await provisionActor(req, 'auth5b');
+  // Both sign up as licensed customers (lib/licensed-customer.ts): Error Feed, which each opens,
+  // is Enterprise-only.
+  const a = await provisionActor(req, 'licensed-auth5a');
+  const b = await provisionActor(req, 'licensed-auth5b');
+  expect(a.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
+  expect(b.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
   const probe = new StateProbe({ api: a.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
     chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
   const identities: Identity[] = [];
@@ -157,8 +165,9 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
     // (sections/oss-first-run/ossFlowState.js); without that an OSS logout lands on /setup.
     await page.evaluate(key => localStorage.setItem(key, 'true'), OSS_VALIDATION_DONE);
     await signIn(idA);
-    // The last full page load of the flow: from here on the tab keeps one document.
-    await page.evaluate(marker => { (window as unknown as { e2eTab: string }).e2eTab = marker; }, tabMarker);
+    // Keep the marker in tab-scoped sessionStorage so it survives logout's
+    // navigation to /auth/jwt/login while still proving same-tab execution.
+    await page.evaluate(marker => { sessionStorage.setItem('e2eTab', marker); }, tabMarker);
     phase = 'A in-app';
     const search = await openErrorFeed(idA);
     const searched = apiResponse(FEED, 'GET', url => url.searchParams.get('search') === aSearch);
@@ -186,9 +195,14 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
     await signIn(idB);
     phase = 'B';
     const search = await openErrorFeed(idB);
-    // Same document as A's session: no reload dropped the in-memory stores.
-    expect(await page.evaluate(() => (window as unknown as { e2eTab?: string }).e2eTab)).toBe(tabMarker);
-    expect(documents.filter(d => d.phase !== 'setup' && d.phase !== 'A')).toEqual([]);
+    // Same tab as A's session, and no document reload occurred during B's in-app session.
+    expect(await page.evaluate(() => sessionStorage.getItem('e2eTab'))).toBe(tabMarker);
+    await page.evaluate(() => sessionStorage.removeItem('e2eTab'));
+    expect(documents.filter(d => {
+      if (d.phase === 'setup' || d.phase === 'A') return false;
+      if ((d.phase === 'logout' || d.phase === 'B sign-in') && new URL(d.url).pathname === LOGIN) return false;
+      return true;
+    })).toEqual([]);
 
     // UI lane: the search box and the page show nothing of A.
     await expect.soft(search, 'Error Feed search box after B signs in').toHaveValue('');

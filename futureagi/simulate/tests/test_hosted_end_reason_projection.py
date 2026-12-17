@@ -83,6 +83,7 @@ def apply_receipt(call, *, stop_reason=None, provider_reason=None, no_call=False
         ("simulator_end_call", "customer-ended-call"),
         ("customer-ended-call", "customer-ended-call"),
         ("target_disconnected", "customer-ended-call"),
+        ("provider_media_lost", "user_hangup"),
         (None, "customer-ended-call"),
     ],
 )
@@ -94,6 +95,7 @@ def test_provider_end_reason_cannot_replace_harness_stop_reason(
     )
 
     assert projected_call.ended_reason == (stop_reason or "")
+    assert projected_call.call_metadata["provider_end_reason"] == provider_reason
     assert projected_call.call_metadata["hosted_harness_receipt"] == body
     assert (
         projected_call.call_metadata["hosted_harness_receipt"]["call"][
@@ -113,9 +115,14 @@ def test_replacement_receipt_clears_prior_provider_and_harness_end_reason(
         stop_reason="simulator_end_call",
         provider_reason="customer-ended-call",
     )
+    projected_call.call_metadata["ttfw_ms"] = 1500
+    projected_call.call_metadata["media_connected_offset_ms"] = 12000
     body = apply_receipt(projected_call, no_call=no_call)
 
     assert projected_call.ended_reason == ""
+    assert "provider_end_reason" not in projected_call.call_metadata
+    assert "ttfw_ms" not in projected_call.call_metadata
+    assert "media_connected_offset_ms" not in projected_call.call_metadata
     assert projected_call.call_metadata["hosted_harness_receipt"] == body
     receipt_call = projected_call.call_metadata["hosted_harness_receipt"]["call"]
     assert receipt_call is None or "target_metrics" not in receipt_call
@@ -158,6 +165,31 @@ def test_ungraded_trial_explains_its_ending(projected_call, code, ending):
     if code is not None:
         assert str(code) not in message
     assert projected_call.call_metadata["hosted_harness_receipt"]["failure"] == failure
+
+
+def test_a_trial_that_lost_its_vapi_setup_says_so_on_the_call_and_in_its_grading_error(
+    projected_call, settings
+):
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    from simulate.services.harness_failure_attribution import (
+        public_sentence_for_code,
+        receipt_failure_copy,
+    )
+
+    said = receipt_failure_copy("vapi_target_id_unavailable")
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {
+            "domain": "environment",
+            "code": "vapi_target_id_unavailable",
+            "message": "connector is vapi but no assistant_id is configured",
+        },
+    )
+
+    # Its own sentence, not the one an unknown code reads as.
+    assert said and said != public_sentence_for_code("new_engine_code")
+    assert projected_call.error_message == said
+    assert message.endswith(said)
 
 
 def test_a_completed_trial_with_missing_verdicts_is_a_grading_failure(

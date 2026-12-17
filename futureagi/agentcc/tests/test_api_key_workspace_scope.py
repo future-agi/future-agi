@@ -346,6 +346,7 @@ class TestAgentccAPIKeyWorkspaceScope:
 
         mock_bridge.update_key.assert_not_called()
         mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
         stored = AgentccAPIKey._base_manager.get(id=key.id)
         assert stored.deleted is False
         assert stored.status == AgentccAPIKey.ACTIVE
@@ -408,7 +409,7 @@ class TestAgentccAPIKeyWorkspaceScope:
         assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(key)
-        assert AgentccAPIKey._base_manager.get(id=key.id).deleted is True
+        mock_bridge.retire_key.assert_called_once_with(key)
 
 
 class TestAgentccAPIKeyNoWorkspaceRule:
@@ -466,6 +467,7 @@ class TestAgentccAPIKeyNoWorkspaceRule:
 
         mock_bridge.update_key.assert_not_called()
         mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
 
     @pytest.mark.parametrize(
         "level, role",
@@ -648,6 +650,7 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
 
         mock_bridge.update_key.assert_not_called()
         mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
 
         own_key = scoped_keys["key_a"]
         own_url = f"{API_KEYS_URL}{own_key.id}/"
@@ -668,7 +671,7 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
         assert revoke_resp.json()["result"]["id"] == str(own_key.id)
         assert mock_bridge.update_key.call_count == 2
         mock_bridge.revoke_key.assert_called_once_with(own_key)
-        assert AgentccAPIKey._base_manager.get(id=own_key.id).deleted is True
+        mock_bridge.retire_key.assert_called_once_with(own_key)
 
     def test_default_workspace_member_and_admin_switch_scoped_through_real_http(
         self, organization, workspace, two_workspaces, scoped_keys

@@ -1,6 +1,10 @@
 from rest_framework import serializers
 
-from simulate.credential_validation import check_credential_values
+from simulate.credential_validation import (
+    STORED_PREFIX_ERROR,
+    check_credential_values,
+    has_encrypted_prefix,
+)
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,
@@ -10,6 +14,7 @@ from simulate.serializers.harness_job import (
     HarnessAgentConfigChangeSerializer,
     SecretReferenceSerializer,
 )
+from simulate.serializers.requests.agent_definition import validate_storable_json_text
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 
 # The bounds a variable name has everywhere else it is saved
@@ -29,9 +34,9 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    # The agent's description column is required, so null is refused here; send
+    # an empty string or omit the field instead.
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
@@ -76,6 +81,11 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
     livekit_max_concurrency = serializers.IntegerField(
         required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    # Vapi public key: absent or blank carries the saved key to the new
+    # version, null removes it. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
+    )
 
     source_version_id = serializers.UUIDField(required=False)
 
@@ -106,6 +116,21 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Agent name cannot be empty")
         return value
 
+    def validate_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
+
+    def validate_livekit_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
+
+    def validate_livekit_api_secret(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
+
     def validate_language(self, value):
         """Ensure language is a valid choice."""
         if value:
@@ -131,6 +156,12 @@ class AgentVersionCreateRequestSerializer(serializers.Serializer):
                         f"{', '.join(valid_languages)}"
                     )
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
 
 class AgentVersionSkillSelectorSerializer(serializers.Serializer):

@@ -69,7 +69,7 @@ func TestScheduledJobCompletesAcrossANoOpKeySync(t *testing.T) {
 func TestLiveAndScheduledAcceptTheSameRestrictedKeyAndModel(t *testing.T) {
 	f := newScheduledExecutionFixture(t, nil)
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 
 	live := f.request(http.MethodPost, "/v1/chat/completions", scheduledCreator, `{"model":"gpt-4o","messages":[{"role":"user","content":"test"}]}`)
 	if live.Code != http.StatusOK {
@@ -112,7 +112,7 @@ func TestInspectionPreflightUsesTheBoundScheduledIdentity(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(ctx)
 	r.Header.Set("Authorization", "Bearer synthetic-header-key")
 	for _, mode := range []string{inspectionAuthMiddleware, inspectionAuthCatalog, inspectionAuthStored, inspectionAuthMCP} {
-		key, authorization := inspectionCredential(r, mode, keys)
+		key, authorization, _ := inspectionCredential(r, mode, keys)
 		if key == nil || key.ID != "bound-id" || authorization != "" {
 			t.Errorf("mode %q: credential %v / %q, want the bound key and no header", mode, key, authorization)
 		}
@@ -131,24 +131,25 @@ func scopeFixture(t *testing.T, allowed ...string) context.Context {
 }
 
 // A routing or conditional model_override rewrites the upstream name of the
-// requested model, and records that where it is applied. The key is checked
-// against the logical model, as on the live path, so a key restricted to gpt-4o
-// still runs a job routed to gpt-4o-prod.
+// requested model, and records that where it is applied. As on the live path,
+// the key must grant both the logical model and the rewritten target model.
 func TestScheduledScopeChecksTheLogicalModelNotTheOverride(t *testing.T) {
-	ctx := scopeFixture(t, "gpt-4o")
 	routed := func() *models.RequestContext {
 		rc := &models.RequestContext{Model: "gpt-4o", Provider: "openai", Request: &models.ChatCompletionRequest{Model: "gpt-4o-prod"}}
 		rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: "gpt-4o", Upstream: "gpt-4o-prod"}
 		return rc
 	}
+	if refusal := scheduledScopeRefusal(scopeFixture(t, "gpt-4o"), routed()); refusal == nil {
+		t.Fatal("a model_override outside the key's model list was allowed")
+	}
+	ctx := scopeFixture(t, "gpt-4o", "gpt-4o-prod")
 	if refusal := scheduledScopeRefusal(ctx, routed()); refusal != nil {
-		t.Fatalf("a model_override of the requested model was refused: %v", refusal)
+		t.Fatalf("a granted model_override of the requested model was refused: %v", refusal)
 	}
 
-	// Without that record, or with one for another name or for a logical model
-	// the key does not grant, the name sent must be granted itself.
+	// Without a grant for the name sent, or when the recorded override is for a
+	// logical model the key does not grant, dispatch is refused.
 	for name, change := range map[string]func(*models.RequestContext){
-		"no override recorded":         func(rc *models.RequestContext) { rc.Flags.UpstreamOverride = models.UpstreamOverride{} },
 		"another name sent":            func(rc *models.RequestContext) { rc.Request.Model = "other-model" },
 		"override of an ungranted one": func(rc *models.RequestContext) { rc.Flags.UpstreamOverride.Logical = "other-model" },
 	} {
@@ -259,7 +260,7 @@ func newHeldScheduledFallbackFixture(t *testing.T, chain, allowed []string, hold
 		Routing: &tenant.RoutingConfig{FallbackEnabled: true, ModelFallbacks: map[string][]string{"gpt-4o": chain}},
 	})
 	k := fx.srv.keyStore.Lookup(scheduledCreator)
-	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil)
+	fx.srv.keyStore.Update(k.ID, nil, nil, allowed, nil, nil, "")
 	return fx
 }
 
@@ -398,7 +399,7 @@ func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetCon
 		seed *= 1000
 	}
 	k := f.srv.keyStore.Lookup(scheduledCreator)
-	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o"}, granted, nil, "")
 	return f
 }
 
@@ -431,10 +432,9 @@ func TestScheduledFailoverSkipsAnUngrantedTargetForALaterGrantedOne(t *testing.T
 	}
 }
 
-// A key limited to gpt-4o runs a job whose route overrides gpt-4o to the
-// provider's own name for it, gpt-4o-prod, which the key does not list. The job
-// completes and the upstream is sent gpt-4o-prod. The run goes through the
-// real handler and provider failover; no override is set by hand.
+// A key limited to gpt-4o cannot run a job whose route overrides gpt-4o to
+// gpt-4o-prod unless the key also grants gpt-4o-prod. Once the key grants the
+// override target, the job completes and the upstream is sent gpt-4o-prod.
 func TestScheduledJobRunsARouteOverrideOfAGrantedModel(t *testing.T) {
 	routed := newScheduledTargetUpstream(t, http.StatusOK)
 	spare := newScheduledTargetUpstream(t, http.StatusOK)
@@ -442,12 +442,21 @@ func TestScheduledJobRunsARouteOverrideOfAGrantedModel(t *testing.T) {
 		[]config.RoutingTargetConfig{{Provider: "sched-a", ModelOverride: "gpt-4o-prod"}, {Provider: "sched-b", ModelOverride: "gpt-4o-prod"}},
 		map[string]*scheduledTargetUpstream{"sched-a": routed, "sched-b": spare},
 		nil)
-	if k := f.srv.keyStore.Lookup(scheduledCreator); k.CanAccessModel("gpt-4o-prod") {
+	k := f.srv.keyStore.Lookup(scheduledCreator)
+	if k.CanAccessModel("gpt-4o-prod") {
 		t.Fatal("the key grants gpt-4o-prod itself; the test would prove nothing")
 	}
+	if _, err := f.srv.executeScheduled(scheduledCreatorJob(f)); !errors.Is(err, scheduled.ErrNotAuthorized) {
+		t.Fatalf("scheduled run routed to ungranted gpt-4o-prod: err=%v, want not authorized", err)
+	}
+	if a, b := routed.calls.Load(), spare.calls.Load(); a != 0 || b != 0 {
+		t.Fatalf("ungranted model_override reached upstream: sched-a=%d sched-b=%d", a, b)
+	}
+
+	f.srv.keyStore.Update(k.ID, nil, nil, []string{"gpt-4o", "gpt-4o-prod"}, nil, nil)
 	out, err := f.srv.executeScheduled(scheduledCreatorJob(f))
 	if err != nil {
-		t.Fatalf("scheduled run routed to gpt-4o-prod: %v", err)
+		t.Fatalf("scheduled run routed to granted gpt-4o-prod: %v", err)
 	}
 	if !strings.Contains(string(out), "target answer") {
 		t.Fatal("the job's result is not the routed target's answer")
@@ -538,7 +547,7 @@ func runScheduledHeld(t *testing.T, f *scheduledExecutionFixture, hold *schedule
 func TestScheduledFallbackUsesTheKeyAsItIsNow(t *testing.T) {
 	regroup := func(group string) func(*auth.KeyStore, string) {
 		return func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, nil, map[string]string{"access_groups": group})
+			setScheduledTestMetadata(keys, id, map[string]string{"access_groups": group})
 		}
 	}
 	for _, tc := range []struct {
@@ -551,10 +560,10 @@ func TestScheduledFallbackUsesTheKeyAsItIsNow(t *testing.T) {
 		{name: "access groups narrowed with fallback still granted", change: regroup("primary-and-fallback"), want: "completed"},
 		{name: "revoked", change: func(keys *auth.KeyStore, id string) { keys.Revoke(id) }, want: "not authorized"},
 		{name: "models narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"gpt-4o"}, nil, nil, "")
 		}, want: "retryable"},
 		{name: "providers narrowed", change: func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"openai"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"openai"}, nil, "")
 		}, want: "retryable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -593,7 +602,7 @@ func TestScheduledFallbackRechecksGroupsBetweenSelectionAndDispatch(t *testing.T
 	fx := newScheduledFallbackFixture(t, []string{"other-model"}, nil)
 	h, keys := fx.srv.handlers, fx.srv.keyStore
 	k := keys.Lookup(scheduledCreator)
-	keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "wide"})
+	setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "wide"})
 	ctx, ok := keys.BindScheduledKey(context.Background(), k.ScheduledIdentity())
 	if !ok {
 		t.Fatal("bind failed")
@@ -606,8 +615,9 @@ func TestScheduledFallbackRechecksGroupsBetweenSelectionAndDispatch(t *testing.T
 	}
 	org := h.tenantStore.Get("alpha")
 	h.applyOrgRoutingOverrides(org, rc)
+	fixFallbackRoute(rc)
 	err := h.callModelFallbacks(ctx, rc, org, rc.Model, errors.New("primary unavailable"), true, func(p providers.Provider) error {
-		keys.Update(k.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary-only"})
+		setScheduledTestMetadata(keys, k.ID, map[string]string{"access_groups": "primary-only"})
 		return h.dispatchChat(ctx, httptest.NewRecorder(), rc, p)
 	})
 	if keys.Get(k.ID).Metadata["access_groups"] != "primary-only" {
@@ -660,8 +670,11 @@ func TestScheduledFailoverStopsWhenTheKeyIsRevokedMidRun(t *testing.T) {
 	}
 }
 
-// All targets serve the requested model. If its group grant is removed during
-// the first call, the scheduler must not requeue that call's retryable error.
+// All targets serve the requested model. Granting only the first provider
+// isolates the target-admission group check from provider exclusion: if the
+// requested model's group grant is removed during the first call, admission of
+// the second target must reject the job immediately rather than excluding the
+// target and letting the first target's retryable error requeue the job.
 func TestScheduledFailoverLosingRequestedModelGroupIsTerminal(t *testing.T) {
 	hold := newScheduledHold()
 	defer hold.free()
@@ -670,20 +683,20 @@ func TestScheduledFailoverLosingRequestedModelGroupIsTerminal(t *testing.T) {
 	f := newScheduledFailoverFixture(t,
 		[]config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}},
 		map[string]*scheduledTargetUpstream{"sched-a": first, "sched-b": second},
-		nil, func(cfg *config.Config) {
+		[]string{"sched-a"}, func(cfg *config.Config) {
 			cfg.Routing.Retry.Enabled = false
 			cfg.Routing.AccessGroups["primary"] = config.AccessGroupConfig{Models: []string{"gpt-4o"}}
 		})
 	keys := f.srv.keyStore
 	keyID := keys.Lookup(scheduledCreator).ID
-	keys.Update(keyID, nil, nil, nil, nil, map[string]string{"access_groups": "primary"})
+	setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "primary"})
 	id := f.submit(t, scheduledCreator, time.Second)
 	select {
 	case <-hold.started:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the first target was never called")
 	}
-	keys.Update(keyID, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+	setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "mini-only"})
 	hold.free()
 	f.wait(t)
 
@@ -730,7 +743,7 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 	router.SetHealthy("sched-b", false)
 	keys := f.srv.keyStore
 	key := scheduledInternalKey(t, f, []string{"sched-a", "sched-b"})
-	keys.Update(key.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary,fallback"})
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary,fallback"})
 	id := submitScheduledModel(t, f, scheduledPeer, "pool-model")
 
 	// sched-a recovers after resolution. With no override it receives the
@@ -743,9 +756,7 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 	if got := first.sent(); !slices.Equal(got, []string{"backup-model"}) {
 		t.Fatalf("first target got %v, want the resolution-time fallback backup-model", got)
 	}
-	if _, ok := keys.Update(key.ID, nil, nil, nil, nil, map[string]string{"access_groups": "primary"}); !ok {
-		t.Fatal("could not remove the fallback grant")
-	}
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
 	router.SetHealthy("sched-b", true)
 	hold.free()
 	f.wait(t)
@@ -769,10 +780,10 @@ func TestScheduledFailoverToPrimaryOverrideAfterFallbackGroupLoss(t *testing.T) 
 func TestScheduledJobWithAnUngrantedPrimaryIsTerminalWithNoUpstreamCall(t *testing.T) {
 	for name, narrow := range map[string]func(keys *auth.KeyStore, id string){
 		"model": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil)
+			keys.Update(id, nil, nil, []string{"other-model"}, nil, nil, "")
 		},
 		"provider": func(keys *auth.KeyStore, id string) {
-			keys.Update(id, nil, nil, nil, []string{"backup"}, nil)
+			keys.Update(id, nil, nil, nil, []string{"backup"}, nil, "")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -904,7 +915,7 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 		resync(keys, "synthetic-other-id", auth.HashKey("synthetic-other"), "alpha", time.Now().Add(time.Hour))
 	}
 	regroup := func(keys *auth.KeyStore, id string) {
-		keys.Update(id, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
+		setScheduledTestMetadata(keys, id, map[string]string{"access_groups": "mini-only"})
 	}
 	for _, tc := range []struct {
 		name    string
@@ -997,7 +1008,7 @@ func scheduledInternalKey(t *testing.T, f *scheduledExecutionFixture, granted []
 	if k == nil || k.KeyType != "internal" {
 		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
 	}
-	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil, "")
 	return k
 }
 
@@ -1460,7 +1471,7 @@ func TestScheduledRoutingExclusionUsesTheKeyAsItIsAtResolution(t *testing.T) {
 			var change func(keys *auth.KeyStore, id string)
 			want := "sched-u"
 			if changed {
-				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil) }
+				change = func(keys *auth.KeyStore, id string) { keys.Update(id, nil, nil, nil, []string{"sched-g"}, nil, "") }
 				want = "sched-g"
 			}
 			ctx, rc, err := scheduledResolution(t, f, []string{"sched-u"}, change)
@@ -1718,6 +1729,541 @@ func TestScheduledResolutionVerdictUsesOneReadOfTargetHealth(t *testing.T) {
 			picks, lookup := r.UnrestrictedResolution("model", nil)
 			if scheduledResolutionRefused(providers.Unrestricted{Picks: picks, Lookup: lookup}, excluded) == tc.want {
 				t.Fatalf("a fresh read gives the same verdict (picks %v); the flip did not change it and the test would prove nothing", picks)
+			}
+		})
+	}
+}
+
+// scheduledHookPlugin runs a test callback at priority 90 inside the request
+// pipeline, after provider resolution and before dispatch or failover.
+type scheduledHookPlugin struct {
+	name string
+	fn   func()
+}
+
+func (p *scheduledHookPlugin) Name() string { return p.name }
+func (*scheduledHookPlugin) Priority() int  { return 90 }
+func (p *scheduledHookPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	if p.fn != nil {
+		p.fn()
+	}
+	return pipeline.ResultContinue()
+}
+func (*scheduledHookPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// When a scheduled job loses both its requested-model grant and its fallback
+// grant while the primary call is in flight, model fallback selection stops
+// with not authorized on the first attempt instead of skipping the fallback and
+// letting the primary's retryable error requeue the job.
+func TestScheduledFallbackLosingBothModelGrantsIsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(keys *auth.KeyStore, id string)
+	}{
+		{
+			name: "access groups lose requested and fallback models",
+			change: func(keys *auth.KeyStore, id string) {
+				setScheduledTestMetadata(keys, id, map[string]string{"access_groups": "mini-only"})
+			},
+		},
+		{
+			name: "model list loses requested and fallback models",
+			change: func(keys *auth.KeyStore, id string) {
+				keys.Update(id, nil, nil, []string{"mini-only"}, nil, nil)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hold := newScheduledHold()
+			defer hold.free()
+			fx := newHeldScheduledFallbackFixture(t, []string{"other-model"}, []string{"gpt-4o", "other-model"}, hold)
+			keys := fx.srv.keyStore
+			keyID := keys.Lookup(scheduledCreator).ID
+			setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "wide"})
+
+			id := fx.submit(t, scheduledCreator, time.Second)
+			select {
+			case <-hold.started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the primary was never called")
+			}
+			tc.change(keys, keyID)
+			hold.free()
+			fx.wait(t)
+
+			job, err := fx.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatal("the scheduler must have a retry available")
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 {
+				t.Fatalf("job after losing both grants: status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if p, fb := fx.primaryCalls.Load(), fx.fallbackCalls.Load(); p != 1 || fb != 0 {
+				t.Fatalf("upstream calls: primary %d, fallback %d; want 1 and 0", p, fb)
+			}
+		})
+	}
+}
+
+// When resolution selected a fallback model and the key later loses only that
+// fallback's grant, a failover target with no model override (which would
+// inherit the denied fallback) is skipped without blocking a later healthy
+// target whose override serves the still-granted requested model.
+func TestScheduledFailoverSkipsDeniedFallbackTargetForLaterPrimaryOverride(t *testing.T) {
+	hold := newScheduledHold()
+	defer hold.free()
+	first := newScheduledHeldUpstream(t, hold)
+	middle := newScheduledTargetUpstream(t, http.StatusOK)
+	primary := newScheduledTargetUpstream(t, http.StatusOK)
+	recoverFirst := &targetRecovery{provider: "sched-a"}
+	f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+		cfg.Providers["sched-a"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-a", BaseURL: first.url, Models: []string{"backup-model"}}
+		cfg.Providers["sched-b"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-b", BaseURL: middle.url, Models: []string{"sched-b-only"}}
+		cfg.Providers["sched-c"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-c", BaseURL: primary.url, Models: []string{"primary-upstream"}}
+		cfg.Routing.DefaultStrategy = "least-latency"
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+			"pool-model": {
+				{Provider: "sched-a"},
+				{Provider: "sched-b"},
+				{Provider: "sched-c", ModelOverride: "primary-upstream"},
+			},
+		}
+		cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"backup-model"}}
+		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+		cfg.Routing.Retry.Enabled = false
+		cfg.Routing.AccessGroups = config.AccessGroupsConfig{
+			"primary":  {Models: []string{"pool-model"}},
+			"fallback": {Models: []string{"backup-model"}},
+		}
+	}, recoverFirst)
+	router := f.srv.handlers.registry.Router()
+	recoverFirst.router = router
+	router.RecordLatency("sched-a", time.Hour)
+	router.RecordLatency("sched-b", 1000*time.Hour)
+	router.RecordLatency("sched-c", 1000000*time.Hour)
+	router.SetHealthy("sched-a", false)
+	router.SetHealthy("sched-b", false)
+	router.SetHealthy("sched-c", false)
+
+	keys := f.srv.keyStore
+	key := scheduledInternalKey(t, f, []string{"sched-a", "sched-b", "sched-c"})
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary,fallback"})
+	id := submitScheduledModel(t, f, scheduledPeer, "pool-model")
+
+	select {
+	case <-hold.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the resolved fallback was never dispatched")
+	}
+	if got := first.sent(); !slices.Equal(got, []string{"backup-model"}) {
+		t.Fatalf("first target got %v, want backup-model", got)
+	}
+	setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
+	router.SetHealthy("sched-b", true)
+	router.SetHealthy("sched-c", true)
+	hold.free()
+	f.wait(t)
+
+	job, err := f.srv.handlers.scheduledStore.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != scheduled.StatusCompleted || job.Attempts != 1 {
+		t.Fatalf("job status %q, error %q, attempts %d; want completion on the first attempt", job.Status, job.Error, job.Attempts)
+	}
+	if n := middle.calls.Load(); n != 0 {
+		t.Fatalf("middle target without override was called %d times, want 0", n)
+	}
+	if got := primary.sent(); !slices.Equal(got, []string{"primary-upstream"}) {
+		t.Fatalf("primary override target got %v, want one call for primary-upstream", got)
+	}
+}
+
+// A failover attempt on a primary-override target clears FallbackAccessGroupModel
+// for that attempt. Moving on to a target with no override must restore the
+// bound fallback group model so a retry of that second target refuses dispatch
+// if the fallback group is revoked while its first call is in flight.
+func TestScheduledFailoverRestoresFallbackGroupBeforeTargetRetry(t *testing.T) {
+	for _, removeFallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("removeFallback=%t", removeFallback), func(t *testing.T) {
+			hold := newScheduledHold()
+			defer hold.free()
+			first := newScheduledTargetUpstream(t, http.StatusServiceUnavailable)
+			second := &scheduledTargetUpstream{}
+			secondSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				second.recordCall(r)
+				if second.calls.Load() == 1 {
+					hold.wait(r)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"model":"backup-model","choices":[{"message":{"role":"assistant","content":"retry ok"}}]}`)
+			}))
+			t.Cleanup(secondSrv.Close)
+			t.Cleanup(hold.free)
+			second.url = secondSrv.URL
+			var router *routing.Router
+			recoverBoth := &scheduledHookPlugin{
+				name: "recover-both",
+				fn: func() {
+					router.SetHealthy("sched-a", true)
+					router.SetHealthy("sched-b", true)
+				},
+			}
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				cfg.Providers["sched-a"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-a", BaseURL: first.url, Models: []string{"primary-upstream"}}
+				cfg.Providers["sched-b"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-b", BaseURL: second.url, Models: []string{"backup-model"}}
+				cfg.Routing.DefaultStrategy = "least-latency"
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+					"pool-model": {
+						{Provider: "sched-a", ModelOverride: "primary-upstream"},
+						{Provider: "sched-b"},
+					},
+				}
+				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"backup-model"}}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+				cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusBadGateway}}
+				cfg.Routing.AccessGroups = config.AccessGroupsConfig{
+					"primary":  {Models: []string{"pool-model"}},
+					"fallback": {Models: []string{"backup-model"}},
+				}
+			}, recoverBoth)
+			router = f.srv.handlers.registry.Router()
+			router.RecordLatency("sched-a", time.Hour)
+			router.RecordLatency("sched-b", 1000*time.Hour)
+			router.SetHealthy("sched-a", false)
+			router.SetHealthy("sched-b", false)
+
+			keys := f.srv.keyStore
+			key := scheduledInternalKey(t, f, []string{"sched-a", "sched-b"})
+			setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary,fallback"})
+			job := &scheduled.ScheduledJob{
+				Principal: storedJobPrincipal(key.ID, key.Metadata["org_id"]),
+				Submitter: key.ScheduledIdentity(),
+				Request:   []byte(`{"model":"pool-model","messages":[{"role":"user","content":"test"}]}`),
+				ClientIP:  scheduledAddress,
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.srv.executeScheduled(job)
+				done <- err
+			}()
+			select {
+			case <-hold.started:
+			case err := <-done:
+				t.Fatalf("run ended before second target call started: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("second target was never called")
+			}
+			if got := first.sent(); len(got) == 0 || got[0] != "primary-upstream" {
+				t.Fatalf("first target got %v, want primary-upstream before failover to second target", got)
+			}
+			if got := second.sent(); !slices.Equal(got, []string{"backup-model"}) {
+				t.Fatalf("second target initial call got %v, want backup-model", got)
+			}
+			if removeFallback {
+				setScheduledTestMetadata(keys, key.ID, map[string]string{"access_groups": "primary"})
+			}
+			hold.free()
+			err := <-done
+
+			if !removeFallback {
+				if err != nil {
+					t.Fatalf("unchanged key: %v, want retry completion on second target", err)
+				}
+				if n := second.calls.Load(); n != 2 {
+					t.Fatalf("unchanged key: second target calls %d, want 2 (initial + retry)", n)
+				}
+				return
+			}
+			if !errors.Is(err, scheduled.ErrNotAuthorized) {
+				t.Fatalf("fallback group removed before retry: %v, want not authorized", err)
+			}
+			if n := second.calls.Load(); n != 1 {
+				t.Fatalf("second target was called %d times after fallback group removal, want 1", n)
+			}
+		})
+	}
+}
+
+// Resolution-time model fallbacks skip candidates denied by the key's current
+// access groups, even when the key's model list allows them, and select the
+// next granted candidate.
+func TestScheduledResolveFallbackSkipsGroupDeniedCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		chain  []string
+		served bool
+	}{
+		{name: "group-denied then group-granted", chain: []string{"model-a", "model-b"}, served: true},
+		{name: "group-denied only", chain: []string{"model-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newScheduledTargetUpstream(t, http.StatusOK)
+			a := newScheduledTargetUpstream(t, http.StatusOK)
+			b := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				cfg.Providers["sched-p"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-p", BaseURL: pool.url, Models: []string{"sched-p-only"}}
+				cfg.Providers["sched-a"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-a", BaseURL: a.url, Models: []string{"model-a"}}
+				cfg.Providers["sched-b"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-b", BaseURL: b.url, Models: []string{"model-b"}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"pool-model": {{Provider: "sched-p"}}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": tc.chain}
+				cfg.Routing.AccessGroups = config.AccessGroupsConfig{
+					"primary":    {Models: []string{"pool-model"}},
+					"fallback-a": {Models: []string{"model-a"}},
+					"fallback-b": {Models: []string{"model-b"}},
+				}
+			})
+			f.srv.handlers.registry.Router().SetHealthy("sched-p", false)
+			key := scheduledInternalKey(t, f, []string{"sched-p", "sched-a", "sched-b"})
+			setScheduledTestMetadata(f.srv.keyStore, key.ID, map[string]string{"access_groups": "primary,fallback-b"})
+
+			// Verify resolution itself skips the group-denied candidate before
+			// pre-plugins ever run (isolation of resolveProviderForOrg's check).
+			boundCtx, ok := f.srv.keyStore.BindScheduledKey(context.Background(), key.ScheduledIdentity())
+			if !ok {
+				t.Fatal("bind failed")
+			}
+			resolveRC := &models.RequestContext{
+				Model:    "pool-model",
+				Request:  &models.ChatCompletionRequest{Model: "pool-model"},
+				Metadata: map[string]string{"key_type": "internal", "org_id": "alpha"},
+			}
+			_, resolvedModel, resolveErr := f.srv.handlers.resolveProviderForOrg(boundCtx, resolveRC, "pool-model", nil)
+			if tc.served {
+				if resolveErr != nil || resolveRC.Provider != "sched-b" || resolvedModel != "model-b" {
+					t.Fatalf("resolveProviderForOrg(%v): provider %q, model %q, err %v; want sched-b / model-b", tc.chain, resolveRC.Provider, resolvedModel, resolveErr)
+				}
+			} else if resolveErr == nil {
+				t.Fatalf("resolveProviderForOrg(%v) selected %q/%q; want error when only candidate is group-denied", tc.chain, resolveRC.Provider, resolvedModel)
+			}
+
+			job := &scheduled.ScheduledJob{
+				Principal: storedJobPrincipal(key.ID, key.Metadata["org_id"]),
+				Submitter: key.ScheduledIdentity(),
+				Request:   []byte(`{"model":"pool-model","messages":[{"role":"user","content":"test"}]}`),
+				ClientIP:  scheduledAddress,
+			}
+			_, err := f.srv.executeScheduled(job)
+			if pool.calls.Load() != 0 || a.calls.Load() != 0 {
+				t.Fatalf("upstream calls: pool %d, denied fallback %d; want none", pool.calls.Load(), a.calls.Load())
+			}
+			if tc.served {
+				if got := b.sent(); err != nil || !slices.Equal(got, []string{"model-b"}) {
+					t.Fatalf("chain %v: err %v, model-b calls %v; want completion with one call for model-b", tc.chain, err, got)
+				}
+				return
+			}
+			if err == nil || errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) || errors.Is(err, scheduled.ErrOutcomeUnknown) {
+				t.Fatalf("chain %v: err %v, want primary retryable unavailability", tc.chain, err)
+			}
+			if n := b.calls.Load(); n != 0 {
+				t.Fatalf("unrelated fallback provider was called %d times", n)
+			}
+		})
+	}
+}
+
+// When resolution selects a model fallback and records FallbackAccessGroupModel,
+// losing only that fallback's access group after selection and before dispatch
+// refuses the job as not authorized on its first attempt with zero upstream calls.
+func TestScheduledResolveFallbackRefusedAtDispatchAfterGroupLoss(t *testing.T) {
+	for _, removeFallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("removeFallback=%t", removeFallback), func(t *testing.T) {
+			pool := newScheduledTargetUpstream(t, http.StatusOK)
+			fb := newScheduledTargetUpstream(t, http.StatusOK)
+			var keys *auth.KeyStore
+			var keyID string
+			narrowAfterResolve := &scheduledHookPlugin{
+				name: "narrow-after-resolve",
+				fn: func() {
+					if removeFallback {
+						setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "primary"})
+					}
+				},
+			}
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				cfg.Providers["sched-p"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-p", BaseURL: pool.url, Models: []string{"sched-p-only"}}
+				cfg.Providers["sched-fb"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-fb", BaseURL: fb.url, Models: []string{"backup-model"}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"pool-model": {{Provider: "sched-p"}}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"backup-model"}}
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: false}
+				cfg.Routing.AccessGroups = config.AccessGroupsConfig{
+					"primary":  {Models: []string{"pool-model"}},
+					"fallback": {Models: []string{"backup-model"}},
+				}
+			}, narrowAfterResolve)
+			f.srv.handlers.registry.Router().SetHealthy("sched-p", false)
+			keys = f.srv.keyStore
+			key := scheduledInternalKey(t, f, []string{"sched-p", "sched-fb"})
+			keyID = key.ID
+			setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "primary,fallback"})
+
+			id := submitScheduledModel(t, f, scheduledPeer, "pool-model")
+			f.wait(t)
+			job, err := f.srv.handlers.scheduledStore.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.MaxAttempts < 2 {
+				t.Fatal("the scheduler must have a retry available")
+			}
+			if n := pool.calls.Load(); n != 0 {
+				t.Fatalf("unhealthy primary was called %d times", n)
+			}
+			if !removeFallback {
+				if got := fb.sent(); job.Status != scheduled.StatusCompleted || job.Attempts != 1 || !slices.Equal(got, []string{"backup-model"}) {
+					t.Fatalf("control: status %q, error %q, attempts %d, fb got %v; want completion with one call for backup-model", job.Status, job.Error, job.Attempts, got)
+				}
+				return
+			}
+			if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrNotAuthorized.Error() || job.Attempts != 1 {
+				t.Fatalf("after fallback group loss: status %q, error %q, attempts %d; want failed, not authorized, 1 attempt", job.Status, job.Error, job.Attempts)
+			}
+			if n := fb.calls.Load(); n != 0 {
+				t.Fatalf("fallback upstream was called %d times after group loss, want 0", n)
+			}
+		})
+	}
+}
+
+// openStream rechecks the current scheduled key and access groups (including
+// FallbackAccessGroupModel) before opening an upstream stream, and marks
+// dispatch once admitted so a stream dispatch enforces the same boundary as
+// non-streaming chat dispatch.
+func TestScheduledStreamOpenRechecksKeyAndGroupsBeforeDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		fallbackGroup string
+		mutate        func(keys *auth.KeyStore, id string)
+		refused       bool
+	}{
+		{name: "unchanged"},
+		{
+			name:    "key revoked before openStream",
+			mutate:  func(keys *auth.KeyStore, id string) { keys.Revoke(id) },
+			refused: true,
+		},
+		{
+			name: "requested model group lost before openStream",
+			mutate: func(keys *auth.KeyStore, id string) {
+				setScheduledTestMetadata(keys, id, map[string]string{"access_groups": "mini-only"})
+			},
+			refused: true,
+		},
+		{
+			name:          "bound fallback group lost before openStream",
+			fallbackGroup: "backup-model",
+			mutate: func(keys *auth.KeyStore, id string) {
+				setScheduledTestMetadata(keys, id, map[string]string{"access_groups": "primary"})
+			},
+			refused: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				upstreamCalls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"id\":\"sched-stream\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\n")
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			t.Cleanup(upstream.Close)
+
+			var keys *auth.KeyStore
+			var keyID string
+			mutateBeforeStream := &scheduledHookPlugin{
+				name: "mutate-before-stream",
+				fn: func() {
+					if tc.mutate != nil {
+						tc.mutate(keys, keyID)
+					}
+				},
+			}
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				p := cfg.Providers["openai"]
+				p.BaseURL = upstream.URL
+				cfg.Providers["openai"] = p
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: false}
+				cfg.Routing.AccessGroups = config.AccessGroupsConfig{
+					"primary":  {Models: []string{"gpt-4o"}},
+					"fallback": {Models: []string{"backup-model"}},
+				}
+			}, mutateBeforeStream)
+
+			keys = f.srv.keyStore
+			k := keys.Lookup(scheduledCreator)
+			keyID = k.ID
+			keys.Update(keyID, nil, nil, []string{"gpt-4o", "backup-model"}, []string{"openai"}, nil)
+			setScheduledTestMetadata(keys, keyID, map[string]string{"access_groups": "primary,fallback"})
+			boundCtx, ok := keys.BindScheduledKey(context.Background(), keys.Get(keyID).ScheduledIdentity())
+			if !ok {
+				t.Fatal("bind failed")
+			}
+			dispatched := new(atomic.Bool)
+			boundCtx = context.WithValue(boundCtx, scheduledDispatchKey{}, dispatched)
+
+			provider, ok := f.srv.handlers.registry.GetProvider("openai")
+			if !ok {
+				t.Fatal("missing openai provider")
+			}
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.RequestID = "req-sched-stream"
+			rc.Model = "gpt-4o"
+			rc.Provider = "openai"
+			rc.RequestHeaders = http.Header{}
+			rc.Request = &models.ChatCompletionRequest{
+				Model:    "gpt-4o",
+				Stream:   true,
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"test"`)}},
+			}
+			rc.Metadata["client_ip"] = scheduledAddress
+			rc.Metadata["org_id"] = "alpha"
+			rc.Metadata["key_access_groups"] = "primary,fallback"
+			if tc.fallbackGroup != "" {
+				rc.Request.Model = tc.fallbackGroup
+				rc.Flags.FallbackAccessGroupModel = tc.fallbackGroup
+			}
+
+			w := httptest.NewRecorder()
+			f.srv.handlers.handleStream(boundCtx, w, rc, provider, nil)
+
+			if !tc.refused {
+				if w.Code != http.StatusOK {
+					t.Fatalf("unchanged stream: status %d (%s), want 200", w.Code, w.Body.String())
+				}
+				if upstreamCalls.Load() != 1 {
+					t.Fatalf("unchanged stream: upstream calls %d, want 1", upstreamCalls.Load())
+				}
+				if !dispatched.Load() {
+					t.Fatal("unchanged stream: markScheduledDispatch was not recorded")
+				}
+				return
+			}
+			if w.Code != http.StatusForbidden || scheduledRefusal(w) != scheduled.ErrNotAuthorized {
+				t.Fatalf("%s: status %d, refusal %v; want 403 not authorized", tc.name, w.Code, scheduledRefusal(w))
+			}
+			if n := upstreamCalls.Load(); n != 0 {
+				t.Fatalf("%s: upstream stream was called %d times, want 0", tc.name, n)
+			}
+			if dispatched.Load() {
+				t.Fatalf("%s: markScheduledDispatch was set despite dispatch refusal", tc.name)
 			}
 		})
 	}

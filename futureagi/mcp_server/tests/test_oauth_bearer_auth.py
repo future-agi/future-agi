@@ -31,6 +31,13 @@ from mcp_server.oauth_provider import (
 from mcp_server.oauth_utils import generate_oauth_token
 
 
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    from mcp_server import oauth_provider
+
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
+
+
 def _token(user, organization, workspace=None, expires_in=3600):
     token, _ = generate_oauth_token(
         user_id=user.id,
@@ -39,6 +46,7 @@ def _token(user, organization, workspace=None, expires_in=3600):
         client_id="test-client",
         scope=["evaluations"],
         expires_in=expires_in,
+        session_hash=user.get_session_auth_hash(),
     )
     return token
 
@@ -182,6 +190,7 @@ def _issue_pair(provider, user, workspace, code_value):
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         workspace_id=str(workspace.id),
+        session_hash=user.get_session_auth_hash(),
     )
     cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL)
     return async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
@@ -265,9 +274,10 @@ class TestRevokedBearerTokens:
 
         _revoke_access_token(provider, revoked)
 
-        # Base64 decoding skips the stray character, so the respelled copy of
-        # the other token still decrypts and authenticates.
-        assert _authenticate(f"{kept}!") is not None
+        # Non-canonical token spellings are rejected before decrypt or cache
+        # lookup so revocation digests cannot be bypassed via base64 padding/stray bytes.
+        assert _authenticate(kept) is not None
+        assert _authenticate(f"{kept}!") is None
         assert _authenticate(f"{revoked}!") is None
 
     def test_cache_error_while_checking_revocation_propagates(

@@ -96,6 +96,8 @@ class FakeSandbox:
         self.serve_refusal = serve_refusal
         self.served = None
         self.created = None
+        # Statuses the next `/create` calls fail with, before any episode is made.
+        self.create_failures = []
         self.sessions = {}
         self.seen_headers = []
         self.paths = []
@@ -146,6 +148,14 @@ class FakeSandbox:
             return _Response(200, {"status": "ok"})
         env = self.served["environment"]
         if path == "create":
+            if self.create_failures:
+                return _Response(
+                    self.create_failures.pop(0), {"detail": "create failed"}
+                )
+            # As ALK's sandbox: a session holds one episode, and a second `/create` is a 400.
+            if self.sessions[sid].get("episode"):
+                return _Response(400, {"detail": "Session already exists"})
+            self.sessions[sid]["episode"] = True
             self.created = json.loads(body)
             return _Response(200, {"sid": sid})
         if path == f"{env}/task_tools":
@@ -621,6 +631,115 @@ class TestStockClientFlow:
         assert stored.bearer() not in stored.sandbox_token
 
 
+class TestRepeatedCreate:
+    """`/create` sent again for a session's episode (a proxy's replay, a retry after a lost
+    answer) answers as the first did."""
+
+    BODY = {"split": "train", "index": 0}
+
+    def _task(self, sid):
+        return RlSession.no_workspace_objects.get(id=sid).task
+
+    def test_a_repeat_after_a_landed_create_is_the_same_200(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        first = _create(trainer, sid, self.BODY)
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        for response in (first, again):
+            assert (response.status_code, response.json()) == (200, {"sid": sid})
+        assert provider.server.paths.count("create") == 2
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+        # The one episode plays on.
+        assert _call(trainer, "get", "/prompt", sid).status_code == 200
+
+    def test_a_repeat_records_the_task_a_lost_first_answer_never_did(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        relay, lost = rl_sessions.relay_buffered, []
+
+        def lose_the_first_create(session, method, path, body, **kwargs):
+            answer = relay(session, method, path, body, **kwargs)
+            if path == "create" and not lost:
+                lost.append(answer)
+                return 504, b"", "text/plain"
+            return answer
+
+        monkeypatch.setattr(rl_sessions, "relay_buffered", lose_the_first_create)
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 504
+        assert lost[0][0] == 200 and self._task(sid) == ""
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert (again.status_code, again.json()) == (200, {"sid": sid})
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_a_retry_after_a_failed_create_creates_normally(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        _call(trainer, "post", "/create", sid, self.BODY)  # Boots the sandbox.
+        provider.server.create_failures = [500]
+        failed = _call(trainer, "post", "/create", sid, self.BODY)
+        assert failed.status_code == 500 and self._task(sid) == ""
+        assert provider.server.created is None
+        retried = _call(trainer, "post", "/create", sid, self.BODY)
+        assert (retried.status_code, retried.json()) == (200, {"sid": sid})
+        assert provider.server.created == self.BODY
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_a_second_episode_on_the_session_stays_refused(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        second = _call(trainer, "post", "/create", sid, {"split": "train", "index": 1})
+        assert second.status_code == 400
+        assert second.json() == {"detail": "Session already exists"}
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_the_same_task_after_a_move_stays_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        step = _call(
+            trainer, "post", "/call", sid, {"name": "lookup_order", "input": {}}
+        )
+        assert step.status_code == 200 and _content(step)
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert len(session.moves) == 1 and session.finished_at is None
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert again.status_code == 400
+        assert again.json() == {"detail": "Session already exists"}
+
+    def test_the_same_task_after_the_episode_finished_stays_refused(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        RlSession.no_workspace_objects.filter(id=sid).update(finished_at=timezone.now())
+        assert RlSession.no_workspace_objects.get(id=sid).moves == []
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert again.status_code == 400
+        assert again.json() == {"detail": "Session already exists"}
+
+    @pytest.mark.parametrize(
+        "status, body",
+        [
+            (400, {"detail": "Invalid index"}),
+            (409, {"detail": "Session already exists"}),
+            (400, b"Session already exists"),
+            (400, ["Session already exists"]),
+        ],
+    )
+    def test_any_other_refusal_is_not_taken_for_a_repeat(
+        self, trainer, lock, status, body
+    ):
+        session = RlSession(id=uuid.uuid4())
+        content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        assert not rl_sessions.episode_already_created(
+            session, status, content, {"index": 0}, rl_sessions.Playable.of(lock)
+        )
+
+
 class TestStarting:
     def test_episode_calls_answer_starting_until_the_sandbox_serves(
         self, trainer, lock, provider, monkeypatch
@@ -843,6 +962,8 @@ class TestSweep:
             "cancelled_environment_deleted": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
+            "metering_keys_revoked": 0,
+            "metering_key_revoke_failures": 0,
         }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None
@@ -1430,7 +1551,10 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             versions,
             "_cached_sealed",
-            lambda *args: ({"environment-bundle/manifest.json": b"{}"}, "bundles/k"),
+            lambda *args, **_kwargs: (
+                {"environment-bundle/manifest.json": b"{}"},
+                "bundles/k",
+            ),
         )
         assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
         sid = _open(trainer)
@@ -1506,7 +1630,7 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             rl_built,
             "_agent_runtime",
-            lambda job: SimpleNamespace(),
+            lambda job, **_kwargs: SimpleNamespace(),
         )
         monkeypatch.setattr(
             rl_built.assembly, "bundle_key", lambda *args: "another-bundle"
@@ -2038,3 +2162,189 @@ class TestBootRetry:
         )
         assert len(provider.servers) == 1
         assert provider.deleted == ["sbx-0"]
+
+
+class TestRlExternalTrainingMintAndRollout:
+    """End-to-end contract for minting an rl_trainer key via generate_secret_key,
+    reading /simulate/api/rl-access/<id>/, and executing the documented Open Reward
+    Standard flow on the train split while refusing the held-out test split."""
+
+    def test_owner_mints_rl_trainer_key_and_runs_documented_open_reward_flow(
+        self, auth_client, lock, provider
+    ):
+        env_id = str(lock.environment_id)
+
+        # 1. Owner inspects RL access metadata for the locked environment.
+        access_resp = auth_client.get(f"/simulate/api/rl-access/{env_id}/")
+        assert access_resp.status_code == 200, access_resp.content
+        access = access_resp.json()
+        assert access["locked"] is True
+        assert access["lock"]["served_to_trainers"] is True
+        assert access["lock"]["env_name"] == ENV
+        assert access["lock"]["train_tasks"] > 0
+        assert access["lock"]["test_tasks"] > 0
+        assert access["lock"]["base_url"].endswith("/simulate/api/rl/v1")
+
+        # 2. The legacy wrong field name (`environment_id`) is rejected by strict validation.
+        bad_mint = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {
+                "key_name": "bad-rl-trainer",
+                "type": "rl_trainer",
+                "environment_id": env_id,
+            },
+            format="json",
+        )
+        assert bad_mint.status_code == 400
+
+        # 3. Minting with `simulation_environment_id` succeeds and returns api_key + secret_key.
+        mint_resp = auth_client.post(
+            "/accounts/key/generate_secret_key/",
+            {
+                "key_name": "external-rl-trainer",
+                "type": "rl_trainer",
+                "simulation_environment_id": env_id,
+            },
+            format="json",
+        )
+        assert mint_resp.status_code == 200, mint_resp.content
+        mint_body = mint_resp.json()
+        key_payload = mint_body.get("result", mint_body)
+        api_key = key_payload["api_key"]
+        secret_key = key_payload["secret_key"]
+        assert api_key and secret_key
+
+        # 4. Authenticate with X-Api-Key + X-Secret-Key (the documented headers) and run the flow.
+        minted_client = _Client()
+        minted_client.credentials(
+            HTTP_X_API_KEY=api_key,
+            HTTP_X_SECRET_KEY=secret_key,
+        )
+        env_name = access["lock"]["env_name"]
+
+        # Open session via SSE create_session.
+        sid = _open(minted_client, env=env_name)
+        assert sid
+
+        # List train-split tasks via POST /tasks; test split must be refused.
+        train_resp = _call(
+            minted_client, "post", "/tasks", sid, {"split": "train"}, env=env_name
+        )
+        assert train_resp.status_code == 200, train_resp.content
+        assert len(train_resp.json()["tasks"]) == access["lock"]["train_tasks"]
+
+        test_refused = _call(
+            minted_client, "post", "/tasks", sid, {"split": "test"}, env=env_name
+        )
+        assert test_refused.status_code in (400, 403)
+
+        # Create episode on train task 0, inspect tools, execute tool + terminal tool, read SSE reward.
+        created = _create(
+            minted_client, sid, {"split": "train", "index": 0}, env=env_name
+        )
+        assert created.status_code == 200, created.content
+
+        tools = json.loads(
+            _content(_call(minted_client, "get", "/task_tools", sid, env=env_name))
+        )
+        terminal_name = tools["terminal_tool"]["name"]
+        step = _call(
+            minted_client,
+            "post",
+            "/call",
+            sid,
+            {"name": "lookup_order", "input": {}},
+            env=env_name,
+        )
+        assert step.status_code == 200
+        end = _call(
+            minted_client,
+            "post",
+            "/call",
+            sid,
+            {"name": terminal_name, "input": {}},
+            env=env_name,
+        )
+        assert end.status_code == 200
+        end_payload = json.loads(dict(_events(_content(end)))["end"])
+        assert end_payload["output"]["finished"] is True
+        assert end_payload["output"]["reward"] == 1.0
+
+        # Clean up episode and session.
+        assert (
+            _call(minted_client, "post", "/delete", sid, env=env_name).status_code
+            == 200
+        )
+        assert (
+            _call(
+                minted_client, "post", "/delete_session", sid, env=env_name
+            ).status_code
+            == 200
+        )
+
+    def test_second_mint_for_the_same_environment_needs_its_own_key_name(
+        self, auth_client, lock
+    ):
+        env_id = str(lock.environment_id)
+
+        def mint(name):
+            return auth_client.post(
+                "/accounts/key/generate_secret_key/",
+                {
+                    "key_name": name,
+                    "type": "rl_trainer",
+                    "simulation_environment_id": env_id,
+                },
+                format="json",
+            )
+
+        first = mint(f"rl-trainer-{env_id[:8]}-a1")
+        assert first.status_code == 200, first.content
+        # Key names are unique per organization: reusing one is refused, which is why
+        # the Train externally tab gives every mint its own suffix.
+        assert mint(f"rl-trainer-{env_id[:8]}-a1").status_code == 400
+        second = mint(f"rl-trainer-{env_id[:8]}-b2")
+        assert second.status_code == 200, second.content
+
+
+class TestRlAccessContract:
+    def test_train_my_model_row_has_no_session_id_and_fits_the_contract(self):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        body = {
+            "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
+            "locked": True,
+            "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
+            "sessions": [
+                {
+                    "kind": "train_my_model",
+                    "session_id": None,
+                    "run_id": "run-1",
+                    "episode_id": "ep-1",
+                    "task": "t1",
+                    "split": "train",
+                    "release": {"lock": "v1", "reward_version": "r1"},
+                    "reward_version": "r1",
+                    "status": "complete",
+                    "ended": None,
+                    "reward": 1.0,
+                    "scored": True,
+                    "grading": None,
+                    "cancel_reason": None,
+                    "opened_at": None,
+                    "finished_at": None,
+                    "ended_at": None,
+                }
+            ],
+        }
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+
+    def test_ready_rl_access_view_keeps_its_docstring(self):
+        from simulate.views.rl_front_door import ReadyRlAccessView
+
+        assert ReadyRlAccessView.__doc__
+        assert ReadyRlAccessView.swagger_schema is None

@@ -3,6 +3,7 @@
 from urllib.parse import urlencode
 
 import structlog
+from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 from drf_yasg import openapi
@@ -14,7 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
-from mcp_server.constants import TOOL_GROUPS
+from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
@@ -35,6 +36,7 @@ from mcp_server.oauth_utils import (
     generate_oauth_token,
     generate_refresh_token,
     is_allowed_redirect_uri,
+    session_hash_matches,
     verify_client_secret,
 )
 from mcp_server.serializers.contracts import (
@@ -54,15 +56,22 @@ from mcp_server.throttles import (
     MCPOAuthTokenIPThrottle,
     MCPOAuthTokenLockoutThrottle,
     MCPOAuthTokenThrottled,
+    alert_client_auth_failure_budget_exhausted,
     clear_invalid_token_attempts,
+    is_client_auth_failure_budget_alert_recent,
     is_known_client_source,
     log_token_warning,
+    mark_client_auth_failure_budget_alert_suppressed,
     mark_known_client_source,
+    oauth_token_context,
     record_invalid_token_attempt,
+    request_data_value,
 )
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
+LEGACY_CODE_SESSION_PREFIX = "mcp_legacy_oauth_code_session:"
+LEGACY_CODE_SESSION_TTL = 600
 
 
 def _client_registry_unavailable_response(protocol="management"):
@@ -104,9 +113,16 @@ def _redirect_uri_is_usable(client, redirect_uri):
 
 
 def _consent_redirect(redirect_uri, **params):
-    # The validated callback has no fragment. Append to its query verbatim so
-    # repeated keys, empty values and the client's encoding are preserved.
-    separator = "&" if "?" in redirect_uri else "?"
+    # The validated callback has no fragment and no reserved OAuth query names.
+    # Append to its query verbatim so repeated client keys, empty values, and
+    # the client's encoding are preserved while each response parameter appears
+    # once.
+    if "?" not in redirect_uri:
+        separator = "?"
+    elif redirect_uri.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&"
     return Response(
         {
             "status": True,
@@ -192,16 +208,7 @@ class MCPOAuthAuthorizeView(APIView):
         )
 
         # Build available tool groups with checked status
-        available_groups = []
-        for slug, meta in TOOL_GROUPS.items():
-            available_groups.append(
-                {
-                    "slug": slug,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "checked": slug in requested_groups if requested_groups else True,
-                }
-            )
+        available_groups = build_oauth_consent_groups(requested_groups)
 
         return Response(
             {
@@ -278,6 +285,9 @@ class MCPOAuthConsentView(APIView):
             organization,
             workspace.id if workspace else None,
         )
+        # By design, MCP OAuth consent requires a resolved workspace; an org
+        # admin with no accessible/resolved workspace receives 403 here rather
+        # than issuing a workspace-less grant.
         if not workspace_ok or resolved_workspace is None:
             return Response(
                 {"status": False, "error": "Access denied to this workspace"},
@@ -313,6 +323,11 @@ class MCPOAuthConsentView(APIView):
             redirect_uri=redirect_uri,
             scope=selected_groups,
             state=state,
+        )
+        cache.set(
+            f"{LEGACY_CODE_SESSION_PREFIX}{code_value}",
+            user.get_session_auth_hash(),
+            LEGACY_CODE_SESSION_TTL,
         )
         if existing_connection is not None:
             record_legacy_code_binding(auth_code.pk, existing_connection)
@@ -413,7 +428,51 @@ class MCPOAuthTokenView(APIView):
             return
         self._refuse_throttled(request, throttle)
 
-    def _client_auth_failed(self, request, *, reason, failure_reserved=False):
+    def _alert_client_failure_budget_exhausted(
+        self,
+        request,
+        throttle: MCPOAuthTokenClientAuthFailureGlobalThrottle,
+        *,
+        client: MCPOAuthClient | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        """Alert operators when a registered client's shared failure budget is full."""
+        if client is None:
+            client_id = request_data_value(request, "client_id")
+            if not client_id or is_client_auth_failure_budget_alert_recent(client_id):
+                return
+            try:
+                client = (
+                    MCPOAuthClient.objects.filter(client_id=client_id, is_active=True)
+                    .only("client_id", "name")
+                    .first()
+                )
+            except DatabaseError:
+                logger.warning(
+                    "mcp_oauth_client_alert_lookup_failed",
+                    **oauth_token_context(request),
+                    exc_info=True,
+                )
+                return
+            if client is None:
+                mark_client_auth_failure_budget_alert_suppressed(client_id, throttle)
+                return
+        alert_client_auth_failure_budget_exhausted(
+            request,
+            client_id=client.client_id,
+            client_name=client.name,
+            throttle=throttle,
+            retry_after_seconds=retry_after_seconds,
+        )
+
+    def _client_auth_failed(
+        self,
+        request,
+        *,
+        reason,
+        reserved_budget: MCPOAuthTokenClientAuthFailureGlobalThrottle | None = None,
+        client: MCPOAuthClient | None = None,
+    ):
         # Record the invalid attempt first, so a 429 below still counts
         # toward the lockout.
         response = self._invalid_token_response(
@@ -431,13 +490,28 @@ class MCPOAuthTokenView(APIView):
         failure_throttles: list[AtomicRateThrottle] = [
             MCPOAuthTokenClientAuthFailureThrottle()
         ]
-        if not failure_reserved:
-            failure_throttles.insert(0, MCPOAuthTokenClientAuthFailureGlobalThrottle())
+        global_throttle = reserved_budget
+        if global_throttle is None:
+            global_throttle = MCPOAuthTokenClientAuthFailureGlobalThrottle()
+            failure_throttles.insert(0, global_throttle)
         refused = [
             throttle
             for throttle in failure_throttles
             if not throttle.allow_request(request, self)
         ]
+        global_refused = global_throttle in refused
+        if client is not None and (
+            global_refused or global_throttle.is_budget_exhausted(request, self)
+        ):
+            retry_after = (
+                max(int(global_throttle.wait() or 1), 1) if global_refused else None
+            )
+            self._alert_client_failure_budget_exhausted(
+                request,
+                global_throttle,
+                client=client,
+                retry_after_seconds=retry_after,
+            )
         if refused:
             self._refuse_throttled(
                 request, max(refused, key=lambda throttle: throttle.wait() or 0)
@@ -455,8 +529,13 @@ class MCPOAuthTokenView(APIView):
         if not is_known_client_source(request):
             reserved_budget = MCPOAuthTokenClientAuthFailureGlobalThrottle()
             if not reserved_budget.reserve_request(request, self):
+                retry_after = max(int(reserved_budget.wait() or 1), 1)
+                self._alert_client_failure_budget_exhausted(
+                    request,
+                    reserved_budget,
+                    retry_after_seconds=retry_after,
+                )
                 self._refuse_throttled(request, reserved_budget)
-        failure_reserved = reserved_budget is not None
         client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
         if error_response is not None:
             # No secret was checked, so this is not a failed sign-in.
@@ -465,13 +544,14 @@ class MCPOAuthTokenView(APIView):
             return None, error_response
         if client is None:
             return None, self._client_auth_failed(
-                request, reason="unknown_client", failure_reserved=failure_reserved
+                request, reason="unknown_client", reserved_budget=reserved_budget
             )
         if not verify_client_secret(client_secret, client.client_secret_hash):
             return None, self._client_auth_failed(
                 request,
                 reason="invalid_client_secret",
-                failure_reserved=failure_reserved,
+                reserved_budget=reserved_budget,
+                client=client,
             )
         if reserved_budget is not None:
             reserved_budget.release_reservation()
@@ -551,7 +631,7 @@ class MCPOAuthTokenView(APIView):
                 error_description="Code expired",
             )
 
-        if redirect_uri and auth_code.redirect_uri != redirect_uri:
+        if not redirect_uri or auth_code.redirect_uri != redirect_uri:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
@@ -604,6 +684,18 @@ class MCPOAuthTokenView(APIView):
         # of two concurrent exchanges can flip the flag; `.update()` returns the number
         # of rows it changed. Without this compare-and-swap, two requests could both
         # pass the `used=False` read above and each mint a valid token (code replay).
+        bound_session_hash = cache.get(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        if not auth_code.user.is_active or not session_hash_matches(
+            auth_code.user, bound_session_hash
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="code_session_invalidated",
+                error_description="Authorize again to renew this grant",
+            )
+
         claimed = MCPOAuthCode.objects.filter(pk=auth_code.pk, used=False).update(
             used=True
         )
@@ -621,9 +713,11 @@ class MCPOAuthTokenView(APIView):
                 },
                 status=400,
             )
+        cache.delete(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        session_hash = bound_session_hash
 
         with transaction.atomic():
-            auth_code.user.refresh_from_db(fields=["is_active"])
+            auth_code.user.refresh_from_db(fields=["is_active", "password"])
             locked_workspace, locked_workspace_ok = resolve_accessible_workspace(
                 auth_code.user,
                 auth_code.organization,
@@ -631,6 +725,7 @@ class MCPOAuthTokenView(APIView):
             )
             if (
                 not auth_code.user.is_active
+                or not session_hash_matches(auth_code.user, session_hash)
                 or auth_code.user.get_membership_level(auth_code.organization) is None
                 or not locked_workspace_ok
                 or locked_workspace is None
@@ -688,6 +783,7 @@ class MCPOAuthTokenView(APIView):
                 workspace_id=str(locked_workspace.id),
                 client_id=client_id,
                 scope=auth_code.scope,
+                session_hash=session_hash,
                 connection_id=connection.pk,
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
@@ -698,6 +794,7 @@ class MCPOAuthTokenView(APIView):
                 org_id=auth_code.organization.id,
                 client_id=client_id,
                 scope=auth_code.scope,
+                session_hash=session_hash,
                 connection_id=connection.pk,
                 connection_generation=connection_generation,
                 api_key_id=bound_api_key_id,
@@ -730,7 +827,6 @@ class MCPOAuthTokenView(APIView):
                 )
 
         clear_invalid_token_attempts(request)
-
         logger.info(
             "oauth_token_issued",
             client_id=client_id,
@@ -821,6 +917,17 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_connection_not_found",
             )
 
+        if not connection.user.is_active or not session_hash_matches(
+            connection.user, payload.get("session_hash")
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_session_invalidated",
+                error_description="Authorize again to renew this grant",
+            )
+
         # A malformed scope cannot be reconstructed from dashboard settings.
         scope = payload.get("scope")
         if not isinstance(scope, list) or not all(isinstance(s, str) for s in scope):
@@ -907,10 +1014,21 @@ class MCPOAuthTokenView(APIView):
             workspace_id=str(workspace.id),
             client_id=client_id,
             scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
             connection_id=connection.pk,
             connection_generation=active_generation,
             api_key_id=active_api_key_id,
             db_backed=True,
+        )
+        new_refresh_token = generate_refresh_token(
+            user_id=user_id,
+            org_id=org_id,
+            client_id=client_id,
+            scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
+            connection_id=connection.pk,
+            connection_generation=active_generation,
+            api_key_id=active_api_key_id,
         )
 
         with transaction.atomic():
@@ -948,6 +1066,7 @@ class MCPOAuthTokenView(APIView):
             )
             if (
                 not locked.user.is_active
+                or not session_hash_matches(locked.user, payload.get("session_hash"))
                 or locked.user.get_membership_level(locked.organization) is None
                 or not locked_workspace_ok
                 or locked_workspace is None
@@ -984,6 +1103,7 @@ class MCPOAuthTokenView(APIView):
             ).update(
                 oauth_token_encrypted=access_token,
                 oauth_token_expires_at=expires_at,
+                oauth_refresh_token_encrypted=new_refresh_token,
                 updated_at=timezone.now(),
             )
             if not updated:
@@ -1012,6 +1132,7 @@ class MCPOAuthTokenView(APIView):
         return Response(
             {
                 "access_token": access_token,
+                "refresh_token": new_refresh_token,
                 "token_type": "Bearer",
                 "expires_in": 3600,
                 "scope": ",".join(scope),

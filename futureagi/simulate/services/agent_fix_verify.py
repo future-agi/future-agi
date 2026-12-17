@@ -26,7 +26,6 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
@@ -64,7 +63,8 @@ from simulate.selectors.agent_fix_verify import (
 from simulate.selectors.evidence_import import evidence_origins
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
-    archive_files,
+    ArchiveTree,
+    archive_tree,
     candidate_patch,
     counted_files,
     store_candidate_patch,
@@ -78,6 +78,7 @@ from simulate.services.agent_fix_runs import (
     close_fix_run,
     enforce_org_epoch_admission,
 )
+from simulate.services.agent_reading_sandbox import version_source
 from simulate.services.harness_agent_versions import advisory_xact_lock
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_usage import require_harness_call_usage
@@ -85,9 +86,11 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
     max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.run_reliability_v3 import majority_passed
 from simulate.temporal.client import (
     start_agent_fix_verify_workflow,
@@ -155,7 +158,7 @@ def _estimated_verify_budget_usd(
         settings.AGENT_FIX_WORST_CASE_USD_PER_EXECUTION
     ) + evals * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     estimated = Decimal(max(1, scenario_count) * max(1, runs)) * per_execution
-    max_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_usd = Decimal(BUDGET_CREDITS_MAX)
     return min(max_usd, max(Decimal("0.01"), estimated.quantize(Decimal("0.0001"))))
 
 
@@ -827,13 +830,13 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
         current_archive, current_commit = acquire_source_archive(
             fix_run.organization_id,
             fix_run.workspace_id,
-            target_runtime.source,
+            version_source(target_runtime),
             label=f"recheck-{fix_run.id}",
         )
-        current_files = archive_files(current_archive)
-        # 3) Check & apply patch safely in scratch temp dir (never in HTTP thread).
+        current = archive_tree(current_archive)
+        # Keep links out of the scratch directory; only regular files can change.
         patched_files, conflicting_files = _apply_patch_to_files(
-            current_files, original_patch
+            current.files, original_patch
         )
         if patched_files is None:
             file_list = (
@@ -852,11 +855,14 @@ def prepare_recheck_candidate(fix_run_id: str) -> bool:
                 },
             )
             return True
-        rebased_patch = candidate_patch(current_files, patched_files, req.locked_paths)
+        rebased = ArchiveTree(patched_files, current.links)
+        rebased_patch = candidate_patch(current.files, rebased.files, req.locked_paths)
         patch_key = store_candidate_patch(fix_run, 1, rebased_patch)
         counted = counted_files(fix_run, rebased_patch)
         kind = agent_kind(fix_run.environment)
-        prepared = kind.prepare_candidate(fix_run, patched_files, attempt=1)
+        prepared = kind.prepare_candidate(
+            fix_run, rebased.files, attempt=1, links=rebased.links
+        )
     except HostedHarnessError as exc:
         if exc.retryable:
             raise
@@ -1577,7 +1583,6 @@ def _score_and_finish(
 
 def _dispatch_check_run(run: HostedHarnessJob) -> None:
     """Start the verification check run's gateway workflow; fail immediately if scheduling fails."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -1588,31 +1593,8 @@ def _dispatch_check_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verification check run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked and run.test_execution_id:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verification check run could not be scheduled")

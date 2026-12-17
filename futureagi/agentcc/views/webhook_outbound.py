@@ -6,9 +6,10 @@ import requests as http_requests
 import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.webhook import (
@@ -36,6 +37,13 @@ class AgentccWebhookViewSet(
     serializer_class = AgentccWebhookSerializer
     queryset = AgentccWebhook.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:
@@ -202,6 +210,13 @@ class AgentccWebhookEventViewSet(
     serializer_class = AgentccWebhookEventSerializer
     queryset = AgentccWebhookEvent.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         qs = super().get_queryset()

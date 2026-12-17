@@ -20,6 +20,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -178,6 +179,40 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
         )
 
 
+def _extract_delivery_status_code(exc: Exception) -> int | None:
+    """Return an integer HTTP status code from a delivery exception, if any."""
+    direct = getattr(exc, "status_code", None)
+    if isinstance(direct, int) and not isinstance(direct, bool):
+        return direct
+    response = getattr(exc, "response", None)
+    nested = getattr(response, "status_code", None)
+    if isinstance(nested, int) and not isinstance(nested, bool):
+        return nested
+    return None
+
+
+def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
+    """Return a fixed, secret-free failure reason for webhook delivery logs."""
+    exc_name = type(exc).__name__
+    if isinstance(exc, TimeoutError) or "Timeout" in exc_name:
+        return "timeout"
+    if isinstance(exc, ValueError) and exc.args == (
+        "Webhook destination did not accept the notification.",
+    ):
+        return "unexpected_status"
+    if status_code is not None:
+        if 400 <= status_code < 500:
+            return "client_error"
+        if 500 <= status_code < 600:
+            return "server_error"
+        return "unexpected_status"
+    if isinstance(exc, OSError) or any(
+        token in exc_name for token in ("SSL", "Connection", "MaxRetry", "HTTPError")
+    ):
+        return "transport_error"
+    return "delivery_error"
+
+
 def _send_slack_notification(
     monitor: UserAlertMonitor, message: str, alert_type: str
 ) -> None:
@@ -215,7 +250,10 @@ def _send_slack_notification(
 
     try:
         # The path carries a Slack token; keep it out of HTTP spans and errors.
-        with suppress_http_instrumentation():
+        with (
+            suppress_http_instrumentation(),
+            http_client_span_url_scope(redact_path=True),
+        ):
             post_webhook(
                 url,
                 json={"blocks": blocks},
@@ -224,9 +262,17 @@ def _send_slack_notification(
                 expected_status=200,
             )
         logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
-    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
+    except Exception as exc:  # noqa: BLE001 - best-effort; error text can carry the URL
         # Best effort: a delivery failure must not retry the whole alert.
-        logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
+        # Log only fixed classification metadata — never exception text, URL, or body.
+        status_code = _extract_delivery_status_code(exc)
+        logger.error(
+            "monitor_slack_failed",
+            monitor_id=str(monitor.id),
+            error_type=type(exc).__name__,
+            status_code=status_code,
+            reason=_classify_delivery_failure(exc, status_code),
+        )
 
 
 def _send_webhook_notification(

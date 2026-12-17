@@ -61,7 +61,6 @@ on:
   # the changes job compares what the group lands with the list above, plus
   # anything under .github/, and runs every job when it cannot tell. Any other
   # value skips the changes job, and every job then runs.
-  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -191,6 +190,11 @@ jobs:
         with:
           go-version-file: fi-collector/go.mod
           cache-dependency-path: fi-collector/go.sum
+      - name: Run govulncheck
+        working-directory: fi-collector
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: Collector unit and race tests
         working-directory: fi-collector
         run: go test -race ./...

@@ -5,6 +5,7 @@ import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.
 import RunCostSection from "../RunCostSection";
 import { validateRunMaxCredits } from "../runCostValidation";
 import { inlineRunError, runLimitRefusal } from "../runErrors";
+import { CREDIT_LIMIT_INPUT_ERROR } from "src/api/simulate-environments/runCost";
 
 const ESTIMATE_COST: HarnessRunCostEstimateApi = {
   available: true,
@@ -15,14 +16,14 @@ const ESTIMATE_COST: HarnessRunCostEstimateApi = {
   per_call_high: 30.4,
   basis_runs: 3,
   assumptions: [
-    "From 3 earlier runs of this environment at list rates (lowest and highest per-call average of the last 3 runs).",
+    "From 3 earlier runs of this environment at standard rates (lowest and highest per-call average of the last 3 runs).",
     "Your agent's own model and voice-platform minutes aren't included.",
   ],
   max_allowed: 5000,
 };
 
 describe("RunCostSection", () => {
-  it("renders list-rate estimate range, assumptions, workspace max, and covers-K warning", () => {
+  it("omits the cost estimate and renders total calls, workspace max, covers-K warning, and limit note", () => {
     render(
       <RunCostSection
         cost={ESTIMATE_COST}
@@ -32,24 +33,27 @@ describe("RunCostSection", () => {
       />,
     );
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "≈ 4,416–7,296 credits",
-    );
-    expect(screen.getByTestId("run-cost-assumptions")).toHaveTextContent(
-      /From 3 earlier runs of this environment at list rates/,
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
+    expect(screen.queryByText("Estimated cost")).toBeNull();
+    expect(screen.queryByTestId("run-cost-assumptions")).toBeNull();
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent(
+      "240",
     );
     expect(screen.getByTestId("run-cost-max-allowed")).toHaveTextContent(
-      "max 5,000",
+      "max 5,000 ($5,000.00)",
+    );
+    expect(screen.getByTestId("run-cost-usd-equivalent")).toHaveTextContent(
+      "= $5,000.00 ($1/credit)",
     );
     expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
       "Covers ~164 of 240 calls",
     );
     expect(screen.getByTestId("run-cost-limit-note")).toHaveTextContent(
-      /Pending evaluations count toward the limit at list rates/,
+      /Pending evaluations count toward the limit at standard rates/,
     );
   });
 
-  it("renders a single figure when low and high match (1 basis run)", () => {
+  it("omits covers-K warning when limit covers the high end", () => {
     render(
       <RunCostSection
         cost={{
@@ -67,9 +71,7 @@ describe("RunCostSection", () => {
       />,
     );
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "≈ 250 credits",
-    );
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
     expect(screen.queryByTestId("run-cost-covers")).toBeNull();
   });
 
@@ -101,7 +103,7 @@ describe("RunCostSection", () => {
     expect(screen.queryByTestId("run-cost-total-calls")).toBeNull();
   });
 
-  it("shows honest unavailable reason for no_history and allows starting without a limit", () => {
+  it("allows starting without a limit when reason is no_history and omits estimate", () => {
     const cost: HarnessRunCostEstimateApi = {
       available: false,
       reason: "no_history",
@@ -116,19 +118,15 @@ describe("RunCostSection", () => {
 
     render(<RunCostSection cost={cost} value="" onChange={vi.fn()} />);
 
-    expect(screen.getByTestId("run-cost-estimate")).toHaveTextContent(
-      "Can't estimate",
-    );
-    expect(screen.getByTestId("run-cost-unavailable-reason")).toHaveTextContent(
-      "Can't estimate · no earlier metered run of this environment",
-    );
+    expect(screen.queryByTestId("run-cost-estimate")).toBeNull();
+    expect(screen.queryByTestId("run-cost-unavailable-reason")).toBeNull();
     expect(validateRunMaxCredits("", cost)).toEqual({
       value: null,
       error: null,
     });
   });
 
-  it("shows honest unavailable reason for no_price, blocks with a limit, and allows without one", () => {
+  it("blocks with a limit for no_price, allows without one, and omits estimate", () => {
     const cost: HarnessRunCostEstimateApi = {
       available: false,
       reason: "no_price",
@@ -145,9 +143,7 @@ describe("RunCostSection", () => {
       <RunCostSection cost={cost} value="1300" onChange={vi.fn()} voice />,
     );
 
-    expect(screen.getByTestId("run-cost-unavailable-reason")).toHaveTextContent(
-      "Can't estimate · no price set for voice simulation",
-    );
+    expect(screen.queryByTestId("run-cost-unavailable-reason")).toBeNull();
     expect(screen.getByTestId("run-cost-error")).toHaveTextContent(
       /No price is set for voice simulation/,
     );
@@ -185,7 +181,7 @@ describe("RunCostSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("rejects values above workspace max_allowed and non-integer inputs", async () => {
+  it("rejects values above workspace max_allowed and inputs the API refuses", async () => {
     const onChange = vi.fn();
     render(
       <RunCostSection
@@ -205,12 +201,86 @@ describe("RunCostSection", () => {
     await user.type(screen.getByTestId("run-max-credits-input"), "1");
     expect(onChange).toHaveBeenCalled();
 
-    expect(validateRunMaxCredits("0", ESTIMATE_COST).error).toMatch(
-      /whole number/,
+    expect(validateRunMaxCredits("0", ESTIMATE_COST).error).toBe(
+      CREDIT_LIMIT_INPUT_ERROR,
     );
-    expect(validateRunMaxCredits("abc", ESTIMATE_COST).error).toMatch(
-      /whole number/,
+    expect(validateRunMaxCredits("abc", ESTIMATE_COST).error).toBe(
+      CREDIT_LIMIT_INPUT_ERROR,
     );
+    expect(validateRunMaxCredits("1.234", ESTIMATE_COST).error).toBe(
+      CREDIT_LIMIT_INPUT_ERROR,
+    );
+    expect(validateRunMaxCredits("12.5", ESTIMATE_COST)).toEqual({
+      value: 12.5,
+      error: null,
+    });
+  });
+
+  it("prices a credit at $1 and reads the workspace maximum sent as decimal text", () => {
+    // Stored credit limits are decimals; the API can send them as "130.00".
+    const cost = {
+      ...ESTIMATE_COST,
+      high: "150.00",
+      per_call_high: "25.00",
+      max_allowed: "130.00",
+    } as unknown as HarnessRunCostEstimateApi;
+    const { rerender } = render(
+      <RunCostSection cost={cost} value="" onChange={vi.fn()} totalCalls={6} />,
+    );
+
+    expect(screen.getByTestId("run-max-credits-input")).toHaveAttribute(
+      "placeholder",
+      "130",
+    );
+    expect(screen.getByTestId("run-cost-max-allowed")).toHaveTextContent(
+      "max 130 ($130.00)",
+    );
+    expect(screen.getByTestId("run-cost-usd-equivalent")).toHaveTextContent(
+      "= $130.00 ($1/credit)",
+    );
+    expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
+      "Covers ~5 of 6 calls",
+    );
+
+    rerender(
+      <RunCostSection
+        cost={cost}
+        value="200"
+        onChange={vi.fn()}
+        totalCalls={6}
+      />,
+    );
+    expect(screen.getByTestId("run-cost-error")).toHaveTextContent(
+      "Cannot exceed the workspace maximum of 130 credits per run.",
+    );
+
+    rerender(
+      <RunCostSection
+        cost={cost}
+        value="100"
+        onChange={vi.fn()}
+        totalCalls={6}
+      />,
+    );
+    expect(screen.queryByTestId("run-cost-error")).toBeNull();
+    expect(screen.getByTestId("run-cost-usd-equivalent")).toHaveTextContent(
+      "= $100.00 ($1/credit)",
+    );
+    expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
+      "Covers ~4 of 6 calls",
+    );
+  });
+
+  it("says a credit is $1.00 in the Stop at help", async () => {
+    const user = userEvent.setup();
+    render(
+      <RunCostSection cost={ESTIMATE_COST} value="5000" onChange={vi.fn()} />,
+    );
+
+    await user.hover(screen.getByLabelText("How the run limit works"));
+    const help = await screen.findByRole("tooltip");
+    expect(help).toHaveTextContent("1 simulation credit = $1.00");
+    expect(help).not.toHaveTextContent("$0.01");
   });
 
   it("maps 422 run-limit error codes to human-readable messages with no raw codes", () => {
@@ -222,6 +292,9 @@ describe("RunCostSection", () => {
     expect(inlineRunError(overPolicy)).toBe(overPolicy);
     expect(runLimitRefusal(overPolicy)).toContain("5,000 credits per run");
     expect(runLimitRefusal(overPolicy)).not.toContain("run_limit_over_policy");
+    expect(runLimitRefusal({ ...overPolicy, max_allowed: "130.00" })).toContain(
+      "maximum of 130 credits per run",
+    );
 
     const unpriced = { statusCode: 422, error: "run_limit_unpriced" };
     expect(inlineRunError(unpriced)).toBe(unpriced);

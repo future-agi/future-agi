@@ -641,6 +641,62 @@ def normalize_filter_op(op: str | None) -> str | None:
     return _LEGACY_OP_ALIAS.get(op, op)
 
 
+# The Observe filter panel's "Tag" field picks values from native trace tags
+# but sends a scalar text leaf. Exact selection is array membership.
+_NATIVE_TRACE_TAG_ALIAS_OPS = {
+    "equals": "contains",
+    "in": "contains",
+    "contains": "contains",
+    "not_equals": "not_contains",
+    "not_in": "not_contains",
+    "not_contains": "not_contains",
+}
+
+
+def canonicalize_native_trace_tag_filter(item: Any) -> Any:
+    """Rewrite a native ``tag`` text leaf as the canonical ``tags`` array leaf.
+
+    An explicit SPAN_ATTRIBUTE ``tag`` keeps naming the raw attribute. Values
+    are not validated here; the ``tags`` compiler rejects empty selections.
+    """
+
+    if not isinstance(item, dict):
+        return item
+    column_key = "column_id" if "column_id" in item else "columnId"
+    config_key = "filter_config" if "filter_config" in item else "filterConfig"
+    config = item.get(config_key)
+    if item.get(column_key) != "tag" or not isinstance(config, dict):
+        return item
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    if col_type not in {"", "NORMAL", "SYSTEM_METRIC"}:
+        return item
+
+    # Read each field the way the compilers do (snake_case first) and write the
+    # canonical value under every spelling the leaf carries.
+    operation = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
+    if operation is not None:
+        operation = _NATIVE_TRACE_TAG_ALIAS_OPS.get(operation, operation)
+    canonical = dict(config)
+    _set_filter_config_field(canonical, "filter_type", "filterType", "array")
+    _set_filter_config_field(canonical, "filter_op", "filterOp", operation)
+    if operation in {"contains", "not_contains"}:
+        value = config.get("filter_value", config.get("filterValue"))
+        if value is None:
+            value = []
+        elif not isinstance(value, list):
+            value = [value]
+        _set_filter_config_field(canonical, "filter_value", "filterValue", value)
+    return {**item, column_key: "tags", config_key: canonical}
+
+
+def _set_filter_config_field(
+    config: dict[str, Any], snake_key: str, camel_key: str, value: Any
+) -> None:
+    keys = [key for key in (snake_key, camel_key) if key in config] or [snake_key]
+    for key in keys:
+        config[key] = value
+
+
 def _unsupported_filter_shape(message: str) -> ValueError:
     """Build the shared bad-filter error that public readers map to HTTP 400.
 
@@ -812,6 +868,17 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def thumbs_vote_sql_expr(col: str = "s.value") -> str:
+    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
+    return (
+        f"multiIf("
+        f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
+        f"JSONExtractString({col}) != '', JSONExtractString({col}), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
+        f"'')"
+    )
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -908,7 +975,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = "JSONExtractString(s.value, 'value')"
+        expression = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":
@@ -1366,10 +1433,11 @@ class ClickHouseFilterBuilder:
         # same root. Default off keeps the subquery SQL byte-identical.
         self.root_row_metrics = bool(root_row_metrics)
         # Trace mode only. When True, the ``trace_id IN (...)`` span subquery
-        # of a system-metric leaf also requires ``project_version_id =
-        # %(project_version_id)s``, so a version-scoped list matches only
-        # spans of its own project version. The caller binds that param.
-        # Default off keeps the subquery SQL byte-identical.
+        # of a system-metric leaf resolves each span key's latest version and
+        # requires ``latest_is_deleted = 0`` and ``latest_project_version_id =
+        # %(project_version_id)s`` so superseded or deleted span versions do
+        # not match. The caller binds that param. Default off keeps the
+        # subquery SQL byte-identical.
         self.span_version_scope = bool(span_version_scope)
         # Trace-list surfaces filter ``trace_name`` against the displayed root
         # name (``coalesce(nullIf(trace_name, ''), name, '')``) rather than the
@@ -2851,6 +2919,7 @@ class ClickHouseFilterBuilder:
         for f in filters:
             if is_skill_filter(f):
                 continue
+            f = canonicalize_native_trace_tag_filter(f)
             col_id = f.get("column_id") or f.get("columnId")
             config = f.get("filter_config") or f.get("filterConfig") or {}
             col_type = config.get("col_type") or config.get("colType") or self.NORMAL
@@ -3359,6 +3428,22 @@ class ClickHouseFilterBuilder:
             f"{candidate_filter})"
         )
 
+    @staticmethod
+    def _is_json_literal_safe_needle(value: str) -> bool:
+        """Whether *value* appears verbatim inside a JSON-encoded string scalar.
+
+        Printable ASCII excluding characters that JSON or HTML-escaping JSON
+        encoders rewrite (quotes, backslashes, ``/`` (JSON allows ``\\/``),
+        ``<``, ``>``, ``&``) always appears verbatim in raw ``input``/``output``
+        whenever the unwrapped string matches, so a raw substring prefilter can
+        short-circuit ``JSONType``/``JSONExtractString`` without changing
+        results.
+        """
+        return all(
+            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "/", "<", ">", "&"}
+            for ch in value
+        )
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3413,6 +3498,44 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id in ("input", "output"):
+            # Trace/span input and output columns may store either a plain
+            # string (lighthouse-birch) or a JSON-encoded string
+            # ("lighthouse-birch"). Normalize JSON string scalars to match
+            # the list projection, and count an empty JSON string ("") as
+            # empty.
+            io_expr = (
+                f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
+                f"AND JSONType({col_id}) = 'String', "
+                f"JSONExtractString({col_id}), {col_id})"
+            )
+            if filter_op == "is_null":
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
+            elif filter_op == "is_not_null":
+                inner = (
+                    f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '\"\"')"
+                )
+            else:
+                inner = self._build_expr_condition(
+                    io_expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
+                if (
+                    inner
+                    and filter_op
+                    in ("contains", "icontains", "starts_with", "ends_with", "equals")
+                    and isinstance(filter_value, str)
+                    and filter_value
+                    and self._is_json_literal_safe_needle(filter_value)
+                ):
+                    prefilter_param = self._next_param("io_pre")
+                    self._params[prefilter_param] = filter_value
+                    inner = (
+                        f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
+                        f"AND {inner})"
+                    )
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
@@ -3468,20 +3591,65 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
-        version_filter = (
-            " AND project_version_id = %(project_version_id)s"
-            if self.span_version_scope
-            else ""
-        )
+        if self.span_version_scope:
+            return self._version_scoped_latest_span_subquery(
+                project_pred,
+                candidate_filter,
+                inner,
+                is_root_only=is_root_only,
+            )
+        # Multi-project queries can contain the same trace_id in more than one
+        # project; correlate membership on (project_id, trace_id) so each
+        # project's spans only match traces in that same project.
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
         return (
-            f"trace_id IN ("
-            f"SELECT trace_id FROM {self.table} "
+            f"{lhs} IN ("
+            f"SELECT {identity} FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
             f"{self._span_membership_date_filter()}"
-            f"{version_filter} "
-            f"{candidate_filter} "
+            f" {candidate_filter} "
             f"{root_clause}"
             f"AND {inner})"
+        )
+
+    def _version_scoped_latest_span_subquery(
+        self,
+        project_pred: str,
+        candidate_filter: str,
+        inner: str,
+        *,
+        is_root_only: bool = False,
+    ) -> str:
+        """Match traces via each span's latest version in the project version."""
+        root_pred = (
+            " AND (parent_span_id IS NULL OR parent_span_id = '')"
+            if is_root_only
+            else ""
+        )
+        # Replay every complete span identity before filtering tombstones,
+        # project_version_id, or the predicate; otherwise a superseded or
+        # deleted span version would resurrect a trace match. Wrapping
+        # project_version_id in tuple() prevents ClickHouse argMax from
+        # skipping NULL on a newer version, and ifNull(..., 0) keeps the
+        # match flag non-nullable UInt8.
+        return (
+            f"trace_id IN ("
+            f"SELECT trace_id FROM ("
+            f"SELECT project_id, trace_id, id, start_time, "
+            f"argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted, "
+            f"argMax(tuple(project_version_id), _peerdb_version).1 "
+            f"AS latest_project_version_id, "
+            f"argMax(ifNull(toUInt8(({inner}){root_pred}), 0), _peerdb_version) "
+            f"AS latest_match "
+            f"FROM {self.table} "
+            f"WHERE {project_pred}"
+            f"{self._span_membership_date_filter()}"
+            f"{candidate_filter} "
+            f"GROUP BY project_id, trace_id, id, start_time"
+            f") WHERE latest_is_deleted = 0 "
+            f"AND latest_project_version_id = %(project_version_id)s "
+            f"AND latest_match = 1)"
         )
 
     def _span_attr_key_sql(self, attribute_key: str) -> str:

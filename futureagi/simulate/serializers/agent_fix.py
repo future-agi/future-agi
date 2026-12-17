@@ -88,12 +88,12 @@ from simulate.services.harness_environment import environment_name
 
 
 class CreditsField(serializers.FloatField):
-    """US dollars billed, read as credits: 1 credit is $0.01."""
+    """US dollars billed, read as credits: 1 credit is $1.00 (unified with Billing V2)."""
 
     def to_representation(self, value):
         if value is None:
             return None
-        return round(float(value) * 100, 2)
+        return round(float(value), 2)
 
 
 class AgentFixLaunchSerializer(serializers.Serializer):
@@ -1256,7 +1256,9 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
 class AgentFixListEnvironmentSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
-    agent_type = serializers.CharField(help_text="``voice`` or ``chat``.")
+    agent_type = serializers.CharField(
+        allow_null=True, help_text="``voice`` or ``chat``."
+    )
 
 
 class AgentFixRunListSerializer(serializers.Serializer):
@@ -1359,6 +1361,20 @@ class AgentFixCheckRunRequestSerializer(serializers.Serializer):
 
 class AgentFixCheckRunCreatedSerializer(serializers.Serializer):
     run_id = serializers.UUIDField()
+
+
+class AgentFixCheckRunCancelRequestSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+
+
+class AgentFixCheckRunCancelResponseSerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=HostedHarnessJob.State.choices)
 
 
 class AgentFixCandidateUpdateSerializer(serializers.Serializer):
@@ -1485,6 +1501,8 @@ class AgentFixLaunchLimitsSerializer(serializers.Serializer):
     # The failing cases a fix needs; with fewer it first writes variations of each.
     cases_min = serializers.IntegerField()
     variations_per_case = serializers.IntegerField()
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max = serializers.IntegerField(required=False)
     # Fewer failing cases than this can only end with limited validation.
     verified_cases_min = serializers.IntegerField()
     scenarios_max = serializers.IntegerField()

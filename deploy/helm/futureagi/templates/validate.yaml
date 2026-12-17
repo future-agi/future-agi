@@ -151,6 +151,22 @@ Renders nothing when the values are consistent.
 {{- if and $v.frontend.tls.enabled (hasPrefix "http://" (lower $appUrl)) (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $errors = append $errors "frontend.tls.enabled needs an HTTPS urls.app: CORS and CSRF allow only that origin, so the API would refuse the HTTPS dashboard. While frontend.tls.httpEnabled=true, add the http:// origin to config.extraCsrfOrigins for users still on the HTTP listener" -}}
 {{- end -}}
+{{- $apiIsPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
+{{- $appIsPublic := and (ne $appUrl "") (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
+{{- $allowedHostsVal := trim (toString ($v.config.allowedHosts | default "")) -}}
+{{- $corsVal := trim (toString ($v.config.corsAllowedOrigins | default "")) -}}
+{{- if and (or $apiIsPublic $v.ingress.enabled $v.gatewayApi.enabled) (eq $allowedHostsVal "*") -}}
+{{- $errors = append $errors "config.allowedHosts cannot be '*' when the API has a public URL: leave it empty to restrict to the API host, or list explicit hostnames" -}}
+{{- end -}}
+{{- if and (or $appIsPublic $v.ingress.enabled $v.gatewayApi.enabled) (eq $corsVal "*") -}}
+{{- $errors = append $errors "config.corsAllowedOrigins cannot be '*' when the UI has a public URL: leave it empty to restrict to the UI origin, or list explicit origins" -}}
+{{- end -}}
+{{- if and (eq $v.config.envType "production") (eq $v.postgres.mode "external") (not $apiIsPublic) (or (eq $allowedHostsVal "") (eq $allowedHostsVal "*")) -}}
+{{- $errors = append $errors "production install with external postgres requires a public API URL (urls.api, ingress.api.host, or gatewayApi.api.host) or explicit non-wildcard config.allowedHosts" -}}
+{{- end -}}
+{{- if and (eq $v.config.envType "production") (eq $v.postgres.mode "external") (not $appIsPublic) (or (eq $corsVal "") (eq $corsVal "*")) -}}
+{{- $errors = append $errors "production install with external postgres requires a public UI URL (urls.app, ingress.app.host, or gatewayApi.app.host) or explicit non-wildcard config.corsAllowedOrigins" -}}
+{{- end -}}
 {{- /* The gateway's own check: a Go duration above zero and at most 1m. The
 schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $interval := toString $gw.tls.reloadInterval -}}
@@ -286,6 +302,26 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $mode) -}}
 {{- else if and (eq $mode "ReadWriteOnce") (or $v.fiCollector.autoscaling.enabled (gt (int $v.fiCollector.replicas) 1)) -}}
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
+{{- end -}}
+{{- end -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $gw -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- if $poolMounted -}}
+{{- $poolMode := $poolPv.accessMode | default "ReadWriteOnce" -}}
+{{- if not (has $poolMode (list "ReadWriteOnce" "ReadWriteMany")) -}}
+{{- $errors = append $errors (printf "agentccGateway.poolStore.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $poolMode) -}}
+{{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
+{{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
+{{- end -}}
+{{- end -}}
+{{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and (or $gwCloudVal (dig "enabled" false ($v.hosted | default dict))) (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
+{{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
+{{- end -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
+{{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
 {{- end -}}
 {{- end -}}
 {{- $gwCfg := $v.agentccGateway.config | default dict -}}

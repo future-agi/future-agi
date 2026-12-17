@@ -25,7 +25,10 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import asyncio
 import functools
+import http.client
+import io
 import json
 import math
 import re
@@ -34,18 +37,21 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 import requests
 import structlog
+import urllib3
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
-from django.db.models import Case, F, Func, JSONField, Q, Value, When
+from django.db import DatabaseError, transaction
+from django.db.models import Case, Count, F, Func, JSONField, Q, Sum, Value, When
 from django.db.models.functions import Least
-from django.http import HttpResponse, StreamingHttpResponse
+from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
+from django.http.request import split_domain_port
 from django.utils import timezone
 
 from simulate.models import (
@@ -56,7 +62,7 @@ from simulate.models import (
     RlSession,
 )
 from simulate.models.harness_versioning import HashKind, TaskSplit
-from simulate.services import hosted_sandbox, rl_built
+from simulate.services import hosted_sandbox, rl_built, rl_gateway_metering
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_usage import (
@@ -64,7 +70,11 @@ from simulate.services.harness_usage import (
     require_harness_call_usage,
     usage_limit_error,
 )
-from simulate.services.harness_versioning.locked_versions import locked_version_splits
+from simulate.services.harness_versioning.locked_versions import (
+    lock_drift,
+    locked_version_splits,
+)
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
@@ -82,6 +92,9 @@ from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
     RESPONSE_HEADERS_TO_SKIP,
+    RelayDeadlineExceededError,
+    RelayResponseTooLargeError,
+    read_bounded_response,
     sandbox_preview,
     target_url,
 )
@@ -124,6 +137,9 @@ _ISOLATION_OPERATOR_HINT = (
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
+# SSE comment heartbeat so idle 60s proxies do not drop long-running grading calls.
+_SSE_KEEPALIVE_SECONDS = 15.0
+_SSE_KEEPALIVE_BYTES = b": keepalive\n\n"
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
 LIVE_STATES = _LIVE
 _TERMINAL = (
@@ -144,6 +160,14 @@ _BOOT_TIMED_OUT = {
 }
 
 
+def _session_ttl_seconds() -> int:
+    """Sandbox lifetime for an RL session, clamped to the active provider's max TTL."""
+    max_ttl = hosted_sandbox.sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl is not None and max_ttl > 0:
+        return min(MAX_SESSION_SECONDS, max_ttl)
+    return MAX_SESSION_SECONDS
+
+
 def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
     return HostedHarnessError(code, message, status_code=status_code)
 
@@ -156,6 +180,9 @@ REWARD_VERSION = "futureagi.reward.v2"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
+_SPEECH_TEXT_CHARS = 20000
+_MOVES_OUTPUT_BUDGET_BYTES = 200 * 1024
+_LOG_MAX_BYTES = 256 * 1024
 _MAX_MOVES = 500
 
 
@@ -182,7 +209,7 @@ def rl_scope(request, queryset, environment: str):
     return scoped
 
 
-def _rl_environments(request):
+def rl_environments(request):
     """The environments (not their copies) the caller may train on."""
     return rl_scope(
         request,
@@ -403,7 +430,7 @@ def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
     return HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+        unlocked_at__isnull=True, environment__in=rl_environments(request)
     ).order_by("-locked_at")
 
 
@@ -830,7 +857,7 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=_rl_environments(request),
+        environment__in=rl_environments(request),
     )
     return unlocked.exists()
 
@@ -974,13 +1001,52 @@ def require_admissions_open() -> None:
         )
 
 
+def _speech_tool_for(playable: Playable) -> str:
+    """Resolve the release's speech tool name (``say``, or ``say_`` when ``say`` is taken)."""
+    env_release = playable.environment_release
+    if env_release is not None:
+        manifest = env_release.manifest or {}
+        tools_meta = manifest.get("tools")
+        if isinstance(tools_meta, dict):
+            named = tools_meta.get("speech_tool")
+            if isinstance(named, dict):
+                named = named.get("name")
+            if isinstance(named, str) and named:
+                return named
+        tool_names: set[str] = set()
+        for tool in env_release.tools or []:
+            if not isinstance(tool, Mapping):
+                continue
+            name = tool.get("name") or (tool.get("function") or {}).get("name")
+            if isinstance(name, str) and name:
+                tool_names.add(name)
+        candidate = "say"
+        while candidate in tool_names:
+            candidate += "_"
+        return candidate
+    return "say"
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
+    from simulate.services.rl_training_runs import parse_attempt_labels
+
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=request.headers.get("X-FI-Training-Run"),
+        round_value=request.headers.get("X-FI-Round"),
+        checkpoint=request.headers.get("X-FI-Checkpoint"),
+        training_run_present="X-FI-Training-Run" in request.headers,
+        round_present="X-FI-Round" in request.headers,
+        checkpoint_present="X-FI-Checkpoint" in request.headers,
+    )
     return open_session_for(
         playable,
         organization=request_organization(request),
         api_key=getattr(request, "org_api_key", None),
+        training_run_name=training_run_name,
+        round_value=round_value,
+        checkpoint=checkpoint,
     )
 
 
@@ -990,10 +1056,19 @@ def open_session_for(
     organization,
     api_key,
     test_evaluation=None,
+    training_run_name: str | None = None,
+    round_value: int | None = None,
+    checkpoint: str = "",
 ) -> RlSession:
     """``open_session`` without a request: ``organization`` and ``api_key`` are the caller's.
     A blind test evaluation opens its trials' sessions with the key that started it, so the
     sweep's key and unlock checks stop them as they stop a trainer's."""
+    from simulate.models import RlTrainingRun
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        resolve_key_workspace,
+    )
+
     require_admissions_open()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
@@ -1004,9 +1079,27 @@ def open_session_for(
         workspace = playable.lock.environment.workspace
     else:
         # A ready environment belongs to no organization: the session is the caller's.
-        workspace = getattr(key, "workspace", None)
+        workspace = resolve_key_workspace(key, organization=organization)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=organization,
+            workspace=workspace,
+            environment=playable.lock.environment
+            if playable.lock is not None
+            else None,
+            suite_release=playable.suite_release if playable.lock is None else None,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.MODEL,
+            api_key=key,
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     return RlSession.no_workspace_objects.create(
         test_evaluation=test_evaluation,
+        training_run=training_run,
+        round=round_value,
+        checkpoint=checkpoint,
         organization=organization,
         workspace=workspace,
         locked_version=playable.lock,
@@ -1016,6 +1109,7 @@ def open_session_for(
         sandbox_token=secrets.token_urlsafe(32),
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
+        speech_tool=_speech_tool_for(playable),
         release={
             **playable.release_record,
             "lock": playable.label,
@@ -1041,6 +1135,7 @@ def session_of(request, session_id: str | None) -> RlSession:
                 "locked_version__suite_version",
                 "environment_release",
                 "suite_release__environment",
+                "training_run",
             ).filter(id=key, test_evaluation__isnull=True),
             "locked_version__environment_id",
         ).first()
@@ -1093,7 +1188,7 @@ def touch_session(session: RlSession) -> RlSession:
             # Never past the sandbox's own lifetime, nor a starting session past its boot's.
             # Postgres's LEAST skips the NULL a session that is not starting gives.
             expires_at=Least(
-                F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
+                F("created_at") + timedelta(seconds=_session_ttl_seconds()),
                 Value(now + timedelta(seconds=IDLE_SECONDS)),
                 Case(
                     When(
@@ -1105,6 +1200,12 @@ def touch_session(session: RlSession) -> RlSession:
         )
     )
     if refreshed and _lock_is_active(session):
+        if session.provider_ref:
+            from simulate.services.sandbox_admission import (
+                touch_active_slot_heartbeat_by_provider_ref,
+            )
+
+            touch_active_slot_heartbeat_by_provider_ref(str(session.provider_ref))
         return session
     if refreshed:
         # Unlocked or deleted since it opened: the episode can no longer be compared, so it
@@ -1226,12 +1327,56 @@ def _tools_inflight_key(playable: Playable) -> str:
     return f"{_TOOLS_INFLIGHT_CACHE}{_tools_cache_base(playable)}"
 
 
+_TOOLS_NEGATIVE_FALLBACK_MAX = 1024
+_TOOLS_NEGATIVE_FALLBACK: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _set_tools_negative(
+    playable: Playable, payload: dict[str, Any], ttl: int = _TOOLS_NEGATIVE_SECONDS
+) -> None:
+    """Record a bounded TTL negative-cache entry in Redis and a bounded local fallback."""
+    key = _tools_negative_key(playable)
+    expires_at = time.time() + max(1, int(ttl))
+    entry = {**payload, "expires_at": expires_at}
+    _cache_set(key, entry, max(1, int(ttl)))
+    if len(_TOOLS_NEGATIVE_FALLBACK) >= _TOOLS_NEGATIVE_FALLBACK_MAX:
+        now_ts = time.time()
+        expired = [
+            k for k, (exp, _) in _TOOLS_NEGATIVE_FALLBACK.items() if exp <= now_ts
+        ]
+        for k in expired:
+            _TOOLS_NEGATIVE_FALLBACK.pop(k, None)
+        if len(_TOOLS_NEGATIVE_FALLBACK) >= _TOOLS_NEGATIVE_FALLBACK_MAX:
+            oldest_key = min(
+                _TOOLS_NEGATIVE_FALLBACK,
+                key=lambda k: _TOOLS_NEGATIVE_FALLBACK[k][0],
+            )
+            _TOOLS_NEGATIVE_FALLBACK.pop(oldest_key, None)
+    _TOOLS_NEGATIVE_FALLBACK[key] = (expires_at, entry)
+
+
+def _get_tools_negative(playable: Playable) -> dict[str, Any] | None:
+    key = _tools_negative_key(playable)
+    cached = _cache_get(key)
+    if isinstance(cached, dict):
+        return cached
+    local = _TOOLS_NEGATIVE_FALLBACK.get(key)
+    if local is not None:
+        exp, entry = local
+        if exp > time.time():
+            return entry
+        _TOOLS_NEGATIVE_FALLBACK.pop(key, None)
+    return None
+
+
 def _fetch_sandbox_tools(
     name: str,
     preview: SandboxPreview,
     token: str,
     fmt: str,
 ) -> tuple[int, bytes, str] | None:
+    deadline = time.monotonic() + sum(_TOOLS_FETCH_TIMEOUT)
+    upstream = None
     try:
         upstream = requests.get(
             target_url(preview.url, f"{name}/tools", f"format={fmt}"),
@@ -1243,14 +1388,29 @@ def _fetch_sandbox_tools(
             },
             timeout=_TOOLS_FETCH_TIMEOUT,
             allow_redirects=False,
+            stream=True,
         )
-    except requests.RequestException:
+        # Stop at the cap instead of buffering whatever the sandbox sends.
+        content = read_bounded_response(
+            upstream,
+            method="GET",
+            max_bytes=MAX_RESPONSE_BYTES,
+            deadline=deadline,
+        )
+    except (
+        requests.RequestException,
+        RelayResponseTooLargeError,
+        RelayDeadlineExceededError,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ):
         return None
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        return None
+    finally:
+        _close_upstream(upstream)
     return (
         upstream.status_code,
-        upstream.content,
+        content,
         upstream.headers.get("Content-Type", "application/json"),
     )
 
@@ -1314,12 +1474,45 @@ def _ready_session_for(request, playable: Playable) -> RlSession | None:
     return found
 
 
+def _boot_failure_negative(exc: BaseException) -> dict[str, Any]:
+    """The negative-cache entry for a discovery whose sandbox could not start: the
+    session path's named error, terminal unless the refusal itself was retryable
+    (a full organization, admissions paused), in which case the entry's lifetime is
+    the backoff."""
+    if isinstance(exc, HostedHarnessError):
+        return {
+            "kind": "failed",
+            "code": exc.code,
+            "message": exc.message,
+            # A session's 410 is about that session; the environment's tools are
+            # simply unavailable.
+            "status": 503 if exc.status_code == 410 else exc.status_code,
+            "retryable": bool(exc.retryable),
+        }
+    return {
+        "kind": "failed",
+        "code": "sandbox_start_failed",
+        "message": "the environment's sandbox could not be started",
+        "status": 503,
+        "retryable": False,
+    }
+
+
 def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] | None:
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
         return 200, bytes(cached), "application/json"
-    neg = _cache_get(_tools_negative_key(playable))
+    neg = _get_tools_negative(playable)
     if neg:
+        if isinstance(neg, dict) and neg.get("kind") == "boot_failed":
+            raise _refuse(
+                str(neg.get("code") or "sandbox_boot_failed"),
+                str(
+                    neg.get("message")
+                    or "the environment's sandbox could not boot; check runtime logs before retrying"
+                ),
+                502,
+            )
         if isinstance(neg, dict) and neg.get("kind") == "timeout":
             remaining = max(
                 1,
@@ -1333,6 +1526,16 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
                 message="tool discovery timed out while the sandbox was starting",
             )
             return 503, resp.content, "application/json"
+        if isinstance(neg, dict) and neg.get("kind") == "failed":
+            raise HostedHarnessError(
+                str(neg.get("code") or "sandbox_start_failed"),
+                str(
+                    neg.get("message")
+                    or "the environment's sandbox could not be started"
+                ),
+                status_code=int(neg.get("status") or 503),
+                retryable=bool(neg.get("retryable")),
+            )
         raise _refuse(
             "tools_unavailable",
             "the environment's sandbox did not return a tool listing",
@@ -1420,11 +1623,26 @@ def run_tools_discovery(
                     _tools_cache_key(playable, "ors")
                 ) is not None or _cache_get(_tools_negative_key(playable)):
                     return
-                session = open_session_for(
-                    playable, organization=organization, api_key=api_key
-                )
+                session = None
                 try:
-                    if not ensure_booting(session):
+                    session = open_session_for(
+                        playable, organization=organization, api_key=api_key
+                    )
+                    try:
+                        ready_now = ensure_booting(session)
+                    except HostedHarnessError as exc:
+                        if exc.code in {"rl_session_limit", "sandbox_capacity_full"}:
+                            _cache_set(
+                                _tools_negative_key(playable),
+                                {
+                                    "kind": "busy",
+                                    "expires_at": time.time() + CAPACITY_RETRY_SECONDS,
+                                },
+                                CAPACITY_RETRY_SECONDS,
+                            )
+                            return
+                        raise
+                    if not ready_now:
                         ready = wait_for_boot(session, timeout=wait_budget)
                         if ready is None:
                             _cache_set(
@@ -1441,13 +1659,22 @@ def run_tools_discovery(
                     token = session.bearer()
                     warmed = _warm_tools_cache(playable, playable.name, preview, token)
                     if warmed is None or warmed[0] != 200:
-                        _cache_set(
-                            _tools_negative_key(playable),
-                            {"kind": "unavailable"},
-                            _TOOLS_NEGATIVE_SECONDS,
+                        _set_tools_negative(playable, {"kind": "unavailable"})
+                except Exception as exc:  # noqa: BLE001 - terminal boot failure must negative-cache (OME-2209)
+                    # A sandbox that could not start (provider unavailable, SDK missing,
+                    # capacity, a failed boot) is remembered like a timeout, so the next
+                    # GET answers with the named error instead of "starting" and does not
+                    # boot again (OME-2209).
+                    _set_tools_negative(playable, _boot_failure_negative(exc))
+                    if not isinstance(exc, HostedHarnessError):
+                        logger.exception(
+                            "rl_tools_discovery_boot_failed",
+                            error_type=type(exc).__name__,
                         )
+                    return
                 finally:
-                    close_session(session)
+                    if session is not None:
+                        close_session(session)
         except LockAcquisitionError:
             return
     finally:
@@ -1605,18 +1832,51 @@ def tools_http_response(status: int, content: bytes, content_type: str) -> HttpR
 def ensure_booting(session: RlSession) -> bool:
     """Start the session's sandbox once; True when it already serves. A sandbox starts only
     within the organization's plan and its cap on sandboxes held at once."""
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        acquire_platform_slot,
+        pre_resolve_waiting_org_limits,
+        release_slot,
+    )
+
     if session.state == RlSession.State.READY:
         return True
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         require_rl_usage(session.locked_version, session.organization_id)
+    org_limits = (
+        pre_resolve_waiting_org_limits()
+        if session.state == RlSession.State.OPEN
+        else None
+    )
+    acquired_slot_id: str | None = None
     with transaction.atomic():
         if session.state == RlSession.State.OPEN:
             _lock_organization_claims(session.organization_id)
             _require_sandbox_capacity(session)
+            slot = acquire_platform_slot(
+                SandboxSlot.Kind.RL_SESSION,
+                str(session.id),
+                organization_id=session.organization_id,
+                lease_seconds=ACQUIRING_LEASE_SECONDS,
+                caller_enqueued_at=session.created_at,
+                pre_resolved_org_limits=org_limits,
+            )
+            if slot is None:
+                raise HostedHarnessError(
+                    "sandbox_capacity_full",
+                    f"Platform sandbox capacity is full; retry in {CAPACITY_RETRY_SECONDS} seconds.",
+                    status_code=429,
+                    retryable=True,
+                )
+            acquired_slot_id = str(slot.id)
         claimed = RlSession.no_workspace_objects.filter(
             id=session.id, state=RlSession.State.OPEN
         ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
+        if not claimed and acquired_slot_id:
+            release_slot(acquired_slot_id, reason="already_claimed")
+            acquired_slot_id = None
     if claimed:
         try:
             _start_boot(session.id)
@@ -1625,6 +1885,8 @@ def ensure_booting(session: RlSession) -> bool:
             RlSession.no_workspace_objects.filter(
                 id=session.id, state=RlSession.State.STARTING
             ).update(state=RlSession.State.OPEN, boot_started_at=None)
+            if acquired_slot_id:
+                release_slot(acquired_slot_id, reason="schedule_failed")
             logger.exception(
                 "rl_session_boot_not_scheduled", session_id=str(session.id)
             )
@@ -1881,14 +2143,26 @@ def tools_response(
 def close_session(session: RlSession) -> None:
     """`/delete_session`: the session records that it was closed; the sweep deletes its
     sandbox, so the trainer never waits on the provider."""
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
     if session.provider_ref:
         _PREVIEWS.pop(session.provider_ref, None)
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
+    revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
+    _revoke_metering_key(session.id)
 
 
-def _delete_sandbox(session_id) -> bool:
+def _revoke_metering_key(session_id) -> None:
+    """Revoke an ended session's own gateway key; a failure is logged and the sweep retries."""
+    try:
+        rl_gateway_metering.revoke_session_key(session_id)
+    except Exception:  # noqa: BLE001 - best-effort key revoke; sweep retries any missed keys
+        logger.exception("rl_metering_key_revoke_error", session_id=str(session_id))
+
+
+def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     """Delete a session's sandbox and record it. A failure records nothing, so the sweep
     retries; the session's own outcome is never touched here."""
     session = RlSession.no_workspace_objects.get(id=session_id)
@@ -1896,6 +2170,18 @@ def _delete_sandbox(session_id) -> bool:
         _PREVIEWS.pop(session.provider_ref, None)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         return True
+    if (
+        fetch_log
+        and not getattr(session, "log_key", None)
+        and getattr(session, "sandbox_session_id", None)
+        and getattr(session, "test_evaluation_id", None) is None
+    ):
+        try:
+            fetch_episode_log(session_id)
+        except Exception:  # noqa: BLE001 - a failed log fetch never blocks sandbox deletion
+            logger.warning(
+                "rl_episode_log_pre_delete_failed", session_id=str(session_id)
+            )
     provider = hosted_sandbox.get_sandbox_provider()
     try:
         if not provider.delete(
@@ -1905,13 +2191,34 @@ def _delete_sandbox(session_id) -> bool:
         ):
             return False
     except SandboxNotFoundError:
-        pass
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    else:
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
+    # RL test trials explicitly decide billing on stop/retry paths (waiving
+    # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).
+    if (
+        session.finished_at is None
+        and getattr(session, "test_evaluation_id", None) is None
+    ):
+        emit_interrupted_usage(session)
+    deleted_at = timezone.now()
+    if getattr(session, "test_evaluation_id", None) is None:
+        _emit_rl_sandbox_runtime_events(session, deleted_at=deleted_at)
+    _revoke_rl_ephemeral_gateway_key(session.id)
+    _revoke_metering_key(session.id)
     RlSession.no_workspace_objects.filter(id=session_id).update(
-        sandbox_deleted_at=timezone.now()
+        sandbox_deleted_at=deleted_at
     )
+    from simulate.services.sandbox_admission import release_slot_by_provider_ref
+
+    release_slot_by_provider_ref(session.provider_ref, reason="deleted")
     return True
 
 
@@ -1968,9 +2275,12 @@ def sweep_sessions() -> dict[str, int]:
         .order_by(F("sandbox_delete_tried_at").asc(nulls_first=True), "ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
+    keys_revoked, key_revoke_failures = rl_gateway_metering.revoke_ended_session_keys(
+        _TERMINAL
+    )
     deleted = 0
     for session_id in pending:
-        if _delete_sandbox(session_id):
+        if _delete_sandbox(session_id, fetch_log=False):
             deleted += 1
         else:
             RlSession.no_workspace_objects.filter(id=session_id).update(
@@ -1984,6 +2294,8 @@ def sweep_sessions() -> dict[str, int]:
         "cancelled_environment_deleted": environment_deleted,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
+        "metering_keys_revoked": keys_revoked,
+        "metering_key_revoke_failures": key_revoke_failures,
     }
 
 
@@ -2089,94 +2401,116 @@ def _is_retryable_boot_error(exc: Exception, *, has_provider_ref: bool) -> bool:
 def boot(session_id) -> None:
     """Start the session's sandbox, stage its lock's releases and ask it to serve them. On
     any failure the session records a public code and its sandbox is deleted."""
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import release_acquiring_slot
+
     try:
-        provider = hosted_sandbox.get_sandbox_provider()
-        max_attempts = 1 + len(_TRANSIENT_BOOT_BACKOFF_SECONDS)
-        for attempt in range(max_attempts):
-            session = RlSession.no_workspace_objects.select_related(
-                "locked_version__environment",
-                "locked_version__environment_version",
-                "locked_version__suite_version",
-                "environment_release",
-                "suite_release__environment",
-            ).get(id=session_id)
-            try:
-                _boot(session, provider)
-                break
-            except Exception as exc:
-                if attempt >= len(_TRANSIENT_BOOT_BACKOFF_SECONDS):
-                    raise
-                current = (
-                    RlSession.no_workspace_objects.filter(
-                        id=session_id, state=RlSession.State.STARTING
+        try:
+            provider = hosted_sandbox.get_sandbox_provider()
+            max_attempts = 1 + len(_TRANSIENT_BOOT_BACKOFF_SECONDS)
+            for attempt in range(max_attempts):
+                session = RlSession.no_workspace_objects.select_related(
+                    "locked_version__environment",
+                    "locked_version__environment_version",
+                    "locked_version__suite_version",
+                    "environment_release",
+                    "suite_release__environment",
+                ).get(id=session_id)
+                try:
+                    _boot(session, provider)
+                    break
+                except Exception as exc:
+                    if attempt >= len(_TRANSIENT_BOOT_BACKOFF_SECONDS):
+                        raise
+                    current = (
+                        RlSession.no_workspace_objects.filter(
+                            id=session_id, state=RlSession.State.STARTING
+                        )
+                        .values("provider_ref", "boot_started_at")
+                        .first()
                     )
-                    .values("provider_ref", "boot_started_at")
-                    .first()
-                )
-                if current is None or current["boot_started_at"] is None:
-                    raise
-                has_provider_ref = bool(current["provider_ref"])
-                if not _is_retryable_boot_error(exc, has_provider_ref=has_provider_ref):
-                    raise
-                backoff = _TRANSIENT_BOOT_BACKOFF_SECONDS[attempt]
-                remaining = (
-                    BOOT_SECONDS
-                    - (timezone.now() - current["boot_started_at"]).total_seconds()
-                )
-                needed = backoff + _READY_TIMEOUT_SECONDS + 60
-                if remaining < needed:
+                    if current is None or current["boot_started_at"] is None:
+                        raise
+                    has_provider_ref = bool(current["provider_ref"])
+                    if not _is_retryable_boot_error(
+                        exc, has_provider_ref=has_provider_ref
+                    ):
+                        raise
+                    backoff = _TRANSIENT_BOOT_BACKOFF_SECONDS[attempt]
+                    remaining = (
+                        BOOT_SECONDS
+                        - (timezone.now() - current["boot_started_at"]).total_seconds()
+                    )
+                    needed = backoff + _READY_TIMEOUT_SECONDS + 60
+                    if remaining < needed:
+                        logger.warning(
+                            "rl_session_boot_retry_skipped_budget",
+                            session_id=str(session_id),
+                            attempt=attempt + 1,
+                            remaining=remaining,
+                            needed=needed,
+                        )
+                        raise
                     logger.warning(
-                        "rl_session_boot_retry_skipped_budget",
+                        "rl_session_boot_retry",
                         session_id=str(session_id),
                         attempt=attempt + 1,
-                        remaining=remaining,
-                        needed=needed,
+                        error_type=type(exc).__name__,
                     )
-                    raise
-                logger.warning(
-                    "rl_session_boot_retry",
-                    session_id=str(session_id),
-                    attempt=attempt + 1,
-                    error_type=type(exc).__name__,
+                    if not _forget_sandbox_for_retry(session_id):
+                        raise
+                    time.sleep(backoff)
+        except Exception as exc:
+            # A boot that failed after exhausting retries (or with a non-retryable error)
+            # records its failure code and cleans up any sandbox.
+            public = (
+                exc
+                if isinstance(exc, HostedHarnessError)
+                else _refuse(
+                    "sandbox_start_failed",
+                    "the session's sandbox could not be started",
+                    503,
                 )
-                if not _forget_sandbox_for_retry(session_id):
-                    raise
-                time.sleep(backoff)
-    except Exception as exc:
-        # A boot that failed after exhausting retries (or with a non-retryable error)
-        # records its failure code and cleans up any sandbox.
-        public = (
-            exc
-            if isinstance(exc, HostedHarnessError)
-            else _refuse(
-                "sandbox_start_failed",
-                "the session's sandbox could not be started",
-                503,
             )
+            if not isinstance(exc, HostedHarnessError):
+                logger.exception("rl_session_boot_failed", session_id=str(session_id))
+            RlSession.no_workspace_objects.filter(
+                id=session_id, state=RlSession.State.STARTING
+            ).update(
+                state=RlSession.State.FAILED,
+                failure={"code": public.code, "message": public.message},
+                ended_at=timezone.now(),
+            )
+            _delete_sandbox(session_id)
+    finally:
+        release_acquiring_slot(
+            SandboxSlot.Kind.RL_SESSION, str(session_id), reason="boot_exited"
         )
-        if not isinstance(exc, HostedHarnessError):
-            logger.exception("rl_session_boot_failed", session_id=str(session_id))
-        RlSession.no_workspace_objects.filter(
-            id=session_id, state=RlSession.State.STARTING
-        ).update(
-            state=RlSession.State.FAILED,
-            failure={"code": public.code, "message": public.message},
-            ended_at=timezone.now(),
-        )
-        _delete_sandbox(session_id)
 
 
 def _forget_sandbox_for_retry(session_id) -> bool:
     """Delete a still-starting session's sandbox and clear it from the session, so a
     retry can make its own. False when it could not be deleted, or the session is no
     longer starting (then there is nothing to retry)."""
+    from simulate.services.sandbox_admission import release_slot_by_provider_ref
+
+    old_ref = (
+        RlSession.no_workspace_objects.filter(id=session_id)
+        .values_list("provider_ref", flat=True)
+        .first()
+        or ""
+    )
     if not _delete_sandbox(session_id):
         return False
-    return bool(
-        RlSession.no_workspace_objects.filter(
-            id=session_id, state=RlSession.State.STARTING
-        ).update(provider_ref="", sandbox_deleted_at=None)
-    )
+    with transaction.atomic():
+        cleared = bool(
+            RlSession.no_workspace_objects.filter(
+                id=session_id, state=RlSession.State.STARTING
+            ).update(provider_ref="", sandbox_deleted_at=None)
+        )
+        if cleared and old_ref:
+            release_slot_by_provider_ref(old_ref, reason="boot_timeout_retry")
+        return cleared
 
 
 def _boot(
@@ -2214,65 +2548,195 @@ def _boot(
 
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
-    playable = Playable.of_session(session)
-    name = playable.name
-    staged = _staged_archives(playable)
-    # Resolved before a sandbox exists, so a secret that cannot be read starts none.
-    built_lock = playable.built_lock
-    boot_bundle_digest = (
-        rl_built.active_bundle_identity(built_lock)[0]
-        if built_lock is not None
-        else None
-    )
-    secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
-    token = session.bearer()
-    simulator_env = _platform_simulator_material()
-    # A ready environment has no job of the organization's: no customer egress of its own.
-    from simulate.services.hosted_harness import authored_contract_data
+    import random
 
-    env_payload = playable.lock.environment.payload if playable.lock is not None else {}
-    env_contract = (
-        authored_contract_data(playable.lock.environment)
-        if playable.lock is not None
-        else {}
+    from simulate.models import SandboxSlot
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.sandbox_admission import (
+        ACQUIRING_LEASE_SECONDS,
+        acquire_platform_slot,
+        activate_slot,
+        refresh_acquiring_lease,
+        release_slot,
+        set_provider_cooldown,
+        slot_lease_heartbeat,
     )
-    allowed_domains = _resolved_egress_domains(
-        env_payload,
-        {},
-        simulator_env,
-        browser_sites=browser_sites_at_pin(env_payload),
-    )
-    _validate_resolved_egress_domains(
-        allowed_domains, max_domains=provider.max_egress_domains
-    )
-    surface_kind = detect_surface_kind(
-        env_payload, contract=env_contract, is_payload=True
-    )
-    surface_meta = effective_surface_metadata(env_payload)
-    surface_summary = (
-        surface_summary_from_metadata(surface_meta, contract=env_contract)
-        if surface_kind is not None
-        else None
-    )
-    sandbox = provider.create(
-        SandboxLaunchSpec(
-            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
-            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
-            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
-            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-            ttl_seconds=MAX_SESSION_SECONDS,
-            os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-            labels={
-                "futureagi.rl_session": str(session.id),
-                **_surface_launch_labels(env_payload, contract=env_contract),
-            },
-            allowed_domains=tuple(sorted(allowed_domains)),
-            unrestricted_egress=bool(
-                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
-            ),
-        ),
-        timeout=provider.create_timeout_seconds,
-    )
+
+    existing_slot = SandboxSlot.no_workspace_objects.filter(
+        kind=SandboxSlot.Kind.RL_SESSION,
+        owner_id=str(session.id),
+        state=SandboxSlot.State.ACQUIRING,
+    ).first()
+    if existing_slot is not None:
+        refresh_acquiring_lease(existing_slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+    slot_ref: dict[str, Any] = {
+        "id": existing_slot.id if existing_slot is not None else None
+    }
+    with slot_lease_heartbeat(
+        lambda: slot_ref["id"],
+        acquiring=True,
+        lease_seconds=ACQUIRING_LEASE_SECONDS,
+    ):
+        playable = Playable.of_session(session)
+        name = playable.name
+        staged = _staged_archives(playable)
+        # Resolved before a sandbox exists, so a secret that cannot be read starts none.
+        built_lock = playable.built_lock
+        boot_bundle_digest = (
+            rl_built.active_bundle_identity(built_lock)[0]
+            if built_lock is not None
+            else None
+        )
+        secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
+        token = session.bearer()
+        simulator_env = rl_gateway_metering.bind_session_key(
+            session, _platform_simulator_material()
+        )
+        if getattr(session, "metering_gateway_key_id", ""):
+            simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
+        else:
+            _bind_rl_ephemeral_gateway_key(session, simulator_env)
+        try:
+            # A ready environment has no job of the organization's: no customer egress of its own.
+            from simulate.services.hosted_harness import authored_contract_data
+
+            env_payload = (
+                playable.lock.environment.payload if playable.lock is not None else {}
+            )
+            env_contract = (
+                authored_contract_data(playable.lock.environment)
+                if playable.lock is not None
+                else {}
+            )
+            allowed_domains = _resolved_egress_domains(
+                env_payload,
+                {},
+                simulator_env,
+                browser_sites=browser_sites_at_pin(env_payload),
+            )
+            _validate_resolved_egress_domains(
+                allowed_domains, max_domains=provider.max_egress_domains
+            )
+            surface_kind = detect_surface_kind(
+                env_payload, contract=env_contract, is_payload=True
+            )
+            surface_meta = effective_surface_metadata(env_payload)
+            surface_summary = (
+                surface_summary_from_metadata(surface_meta, contract=env_contract)
+                if surface_kind is not None
+                else None
+            )
+
+            spec = SandboxLaunchSpec(
+                # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+                cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+                memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+                disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
+                ttl_seconds=_session_ttl_seconds(),
+                os_user=str(
+                    getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
+                ),
+                labels={
+                    "futureagi.rl_session": str(session.id),
+                    **_surface_launch_labels(env_payload, contract=env_contract),
+                },
+                allowed_domains=tuple(sorted(allowed_domains)),
+                unrestricted_egress=bool(
+                    getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+                ),
+            )
+            boot_deadline = time.monotonic() + BOOT_SECONDS
+            rate_limit_attempt = 0
+            sandbox = None
+            slot = None
+            while True:
+                slot = SandboxSlot.no_workspace_objects.filter(
+                    kind=SandboxSlot.Kind.RL_SESSION,
+                    owner_id=str(session.id),
+                    state=SandboxSlot.State.ACQUIRING,
+                ).first()
+                if slot is None:
+                    slot = acquire_platform_slot(
+                        SandboxSlot.Kind.RL_SESSION,
+                        str(session.id),
+                        organization_id=session.organization_id,
+                        lease_seconds=ACQUIRING_LEASE_SECONDS,
+                        caller_enqueued_at=session.created_at,
+                    )
+                    if slot is None:
+                        slot_ref["id"] = None
+                        if time.monotonic() + 15 >= boot_deadline:
+                            raise _BootTimedOut(
+                                "sandbox_capacity_unavailable",
+                                "sandbox capacity unavailable during RL boot",
+                                status_code=503,
+                            )
+                        time.sleep(random.uniform(3.0, 8.0))
+                        continue
+                slot_ref["id"] = slot.id
+                refresh_acquiring_lease(slot.id, ttl_seconds=ACQUIRING_LEASE_SECONDS)
+                try:
+                    sandbox = provider.create(
+                        spec, timeout=provider.create_timeout_seconds
+                    )
+                    break
+                except SandboxCapacityError as exc:
+                    retry_after = float(exc.retry_after_seconds or 5.0)
+                    slot_ref["id"] = None
+                    if exc.unverified_sandbox_id:
+                        activate_slot(
+                            slot.id,
+                            provider_ref=exc.unverified_sandbox_id,
+                            ttl_seconds=_session_ttl_seconds(),
+                            kind=SandboxSlot.Kind.RL_SESSION,
+                            owner_id=str(session.id),
+                            organization_id=session.organization_id,
+                        )
+                    else:
+                        release_slot(slot.id, reason="rate_limited")
+                    set_provider_cooldown(retry_after)
+                    rate_limit_attempt += 1
+                    floor = max(
+                        min(5.0 * (2 ** min(rate_limit_attempt - 1, 3)), 60.0),
+                        retry_after,
+                    )
+                    delay = random.uniform(floor * 0.5, floor)
+                    if time.monotonic() + delay >= boot_deadline:
+                        raise _BootTimedOut(
+                            "sandbox_provider_rate_limited",
+                            "provider rate limited during RL boot",
+                            status_code=503,
+                        ) from exc
+                    time.sleep(delay)
+                    continue
+                except Exception as exc:
+                    unverified_id = getattr(exc, "unverified_sandbox_id", None)
+                    slot_ref["id"] = None
+                    if unverified_id:
+                        activate_slot(
+                            slot.id,
+                            provider_ref=unverified_id,
+                            ttl_seconds=_session_ttl_seconds(),
+                            kind=SandboxSlot.Kind.RL_SESSION,
+                            owner_id=str(session.id),
+                            organization_id=session.organization_id,
+                        )
+                    else:
+                        release_slot(slot.id, reason="create_failed")
+                    raise
+            slot_ref["id"] = None
+            activate_slot(
+                slot.id,
+                provider_ref=str(sandbox.id),
+                ttl_seconds=_session_ttl_seconds(),
+                kind=SandboxSlot.Kind.RL_SESSION,
+                owner_id=str(session.id),
+                organization_id=session.organization_id,
+            )
+        except Exception:
+            _revoke_rl_ephemeral_gateway_key(session.id)
+            _revoke_metering_key(session.id)
+            raise
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)
@@ -2322,6 +2786,7 @@ def _boot(
             "ALK_SANDBOX_ROOT": SANDBOX_ROOT,
             # Without it the server has no /rl/serve and no trainer routes at all.
             "ALK_SANDBOX_RL_SERVE": "1",
+            "AGENTCC_SESSION_ID": str(session.id),
         }
     )
     if overlay is not None:
@@ -2350,7 +2815,7 @@ def _boot(
         )
         raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
-        sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
+        sandbox, SANDBOX_PORT, expires_in_seconds=_session_ttl_seconds()
     )
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
@@ -2416,7 +2881,15 @@ def _boot(
         timeout=(10.0, BUILT_SERVE_SECONDS if built else 120.0),
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
-    if served.status_code != 200 or served.json().get("environment") != name:
+    served_body: dict = {}
+    if served.status_code == 200:
+        try:
+            parsed = served.json()
+        except ValueError:
+            parsed = {}
+        if isinstance(parsed, dict):
+            served_body = parsed
+    if served.status_code != 200 or served_body.get("environment") != name:
         from simulate.services.hosted_harness_diagnostics import (
             _redact,
             _secret_fragments,
@@ -2440,7 +2913,7 @@ def _boot(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
     if built_lock is not None:
-        unserved = served.json().get("unserved") or {}
+        unserved = served_body.get("unserved") or {}
         rl_built.remember_unserved(
             built_lock, unserved, bundle_digest=boot_bundle_digest
         )
@@ -2450,6 +2923,11 @@ def _boot(
                 session_id=str(session.id),
                 unserved=unserved,
             )
+    served_speech_tool = served_body.get("speech_tool")
+    if isinstance(served_speech_tool, str) and served_speech_tool:
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            speech_tool=served_speech_tool
+        )
     opened = requests.post(
         target_url(preview.url, "create_session", ""),
         headers=headers,
@@ -2695,12 +3173,19 @@ async def _chunks(
     on_done=None,
     prefix: bytes = b"",
     prefix_eof: bool = False,
+    keepalive_seconds: float | None = None,
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(_next_chunk, thread_sensitive=False)
     chunks = None if prefix_eof else upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
+    heartbeat = (
+        _SSE_KEEPALIVE_SECONDS if keepalive_seconds is None else keepalive_seconds
+    )
+    pending: asyncio.Task[bytes | None] | None = None
+    at_boundary = True
+    tail = b""
     try:
         if prefix:
             sent += len(prefix)
@@ -2714,8 +3199,24 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(prefix)
+            tail = (tail + prefix)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield prefix
-        while chunks is not None and (chunk := await read(chunks)) is not None:
+        while chunks is not None:
+            if event_stream and heartbeat > 0:
+                pending = asyncio.create_task(read(chunks))
+                while True:
+                    done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+                    if done:
+                        chunk = pending.result()
+                        pending = None
+                        break
+                    if at_boundary:
+                        yield _SSE_KEEPALIVE_BYTES
+            else:
+                chunk = await read(chunks)
+            if chunk is None:
+                break
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
@@ -2728,6 +3229,8 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(chunk)
+            tail = (tail + chunk)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield chunk
         if on_done is not None:
             try:
@@ -2736,6 +3239,9 @@ async def _chunks(
             except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
                 logger.exception("rl_episode_record_failed")
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         upstream.close()
 
 
@@ -2767,6 +3273,11 @@ def relay(
 
         def on_done(answer: bytes) -> None:
             record_call(session_id, body, answer)
+    elif path.endswith("/prompt") and upstream.status_code == 200:
+        session_id = session.id
+
+        def on_done(answer: bytes) -> None:
+            record_prompt(session_id, answer)
 
     response = StreamingHttpResponse(
         _chunks(
@@ -2792,44 +3303,349 @@ def relay_buffered(
     already-vetted query string (a test evaluation asks for its tools in one format)."""
     # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
     # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    deadline = time.monotonic() + sum(_RELAY_TIMEOUT)
     upstream, prefix, prefix_eof = _send_upstream(
         session, method, path, body, stream=True, query=query
     )
-    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
-    # 64 KiB chunk over it), so an oversized answer is never held whole.
     try:
-        try:
-            declared = int(upstream.headers.get("Content-Length") or 0)
-        except ValueError:
-            declared = 0
-        if declared > MAX_RESPONSE_BYTES:
-            raise _too_large()
-        parts: list[bytes] = [prefix] if prefix else []
-        total = len(prefix)
-        if total > MAX_RESPONSE_BYTES:
-            raise _too_large()
-        if not prefix_eof:
-            for chunk in upstream.iter_content(chunk_size=65536):
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise _too_large()
-                parts.append(chunk)
-        return (
-            upstream.status_code,
-            b"".join(parts),
-            upstream.headers.get("Content-Type", "application/json"),
+        content = _read_buffered(upstream, method, prefix, prefix_eof, deadline)
+    except RelayResponseTooLargeError as exc:
+        logger.warning("rl_relay_response_too_large", limit_bytes=MAX_RESPONSE_BYTES)
+        raise _too_large() from exc
+    except (
+        RelayDeadlineExceededError,
+        requests.RequestException,
+        OSError,
+        urllib3.exceptions.HTTPError,
+        http.client.HTTPException,
+    ) as exc:
+        logger.warning(
+            "rl_relay_failed",
+            session_id=str(session.id),
+            error_type=type(exc).__name__,
+            error=str(exc),
         )
+        raise HostedHarnessError(
+            "sandbox_unavailable",
+            "the session's sandbox could not be reached",
+            status_code=502,
+            retryable=True,
+        ) from exc
     finally:
-        upstream.close()
+        _close_upstream(upstream)
+    return (
+        upstream.status_code,
+        content,
+        upstream.headers.get("Content-Type", "application/json"),
+    )
+
+
+def _close_upstream(upstream: Any) -> None:
+    close = getattr(upstream, "close", None)
+    if callable(close):
+        close()
+
+
+def _read_buffered(
+    upstream: requests.Response,
+    method: str,
+    prefix: bytes,
+    prefix_eof: bool,
+    deadline: float,
+) -> bytes:
+    """A streamed answer read whole, at most MAX_RESPONSE_BYTES, by ``deadline``. ``prefix``
+    is what the 503/504 inspection already read; ``prefix_eof`` means that was all of it."""
+    if prefix_eof:
+        if len(prefix) > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        return prefix
+    if not prefix:
+        return read_bounded_response(
+            upstream, method=method, max_bytes=MAX_RESPONSE_BYTES, deadline=deadline
+        )
+    # The inspection stopped part way through the body: refuse a declared oversized answer
+    # up front, then finish it the same way, counting.
+    try:
+        declared = int(upstream.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > MAX_RESPONSE_BYTES or len(prefix) > MAX_RESPONSE_BYTES:
+        raise RelayResponseTooLargeError("upstream response is too large")
+    chunks = [prefix]
+    received = len(prefix)
+    for chunk in upstream.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        received += len(chunk)
+        if received > MAX_RESPONSE_BYTES:
+            raise RelayResponseTooLargeError("upstream response is too large")
+        if time.monotonic() > deadline:
+            raise RelayDeadlineExceededError("upstream response timed out")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 # --- the episode's record ----------------------------------------------------------------
 
 
-def _cut(value: Any) -> Any:
+def _cut(value: Any, limit: int = _MOVE_TEXT_CHARS) -> Any:
     """A JSON value kept short enough to store per move."""
     text = value if isinstance(value, str) else json.dumps(value, default=str)
-    return text if len(text) <= _MOVE_TEXT_CHARS else text[:_MOVE_TEXT_CHARS] + "…"
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _extract_prompt_text(body: bytes) -> str:
+    """Extract the customer's opening message from a /prompt response body."""
+    if not body:
+        return ""
+    try:
+        parsed = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return ""
+    if isinstance(parsed, list):
+        parts = [
+            str(b.get("text") or "")
+            for b in parsed
+            if isinstance(b, Mapping) and b.get("text") is not None
+        ]
+        return "\n".join(parts)
+    if isinstance(parsed, Mapping):
+        if isinstance(parsed.get("blocks"), list):
+            parts = [
+                str(b.get("text") or "")
+                for b in parsed["blocks"]
+                if isinstance(b, Mapping) and b.get("text") is not None
+            ]
+            return "\n".join(parts)
+        if parsed.get("text") is not None:
+            return str(parsed["text"])
+    return ""
+
+
+def record_prompt(session_id, response_body: bytes) -> None:
+    """Store the customer's opening message once per session (capped to _SPEECH_TEXT_CHARS)."""
+    text = _extract_prompt_text(response_body)
+    if not text:
+        return
+    if len(text) > _SPEECH_TEXT_CHARS:
+        text = text[:_SPEECH_TEXT_CHARS] + "…"
+    RlSession.no_workspace_objects.filter(id=session_id, first_message="").update(
+        first_message=text
+    )
+
+
+def _enqueue_episode_log(session_id) -> None:
+    from simulate.tasks.rl_sessions import fetch_rl_episode_log
+
+    try:
+        fetch_rl_episode_log.apply_async(args=[str(session_id)])
+    except Exception:  # noqa: BLE001 - the episode record is already committed
+        logger.exception("rl_episode_log_enqueue_failed", session_id=str(session_id))
+
+
+def _cap_jsonl_bytes(
+    rows: list[Any], max_bytes: int = _LOG_MAX_BYTES
+) -> tuple[bytes, bool]:
+    """Serialize log rows as JSONL capped at ``max_bytes``, returning ``(payload, truncated)``."""
+    lines: list[bytes] = []
+    total = 0
+    truncated = False
+    for row in rows:
+        encoded = (json.dumps(row, default=str) + "\n").encode("utf-8")
+        if total + len(encoded) > max_bytes:
+            truncated = True
+            if not lines:
+                lines.append(encoded[:max_bytes])
+            break
+        lines.append(encoded)
+        total += len(encoded)
+    return b"".join(lines), truncated
+
+
+def allows_failure_sentences_for_lock(lock) -> bool:
+    """Fail closed: failure sentences are allowed only for user-built locks."""
+    return lock is not None and lock.ready_release_id is None
+
+
+def _allows_failure_sentences(session: RlSession) -> bool:
+    """Fail closed: failure sentences are kept only for user-built train trainer sessions."""
+    if session.test_evaluation_id is not None or session.split != "train":
+        return False
+    locked_version = session.locked_version
+    if locked_version is None:
+        return False
+    return allows_failure_sentences_for_lock(locked_version)
+
+
+def normalize_episode_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize an ALK ``_alk_tool_trace`` or structured log row into ``{at, level, text}``."""
+    raw_at = row.get("at")
+    if raw_at in (None, ""):
+        raw_at = row.get("timestamp")
+    if raw_at in (None, ""):
+        at_val: str | None = None
+    elif isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool):
+        try:
+            at_val = datetime.fromtimestamp(raw_at, tz=UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            at_val = str(raw_at)
+    else:
+        at_val = str(raw_at)
+
+    raw_level = row.get("level")
+    if raw_level is not None and str(raw_level).strip():
+        level = str(raw_level).strip().lower()
+    elif row.get("ok") is False or bool(row.get("error")):
+        level = "error"
+    else:
+        outcome = row.get("outcome")
+        if outcome is not None and str(outcome).strip().lower() not in (
+            "",
+            "committed",
+            "ok",
+            "success",
+        ):
+            level = "error"
+        else:
+            level = "info"
+
+    raw_text = row.get("text") or row.get("message") or row.get("msg")
+    if raw_text is not None and str(raw_text).strip():
+        text = str(raw_text)
+    else:
+        name = str(row.get("name") or "").strip()
+        error = row.get("error")
+        error_str = str(error).strip() if error not in (None, "") else ""
+        if name and error_str:
+            text = f"{name}: {error_str}"
+        elif name:
+            status = "failed" if level == "error" else "ok"
+            text = f"{name} ({status})"
+        elif error_str:
+            text = error_str
+        else:
+            text = ""
+
+    return {"at": at_val, "level": level, "text": text}
+
+
+def fetch_episode_log(session_id) -> bool:
+    """Fetch the episode log and train-only sub-goal failure sentences from the sandbox.
+
+    Stores the JSONL log in object storage and updates ``log_key`` / ``log_truncated`` (and
+    ``grading.observations.sub_goal_reasons`` for train trainer sessions) on ``RlSession``.
+    Never raises on network or storage failures so it can run safely before sandbox delete.
+    """
+    from minio.error import MinioException
+    from urllib3.exceptions import HTTPError
+
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+    session = RlSession.no_workspace_objects.filter(id=session_id).first()
+    if session is None or session.log_key or session.test_evaluation_id is not None:
+        return True
+    if not session.provider_ref or not session.sandbox_session_id:
+        return False
+
+    try:
+        preview = _preview(session.provider_ref)
+        upstream = requests.get(
+            target_url(preview.url, "episode_log", ""),
+            headers={
+                "Accept": "application/json",
+                "X-Session-ID": session.sandbox_session_id,
+                **preview.headers,
+                "Authorization": f"Bearer {session.bearer()}",
+            },
+            timeout=(5.0, 15.0),
+            allow_redirects=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "rl_episode_log_fetch_failed",
+            session_id=str(session_id),
+            error_type=type(exc).__name__,
+        )
+        return False
+
+    if upstream.status_code != 200:
+        logger.warning(
+            "rl_episode_log_fetch_status",
+            session_id=str(session_id),
+            status=upstream.status_code,
+        )
+        return False
+
+    try:
+        data = upstream.json()
+    except ValueError:
+        logger.warning("rl_episode_log_invalid_json", session_id=str(session_id))
+        return False
+
+    if isinstance(data, list):
+        rows = data
+        reasons = None
+    elif isinstance(data, Mapping):
+        raw_rows = data.get("rows")
+        if raw_rows is None:
+            raw_rows = data.get("lines")
+        rows = list(raw_rows) if isinstance(raw_rows, list) else []
+        reasons = data.get("sub_goal_reasons")
+    else:
+        return False
+
+    payload, truncated = _cap_jsonl_bytes(rows, _LOG_MAX_BYTES)
+    error_count = sum(
+        1
+        for row in rows
+        if isinstance(row, Mapping)
+        and normalize_episode_log_row(row)["level"] in ("error", "critical", "fatal")
+    )
+    key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
+    try:
+        client = get_storage_client()
+        ensure_bucket(client, UPLOAD_BUCKET_NAME)
+        client.put_object(
+            bucket_name=UPLOAD_BUCKET_NAME,
+            object_name=key,
+            data=io.BytesIO(payload),
+            length=len(payload),
+            content_type="application/x-ndjson",
+        )
+    except (MinioException, HTTPError, OSError):
+        logger.warning(
+            "rl_episode_log_upload_failed",
+            session_id=str(session_id),
+            exc_info=True,
+        )
+        return False
+
+    with transaction.atomic():
+        locked = (
+            RlSession.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("locked_version")
+            .get(id=session_id)
+        )
+        updates: dict[str, Any] = {
+            "log_key": key,
+            "log_truncated": truncated,
+            "log_error_count": error_count,
+        }
+        if (
+            isinstance(reasons, Mapping)
+            and reasons
+            and _allows_failure_sentences(locked)
+        ):
+            grading = dict(locked.grading or {})
+            observations = dict(grading.get("observations") or {})
+            observations["sub_goal_reasons"] = {
+                str(k): str(v) for k, v in reasons.items() if v is not None
+            }
+            grading["observations"] = observations
+            updates["grading"] = grading
+        RlSession.no_workspace_objects.filter(id=session_id).update(**updates)
+    return True
 
 
 def _answer_of(stream: bytes) -> dict[str, Any] | None:
@@ -2849,6 +3665,16 @@ def _answer_of(stream: bytes) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
+def _task_of(vetted: Mapping[str, Any], playable: Playable) -> str:
+    """The task a vetted `/create` names: its handle, or the train task at its index."""
+    task = str(vetted.get("task_spec") or "")
+    if task:
+        return task
+    tasks = playable.train_tasks()
+    index = vetted.get("index") or 0
+    return tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+
+
 def record_start(
     session: RlSession,
     vetted: Mapping[str, Any],
@@ -2858,14 +3684,54 @@ def record_start(
 ) -> None:
     """The task an episode plays, kept when the sandbox accepted the episode: a train task, or
     for a blind test evaluation's own session (``split="test"``) its test task."""
-    task = str(vetted.get("task_spec") or "")
-    if not task:
-        tasks = playable.train_tasks()
-        index = vetted.get("index") or 0
-        task = (
-            tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
-        )
-    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split=split)
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        task=_task_of(vetted, playable), split=split
+    )
+
+
+# What the ORS spec answers, with a 400, to a `/create` on a session that holds its episode.
+_EPISODE_EXISTS_DETAIL = "Session already exists"
+
+
+def episode_already_created(
+    session: RlSession,
+    status: int,
+    content: bytes,
+    vetted: Mapping[str, Any],
+    playable: Playable,
+) -> bool:
+    """Whether the sandbox refused a `/create` only because this session's episode is already
+    there and untouched: the same `/create` sent again (a proxy's replay, a client's retry
+    after a lost answer). An episode that took a move or finished, or that recorded another
+    task, is a second episode and stays the sandbox's refusal.
+
+    One case cannot be told apart: a first `/create` the sandbox took but whose answer never
+    reached here recorded no task, so a repeat naming a different task is answered as that
+    repeat. A client resending its own `/create` sends the identical body."""
+    if status != 400:
+        return False
+    try:
+        answer = json.loads(content)
+    except ValueError:
+        return False
+    if (
+        not isinstance(answer, Mapping)
+        or answer.get("detail") != _EPISODE_EXISTS_DETAIL
+    ):
+        return False
+    record = (
+        RlSession.no_workspace_objects.filter(id=session.id)
+        .values_list("task", "moves", "finished_at")
+        .first()
+    )
+    if record is None:
+        return False
+    task, moves, finished_at = record
+    return (
+        not moves
+        and finished_at is None
+        and (not task or task == _task_of(vetted, playable))
+    )
 
 
 def record_call(session_id, request_body: bytes, stream: bytes) -> None:
@@ -2877,10 +3743,18 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         sent = json.loads(request_body or b"{}")
     except ValueError:
         sent = {}
-    raw_output = answer.get("output")
+    answer_output = answer.get("output")
     # The answer is the sandbox's: a non-object output must not stop the move or the
     # episode's charge from being recorded.
-    output: Mapping[str, Any] = raw_output if isinstance(raw_output, Mapping) else {}
+    output: Mapping[str, Any] = (
+        answer_output if isinstance(answer_output, Mapping) else {}
+    )
+    raw_output = (
+        "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
+        if answer.get("ok")
+        else None
+    )
+    tool_name = sent.get("name")
     raw_output_obs = output.get("observation") if isinstance(output, Mapping) else None
     raw_answer_obs = answer.get("observation")
     observation: Mapping[str, Any] = (
@@ -2906,44 +3780,79 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         or out_meta.get("rlds_digest")
         or answer.get("rlds_digest")
     )
-    move: dict[str, Any] = {
-        "tool": sent.get("name"),
-        "arguments": _cut(sent.get("input") or {}),
-        "ok": bool(answer.get("ok")),
-        "error": answer.get("error"),
-        "reason": answer.get("reason"),
-        "output": _cut(
-            "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
-        )
-        if answer.get("ok")
-        else None,
-        "at": timezone.now().isoformat(),
-    }
-    if isinstance(screenshot_digest, str) and screenshot_digest.strip():
-        move["screenshot_digest"] = screenshot_digest.strip()[:128]
-    if isinstance(rlds_digest, str) and rlds_digest.strip():
-        move["rlds_digest"] = rlds_digest.strip()[:128]
     with transaction.atomic():
-        session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
-        moves = list(session.moves or [])
+        session = (
+            RlSession.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("locked_version")
+            .get(id=session_id)
+        )
+        prior_moves = list(session.moves or [])
+        prior_move_count = len(prior_moves)
+        moves = list(prior_moves)
+        speech_tool = session.speech_tool or "say"
+        is_speech = tool_name == speech_tool
+        moves_truncated = bool(session.moves_truncated)
+        if raw_output is None:
+            stored_output = None
+        elif is_speech and not moves_truncated:
+            candidate = _cut(raw_output, _SPEECH_TEXT_CHARS)
+            existing_bytes = sum(
+                len(str(m.get("output") or "").encode("utf-8")) for m in moves
+            )
+            if (
+                existing_bytes + len(candidate.encode("utf-8"))
+                > _MOVES_OUTPUT_BUDGET_BYTES
+            ):
+                stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
+                moves_truncated = True
+            else:
+                stored_output = candidate
+        else:
+            stored_output = _cut(raw_output, _MOVE_TEXT_CHARS)
+        move: dict[str, Any] = {
+            "tool": tool_name,
+            "arguments": _cut(sent.get("input") or {}),
+            "ok": bool(answer.get("ok")),
+            "error": answer.get("error"),
+            "reason": answer.get("reason"),
+            "output": stored_output,
+            "at": timezone.now().isoformat(),
+        }
+        if isinstance(screenshot_digest, str) and screenshot_digest.strip():
+            move["screenshot_digest"] = screenshot_digest.strip()[:128]
+        if isinstance(rlds_digest, str) and rlds_digest.strip():
+            move["rlds_digest"] = rlds_digest.strip()[:128]
         if len(moves) < _MAX_MOVES:
             moves.append(move)
-        fields: dict[str, Any] = {"moves": moves}
+        fields: dict[str, Any] = {"moves": moves, "moves_truncated": moves_truncated}
         if answer.get("ok") and output.get("finished") and session.finished_at is None:
             metadata = output.get("metadata")
             if not isinstance(metadata, Mapping):
                 metadata = {}
-            grading = metadata.get("futureagi_grading")
-            if not isinstance(grading, Mapping):
-                grading = {}
+            raw_grading = metadata.get("futureagi_grading")
+            grading = dict(raw_grading) if isinstance(raw_grading, Mapping) else {}
+            if not _allows_failure_sentences(session):
+                obs = grading.get("observations")
+                if isinstance(obs, dict) and "sub_goal_reasons" in obs:
+                    obs = dict(obs)
+                    obs.pop("sub_goal_reasons", None)
+                    grading["observations"] = obs
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,
-                grading=dict(grading),
+                grading=grading,
             )
             # Charged whatever the answer says about grading: the relay carried this
             # terminal answer itself, so the episode ran on the platform (OME-1938).
-            _emit_episode_usage(session, metadata.get("futureagi_usage"))
+            # Platform gateway usage and server-recorded moves set the floor.
+            _charge_finished_episode(
+                session,
+                metadata.get("futureagi_usage"),
+                billable=True,
+                server_move_count=prior_move_count,
+                server_platform_failure=_is_server_platform_failure(session),
+            )
+            transaction.on_commit(lambda: _enqueue_episode_log(session_id))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
@@ -2980,6 +3889,72 @@ def require_rl_usage(
     )
 
 
+_VOICE_RL_REFUSAL = (
+    "RL sessions run chat environments only; this environment is a voice environment."
+)
+_UNLOCKED_RL_REFUSAL = "This environment has no active lock; lock it to train on it."
+
+
+_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
+_LOCK_REFUSAL_SECONDS = 60
+
+
+def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
+    """Cached ``rl_built.refusal`` message for a built lock, or None.
+
+    Caches ``""`` for allowed locks, retryable refusals, and failed reads so
+    polling avoids hitting storage repeatedly.
+    """
+    key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached or None
+    try:
+        refusal = rl_built.refusal(lock)
+    except Exception:
+        logger.warning(
+            "rl_access_lock_refusal_failed",
+            lock_id=str(lock.id),
+            exc_info=True,
+        )
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    if refusal is not None and refusal.retryable:
+        cache.set(key, "", _LOCK_REFUSAL_SECONDS)
+        return None
+    message = refusal.message if refusal is not None else ""
+    cache.set(key, message, _LOCK_REFUSAL_SECONDS)
+    return message or None
+
+
+def rl_availability(
+    environment: HostedHarnessJob,
+    lock: HarnessLockedVersion | None,
+    cua_refusal: Any,
+) -> tuple[bool, str | None]:
+    """Whether trainer sessions can run on ``environment``, and a plain reason when not.
+
+    Checks voice modality, CUA refusal, active lock presence, and (for active
+    built locks, matching ``_built_locks`` / ``_built_playable``) cached
+    ``rl_built.refusal(lock)`` (not built or compose-unsupported). Transient
+    storage errors are skipped here; ``_built_playable`` stays the real gate at
+    session open. Does not predict runtime ``create_session`` refusals (not
+    servable, org usage cap, or admissions closed).
+    """
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    if _resolve_scenario_modality(environment, {}) == "voice":
+        return False, _VOICE_RL_REFUSAL
+    if cua_refusal is not None:
+        return False, cua_refusal.message
+    if lock is None:
+        return False, _UNLOCKED_RL_REFUSAL
+    if rl_built.is_built(lock):
+        if (reason := _cached_built_refusal(lock)) is not None:
+            return False, reason
+    return True, None
+
+
 def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     """RL episodes are chat: a voice environment is refused, as train-my-model refuses it, so a
     session is only ever checked and charged on the chat rail. The modality is read the way the
@@ -2987,12 +3962,7 @@ def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
     from simulate.services.hosted_harness import _resolve_scenario_modality
 
     if lock is not None and _resolve_scenario_modality(lock.environment, {}) == "voice":
-        raise _refuse(
-            "environment_not_chat",
-            "RL sessions run chat environments only; this environment is a voice"
-            " environment.",
-            422,
-        )
+        raise _refuse("environment_not_chat", _VOICE_RL_REFUSAL, 422)
 
 
 def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
@@ -3015,15 +3985,19 @@ def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
     return dict(serializer.validated_data)
 
 
-def _usage_event_id(session: RlSession) -> uuid.UUID:
+def usage_event_id(session: RlSession) -> uuid.UUID:
     # The charge is keyed on the session, not on the sandbox record's own id (which only satisfies
     # the serializer), so a repeated terminal answer with any record id is still one charge.
     return uuid.uuid5(uuid.UUID(str(session.id)), "rl-episode")
 
 
+_usage_event_id = usage_event_id
+
+
 def _judge_usage_record(session: RlSession) -> dict:
     """The one-unit text_call record a finished episode is charged when the sandbox's own
-    record is missing or refused, and an interrupted one after a customer turn ran."""
+    record is missing or refused (or reports nothing used on an episode with no turn or
+    grading the server saw), and an interrupted one after a customer turn ran."""
     return {
         "id": str(_usage_event_id(session)),
         "action": "text_call",
@@ -3036,45 +4010,334 @@ def _judge_usage_record(session: RlSession) -> dict:
     }
 
 
-def _emit_episode_usage(session: RlSession, record: Any) -> None:
-    """Charge a finished episode once.
+_RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
+_RL_GATEWAY_KEY_IDS: dict[str, str] = {}
+_SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
 
-    Only ``record_call`` calls this, for a terminal answer the relay carried itself
-    with a 200 status and an unbroken stream, so the episode ran on the platform.
-    A platform failure is what the relay sees: no 200, or a cut stream. In those
-    cases ``record_call`` never runs, and the sweep handles the session.
 
-    The sandbox runs the customer's code (a built environment's sealed handlers
-    import it), so its answer can never cancel or zero the charge:
+@dataclass(frozen=True)
+class _PlatformGatewayUsage:
+    request_count: int = 0
+    total_tokens: int = 0
+    key_id: str | None = None
+    source: str = "none"
 
-    * A record that is missing, or that the simulation's serializer refuses (a
-      completed record that names a failure domain, for example), is charged as
-      the one-unit judge record.
-    * A platform ``failure_domain`` in the record is dropped and logged.
-    * An amount of 0 becomes 1.
+    @property
+    def observed(self) -> bool:
+        return self.request_count > 0 or self.total_tokens > 0
 
-    The record's amount is still the sandbox's own count above that floor.
-    Platform-side metering of the simulator's gateway usage is tracked separately
-    (OME-2660).
+    @property
+    def authoritative_amount(self) -> int:
+        if not self.observed:
+            return 0
+        return max(int(self.total_tokens), int(self.request_count))
+
+
+def _rl_gateway_run_id(session_id: Any) -> str:
+    return f"rl-session-{session_id}"
+
+
+def _remember_rl_gateway_key_id(session_id: Any, key_id: str) -> None:
+    sid = str(session_id)
+    _RL_GATEWAY_KEY_IDS[sid] = key_id
+    try:
+        cache.set(
+            f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
+            key_id,
+            timeout=MAX_SESSION_SECONDS + 3600,
+        )
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
+
+
+def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+    sid = str(session_id)
+    key_id = _RL_GATEWAY_KEY_IDS.get(sid)
+    if key_id:
+        return key_id
+    try:
+        cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+        if isinstance(cached, str) and cached.strip():
+            return cached.strip()
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
+    return None
+
+
+def _forget_rl_gateway_key_id(session_id: Any) -> None:
+    sid = str(session_id)
+    _RL_GATEWAY_KEY_IDS.pop(sid, None)
+    try:
+        cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
+
+
+def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
+    """Collect the full model set required by RL simulator, harness, and judge calls
+    (matching _platform_simulator_material) so ephemeral keys never block episodes."""
+    models: list[str] = []
+    sim_model = str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip()
+    fallback_raw = str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").strip()
+    if not sim_model or not fallback_raw:
+        try:
+            from simulate.services.hosted_harness_gateway import simulator_settings
+
+            sim_cfg = simulator_settings()
+            if not sim_model:
+                sim_model = str(sim_cfg.get("SIMULATOR_LLM_MODEL") or "").strip()
+            if not fallback_raw:
+                fallback_raw = str(
+                    sim_cfg.get("SIMULATOR_LLM_FALLBACK_MODELS") or ""
+                ).strip()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            logger.debug("rl_ephemeral_simulator_settings_unavailable")
+    import os
+
+    harness_model = str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip()
+    agentcc_model = str(
+        os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
+    ).strip()
+    for candidate in (
+        sim_model,
+        harness_model,
+        agentcc_model,
+        *(part.strip() for part in fallback_raw.split(",") if part.strip()),
+    ):
+        if candidate and candidate not in models:
+            models.append(candidate)
+    return models
+
+
+def _bind_rl_ephemeral_gateway_key(
+    session: RlSession, simulator_env: dict[str, str]
+) -> str | None:
+    """Mint a per-session ephemeral AgentCC key scoped to all simulator/harness/judge
+    models and stamped with customer org_id + user_id metadata so control-plane
+    gateways accept the key and log_ingestion resolves logs to session.organization."""
+    simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
+    if not (
+        simulator_env.get("AGENTCC_BASE_URL")
+        or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
+    ):
+        return None
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    org_id = str(session.organization_id)
+    user_id = str(getattr(session, "created_by_id", None) or org_id)
+    ephemeral = issue_ephemeral_sandbox_key(
+        run_id=_rl_gateway_run_id(session.id),
+        models=_rl_ephemeral_allowed_models(simulator_env),
+        ttl_seconds=_session_ttl_seconds(),
+        extra_metadata={
+            "org_id": org_id,
+            "user_id": user_id,
+            "rl_session_id": str(session.id),
+        },
+    )
+    if ephemeral is None:
+        return None
+    simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
+    if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
+        simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    _remember_rl_gateway_key_id(session.id, ephemeral.key_id)
+    return ephemeral.key_id
+
+
+def _revoke_rl_ephemeral_gateway_key(session_id: Any) -> None:
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
+    revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id))
+    _forget_rl_gateway_key_id(session_id)
+
+
+def _is_server_platform_failure(session: RlSession) -> bool:
+    """True only when the platform server itself recorded an infrastructure failure
+    on the session row — never derived from untrusted sandbox SSE output."""
+    if session.state == RlSession.State.FAILED:
+        return True
+    if session.cancel_reason in _SERVER_PLATFORM_CANCEL_REASONS:
+        return True
+    failure = session.failure
+    if isinstance(failure, Mapping) and failure.get("code"):
+        return True
+    return False
+
+
+def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
+    """Read authoritative platform-side gateway metering for an RL session.
+
+    When a per-session ephemeral key was minted, matches ``AgentccRequestLog``
+    strictly on the platform-owned ``api_key_id`` so sandbox code cannot evade
+    attribution by altering the client ``x-agentcc-session-id`` header.
     """
-    valid = _valid_usage_record(session, record) if record is not None else None
-    if valid is None:
+    key_id = _lookup_rl_gateway_key_id(session.id)
+    if key_id:
+        match_q = Q(api_key_id=key_id)
+    else:
+        match_q = Q(session_id=str(session.id))
+
+    from django.core.exceptions import ValidationError
+
+    try:
+        from agentcc.models.request_log import AgentccRequestLog
+
+        agg = AgentccRequestLog.no_workspace_objects.filter(
+            match_q,
+            organization_id=session.organization_id,
+            deleted=False,
+        ).aggregate(
+            req_count=Count("id"),
+            tok_total=Sum("total_tokens"),
+        )
+        req_count = int(agg.get("req_count") or 0)
+        tok_total = int(agg.get("tok_total") or 0)
+        if req_count > 0 or tok_total > 0:
+            return _PlatformGatewayUsage(
+                request_count=req_count,
+                total_tokens=tok_total,
+                key_id=key_id,
+                source="gateway_ledger",
+            )
+    except (DatabaseError, ImportError, ValidationError, ValueError, TypeError):
+        logger.warning(
+            "rl_platform_gateway_ledger_lookup_failed",
+            session_id=str(session.id),
+        )
+
+    return _PlatformGatewayUsage(key_id=key_id)
+
+
+def _emit_episode_usage(
+    session: RlSession,
+    record: Any,
+    *,
+    billable: bool = True,
+    server_move_count: int = 0,
+    server_platform_failure: bool = False,
+) -> None:
+    """Emit server-authoritative usage for a finished RL episode.
+
+    Because built environments execute customer code inside the sandbox, the
+    sandbox's SSE answer (``metadata.futureagi_usage`` and ``graded``) is
+    untrusted:
+    - Platform-side gateway metering (``AgentccRequestLog`` / ephemeral key
+      usage) establishes an authoritative floor that sandbox code cannot
+      reduce, forge as ``customer``-funded, or evade via ``graded=False``.
+    - A sandbox-supplied ``failure_domain`` in ``PLATFORM_FAILURE_DOMAINS``
+      never cancels billing; only a server-observed platform failure
+      (``server_platform_failure=True``) waives the charge.
+    - When the server observed turns/grading/gateway calls (``billable``,
+      ``server_move_count > 0``, or gateway usage), a missing, malformed, or
+      tiny sandbox usage amount cannot reduce the charge below the server- and
+      gateway-observed minimum.
+    """
+    if server_platform_failure:
+        return
+    gateway_usage = _resolve_platform_gateway_usage(session)
+    gateway_observed = gateway_usage.observed
+    effective_billable = (
+        bool(billable) or bool(server_move_count > 0) or gateway_observed
+    )
+    server_min_amount = (
+        max(1, int(server_move_count), gateway_usage.authoritative_amount)
+        if effective_billable
+        else 0
+    )
+    if record is None:
+        if server_min_amount <= 0:
+            return
         valid = _valid_usage_record(session, _judge_usage_record(session))
+    else:
+        valid = _valid_usage_record(session, record)
+        if valid is None:
+            if server_min_amount <= 0:
+                return
+            valid = _valid_usage_record(session, _judge_usage_record(session))
     if valid is None:  # pragma: no cover - the platform's own record always passes
         logger.error(
             "rl_episode_usage_floor_record_rejected", session_id=str(session.id)
         )
         return
+    # Never trust a sandbox-claimed platform failure domain to waive billing.
     if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
         logger.warning(
-            "rl_episode_usage_sandbox_failure_domain_ignored",
+            "rl_usage_untrusted_platform_failure_domain_ignored",
             session_id=str(session.id),
-            reported_failure_domain=valid.get("failure_domain"),
+            claimed_failure_domain=valid.get("failure_domain"),
         )
-        valid["failure_domain"] = None
-    if not valid["amount"]:
-        valid["amount"] = 1
+        valid["failure_domain"] = "agent"
+    # Never allow sandbox code to forge customer-funded billing when platform
+    # gateway calls or a server-minted ephemeral gateway key were used.
+    if (gateway_observed or gateway_usage.key_id) and valid.get(
+        "funding"
+    ) != "platform":
+        logger.warning(
+            "rl_usage_untrusted_funding_overridden",
+            session_id=str(session.id),
+            claimed_funding=valid.get("funding"),
+            gateway_source=gateway_usage.source,
+        )
+        valid["funding"] = "platform"
+    sandbox_amount = int(valid.get("amount") or 0)
+    amount = (
+        max(sandbox_amount, server_min_amount)
+        if server_min_amount > 0
+        else sandbox_amount
+    )
+    if amount <= 0:
+        return
+    if gateway_observed and sandbox_amount < gateway_usage.authoritative_amount:
+        logger.warning(
+            "rl_usage_underreported_amount_overridden",
+            session_id=str(session.id),
+            sandbox_amount=sandbox_amount,
+            gateway_amount=gateway_usage.authoritative_amount,
+            gateway_source=gateway_usage.source,
+        )
+    valid["amount"] = amount
+    if gateway_observed:
+        valid["metering_source"] = gateway_usage.source
+    elif server_min_amount > sandbox_amount:
+        valid["metering_source"] = "server_floor"
+    else:
+        valid["metering_source"] = "sandbox_reconciled"
+    valid["gateway_request_count"] = gateway_usage.request_count
+    valid["gateway_total_tokens"] = gateway_usage.total_tokens
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
+
+
+def _charge_finished_episode(
+    session: RlSession,
+    record: Any,
+    *,
+    billable: bool = False,
+    server_move_count: int = 0,
+    server_platform_failure: bool = False,
+) -> None:
+    """A session on its own metering key is charged what the gateway logged on that key, once
+    the gateway has flushed its logs (``rl_gateway_metering``); the sandbox's record is then
+    only a hint. Any other session is charged the sandbox's record with server floor guards."""
+    if server_platform_failure:
+        return
+    if not getattr(session, "metering_gateway_key_id", ""):
+        _emit_episode_usage(
+            session,
+            record,
+            billable=billable,
+            server_move_count=server_move_count,
+            server_platform_failure=False,
+        )
+        return
+    session_id = session.id
+    transaction.on_commit(
+        lambda: rl_gateway_metering.schedule_or_charge_now(
+            session_id,
+            record,
+            billable=billable,
+            server_move_count=server_move_count,
+        )
+    )
 
 
 def mark_customer_turn(session: RlSession) -> None:
@@ -3087,17 +4350,25 @@ def mark_customer_turn(session: RlSession) -> None:
 
 
 def emit_interrupted_usage(session: RlSession) -> None:
-    """Charge once when an episode stops mid-flight after at least one customer turn has run,
-    never if it already finished normally."""
+    """Charge once when an episode stops mid-flight after at least one customer
+    turn, server-observed move, or platform gateway call has run; never if it
+    already finished normally."""
     if session.finished_at is not None:
         return
     grading = session.grading or {}
-    if not grading.get("customer_spoke"):
+    prior_move_count = len(session.moves or [])
+    gateway_usage = _resolve_platform_gateway_usage(session)
+    if not (
+        grading.get("customer_spoke") or prior_move_count > 0 or gateway_usage.observed
+    ):
         return
-    valid = _valid_usage_record(session, _judge_usage_record(session))
-    if valid is None:
-        return
-    transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
+    _emit_episode_usage(
+        session,
+        None,
+        billable=True,
+        server_move_count=prior_move_count,
+        server_platform_failure=_is_server_platform_failure(session),
+    )
 
 
 def _emit_usage_event(*, session: RlSession, record: dict) -> None:
@@ -3121,6 +4392,9 @@ def _emit_usage_event(*, session: RlSession, record: dict) -> None:
                 "funding": record.get("funding", "platform"),
                 "outcome": record.get("outcome", "completed"),
                 "failure_domain": record.get("failure_domain"),
+                "metering_source": record.get("metering_source", "sandbox_reconciled"),
+                "gateway_request_count": int(record.get("gateway_request_count") or 0),
+                "gateway_total_tokens": int(record.get("gateway_total_tokens") or 0),
             },
         )
     )
@@ -3175,9 +4449,99 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "grading": grading or None,
         "cancel_reason": session.cancel_reason or None,
         "moves": session.moves or [],
+        "training_run": (
+            session.training_run.name if session.training_run is not None else None
+        ),
+        "round": session.round,
+        "checkpoint": session.checkpoint or None,
         "opened_at": session.created_at.isoformat() if session.created_at else None,
         "finished_at": session.finished_at.isoformat() if session.finished_at else None,
         "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+    }
+
+
+def _rl_base_scheme(request: HttpRequest) -> str:
+    """Derive the public scheme from ``BASE_URL`` so proxy-terminated TLS emits ``https``."""
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    scheme = urlsplit(base_url).scheme
+    return scheme or request.scheme or "https"
+
+
+def rl_api_base_url(request: HttpRequest) -> str:
+    """Return the stock-client base URL for the RL API.
+
+    When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
+    using the scheme from ``BASE_URL`` (preserving any non-default port from
+    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1`` on the
+    request's host, with the scheme the caller used (``_rl_fallback_scheme``): behind a
+    TLS-terminating proxy the request itself arrives as plain http.
+    """
+    rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
+    for raw_host in rl_hosts:
+        rl_domain, rl_port = split_domain_port(raw_host.strip().lower())
+        rl_domain = rl_domain.rstrip(".")
+        if not rl_domain or "*" in rl_domain or rl_domain.startswith(".") or rl_port:
+            continue
+        _, req_port = split_domain_port(request.get_host())
+        netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
+        return f"{_rl_base_scheme(request)}://{netloc}"
+    absolute = urlsplit(request.build_absolute_uri("/simulate/api/rl/v1"))
+    return urlunsplit(absolute._replace(scheme=_rl_fallback_scheme(request, absolute)))
+
+
+def _rl_fallback_scheme(request: HttpRequest, absolute: SplitResult) -> str:
+    """The scheme the caller reached us on. A request for ``BASE_URL``'s own host takes
+    ``BASE_URL``'s scheme whatever it arrived as: TLS ends at the load balancer, and the
+    proxy behind it forwards plain http. Any other host takes https only when a proxy
+    says so (``X-Forwarded-Proto: https``), else the request's own scheme, so a LAN
+    address or localhost serving plain http is never handed an https address. The
+    header only shapes the address handed back to the same caller. With the self-hosted
+    default ``BASE_URL`` of ``http://localhost:8000`` behind a TLS proxy the address stays
+    http; set ``BASE_URL`` to the https address to get https."""
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    base_host = (urlsplit(base_url).hostname or "").rstrip(".")
+    if base_host and (absolute.hostname or "").rstrip(".") == base_host:
+        return _rl_base_scheme(request)
+    forwarded = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    if forwarded.lower() == "https":
+        return "https"
+    return absolute.scheme
+
+
+def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The active RL trainer key a trainer can use on ``environment``, masked, or None so the
+    screen offers to make one. A key bound to this environment comes before one that reaches
+    every environment of its workspace; the newest of each first. A key with no workspace is
+    left out: which workspace it reaches is decided per call."""
+    from accounts.models import OrgApiKey
+    from model_hub.models.api_key import mask_key
+
+    reaches = Q(simulation_environment_id=environment.id)
+    if environment.workspace_id is not None:
+        reaches |= Q(
+            simulation_environment_id__isnull=True,
+            workspace=environment.workspace_id,
+        )
+    key = (
+        OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            reaches,
+            organization=environment.organization_id,
+            type="rl_trainer",
+            enabled=True,
+        )
+        .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
+        .first()
+    )
+    if key is None:
+        return None
+    return {
+        "id": str(key.id),
+        "name": key.name,
+        "api_key": mask_key(key.api_key),
+        "scope": "environment" if key.simulation_environment_id else "workspace",
+        "created_at": key.created_at.isoformat(),
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
 
 
@@ -3197,7 +4561,7 @@ def rl_access(
     )
     from simulate.services.harness_environment import environment_name
 
-    environment = _rl_environments(request).filter(id=environment_id).first()
+    environment = rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     from simulate.services.hosted_harness import (
@@ -3219,11 +4583,16 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
+    cua_refusal = rl_built.cua_rl_refusal(environment)
+    available, reason = rl_availability(environment, lock, cua_refusal)
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
+        "trainer_key": trainer_key_of(environment),
+        "rl_available": available,
+        "reason": reason,
         "sessions": [],
     }
     if lock is None:
@@ -3231,13 +4600,14 @@ def rl_access(
     playable = Playable.of(lock)
     splits = list(playable.roster.values())
     train_tasks = playable.train_tasks()
-    served = (
-        playable.servable
-        and len(train_tasks) > 0
-        and rl_built.cua_rl_refusal(environment) is None
-    )
+    served = playable.servable and len(train_tasks) > 0 and cua_refusal is None
     body["lock"] = {
+        "id": str(lock.id),
         "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
+        # Whether the environment has a newer scenario or environment version than the
+        # lock froze, and since when.
+        **lock_drift(lock, environment, default_pair(environment)),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),
@@ -3248,7 +4618,7 @@ def rl_access(
         "env_name": playable.public_name if served else None,
         # "Train my model" names the environment itself, released or not.
         "model_env_name": environment_name(environment),
-        "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
+        "base_url": rl_api_base_url(request),
         "reward_version": REWARD_VERSION,
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no
@@ -3257,6 +4627,7 @@ def rl_access(
         RlSession.no_workspace_objects.filter(
             locked_version__environment=environment, test_evaluation__isnull=True
         )
+        .select_related("training_run")
         .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
         .order_by("-created_at")[:50]
     )
@@ -3279,7 +4650,9 @@ def sessions_of(
     newest first, without their moves."""
     sessions = rl_scope(
         request,
-        RlSession.no_workspace_objects.filter(test_evaluation__isnull=True),
+        RlSession.no_workspace_objects.filter(
+            test_evaluation__isnull=True
+        ).select_related("training_run"),
         "locked_version__environment_id",
     )
     if env_name and READY_NAME_SEPARATOR in env_name:
@@ -3299,3 +4672,99 @@ def sessions_of(
         row.pop("moves")
         rows.append(row)
     return rows
+
+
+def _default_rl_sandbox_shape() -> tuple[float, float]:
+    """Derive default RL sandbox shape from the same settings _boot launches with."""
+    default_vcpu = float(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4) or 4)
+    default_ram_mb = float(
+        getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192) or 8192
+    )
+    return default_vcpu, round(default_ram_mb / 1024.0, 4)
+
+
+def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
+    """Return (vcpu, ram_gib) allocated for this RL session sandbox."""
+    default_vcpu, default_ram_gib = _default_rl_sandbox_shape()
+    vcpu = getattr(session, "sandbox_vcpu", None)
+    ram_gib = getattr(session, "sandbox_ram_gib", None)
+    if vcpu is None or ram_gib is None:
+        try:
+            lock = getattr(session, "locked_version", None)
+            env = getattr(lock, "environment", None) if lock is not None else None
+            payload = getattr(env, "payload", None) or {}
+            runtime = payload.get("runtime") if isinstance(payload, dict) else {}
+            if isinstance(runtime, dict):
+                vcpu = vcpu if vcpu is not None else runtime.get("vcpu")
+                ram_gib = ram_gib if ram_gib is not None else runtime.get("ram_gib")
+        except Exception as exc:  # noqa: BLE001 - fall back to default shape safely
+            logger.debug("rl_sandbox_shape_lookup_fallback", error=str(exc))
+    try:
+        vcpu_f = float(vcpu) if vcpu is not None and float(vcpu) > 0 else default_vcpu
+    except (TypeError, ValueError):
+        vcpu_f = default_vcpu
+    try:
+        ram_f = (
+            float(ram_gib)
+            if ram_gib is not None and float(ram_gib) > 0
+            else default_ram_gib
+        )
+    except (TypeError, ValueError):
+        ram_f = default_ram_gib
+    return vcpu_f, ram_f
+
+
+def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> int:
+    """OME-1601: Emit one sandbox_vcpu_seconds and one sandbox_ram_gib_seconds
+    UsageEvent per RL training session for its allocated shape from boot to delete.
+    """
+    if is_oss():
+        return 0
+    org_id = getattr(session, "organization_id", None)
+    if not org_id:
+        return 0
+    start_ts = getattr(session, "boot_started_at", None) or getattr(
+        session, "created_at", None
+    )
+    end_ts = deleted_at or timezone.now()
+    if start_ts is None or end_ts is None:
+        return 0
+    elapsed_s = max(
+        0.0, min(float(MAX_SESSION_SECONDS), (end_ts - start_ts).total_seconds())
+    )
+    if elapsed_s <= 0.0:
+        return 0
+    vcpu, ram_gib = _rl_sandbox_allocated_shape(session)
+    from ee.usage.schemas.event_types import V2BillingEventType
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    emitted = 0
+    base_props = {
+        "session_id": str(session.id),
+        "provider_ref": str(getattr(session, "provider_ref", "") or ""),
+        "vcpu": vcpu,
+        "ram_gib": ram_gib,
+        "active_seconds": round(elapsed_s, 3),
+        "source": "rl_session",
+    }
+    for event_type, amount in (
+        (V2BillingEventType.SANDBOX_VCPU_SECONDS, round(elapsed_s * vcpu, 4)),
+        (V2BillingEventType.SANDBOX_RAM_GIB_SECONDS, round(elapsed_s * ram_gib, 4)),
+    ):
+        emit(
+            UsageEvent(
+                org_id=str(org_id),
+                event_type=event_type,
+                amount=amount,
+                event_id=str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"rl-sandbox:{session.id}:{event_type.value}",
+                    )
+                ),
+                properties=dict(base_props),
+            )
+        )
+        emitted += 1
+    return emitted

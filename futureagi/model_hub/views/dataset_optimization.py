@@ -95,19 +95,32 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     - GET    /dataset-optimization/{id}/trial/{trial_id}/prompt/       - Get trial & baseline prompts
     """
 
-    queryset = OptimizeDataset.objects.all()
+    queryset = OptimizeDataset.no_workspace_objects.none()
     permission_classes = [IsAuthenticated]
     pagination_class = DatasetOptimizationPagination
     _gm = GeneralMethods()
     serializer_class = DatasetOptimizationSerializer
 
     def initial(self, request, *args, **kwargs):
-        """Dataset optimization is EE-only in OSS pricing."""
-        from tfc.ee_gating import EEFeature, check_ee_feature
+        """Enforce feature entitlement and refuse OSS optimization create clearly."""
+        from tfc.capabilities import service as capability_service
+        from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
+        from tfc.ee_loader import has_ee
+        from tfc.licensing.types import DenialReason, DeploymentFlavor
 
         super().initial(request, *args, **kwargs)
         org = getattr(request, "organization", None) or request.user.organization
         check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        if self.action == "create" and (
+            capability_service.get_deployment_flavor() == DeploymentFlavor.OSS
+            or not has_ee("ee.agenthub")
+            or not has_ee("ee.agent_opt")
+        ):
+            raise FeatureUnavailable(
+                EEFeature.OPTIMIZATION,
+                detail="Dataset optimization requires Enterprise Edition (EE).",
+                code=DenialReason.EE_CODE_UNAVAILABLE.value,
+            )
 
     def get_queryset(self):
         user_organization = (
@@ -118,7 +131,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         # Note: We don't call super().get_queryset() because BaseModelViewSetMixin
         # adds a deleted=False filter, but OptimizeDataset doesn't have that field
         queryset = (
-            self.queryset.select_related(
+            OptimizeDataset.no_workspace_objects.select_related(
                 "column__dataset__organization",
                 "optimizer_model",
             )

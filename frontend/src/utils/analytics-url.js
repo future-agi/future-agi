@@ -18,6 +18,7 @@ export const TOKEN_PAGE_PATTERNS = [
 // authorization request, removed from every address. Compared in lower case.
 // index.html keeps a copy for its Tag Manager check; a test compares the two.
 export const ONE_TIME_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -32,6 +33,8 @@ export const ONE_TIME_PARAMS = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 // Every parameter whose name starts with one of these is one-time as well:
@@ -60,6 +63,7 @@ export const isOneTimeParam = (name) => {
 
 // Secrets masked inside text and URL properties sent to analytics; ONE_TIME_PARAMS stays the list removed from analytics page addresses.
 export const ONE_TIME_SECRET_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -71,6 +75,8 @@ export const ONE_TIME_SECRET_PARAMS = new Set([
   "aws_link_code",
   "samlresponse",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 const BASE = "https://analytics-url.invalid";
@@ -117,9 +123,10 @@ const MCP_OAUTH_ROUTES = Object.freeze([
 export const PAGE_PARAMS = Object.freeze([
   {
     id: "support-sign-in",
-    // The support sign-in page reads its session values from ?access=&refresh=.
+    // The support sign-in page reads a one-time ?code=; older links carried
+    // the session itself in ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
-    params: ["access", "refresh"],
+    params: ["access", "refresh", "code"],
   },
   {
     id: "mcp-authorization",

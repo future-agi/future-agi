@@ -65,6 +65,23 @@ OTLP_STATUS_MAP = {
     "STATUS_CODE_ERROR": "ERROR",
 }
 
+OTLP_INT_STATUS_MAP = {
+    0: "UNSET",
+    1: "OK",
+    2: "ERROR",
+}
+
+
+def _parse_otlp_status_code(code: Any) -> str:
+    """Map an OTLP span status code (string or integer, never bool) to a label."""
+    if isinstance(code, bool):
+        return "UNSET"
+    if isinstance(code, int):
+        return OTLP_INT_STATUS_MAP.get(code, "UNSET")
+    if isinstance(code, str):
+        return OTLP_STATUS_MAP.get(code, "UNSET")
+    return "UNSET"
+
 
 # --- Helper Functions for Data Transformation ---
 
@@ -738,6 +755,11 @@ def _fetch_prompt_versions(
                     "original_template__name": prompt_template_name,
                     "original_template__organization": organization_id,
                     "labels__name": prompt_template_label,
+                    # Same filter() call as the name, so one live label row must match both.
+                    "labels__deleted": False,
+                    # A soft-deleted version or template never resolves.
+                    "deleted": False,
+                    "original_template__deleted": False,
                 }
 
                 if prompt_template_version:
@@ -762,13 +784,14 @@ def _fetch_prompt_versions(
                 ).values_list("promptlabel_id", flat=True)
 
                 req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name
+                    id__in=prompt_labels_ids, name=label_name, deleted=False
                 ).first()
 
-                prompt_versions_cache[key] = {
-                    "prompt_version_id": str(prompt_version.id),
-                    "prompt_label_id": str(req_label.id),
-                }
+                if req_label is not None:
+                    prompt_versions_cache[key] = {
+                        "prompt_version_id": str(prompt_version.id),
+                        "prompt_label_id": str(req_label.id),
+                    }
 
     return prompt_versions_cache
 
@@ -826,9 +849,7 @@ def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
                 raw_status = span.get("status")
                 status_dict = raw_status if isinstance(raw_status, dict) else {}
                 raw_code = status_dict.get("code")
-                span_status = "UNSET"
-                if isinstance(raw_code, str):
-                    span_status = OTLP_STATUS_MAP.get(raw_code, "UNSET")
+                span_status = _parse_otlp_status_code(raw_code)
                 dropped_events = _finite_or_zero(span.get("dropped_events_count", 0))
                 dropped_links = _finite_or_zero(span.get("dropped_links_count", 0))
                 span_data = {
@@ -926,6 +947,10 @@ def _link_prompt_version(
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Must match the filters built in _fetch_prompt_versions (same cache key).
+                "labels__deleted": False,
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -950,6 +975,51 @@ def _link_prompt_version(
                 )
 
 
+def _normalize_trace_tags(raw_tags: Any) -> list[str]:
+    """Normalize SDK ``tag.tags`` values into an ordered, deduplicated string list."""
+    if raw_tags is None:
+        return []
+    if isinstance(raw_tags, str):
+        stripped = raw_tags.strip()
+        if not stripped:
+            return []
+        try:
+            decoded = json.loads(stripped)
+        except (TypeError, ValueError):
+            if stripped.startswith(("{", "[")) or stripped == "null":
+                return []
+            return [stripped]
+        if isinstance(decoded, list):
+            raw_tags = decoded
+        elif isinstance(decoded, str) and decoded:
+            return [decoded]
+        else:
+            return []
+    if not isinstance(raw_tags, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_tags:
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else json.dumps(item)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
+    """Merge existing and incoming trace tags preserving order without duplicates."""
+    merged = _normalize_trace_tags(existing)
+    seen = set(merged)
+    for tag in _normalize_trace_tags(incoming):
+        if tag not in seen:
+            seen.add(tag)
+            merged.append(tag)
+    return merged
+
+
 def _prepare_trace_update_data(
     traces_to_update, parsed_data, observation_span_data, all_session_ids
 ):
@@ -966,9 +1036,13 @@ def _prepare_trace_update_data(
 
     if not parent_span_id:
         if observation_span_data.get("input"):
-            traces_to_update[trace_id_str]["input"] = observation_span_data["input"]
+            traces_to_update[trace_id_str]["input"] = _strip_null_chars(
+                observation_span_data["input"]
+            )
         if observation_span_data.get("output"):
-            traces_to_update[trace_id_str]["output"] = observation_span_data["output"]
+            traces_to_update[trace_id_str]["output"] = _strip_null_chars(
+                observation_span_data["output"]
+            )
 
     if parsed_data.get("session_name"):
         session_name = parsed_data["session_name"]
@@ -976,6 +1050,12 @@ def _prepare_trace_update_data(
         session_key = (session_name, project_id)
         if session_key in all_session_ids:
             traces_to_update[trace_id_str]["session_id"] = all_session_ids[session_key]
+
+    span_tags = _normalize_trace_tags(observation_span_data.get("tags"))
+    if span_tags:
+        traces_to_update[trace_id_str]["tags"] = _merge_trace_tags(
+            traces_to_update[trace_id_str].get("tags"), span_tags
+        )
 
 
 def _eligible_trace_spans(parsed_data_list, all_traces):
@@ -1267,19 +1347,36 @@ def _insert_admitted_spans(spans, parsed) -> set[int]:
     return omitted
 
 
+def _coerce_uuid(value: Any) -> uuid.UUID | None:
+    """Return *value* as a UUID, or None when it is not a valid UUID."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if isinstance(value, str):
+        try:
+            return uuid.UUID(value)
+        except ValueError:
+            return None
+    return None
+
+
 def _bulk_update_traces(
-    traces_to_update: dict[str, dict[str, Any]], all_traces: dict[uuid.UUID, Trace]
-):
-    """Bulk updates trace fields like input, output, and session.
+    traces_to_update: dict[str, dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    project_id: uuid.UUID | str,
+) -> None:
+    """Bulk updates trace fields like input, output, and session for one project.
 
     ``session`` is staged under its ATTNAME ``session_id`` (a bare deterministic
     UUID; see ``_prepare_trace_update_data``). ``setattr`` uses that attname, but
     ``bulk_update``'s ``update_fields`` needs the FIELD NAME — so map
     ``session_id`` → ``session`` for the update-field set.
 
-    ``traces_to_update`` holds only live traces staged by spans of the owning
-    project: ``_prepare_observation_spans_and_trace_updates`` stages nothing
-    for a span it refuses or skips.
+    ``traces_to_update`` is expected to hold only live traces of ``project_id``:
+    ``_eligible_trace_spans`` removes spans targeting another project or a
+    soft-deleted trace earlier in the pipeline. As defence in depth, this helper
+    also checks each trace's ``project_id`` before mutating it and restricts the
+    database updates to ``project_id``, leaving any trace owned by another
+    project unchanged.
 
     A float that is not finite in a staged value is written as null
     (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row. A
@@ -1287,34 +1384,95 @@ def _bulk_update_traces(
     it: ``bulk_update`` is given None there, and those fields are then set to
     ``_json_null()``.
     """
+    target_project_id = _coerce_uuid(project_id)
+    if target_project_id is None:
+        return
+
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
-    traces_to_bulk_update = []
-    update_fields = set()
+    traces_to_bulk_update: list[Trace] = []
+    update_fields: set[str] = set()
     # By field: the traces whose staged value is a float that is not finite.
     json_null_ids: dict[str, list[uuid.UUID]] = defaultdict(list)
+    skipped_foreign = 0
 
     for trace_id_str, updates in traces_to_update.items():
+        if not updates:
+            continue
         try:
             trace_id = uuid.UUID(trace_id_str)
             trace = all_traces.get(trace_id)
-            if trace:
-                for field, value in updates.items():
-                    if _is_nonfinite_float(value) and isinstance(
-                        Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
-                        models.JSONField,
-                    ):
-                        json_null_ids[field].append(trace_id)
-                    setattr(trace, field, _sanitize_nonfinite_floats(value))
-                    update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
-                traces_to_bulk_update.append(trace)
+            if not trace:
+                continue
+            if _coerce_uuid(trace.project_id) != target_project_id:
+                skipped_foreign += 1
+                continue
+            if trace.deleted:
+                continue
+            for field, value in updates.items():
+                if _is_nonfinite_float(value) and isinstance(
+                    Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
+                    models.JSONField,
+                ):
+                    json_null_ids[field].append(trace_id)
+                if field == "tags":
+                    value = _merge_trace_tags(getattr(trace, "tags", None), value)
+                setattr(trace, field, _sanitize_nonfinite_floats(value))
+                update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
+            traces_to_bulk_update.append(trace)
         except (ValueError, TypeError):
             continue
 
-    if traces_to_bulk_update:
-        Trace.objects.bulk_update(traces_to_bulk_update, list(update_fields))
+    if skipped_foreign:
+        # Counts only: the ids and contents belong to another project.
+        logger.warning(
+            "trace_bulk_update_foreign_project_skipped",
+            skipped_traces=skipped_foreign,
+        )
+
+    scoped_traces = Trace.objects.filter(project_id=target_project_id)
+    if traces_to_bulk_update and update_fields:
+        scoped_traces.bulk_update(traces_to_bulk_update, list(update_fields))
     for field, trace_ids in json_null_ids.items():
-        Trace.objects.filter(pk__in=trace_ids).update(**{field: _json_null()})
+        scoped_traces.filter(pk__in=trace_ids).update(**{field: _json_null()})
+
+
+def _bulk_update_traces_for_parsed_spans(
+    parsed_data_list: list[dict[str, Any]],
+    traces_to_update: dict[str, dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    all_session_ids: dict[tuple[Any, ...], uuid.UUID],
+) -> None:
+    """Apply staged trace updates scoped to each span's resolved project."""
+    if not traces_to_update:
+        return
+    project_ids: set[uuid.UUID] = set()
+    for data in parsed_data_list:
+        project = data.get("project")
+        project_id = _coerce_uuid(getattr(project, "id", None))
+        if project_id is not None:
+            project_ids.add(project_id)
+    if len(project_ids) == 1:
+        _bulk_update_traces(traces_to_update, all_traces, next(iter(project_ids)))
+        return
+    updates_by_project: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
+    for data in parsed_data_list:
+        project = data.get("project")
+        project_id = _coerce_uuid(getattr(project, "id", None))
+        if project_id is None:
+            continue
+        project_updates = updates_by_project.get(project_id)
+        if project_updates is None:
+            project_updates = defaultdict(dict)
+            updates_by_project[project_id] = project_updates
+        _prepare_trace_update_data(
+            project_updates,
+            data,
+            data["observation_span"],
+            all_session_ids,
+        )
+    for project_id, project_updates in updates_by_project.items():
+        _bulk_update_traces(project_updates, all_traces, project_id)
 
 
 def _record_inline_omega_roots(spans: list[ObservationSpan], organization_id: str):
@@ -1402,6 +1560,11 @@ def _retry_unscrubbed_batch(
     The task runs once and its payload is deleted on read, so the retry stores the
     payload again. This logs at WARNING and never raises: Sentry attaches the local
     variables of every frame, the raw batch among them, to each error event.
+
+    Rolling-deploy note: a retry delayed up to 15 minutes that lands on an older
+    worker lacking a newly added keyword parameter drops the batch rather than
+    storing it unredacted. ``bulk_create_observation_span_task`` accepts unknown
+    keyword arguments so future added retry parameters remain forward-compatible.
     """
     dropped = attempt >= len(PII_SCRUB_RETRY_DELAYS)
     if not dropped:
@@ -1432,6 +1595,7 @@ def bulk_create_observation_span_task(
     workspace_id=None,
     payload_format="json",
     pii_scrub_attempt: int = 0,
+    **_extra_kwargs,
 ):
     """
     Temporal activity to create ObservationSpans from a batch of OTEL data using bulk operations.
@@ -1444,7 +1608,14 @@ def bulk_create_observation_span_task(
         payload_format: Format of the stored payload — "json" or "protobuf".
             Defaults to "json" for backward compatibility with in-flight tasks.
         pii_scrub_attempt: How many times this batch's PII scrub failed before.
+        **_extra_kwargs: Ignored unknown keyword arguments from newer producers
+            during rolling deploys or rollbacks.
     """
+    if _extra_kwargs:
+        logger.debug(
+            "trace_ingestion_ignored_unknown_kwargs",
+            keys=sorted(_extra_kwargs),
+        )
     try:
         payload_bytes = payload_storage.retrieve(payload_key)
 
@@ -1504,13 +1675,28 @@ def bulk_create_observation_span_task(
             if not otel_data_list:
                 return
 
+            from tracer.utils.gateway_zdr import filter_gateway_otel_spans
+
+            otel_data_list, dropped_zdr = filter_gateway_otel_spans(
+                otel_data_list, organization_id
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+            if not otel_data_list:
+                return
+
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
+            # 1.6. PII scrubbing (per-project, after normalization). The setting
+            # is read per name in the batch's workspace, across project types:
+            # any project with the name and redaction on redacts it. A name sent
+            # as a number or bool is made a string once, so the lookup, scrub and
+            # conversion all agree.
             pii_projects: set[tuple[str, str | None]] = set()
             for s in otel_data_list:
                 name = s.get("project_name")
@@ -1599,6 +1785,7 @@ def bulk_create_observation_span_task(
             omitted = _insert_admitted_spans(
                 observation_spans_to_create, parsed_data_list
             )
+            accepted = parsed_data_list
             if omitted:
                 # Only inserted spans contribute updates and dimensions.
                 observation_spans_to_create = [
@@ -1619,7 +1806,9 @@ def bulk_create_observation_span_task(
                         data["observation_span"],
                         all_session_ids,
                     )
-            _bulk_update_traces(traces_to_update, all_traces)
+            _bulk_update_traces_for_parsed_spans(
+                accepted, traces_to_update, all_traces, all_session_ids
+            )
 
             # The traces this batch wrote a span to. A trace another project
             # owns, or a deleted one, had its spans skipped above and is left
