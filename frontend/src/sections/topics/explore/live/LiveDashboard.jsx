@@ -9,7 +9,12 @@ import React, {
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import TopicsActionSlot from "../../TopicsActionSlot";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  useNavigate,
+  useOutletContext,
+  useSearchParams,
+} from "react-router-dom";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import {
   Alert,
   Box,
@@ -36,7 +41,7 @@ import { useReleaseMarkers } from "../../why/releaseMarkers";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
-import { Choice, ScopeFilter } from "../TopicsScope";
+import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import { FindTopic, MoreMenu, SortButton } from "../TopicsToolbar";
 import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
@@ -177,6 +182,18 @@ function useHeld(query, key, cached) {
 // Whether the page shows the default scope: Past 7D and no filters.
 const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
 
+// What the filter panel's footer counts: the applied filters' matches of
+// every unit in the period, or that the count is on its way.
+function panelCount(filtered, pending, totals, words) {
+  if (!filtered) return null;
+  if (pending) return { pending: true };
+  return {
+    matched: totals?.matched_sessions,
+    total: totals?.sessions,
+    many: words.many,
+  };
+}
+
 // What the status counts. On the default scope, the sessions sorted in the
 // last 7 days ("184k sessions"). Another period counts that period's
 // sessions, and filters count how many of them match ("Filtered · 0 of 184k
@@ -210,12 +227,19 @@ function statusText(config, view) {
   return count ?? "Live";
 }
 
-// The tooltip's line for a period or filters other than the default.
+// How a filter on a call-level field (Model, Status) picks a unit.
+const matchRule = (words) =>
+  `A ${words.one} matches if any call in it matches.`;
+
+// The tooltip's line for a period or filters other than the default. With
+// filters it spells them out and says how a call-level field picks units.
 function scopeDetail(config, view) {
   if (defaultScope(view) || !Number.isFinite(view.all)) return null;
   const words = unitWords(config);
-  if (view.filtered && Number.isFinite(view.matched))
-    return `${asNumber(view.matched)} of ${asNumber(view.all)} ${words.many} in ${view.label} match the filters`;
+  if (view.filtered && Number.isFinite(view.matched)) {
+    const which = view.note ? `: ${view.note}` : "";
+    return `${asNumber(view.matched)} of ${asNumber(view.all)} ${words.many} in ${view.label} match the filters${which}. ${matchRule(words)}`;
+  }
   return `${asNumber(view.all)} ${view.all === 1 ? words.one : words.many} in ${view.label}`;
 }
 
@@ -295,6 +319,8 @@ StatusItem.propTypes = {
     filtered: PropTypes.bool,
     all: PropTypes.number,
     matched: PropTypes.number,
+    // The filters in words, as the server reads them.
+    note: PropTypes.string,
   }),
 };
 
@@ -522,6 +548,11 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
+  // Where the filter panel shows: the Filter pill, a chip, the chips' "+"
+  // or the empty state's Edit filters; null while it is closed.
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  // A voice project filters its calls by their own fields.
+  const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
   const { rows, filters } = selection;
   const setRows = (nextRows) => {
     try {
@@ -909,6 +940,18 @@ function ReadyDashboard({
         {splitView}
       </>
     );
+  else if (noSessions && filters.length > 0)
+    body = (
+      <>
+        {stale}
+        <NoMatches
+          many={counted.many}
+          note={source?.filters_note}
+          onEdit={setFilterAnchor}
+          onClear={() => setRows([])}
+        />
+      </>
+    );
   else if (noSessions || !shown.length)
     body = (
       <>
@@ -916,9 +959,7 @@ function ReadyDashboard({
         <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
           <Typography variant="m3">
             {noSessions
-              ? filters.length
-                ? `No ${counted.many} match these filters`
-                : `No ${counted.many} in this period`
+              ? `No ${counted.many} in this period`
               : query
                 ? "No matching topics"
                 : "No topics in this period"}
@@ -981,12 +1022,19 @@ function ReadyDashboard({
     shown.length > 0 &&
     !filtering &&
     (!split || (!!breakdown && !breakdown.blocked));
+  const matchCount = panelCount(
+    filters.length > 0,
+    filtering || (!source && overview.isFetching),
+    source?.totals,
+    counted,
+  );
   const statusView = {
     days: periods.id,
     label: periods.label,
     filtered: filters.length > 0,
     all: source?.totals?.sessions,
     matched: source?.totals?.matched_sessions,
+    note: source?.filters_note || undefined,
   };
   // One toolbar row of selects, then a quiet row with the status, Sort and
   // Find. The ⋯ goes to the hub's tab row where there is one.
@@ -1068,6 +1116,11 @@ function ReadyDashboard({
               rows={rows}
               onApply={setRows}
               unit={config.unit}
+              units={counted}
+              voice={voice}
+              anchor={filterAnchor}
+              onAnchor={setFilterAnchor}
+              matchCount={matchCount}
             />
           </TopicsActionSlot>
         </Stack>
@@ -1107,6 +1160,12 @@ function ReadyDashboard({
             onExport={exportable ? download : undefined}
           />
         </Stack>
+        <ScopeChips
+          rows={rows}
+          filters={filters}
+          onApply={setRows}
+          onAnchor={setFilterAnchor}
+        />
       </Stack>
       <StatusNotices
         config={config}

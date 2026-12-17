@@ -555,6 +555,7 @@ export function mergeTraceFilterProperties({
         ...(field.allowCustomValue !== undefined
           ? { allowCustomValue: field.allowCustomValue }
           : {}),
+        ...(field.operators ? { operators: field.operators } : {}),
       };
       return attachPropertyRegistryIdentity(
         property,
@@ -1071,6 +1072,11 @@ const SINGLE_VALUE_OPS = new Set([
 
 // List ops — multi-select picker.
 const LIST_VALUE_OPS = new Set(["in", "not_in"]);
+// A list op's words with one value and with several.
+const LIST_VALUE_WORDS = {
+  in: ["is", "is one of"],
+  not_in: ["is not", "is not one of"],
+};
 
 // ---------------------------------------------------------------------------
 // Hook: fetch properties from dashboard metrics
@@ -4582,8 +4588,10 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  valueListWords = false,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
+  const propertyButtonRef = useRef(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
@@ -4771,19 +4779,36 @@ function FilterRow({
     [index, filter, onChange],
   );
 
+  // With `valueListWords`, a value-list operator reads by how many values
+  // the row holds: "is" or "is one of", "is not" or "is not one of".
+  const valueCount = Array.isArray(filter.value)
+    ? filter.value.length
+    : Number(Boolean(filter.value));
+  const operatorLabel = (op) =>
+    valueListWords && LIST_VALUE_WORDS[op.value]
+      ? LIST_VALUE_WORDS[op.value][valueCount > 1 ? 1 : 0]
+      : op.label;
+
   const renderValueInput = () => {
     if (!filter.field) {
+      // A value needs a property first, so the empty value opens the
+      // row's property picker.
       return (
         <Button
           size="small"
           variant="outlined"
-          disabled
+          aria-label="Value: choose a property first"
+          title="Choose a property first"
+          onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
             flex: 1,
+            justifyContent: "flex-start",
             borderColor: "divider",
+            color: "text.disabled",
+            fontWeight: 400,
           }}
         >
-          Select property first
+          Value
         </Button>
       );
     }
@@ -5081,7 +5106,7 @@ function FilterRow({
       }}
     >
       <Button
-        ref={(el) => el}
+        ref={propertyButtonRef}
         size="small"
         variant="outlined"
         onClick={(e) => setPickerAnchor(e.currentTarget)}
@@ -5163,7 +5188,7 @@ function FilterRow({
       >
         {ops.map((op) => (
           <MenuItem key={op.value} value={op.value}>
-            {op.label}
+            {operatorLabel(op)}
           </MenuItem>
         ))}
       </Select>
@@ -5191,6 +5216,67 @@ const DEFAULT_ROW = {
   value: [],
   valueTypes: [],
 };
+
+// Basic or Query, as this viewer last chose it for a family of panels. Only
+// the mode is kept, never the rows; storage may be unavailable (a private
+// window), and then the panel opens on Basic.
+const MODE_MEMORY_PREFIX = "filter-panel-mode:";
+function readRememberedMode(key) {
+  if (!key) return "basic";
+  try {
+    const mode = globalThis.localStorage?.getItem(MODE_MEMORY_PREFIX + key);
+    return mode === "query" ? "query" : "basic";
+  } catch {
+    return "basic";
+  }
+}
+function rememberMode(key, mode) {
+  if (!key) return;
+  try {
+    globalThis.localStorage?.setItem(MODE_MEMORY_PREFIX + key, mode);
+  } catch {
+    // The mode is a convenience; the panel works without it.
+  }
+}
+
+// "1,204 / 184,230": what the applied filters keep, of all.
+const countFormat = new Intl.NumberFormat("en-US");
+function MatchCount({ count }) {
+  if (!count) return null;
+  if (count.pending)
+    return (
+      <Typography
+        role="status"
+        sx={{ fontSize: 12, color: "text.disabled", whiteSpace: "nowrap" }}
+      >
+        Counting…
+      </Typography>
+    );
+  const { matched, total, many = "sessions" } = count;
+  if (!Number.isFinite(matched) || !Number.isFinite(total)) return null;
+  const tip = `${countFormat.format(matched)} of ${countFormat.format(total)} ${many} match`;
+  return (
+    <Tooltip title={tip} arrow>
+      <Typography
+        role="status"
+        aria-label={tip}
+        data-filter-panel-match
+        sx={{
+          fontSize: 12,
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        <Box component="b" sx={{ fontWeight: 600, color: "text.primary" }}>
+          {countFormat.format(matched)}
+        </Box>
+        {` / ${countFormat.format(total)}`}
+      </Typography>
+    </Tooltip>
+  );
+}
+MatchCount.propTypes = { count: PropTypes.object };
 
 const TraceFilterPanel = ({
   anchorEl,
@@ -5232,6 +5318,13 @@ const TraceFilterPanel = ({
   loadNextCatalogPage: externalLoadNextCatalogPage,
   catalogCategoryCounts: externalCatalogCategoryCounts = null,
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
+  // The host's count of what the applied filters keep, for the footer:
+  // {matched, total, many} or {pending: true} while it reads.
+  matchCount = null,
+  // Remembers Basic or Query for the panels sharing this key.
+  modeMemoryKey,
+  // Value-list operators read "is" / "is one of" by how many values.
+  valueListWords = false,
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -5332,7 +5425,13 @@ const TraceFilterPanel = ({
     categoriesOverride ??
     (hasSkillProperties ? [...CATEGORIES, SKILLS_CATEGORY] : CATEGORIES);
   const effectiveDefaultRow = defaultRowOverride || DEFAULT_ROW;
-  const [activeTab, setActiveTab] = useState("basic");
+  const [activeTab, setActiveTab] = useState(() =>
+    readRememberedMode(modeMemoryKey),
+  );
+  const chooseTab = (tab) => {
+    setActiveTab(tab);
+    rememberMode(modeMemoryKey, tab);
+  };
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -6085,6 +6184,9 @@ const TraceFilterPanel = ({
     onApply(null);
     onClose();
   }, [onApply, onClose, effectiveDefaultRow]);
+  // Whether any row is a whole filter (a property and, unless its operator
+  // takes none, a value): Clear all and the match count wait for one.
+  const hasCompleteFilter = Boolean(computeValidFilters(rows));
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -6259,8 +6361,9 @@ const TraceFilterPanel = ({
         {showQueryTab && (
           <Tabs
             value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
-            sx={{ boxShadow: "none",
+            onChange={(_, v) => chooseTab(v)}
+            sx={{
+              boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
               "& .MuiTab-root": {
@@ -6296,6 +6399,7 @@ const TraceFilterPanel = ({
                   properties={properties}
                   projectId={observeId}
                   allowWorkspaceScope={allowWorkspaceScope}
+                  valueListWords={valueListWords}
                   onChange={handleChange}
                   onRemove={handleRemove}
                   source={source}
@@ -6387,14 +6491,23 @@ const TraceFilterPanel = ({
               >
                 Add filter
               </Button>
-              <Stack direction="row" spacing={1} sx={{ ml: "auto" }}>
-                <Button
-                  size="small"
-                  data-filter-panel-action="clear"
-                  onClick={handleClear}
-                >
-                  Clear all
-                </Button>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={{ ml: "auto" }}
+              >
+                <MatchCount count={hasCompleteFilter ? matchCount : null} />
+                {/* Shown once a row is complete: before, nothing to clear. */}
+                {hasCompleteFilter && (
+                  <Button
+                    size="small"
+                    data-filter-panel-action="clear"
+                    onClick={handleClear}
+                  >
+                    Clear all
+                  </Button>
+                )}
               </Stack>
             </Stack>
           </Box>
@@ -6511,16 +6624,20 @@ const TraceFilterPanel = ({
             <Stack
               direction="row"
               justifyContent="flex-end"
+              alignItems="center"
               spacing={1}
               sx={{ mt: 1 }}
             >
-              <Button
-                size="small"
-                data-filter-panel-action="clear"
-                onClick={handleClear}
-              >
-                Clear all
-              </Button>
+              <MatchCount count={hasCompleteFilter ? matchCount : null} />
+              {hasCompleteFilter && (
+                <Button
+                  size="small"
+                  data-filter-panel-action="clear"
+                  onClick={handleClear}
+                >
+                  Clear all
+                </Button>
+              )}
             </Stack>
             <Typography
               sx={{ fontSize: 12, color: "text.disabled", mt: 1, px: 0.5 }}
@@ -6575,6 +6692,14 @@ TraceFilterPanel.propTypes = {
   loadNextCatalogPage: PropTypes.func,
   catalogCategoryCounts: PropTypes.object,
   catalogCategoryCountsExact: PropTypes.bool,
+  matchCount: PropTypes.shape({
+    matched: PropTypes.number,
+    total: PropTypes.number,
+    many: PropTypes.string,
+    pending: PropTypes.bool,
+  }),
+  modeMemoryKey: PropTypes.string,
+  valueListWords: PropTypes.bool,
 };
 
 export default React.memo(TraceFilterPanel);
