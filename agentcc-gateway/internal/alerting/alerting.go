@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +33,9 @@ type Rule struct {
 	// Severity is sent with every alert the rule fires (info, warning or
 	// critical). An operator rule from config.yaml has none.
 	Severity string
+	// Filter narrows the requests the rule counts (RecordRequest). nil
+	// counts every request.
+	Filter   *Filter
 	counter  *WindowCounter
 	cooldown *CooldownState
 }
@@ -71,6 +76,9 @@ type Alert struct {
 	Window    string    `json:"window"`
 	FiredAt   time.Time `json:"fired_at"`
 	Service   string    `json:"service"`
+	// Filters is the rule's filter: which keys, metadata and status classes
+	// it counts, so a receiver can tell whose alert it is.
+	Filters *Filter `json:"filters,omitempty"`
 }
 
 // Channel is an alert delivery target.
@@ -158,12 +166,35 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 	return r
 }
 
+// WithFilter makes r count only the requests f matches (RecordRequest) and
+// returns r. An empty filter counts every request.
+func (r *Rule) WithFilter(f *Filter) *Rule {
+	if f.Empty() {
+		r.Filter = nil
+	} else {
+		r.Filter = f
+	}
+	return r
+}
+
 // Record adds a value to a metric across all rules that track it.
 func (m *Manager) Record(metric string, value float64) {
 	for _, r := range m.rules {
 		if r.Metric == metric {
 			r.counter.Record(value)
 		}
+	}
+}
+
+// RecordRequest adds one request's metric values to the rules that track
+// them and whose filter matches req.
+func (m *Manager) RecordRequest(req Request, metrics map[string]float64) {
+	for _, r := range m.rules {
+		value, ok := metrics[r.Metric]
+		if !ok || !r.Filter.Matches(req) {
+			continue
+		}
+		r.counter.Record(value)
 	}
 }
 
@@ -203,6 +234,7 @@ func (m *Manager) Evaluate() {
 			Window:    r.Window.String(),
 			FiredAt:   now,
 			Service:   "agentcc-gateway",
+			Filters:   r.Filter,
 		}
 
 		for _, chName := range r.Channels {
@@ -428,8 +460,34 @@ func slackText(alert Alert) string {
 		}
 		severity = fmt.Sprintf("\nSeverity: %s", alert.Severity)
 	}
-	return fmt.Sprintf("%s *Alert: %s*%s\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s",
-		emoji, alert.Name, severity, alert.Metric, alert.Value, alert.Condition, alert.Threshold, alert.Window, alert.FiredAt.Format(time.RFC3339))
+	return fmt.Sprintf("%s *Alert: %s*%s\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s%s",
+		emoji, alert.Name, severity, alert.Metric, alert.Value, alert.Condition, alert.Threshold, alert.Window, alert.FiredAt.Format(time.RFC3339), filterText(alert.Filters))
+}
+
+// filterText is the Slack line naming the requests a filtered rule counts,
+// or "" for a rule that counts every request.
+func filterText(f *Filter) string {
+	if f.Empty() {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if len(f.APIKeys) > 0 {
+		parts = append(parts, "keys "+strings.Join(f.APIKeys, ", "))
+	}
+	names := make([]string, 0, len(f.Metadata))
+	for name := range f.Metadata {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if values := f.Metadata[name]; len(values) > 0 {
+			parts = append(parts, name+" "+strings.Join(values, ", "))
+		}
+	}
+	if len(f.StatusClasses) > 0 {
+		parts = append(parts, "status "+strings.Join(f.StatusClasses, ", "))
+	}
+	return "\nFilter: " + strings.Join(parts, " | ")
 }
 
 func (c *SlackChannel) Send(alert Alert) error {

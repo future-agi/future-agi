@@ -2005,6 +2005,56 @@
             "critical"
           ],
           "description": "Sent with every alert the rule fires (webhook payload severity, Slack text). Empty: warning."
+        },
+        "filters": {
+          "$ref": "#/$defs/AlertRuleFilter",
+          "description": "Narrows the requests the rule counts by key, metadata and status class. Absent or empty: every request of the org."
+        }
+      }
+    },
+    "AlertRuleFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "api_keys": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "description": "Gateway key ids or key names. A request of any one of them matches."
+        },
+        "metadata": {
+          "type": "object",
+          "maxProperties": 20,
+          "propertyNames": {
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "additionalProperties": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "description": "Metadata key (application, service, featureId, ...) to the values that match. A request must match every key named."
+        },
+        "status_classes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "4xx",
+              "5xx",
+              "provider"
+            ]
+          },
+          "description": "4xx (a gateway refusal), 5xx (a gateway failure) or provider (a provider's error, or a provider that answered badly or not at all). A request that did not fail has none."
         }
       }
     },

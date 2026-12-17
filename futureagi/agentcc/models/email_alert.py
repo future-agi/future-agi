@@ -40,6 +40,9 @@ class AgentccEmailAlert(BaseModel):
     encrypted_config = models.BinaryField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     cooldown_minutes = models.IntegerField(default=5)
+    # Which requests' events the alert emails about: api_keys, metadata and
+    # status_classes (agentcc.services.notification_filters). Empty: all.
+    filters = models.JSONField(default=dict, db_default={}, blank=True)
     last_triggered_at = models.DateTimeField(null=True, blank=True)
     # Why the last event email was not sent (it could not be queued, or the
     # provider refused it), cleared when one is sent. Never holds credentials.

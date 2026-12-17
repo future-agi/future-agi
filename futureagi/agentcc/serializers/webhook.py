@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.org_config_secrets import (
     OrgConfigTextRefused,
     mask_url,
@@ -33,6 +34,7 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
             "is_active",
             "headers",
             "description",
+            "filters",
             "created_at",
             "updated_at",
         ]
@@ -55,6 +57,12 @@ class AgentccWebhookSerializer(serializers.ModelSerializer):
                     f"Invalid event '{event}'. Valid events: {', '.join(VALID_EVENTS)}"
                 )
         return value
+
+    def validate_filters(self, value):
+        try:
+            return normalize_filters(value)
+        except FilterError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_name(self, value):
         try:

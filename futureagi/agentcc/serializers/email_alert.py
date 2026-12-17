@@ -3,6 +3,7 @@ import logging
 from rest_framework import serializers
 
 from agentcc.models.email_alert import AgentccEmailAlert
+from agentcc.services.notification_filters import FilterError, normalize_filters
 from agentcc.services.url_safety import (
     SMTP_PRIVATE_HOST_ERROR,
     ensure_public_smtp_host_port,
@@ -37,6 +38,7 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "provider_config",
             "is_active",
             "cooldown_minutes",
+            "filters",
             "last_triggered_at",
             "last_error",
             "last_error_at",
@@ -95,7 +97,14 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             "provider_config",
             "is_active",
             "cooldown_minutes",
+            "filters",
         ]
+
+    def validate_filters(self, value):
+        try:
+            return normalize_filters(value)
+        except FilterError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_recipients(self, value):
         if not isinstance(value, list):

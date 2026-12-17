@@ -605,6 +605,13 @@ class AlertRuleConfig(GatewayAdminContractModel):
     cooldown: str | None = None
     channels: list[str] | None = None
     severity: Literal["info", "warning", "critical"] | None = None
+    filters: AlertRuleFilter | None = None
+
+
+class AlertRuleFilter(GatewayAdminContractModel):
+    api_keys: Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)] | None = Field(None, validation_alias=AliasChoices('api_keys', 'apiKeys'))
+    metadata: dict[Annotated[Any, Field(min_length=1, max_length=64)], Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)]] | None = None
+    status_classes: list[Literal["4xx", "5xx", "provider"]] | None = Field(None, validation_alias=AliasChoices('status_classes', 'statusClasses'))
 
 
 class AlertChannelConfig(GatewayAdminContractModel):

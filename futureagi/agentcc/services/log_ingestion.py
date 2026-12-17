@@ -84,8 +84,35 @@ def _event_types(entry):
     return events
 
 
+def _entry_keys(org, logs):
+    """Each log entry's gateway key, as (gateway key id, platform id, name).
+
+    Read in one query for the batch. A key the platform does not know (a
+    config-file key) has only its gateway id.
+    """
+    key_ids = {
+        key_id
+        for entry in logs
+        if isinstance(entry, dict) and (key_id := _entry_key_id(entry))
+    }
+    if not key_ids:
+        return {}
+    return {
+        gateway_key_id: (gateway_key_id, str(key_pk), name)
+        for gateway_key_id, key_pk, name in AgentccAPIKey.no_workspace_objects.filter(
+            organization=org, gateway_key_id__in=key_ids
+        ).values_list("gateway_key_id", "id", "name")
+    }
+
+
+def _key_of(entry, keys):
+    key_id = _entry_key_id(entry) or ""
+    return keys.get(key_id, (key_id, "", ""))
+
+
 def _dispatch_webhook_events(org, logs):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+    from agentcc.services.notification_filters import matches, route_fields
 
     webhooks = list(
         AgentccWebhook.no_workspace_objects.filter(
@@ -105,12 +132,14 @@ def _dispatch_webhook_events(org, logs):
     if not webhooks_by_event:
         return
 
+    keys = _entry_keys(org, logs)
     events_to_create = []
     for entry in logs:
         if not isinstance(entry, dict):
             continue
 
         is_error = _entry_is_error(entry)
+        key = _key_of(entry, keys)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -142,12 +171,21 @@ def _dispatch_webhook_events(org, logs):
 
         for event_type in _event_types(entry):
             for webhook in webhooks_by_event.get(event_type, []):
+                # TH-15429: a webhook hears only the keys, metadata and
+                # status classes its filters name, and its payload says whose
+                # request it was.
+                if not matches(webhook.filters, entry, event_type, key):
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
                         webhook=webhook,
                         event_type=event_type,
-                        payload={**base_payload, "event": event_type},
+                        payload={
+                            **base_payload,
+                            **route_fields(entry, webhook.filters, key[0], key[2]),
+                            "event": event_type,
+                        },
                         status=AgentccWebhookEvent.PENDING,
                     )
                 )
@@ -193,13 +231,19 @@ def _send_email_alerts(org, logs):
         record_delivery_error,
         send_alert_email_activity,
     )
+    from agentcc.services.notification_filters import matches, route_fields
 
     now = datetime.now(UTC)
-    alerts = AgentccEmailAlert.no_workspace_objects.filter(
-        organization=org, is_active=True, deleted=False
+    alerts = list(
+        AgentccEmailAlert.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
     )
+    keys = _entry_keys(org, logs) if alerts else {}
     for alert in alerts:
         wanted = set(alert.events or [])
+        # TH-15429: an alert emails only about the keys, metadata and status
+        # classes its filters name.
         fired = next(
             (
                 (event_type, entry)
@@ -207,6 +251,7 @@ def _send_email_alerts(org, logs):
                 if isinstance(entry, dict)
                 for event_type in _event_types(entry)
                 if event_type in wanted
+                and matches(alert.filters, entry, event_type, _key_of(entry, keys))
             ),
             None,
         )
@@ -223,6 +268,8 @@ def _send_email_alerts(org, logs):
         )
         if not claimed:
             continue
+        key = _key_of(entry, keys)
+        routed = route_fields(entry, alert.filters, key[0], key[2])
         try:
             send_alert_email_activity.apply_async(
                 args=(
@@ -235,6 +282,18 @@ def _send_email_alerts(org, logs):
                         "status_code": entry.get("status_code", ""),
                         "error_code": entry.get("error_code", ""),
                         "error_message": entry.get("error_message", ""),
+                        # Whose request it was, where known.
+                        **{
+                            field: routed[field]
+                            for field in (
+                                "api_key_id",
+                                "api_key_name",
+                                "application",
+                                "service",
+                                "status_class",
+                            )
+                            if routed[field]
+                        },
                     },
                 ),
                 dispatch_timeout_seconds=5,

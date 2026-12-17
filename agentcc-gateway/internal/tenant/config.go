@@ -785,6 +785,18 @@ type AlertRuleConfig struct {
 	Cooldown  string   `json:"cooldown,omitempty"` // duration string e.g. "15m"; read through AlertCooldown (default 15m)
 	Channels  []string `json:"channels,omitempty"` // channel names to notify
 	Severity  string   `json:"severity,omitempty"` // info, warning or critical; read through AlertSeverity (default warning)
+	// Filters narrows the requests the rule counts by key, metadata and
+	// status class. nil counts every request of the org.
+	Filters *AlertRuleFilter `json:"filters,omitempty"`
+}
+
+// AlertRuleFilter narrows the requests an alert rule counts. An empty part
+// matches every request; a request must match each part that is set, and any
+// one value within a part.
+type AlertRuleFilter struct {
+	APIKeys       []string            `json:"api_keys,omitempty"`       // gateway key ids or key names
+	Metadata      map[string][]string `json:"metadata,omitempty"`       // metadata key (application, service, ...) -> values
+	StatusClasses []string            `json:"status_classes,omitempty"` // 4xx, 5xx or provider; a request that did not fail has none
 }
 
 // AlertChannelConfig configures an alert notification channel.
