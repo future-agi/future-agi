@@ -672,17 +672,19 @@ def _summary_runs(runs):
     )
 
 
-def _config_list(project) -> list[dict]:
+def _config_list(project, configs=None) -> list[dict]:
     # One indexed lookup per config in SQL. Only the latest visible run's
     # units contribute to a card, regardless of the length of its history.
     runs = InsightRun.objects.filter(
         project=project, organization_id=project.organization_id, deleted=False
     )
     latest = runs.filter(config_id=OuterRef("pk")).order_by("-created_at", "-pk")
+    if configs is None:
+        configs = observe_project_configs(project).filter(
+            organization_id=project.organization_id
+        )
     configs = (
-        observe_project_configs(project)
-        .filter(organization_id=project.organization_id)
-        .annotate(latest_id=Subquery(latest.values("pk")[:1]))
+        configs.annotate(latest_id=Subquery(latest.values("pk")[:1]))
         .order_by("-created_at", "-pk")
         .iterator(chunk_size=REPORT_LIST_BATCH)
     )
@@ -1206,7 +1208,10 @@ class InsightConfigListView(InsightsLicenseRequired, APIView):
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        return self._gm.success_response({"configs": _config_list(project)})
+        configs = observe_project_configs(project).filter(
+            organization_id=project.organization_id
+        )
+        return self._gm.success_response({"configs": _config_list(project, configs)})
 
 
 class InsightConfigDetailView(InsightsLicenseRequired, APIView):
