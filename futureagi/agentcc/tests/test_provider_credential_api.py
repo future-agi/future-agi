@@ -4999,3 +4999,66 @@ class TestEverySaveRouteChecksValuesAlike:
         assert self.LEGACY_SECRET not in response.content.decode()
         assert self.LEGACY_SECRET not in str(view_logger.mock_calls)
         pushes["direct"].assert_not_called()
+
+
+def test_fetch_models_saved_models_only_allows_read_permissions_and_skips_decrypt():
+    """saved_models_only=True only requires IsAuthenticated and never decrypts keys."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai", "saved_models_only": True},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perms = view.get_permissions()
+    assert [type(p) for p in perms] == [IsAuthenticated]
+
+    saved_cred = SimpleNamespace(
+        models_list=["gpt-4o", "gpt-4o-mini"],
+        encrypted_credentials=b"corrupt-ciphertext",
+    )
+    qs = MagicMock()
+    qs.filter.return_value.first.return_value = saved_cred
+    with (
+        patch.object(view, "get_queryset", return_value=qs),
+        patch(
+            "agentcc.views.provider_credential.CredentialManager.decrypt",
+            side_effect=AssertionError("decrypt must not run for saved_models_only"),
+        ),
+    ):
+        response = view.fetch_models(view.request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["models"] == ["gpt-4o", "gpt-4o-mini"]
+
+
+def test_fetch_models_live_discovery_keeps_write_permission_and_support_refusal():
+    """Live model discovery still requires Member+ write permission and refuses support."""
+    from types import SimpleNamespace
+
+    from rest_framework.permissions import IsAuthenticated
+
+    from accounts.permissions import RefusesSupportSession
+    from agentcc.permissions import IsOrganizationMemberOrAbove
+    from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
+
+    view = AgentccProviderCredentialViewSet()
+    view.action = "fetch_models"
+    view.request = SimpleNamespace(
+        method="POST",
+        data={"provider_name": "openai"},
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    perm_types = [type(p) for p in view.get_permissions()]
+    assert IsAuthenticated in perm_types
+    assert IsOrganizationMemberOrAbove in perm_types
+    assert RefusesSupportSession in perm_types
