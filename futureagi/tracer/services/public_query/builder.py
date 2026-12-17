@@ -423,10 +423,12 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         "model": "toString(ifNull(model, ''))",
         "environment": ENVIRONMENT_READ_SQL,
         "release": RELEASE_READ_SQL,
+        # The label comes from ``_GROUP_JOIN_SQL["end_user"]``; a user with no
+        # curated row in this project keeps its id.
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
-            "dictGetOrDefault('end_users_dict', 'user_id', "
-            f"ifNull(end_user_id, {_ZERO_UUID_SQL}), "
+            "if(public_end_user.public_end_user_found = 1, "
+            "public_end_user.public_end_user_label, "
             f"toString(ifNull(end_user_id, {_ZERO_UUID_SQL}))))"
         ),
         "attribute": (
@@ -438,6 +440,20 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             "mapContains(attrs_bool, %(public_group_key)s), "
             "if(attrs_bool[%(public_group_key)s] = 1, 'true', 'false'), "
             "'')"
+        ),
+    }
+    # Joins a group expression needs, keyed like ``_GROUP_SQL``: the curated
+    # users of this project only, in place of the all-tenant dictionary.
+    _GROUP_JOIN_SQL = {
+        "end_user": (
+            "LEFT JOIN ("
+            "SELECT end_user_id AS public_end_user_id, "
+            "user_id AS public_end_user_label, "
+            "toUInt8(1) AS public_end_user_found "
+            "FROM end_users FINAL "
+            "WHERE project_id = %(project_id)s AND is_deleted = 0"
+            ") AS public_end_user "
+            "ON end_user_id = public_end_user.public_end_user_id"
         ),
     }
     _GROUP_NONE_SQL = "''"
@@ -513,6 +529,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             group_sql = self._GROUP_NONE_SQL
         else:
             group_sql = self._GROUP_SQL[group]
+        group_join = self._GROUP_JOIN_SQL.get(group or "", "")
         if group_key is not None:
             self.params["public_group_key"] = group_key
         self.params["public_group_limit"] = int(groups_limit)
@@ -529,6 +546,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
                    completion_tokens,
                    {_ADDITIVE_SQL} AS is_additive
             FROM {{page_source}}
+            {group_join}
             {self.project_where()}
               {self._PAGE_BUCKET_SQL}
               AND trace_id IN (

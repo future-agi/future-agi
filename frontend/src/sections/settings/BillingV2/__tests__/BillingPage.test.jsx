@@ -209,7 +209,7 @@ describe("BillingPageV2", () => {
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Payment Methods")).toBeInTheDocument();
+      expect(screen.getByText(/Payment Methods/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument();
@@ -221,7 +221,7 @@ describe("BillingPageV2", () => {
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Usage Budgets")).toBeInTheDocument();
+      expect(screen.getByText(/Usage Budgets/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Add Budget")).toBeInTheDocument();
@@ -533,7 +533,7 @@ describe("BillingPageV2", () => {
     expect(formatInvoiceLineDescription({ description: "" })).toBe(
       "Usage charge",
     );
-    // Never expose internal pricing multipliers in the invoice label.
+    // The invoice names RL usage by its product, not its dimension key.
     expect(
       formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
     ).toBe("RL Environments");

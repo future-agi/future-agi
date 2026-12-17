@@ -14,6 +14,7 @@ import {
   CUSTOM_SIZE,
   LIMIT_FIELDS,
   canUseCustomLimits,
+  canUseMetadata,
   canUseNetwork,
   chooseSize,
   chooseTemplate,
@@ -379,6 +380,22 @@ export default function CreateSandboxForm({
         helperText={errors.name}
         inputProps={{ "data-testid": "create-name", maxLength: 120 }}
       />
+
+      {canUseMetadata(caps) && (
+        <TextField
+          size="small"
+          label="Labels (optional)"
+          placeholder="e.g. env=staging, team=evals"
+          value={form.metadataText || ""}
+          onChange={set("metadataText")}
+          error={Boolean(errors.metadataText)}
+          helperText={
+            errors.metadataText ||
+            "Comma-separated key=value pairs for filtering. Labels are visible to anyone who can view this sandbox — do not include secrets."
+          }
+          inputProps={{ "data-testid": "create-metadata" }}
+        />
+      )}
 
       <SourcePicker
         caps={caps}

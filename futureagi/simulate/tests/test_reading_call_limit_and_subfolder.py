@@ -825,6 +825,11 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         )
         monkeypatch.setattr(agent_reading_sandbox, "_offered_evals", lambda _rt: [])
         monkeypatch.setattr(agent_reading_sandbox, "_bill", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_save_runtime_prebuild_gate",
+            lambda *_a, **_kw: None,
+        )
 
         def _fake_run_reading(source_archive, _job_doc, **_kwargs):
             received["archive"] = source_archive
@@ -877,6 +882,10 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         )
         monkeypatch.setattr(agent_versions, "live_version_at", lambda *_a, **_kw: None)
         monkeypatch.setattr(agent_versions, "next_version_number", lambda _id: 2)
+        monkeypatch.setattr(agent_versions, "_code_digest", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            agent_versions, "_record_code_digest", lambda *_a, **_kw: None
+        )
         monkeypatch.setattr(
             "simulate.services.harness_versioning.backfill.source_access",
             lambda _payload: "public",

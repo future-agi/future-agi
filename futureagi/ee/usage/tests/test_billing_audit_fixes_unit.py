@@ -299,6 +299,9 @@ def test_refill_monthly_rollover_preserves_six_decimal_micro_precision(monkeypat
         save=MagicMock(),
     )
     mock_grant_mgr = MagicMock()
+    mock_grant_mgr.filter.return_value.values_list.return_value.first.return_value = (
+        None
+    )
     mock_grant_mgr.select_for_update.return_value.get.return_value = locked
     monkeypatch.setattr(scoped_credits.ScopedCreditGrant, "objects", mock_grant_mgr)
 
@@ -338,6 +341,7 @@ def test_retention_plan_resolution_falls_back_to_subscription_when_no_contract(
 ):
     contract_qs = MagicMock()
     contract_qs.filter.return_value = contract_qs
+    contract_qs.order_by.return_value = contract_qs
     contract_qs.only.return_value = contract_qs
     contract_qs.first.return_value = None
     monkeypatch.setattr(OrganizationBillingContract, "objects", contract_qs)

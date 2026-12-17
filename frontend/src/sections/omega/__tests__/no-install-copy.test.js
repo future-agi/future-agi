@@ -78,7 +78,7 @@ const MAINTAINER = {
 const OUTSIDE_HUB = {
   "code/sdkSnippets.js": 1,
   "sandboxes/SandboxesListPage.jsx": 4,
-  "sandboxes/components/SandboxSdkModal.jsx": 11,
+  "sandboxes/components/SandboxSdkModal.jsx": 10,
   "sandboxes/components/SessionGate.jsx": 8,
   "sandboxes/create/CreateSandboxForm.jsx": 1,
   "sandboxes/create/TemplateGallery.jsx": 1,

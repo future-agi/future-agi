@@ -1253,3 +1253,260 @@ def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
     assert legacy_empty_auth.deleted is True
     assert valid_oauth.deleted is False
     assert gw_client.account_pools_request.call_count == 2
+
+
+def test_migrate_legacy_account_pool_api_keys_cli_defaults_dry_run_and_keeps_failed_rows():
+    import json
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    def _make_legacy_row(gw_id: str = "acc_legacy_key"):
+        return SimpleNamespace(
+            gateway_account_id=gw_id,
+            organization_id="org-1",
+            owner_user_id="user-1",
+            provider="openai",
+            label="Legacy Key",
+            auth_type="api_key",
+            encrypted_credentials=_encrypt_payload({"api_key": "sk-old"}),
+            deleted=False,
+            save=MagicMock(),
+        )
+
+    # 1. Default CLI (no --apply) must be report-only dry-run.
+    row_default = _make_legacy_row()
+    buf_default = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_default],
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", stdout=buf_default)
+    summary_default = json.loads(buf_default.getvalue())
+    assert summary_default["dry_run"] is True
+    assert summary_default["flagged_count"] == 1
+    assert summary_default["removed_from_mirror"] == 0
+    assert row_default.deleted is False
+    row_default.save.assert_not_called()
+
+    # 2. --dry-run overrides --apply.
+    row_override = _make_legacy_row()
+    buf_override = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_override],
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys",
+            "--apply",
+            "--dry-run",
+            stdout=buf_override,
+        )
+    assert json.loads(buf_override.getvalue())["dry_run"] is True
+    assert row_override.deleted is False
+
+    # 3. Gateway failure (500) must leave mirror row active and raise CommandError.
+    row_fail = _make_legacy_row("acc_fail")
+    failing_client = MagicMock()
+    failing_client.account_pools_request.return_value = (500, {"error": "boom"})
+    buf_fail = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_fail],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=failing_client,
+        ),
+        pytest.raises(CommandError, match="mirror rows were left active"),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_fail)
+    fail_summary = json.loads(buf_fail.getvalue())
+    assert fail_summary["removed_from_gateway"] == 0
+    assert fail_summary["removed_from_mirror"] == 0
+    assert len(fail_summary["gateway_errors"]) == 1
+    assert row_fail.deleted is False
+    row_fail.save.assert_not_called()
+
+    # 4. Missing gateway client must leave mirror row active and raise CommandError.
+    row_missing_client = _make_legacy_row("acc_no_client")
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_missing_client],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=None,
+        ),
+        pytest.raises(CommandError, match="gateway account pool"),
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys", "--apply", stdout=StringIO()
+        )
+    assert row_missing_client.deleted is False
+
+    # 5. --apply with gateway 200 soft-deletes mirror row cleanly.
+    row_ok = _make_legacy_row("acc_ok")
+    ok_client = MagicMock()
+    ok_client.account_pools_request.return_value = (200, {"status": "deleted"})
+    buf_ok = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_ok],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=ok_client,
+        ),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_ok)
+    ok_summary = json.loads(buf_ok.getvalue())
+    assert ok_summary["dry_run"] is False
+    assert ok_summary["removed_from_gateway"] == 1
+    assert ok_summary["removed_from_mirror"] == 1
+    assert row_ok.deleted is True
+
+
+@pytest.mark.parametrize(
+    "role, level, pool_role",
+    [
+        ("Owner", 15, "owner"),
+        ("Admin", 8, "admin"),
+        ("Member", 3, "member"),
+        ("Viewer", 1, "member"),
+        # Stored by an older migration: a workspace admin is an org Member.
+        ("workspace_admin", 8, "member"),
+        ("workspace_admin", None, "member"),
+        ("Admin", None, "admin"),
+        ("Owner", None, "owner"),
+    ],
+)
+def test_pool_role_follows_the_organization_level(role, level, pool_role):
+    from accounts.models.organization_membership import OrganizationMembership
+    from agentcc.views.account_pools import _pool_role
+
+    membership = OrganizationMembership(role=role, level=level)
+
+    assert _pool_role(membership.level_or_legacy) == pool_role
+
+
+def test_pool_role_without_a_level_is_member():
+    from agentcc.views.account_pools import _pool_role
+
+    assert _pool_role(0) == "member"
+
+
+def _caller_role(membership, *, organization_role="", legacy_org=False, rows=False):
+    """The role _verified_caller_context sends for a real User whose active
+    membership in the organization is ``membership`` (or none)."""
+    import uuid
+
+    from accounts.models.user import User
+    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
+
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = User(organization_role=organization_role)
+    if legacy_org:
+        user.organization_id = org.id
+    request = SimpleNamespace(user=user)
+    with (
+        patch(f"{_VIEWS}.get_request_organization", return_value=org),
+        patch.object(User, "get_membership", return_value=membership),
+        patch(
+            "accounts.models.user.OrganizationMembership._base_manager.filter"
+        ) as any_rows,
+    ):
+        any_rows.return_value.exists.return_value = rows
+        caller, err = _verified_caller_context(request)
+
+    assert err is None
+    headers = _proxy_headers(*caller)
+    assert headers["X-User-Role"] == caller[2]
+    assert headers["X-Account-Pool-Role"] == caller[2]
+    return caller[2]
+
+
+def test_caller_context_sends_member_for_an_org_level_workspace_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="workspace_admin", level=8)
+
+    assert _caller_role(membership) == "member"
+
+
+def test_caller_context_sends_admin_for_an_organization_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="Admin", level=8)
+
+    assert _caller_role(membership) == "admin"
+
+
+@pytest.mark.parametrize(
+    "organization_role, pool_role",
+    [("Owner", "owner"), ("Admin", "admin"), ("workspace_admin", "member")],
+)
+def test_caller_context_reads_a_legacy_account_role(organization_role, pool_role):
+    """An account from before organization memberships (no membership row,
+    its organization set on the user) keeps its organization role."""
+    role = _caller_role(None, organization_role=organization_role, legacy_org=True)
+
+    assert role == pool_role
+
+
+def test_caller_context_gives_no_legacy_role_with_an_inactive_membership():
+    role = _caller_role(None, organization_role="Owner", legacy_org=True, rows=True)
+
+    assert role == "member"
+
+
+@pytest.mark.parametrize("scope", [None, "", "  "])
+def test_a_blank_scope_reaches_the_gateway_as_personal(scope):
+    body = {
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "credentials": {"access_token": "tok"},
+    }
+    if scope is not None:
+        body["scope"] = scope
+
+    resp, gw, _ = _create(body, role="admin")
+
+    assert resp.status_code == 201
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_oauth_start_with_a_blank_scope_reaches_the_gateway_as_personal():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"authorize_url": "https://a"})
+    start = factory.post("/s", {"provider": "codex", "scope": ""}, format="json")
+
+    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw, role="admin")
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_patch_with_a_blank_scope_keeps_the_stored_scope():
+    """A blank scope on update is not a scope change: it reaches the gateway
+    and the persisted record as sent, and both keep the stored scope."""
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"account": {"id": "acc_1"}})
+    req = factory.patch("/agentcc/account-pools/acc_1", {"scope": ""}, format="json")
+
+    with patch(f"{_VIEWS}.update_persisted_account") as update_record:
+        resp, _, _ = _call(
+            AccountPoolsDetailView, req, gw, role="admin", account_id="acc_1"
+        )
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == ""
+    update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})
