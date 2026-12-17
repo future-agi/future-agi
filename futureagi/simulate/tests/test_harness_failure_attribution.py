@@ -448,6 +448,26 @@ class TestSanitizeAndPublicFailure:
             == "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today."
         )
 
+    def test_blocked_egress_names_only_validated_hosts(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+            public_sentence_for_receipt_failure,
+        )
+
+        failure = {
+            "code": "egress_blocked",
+            "message": "private guest text",
+            "details": {"blocked_hosts": ["api.stripe.com", "invalid host"]},
+        }
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["message"] == public_sentence_for_receipt_failure(failure)
+        assert "api.stripe.com" in pub["message"]
+        assert "Additional egress domains" in pub["message"]
+        assert "invalid host" not in pub["message"]
+        assert "private guest text" not in pub["message"]
+
     def test_source_schema_unsupported_outside_scope_copy_and_no_retry(self):
         from simulate.services.harness_failure_attribution import (
             public_failure_for_dict,
