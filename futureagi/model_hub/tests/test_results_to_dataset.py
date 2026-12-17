@@ -287,6 +287,25 @@ def test_inaccessible_resources_are_404_without_writes(
     assert not Row.no_workspace_objects.filter(dataset=w.target).exists()
 
 
+@pytest.mark.parametrize("update", ["organization", "workspace"])
+def test_new_target_refuses_a_source_outside_the_callers_scope(
+    auth_client, world, user, update
+):
+    w = world
+    if update == "organization":
+        value = Organization.objects.create(name="Other organization")
+    else:
+        value = Workspace.no_workspace_objects.create(
+            name="Other workspace", organization=user.organization, created_by=user
+        )
+    Dataset.no_workspace_objects.filter(pk=w.dataset.pk).update(**{update: value})
+    datasets_before = Dataset.no_workspace_objects.count()
+    response = post(auth_client, w)
+    assert response.status_code == 404, response.content
+    assert Dataset.no_workspace_objects.count() == datasets_before
+    assert not Dataset.no_workspace_objects.filter(name="Selected results").exists()
+
+
 def test_wrong_source_run_and_destination_column_are_refused(auth_client, world):
     w = world
     response = post(auth_client, w, source_dataset_id=str(w.target.id))
