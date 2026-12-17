@@ -18507,7 +18507,6 @@ export interface SecretApi {
   secret_type?: SecretApiSecretType;
   /** @minLength 1 */
   readonly secret_type_display?: string;
-  /** @maxLength 2500 */
   key?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
@@ -71842,6 +71841,461 @@ export type ModelHubExperimentsV2ListList200 = {
   next?: string;
   previous?: string;
   results: ExperimentListV2Api[];
+};
+
+export type ModelHubExperimentsV2PairwiseListParams = {
+  run_a: string;
+  run_b: string;
+  judge_job?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Human = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Judge = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Agreement = {
+  matches: number;
+  compared: number;
+  rate: number;
+};
+
+export type ModelHubExperimentsV2PairwiseList200Mine = {
+  [key: string]: "a" | "b" | "tie";
+};
+
+export type ModelHubExperimentsV2PairwiseList200 = {
+  a_wins: number;
+  b_wins: number;
+  ties: number;
+  /** Distinct reviewed rows. */
+  rows_reviewed: number;
+  /** Rows shared by both versions. */
+  rows_total: number;
+  human?: ModelHubExperimentsV2PairwiseList200Human;
+  judge?: ModelHubExperimentsV2PairwiseList200Judge;
+  agreement?: ModelHubExperimentsV2PairwiseList200Agreement;
+  mine: ModelHubExperimentsV2PairwiseList200Mine;
+};
+
+export type ModelHubExperimentsV2PairwiseCreateBodyWinner =
+  (typeof ModelHubExperimentsV2PairwiseCreateBodyWinner)[keyof typeof ModelHubExperimentsV2PairwiseCreateBodyWinner];
+
+export const ModelHubExperimentsV2PairwiseCreateBodyWinner = {
+  a: "a",
+  b: "b",
+  tie: "tie",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseCreateBody = {
+  run_a: string;
+  run_b: string;
+  /** Stable dataset-version example_id. */
+  row_id: string;
+  winner: ModelHubExperimentsV2PairwiseCreateBodyWinner;
+  /** @maxLength 4000 */
+  note?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesListParams = {
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  run_a: string;
+  run_b: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemCounts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200JobsItem = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesList200JobsItemSource;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesList200JobsItemStatus;
+  counts: ModelHubExperimentsV2PairwiseJudgesList200JobsItemCounts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesList200JobsItemItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesList200 = {
+  jobs: ModelHubExperimentsV2PairwiseJudgesList200JobsItem[];
+  next_offset: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreateBody = {
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCreate200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCreate200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCreate200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCreate200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCreate202 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCreate202Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCreate202Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCreate202Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCreate202ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesReadParams = {
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesRead200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesRead200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesRead200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesRead200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesRead200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesRead200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreateBody = {
+  [key: string]: unknown;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source = {
+  judge: "judge",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200Counts = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder =
+  (typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder)[keyof typeof ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder];
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder =
+  {
+    ab: "ab",
+    ba: "ba",
+  } as const;
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItem = {
+  example_id: string;
+  trial_number: number;
+  /** @minLength 1 */
+  status: string;
+  winner: string;
+  reason: string;
+  error: string;
+  log_id: string;
+  presentation_order: ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItemPresentationOrder;
+  finished_at: string;
+};
+
+export type ModelHubExperimentsV2PairwiseJudgesCancelCreate200 = {
+  id: string;
+  dataset_version: string;
+  source: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Source;
+  run_a: string;
+  run_b: string;
+  judge_version: string;
+  status: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Status;
+  counts: ModelHubExperimentsV2PairwiseJudgesCancelCreate200Counts;
+  total: number;
+  created_at: string;
+  finished_at: string;
+  items?: ModelHubExperimentsV2PairwiseJudgesCancelCreate200ItemsItem[];
+  next_offset?: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryListParams = {
+  run_a: string;
+  run_b: string;
+  judge_job?: string;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Human = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Judge = {
+  [key: string]: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Agreement = {
+  matches: number;
+  compared: number;
+  rate: number;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200Mine = {
+  [key: string]: "a" | "b" | "tie";
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryList200 = {
+  a_wins: number;
+  b_wins: number;
+  ties: number;
+  /** Distinct reviewed rows. */
+  rows_reviewed: number;
+  /** Rows shared by both versions. */
+  rows_total: number;
+  human?: ModelHubExperimentsV2PairwiseSummaryList200Human;
+  judge?: ModelHubExperimentsV2PairwiseSummaryList200Judge;
+  agreement?: ModelHubExperimentsV2PairwiseSummaryList200Agreement;
+  mine: ModelHubExperimentsV2PairwiseSummaryList200Mine;
+};
+
+export type ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner =
+  (typeof ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner)[keyof typeof ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner];
+
+export const ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner = {
+  a: "a",
+  b: "b",
+  tie: "tie",
+} as const;
+
+export type ModelHubExperimentsV2PairwiseSummaryCreateBody = {
+  run_a: string;
+  run_b: string;
+  /** Stable dataset-version example_id. */
+  row_id: string;
+  winner: ModelHubExperimentsV2PairwiseSummaryCreateBodyWinner;
+  /** @maxLength 4000 */
+  note?: string;
 };
 
 export type ModelHubExperimentsV2RowsListParams = {

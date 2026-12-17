@@ -652,6 +652,20 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "post",
       ],
       "/model-hub/experiments/v2/{experiment_id}/json-schema/": ["get"],
+      "/model-hub/experiments/v2/{experiment_id}/pairwise/": ["get", "post"],
+      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": [
+        "get",
+        "post",
+      ],
+      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": [
+        "get",
+      ],
+      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
+        ["post"],
+      "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": [
+        "get",
+        "post",
+      ],
       "/model-hub/experiments/v2/{experiment_id}/rerun-cells/": ["post"],
       "/model-hub/experiments/v2/{experiment_id}/rows/": ["get"],
       "/model-hub/experiments/v2/{experiment_id}/rows/{row_id}/": ["get"],
@@ -2824,6 +2838,17 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/model-hub/experiments/v2/{experiment_id}/json-schema/": ["get"],
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/": ["get", "post"],
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": ["get", "post"],
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": [
+    "get",
+  ],
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
+    ["post"],
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": [
+    "get",
+    "post",
+  ],
   "/model-hub/experiments/v2/{experiment_id}/rerun-cells/": ["post"],
   "/model-hub/experiments/v2/{experiment_id}/rows/": ["get"],
   "/model-hub/experiments/v2/{experiment_id}/rows/{row_id}/": ["get"],

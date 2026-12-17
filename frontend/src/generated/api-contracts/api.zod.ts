@@ -29825,6 +29825,309 @@ export const ModelHubExperimentsV2JsonSchemaListResponse = zod.object({
 });
 
 /**
+ * Summarize human votes for this ordered run pair.
+ */
+export const ModelHubExperimentsV2PairwiseListParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const ModelHubExperimentsV2PairwiseListQueryParams = zod.object({
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  judge_job: zod.guid().optional(),
+});
+
+export const ModelHubExperimentsV2PairwiseListResponse = zod.object({
+  a_wins: zod.number(),
+  b_wins: zod.number(),
+  ties: zod.number(),
+  rows_reviewed: zod.number().describe("Distinct reviewed rows."),
+  rows_total: zod.number().describe("Rows shared by both versions."),
+  human: zod.record(zod.string(), zod.number()).optional(),
+  judge: zod.record(zod.string(), zod.number()).optional(),
+  agreement: zod
+    .object({
+      matches: zod.number(),
+      compared: zod.number(),
+      rate: zod.number(),
+    })
+    .optional(),
+  mine: zod.record(zod.string(), zod.enum(["a", "b", "tie"])),
+});
+
+/**
+ * Upsert this reviewer's human vote for a stable example_id.
+ */
+export const ModelHubExperimentsV2PairwiseCreateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const modelHubExperimentsV2PairwiseCreateBodyNoteDefault = ``;
+export const modelHubExperimentsV2PairwiseCreateBodyNoteMax = 4000;
+
+export const ModelHubExperimentsV2PairwiseCreateBody = zod.object({
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  row_id: zod.guid().describe("Stable dataset-version example_id."),
+  winner: zod.enum(["a", "b", "tie"]),
+  note: zod
+    .string()
+    .max(modelHubExperimentsV2PairwiseCreateBodyNoteMax)
+    .default(modelHubExperimentsV2PairwiseCreateBodyNoteDefault),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesListParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const modelHubExperimentsV2PairwiseJudgesListQueryOffsetDefault = 0;
+export const modelHubExperimentsV2PairwiseJudgesListQueryOffsetMin = 0;
+
+export const modelHubExperimentsV2PairwiseJudgesListQueryLimitDefault = 50;
+export const modelHubExperimentsV2PairwiseJudgesListQueryLimitMax = 100;
+
+export const ModelHubExperimentsV2PairwiseJudgesListQueryParams = zod.object({
+  offset: zod
+    .number()
+    .min(modelHubExperimentsV2PairwiseJudgesListQueryOffsetMin)
+    .default(modelHubExperimentsV2PairwiseJudgesListQueryOffsetDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(modelHubExperimentsV2PairwiseJudgesListQueryLimitMax)
+    .default(modelHubExperimentsV2PairwiseJudgesListQueryLimitDefault),
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesListResponse = zod.object({
+  jobs: zod.array(
+    zod.object({
+      id: zod.guid(),
+      dataset_version: zod.guid(),
+      source: zod.enum(["judge"]),
+      run_a: zod.guid(),
+      run_b: zod.guid(),
+      judge_version: zod.guid(),
+      status: zod.enum([
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+      ]),
+      counts: zod.record(zod.string(), zod.number()),
+      total: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+      finished_at: zod.iso.datetime({ offset: true }),
+      items: zod
+        .array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod.number(),
+            status: zod.string().min(1),
+            winner: zod.string(),
+            reason: zod.string(),
+            error: zod.string(),
+            log_id: zod.string(),
+            presentation_order: zod.enum(["ab", "ba"]),
+            finished_at: zod.iso.datetime({ offset: true }),
+          }),
+        )
+        .optional(),
+      next_offset: zod.number().optional(),
+    }),
+  ),
+  next_offset: zod.number(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesCreateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesCreateBody = zod.object({
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  judge_version: zod.guid(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesCreateResponse = zod.object({
+  id: zod.guid(),
+  dataset_version: zod.guid(),
+  source: zod.enum(["judge"]),
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  judge_version: zod.guid(),
+  status: zod.enum(["queued", "running", "completed", "failed", "cancelled"]),
+  counts: zod.record(zod.string(), zod.number()),
+  total: zod.number(),
+  created_at: zod.iso.datetime({ offset: true }),
+  finished_at: zod.iso.datetime({ offset: true }),
+  items: zod
+    .array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        status: zod.string().min(1),
+        winner: zod.string(),
+        reason: zod.string(),
+        error: zod.string(),
+        log_id: zod.string(),
+        presentation_order: zod.enum(["ab", "ba"]),
+        finished_at: zod.iso.datetime({ offset: true }),
+      }),
+    )
+    .optional(),
+  next_offset: zod.number().optional(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesReadParams = zod.object({
+  experiment_id: zod.string(),
+  job_id: zod.string(),
+});
+
+export const modelHubExperimentsV2PairwiseJudgesReadQueryOffsetDefault = 0;
+export const modelHubExperimentsV2PairwiseJudgesReadQueryOffsetMin = 0;
+
+export const modelHubExperimentsV2PairwiseJudgesReadQueryLimitDefault = 50;
+export const modelHubExperimentsV2PairwiseJudgesReadQueryLimitMax = 100;
+
+export const ModelHubExperimentsV2PairwiseJudgesReadQueryParams = zod.object({
+  offset: zod
+    .number()
+    .min(modelHubExperimentsV2PairwiseJudgesReadQueryOffsetMin)
+    .default(modelHubExperimentsV2PairwiseJudgesReadQueryOffsetDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(modelHubExperimentsV2PairwiseJudgesReadQueryLimitMax)
+    .default(modelHubExperimentsV2PairwiseJudgesReadQueryLimitDefault),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesReadResponse = zod.object({
+  id: zod.guid(),
+  dataset_version: zod.guid(),
+  source: zod.enum(["judge"]),
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  judge_version: zod.guid(),
+  status: zod.enum(["queued", "running", "completed", "failed", "cancelled"]),
+  counts: zod.record(zod.string(), zod.number()),
+  total: zod.number(),
+  created_at: zod.iso.datetime({ offset: true }),
+  finished_at: zod.iso.datetime({ offset: true }),
+  items: zod
+    .array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        status: zod.string().min(1),
+        winner: zod.string(),
+        reason: zod.string(),
+        error: zod.string(),
+        log_id: zod.string(),
+        presentation_order: zod.enum(["ab", "ba"]),
+        finished_at: zod.iso.datetime({ offset: true }),
+      }),
+    )
+    .optional(),
+  next_offset: zod.number().optional(),
+});
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreateParams = zod.object(
+  {
+    experiment_id: zod.string(),
+    job_id: zod.string(),
+  },
+);
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreateBody =
+  zod.looseObject({});
+
+export const ModelHubExperimentsV2PairwiseJudgesCancelCreateResponse =
+  zod.object({
+    id: zod.guid(),
+    dataset_version: zod.guid(),
+    source: zod.enum(["judge"]),
+    run_a: zod.guid(),
+    run_b: zod.guid(),
+    judge_version: zod.guid(),
+    status: zod.enum(["queued", "running", "completed", "failed", "cancelled"]),
+    counts: zod.record(zod.string(), zod.number()),
+    total: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    finished_at: zod.iso.datetime({ offset: true }),
+    items: zod
+      .array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod.number(),
+          status: zod.string().min(1),
+          winner: zod.string(),
+          reason: zod.string(),
+          error: zod.string(),
+          log_id: zod.string(),
+          presentation_order: zod.enum(["ab", "ba"]),
+          finished_at: zod.iso.datetime({ offset: true }),
+        }),
+      )
+      .optional(),
+    next_offset: zod.number().optional(),
+  });
+
+/**
+ * Summarize human votes for this ordered run pair.
+ */
+export const ModelHubExperimentsV2PairwiseSummaryListParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const ModelHubExperimentsV2PairwiseSummaryListQueryParams = zod.object({
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  judge_job: zod.guid().optional(),
+});
+
+export const ModelHubExperimentsV2PairwiseSummaryListResponse = zod.object({
+  a_wins: zod.number(),
+  b_wins: zod.number(),
+  ties: zod.number(),
+  rows_reviewed: zod.number().describe("Distinct reviewed rows."),
+  rows_total: zod.number().describe("Rows shared by both versions."),
+  human: zod.record(zod.string(), zod.number()).optional(),
+  judge: zod.record(zod.string(), zod.number()).optional(),
+  agreement: zod
+    .object({
+      matches: zod.number(),
+      compared: zod.number(),
+      rate: zod.number(),
+    })
+    .optional(),
+  mine: zod.record(zod.string(), zod.enum(["a", "b", "tie"])),
+});
+
+/**
+ * Upsert this reviewer's human vote for a stable example_id.
+ */
+export const ModelHubExperimentsV2PairwiseSummaryCreateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const modelHubExperimentsV2PairwiseSummaryCreateBodyNoteDefault = ``;
+export const modelHubExperimentsV2PairwiseSummaryCreateBodyNoteMax = 4000;
+
+export const ModelHubExperimentsV2PairwiseSummaryCreateBody = zod.object({
+  run_a: zod.guid(),
+  run_b: zod.guid(),
+  row_id: zod.guid().describe("Stable dataset-version example_id."),
+  winner: zod.enum(["a", "b", "tie"]),
+  note: zod
+    .string()
+    .max(modelHubExperimentsV2PairwiseSummaryCreateBodyNoteMax)
+    .default(modelHubExperimentsV2PairwiseSummaryCreateBodyNoteDefault),
+});
+
+/**
  * Accepts source_ids (EDT IDs for full column rerun) and/or
 cells ({source_id, row_id} pairs for individual cell rerun).
 Resets affected output cells and dependent eval cells to RUNNING,
@@ -36469,8 +36772,6 @@ export const ModelHubSecretsListQueryParams = zod.object({
 
 export const modelHubSecretsListResponseResultsItemNameMax = 255;
 
-export const modelHubSecretsListResponseResultsItemKeyMax = 2500;
-
 export const ModelHubSecretsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -36487,10 +36788,7 @@ export const ModelHubSecretsListResponse = zod.object({
         .enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"])
         .optional(),
       secret_type_display: zod.string().min(1).optional(),
-      key: zod
-        .string()
-        .max(modelHubSecretsListResponseResultsItemKeyMax)
-        .optional(),
+      key: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -36503,13 +36801,11 @@ Provides CRUD operations with organization-level isolation.
  */
 export const modelHubSecretsCreateBodyNameMax = 255;
 
-export const modelHubSecretsCreateBodyKeyMax = 2500;
-
 export const ModelHubSecretsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsCreateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsCreateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 /**
@@ -36522,15 +36818,13 @@ export const ModelHubSecretsReadParams = zod.object({
 
 export const modelHubSecretsReadResponseNameMax = 255;
 
-export const modelHubSecretsReadResponseKeyMax = 2500;
-
 export const ModelHubSecretsReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(modelHubSecretsReadResponseNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsReadResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -36545,18 +36839,14 @@ export const ModelHubSecretsUpdateParams = zod.object({
 
 export const modelHubSecretsUpdateBodyNameMax = 255;
 
-export const modelHubSecretsUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsUpdateResponseNameMax = 255;
-
-export const modelHubSecretsUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -36564,7 +36854,7 @@ export const ModelHubSecretsUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -36579,18 +36869,14 @@ export const ModelHubSecretsPartialUpdateParams = zod.object({
 
 export const modelHubSecretsPartialUpdateBodyNameMax = 255;
 
-export const modelHubSecretsPartialUpdateBodyKeyMax = 2500;
-
 export const ModelHubSecretsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateBodyKeyMax).optional(),
+  key: zod.string().optional(),
 });
 
 export const modelHubSecretsPartialUpdateResponseNameMax = 255;
-
-export const modelHubSecretsPartialUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -36598,7 +36884,7 @@ export const ModelHubSecretsPartialUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().max(modelHubSecretsPartialUpdateResponseKeyMax).optional(),
+  key: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });

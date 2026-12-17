@@ -188,6 +188,12 @@ from model_hub.views.optimize_dataset import (
     TemplateResultsView,
 )
 from model_hub.views.overview import OverviewView
+from model_hub.views.pairwise_judges import (
+    PairwiseJudgeCancelView,
+    PairwiseJudgeCreateView,
+    PairwiseJudgeDetailView,
+)
+from model_hub.views.pairwise_preferences import PairwisePreferenceView
 from model_hub.views.performance import (
     GetPerformanceOptionsView,
     GetPerformanceTagDistributionView,
@@ -1576,6 +1582,31 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/",
+        PairwiseJudgeCreateView.as_view(),
+        name="experiment-pairwise-judge-create",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/<uuid:job_id>/",
+        PairwiseJudgeDetailView.as_view(),
+        name="experiment-pairwise-judge-detail",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/<uuid:job_id>/cancel/",
+        PairwiseJudgeCancelView.as_view(),
+        name="experiment-pairwise-judge-cancel",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/",
+        PairwisePreferenceView.as_view(http_method_names=["post", "options"]),
+        name="experiment-pairwise-preference",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/summary/",
+        PairwisePreferenceView.as_view(http_method_names=["get", "head", "options"]),
+        name="experiment-pairwise-summary",
     ),
     path(
         "experiment-runs/compare/",
