@@ -6256,6 +6256,135 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
   }),
 });
 
+export const AgentccConnectorsAppsOauthListParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsOauthListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    configured: zod.boolean(),
+    mode: zod.enum(["shared", "per_user"]),
+    registration: zod.enum(["dcr", "manual"]),
+    has_secret: zod.boolean(),
+    discovery_url: zod.string().min(1),
+    redirect_uri: zod.string().min(1),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccConnectorsAppsOauthCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsOauthCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsOauthCreateBodyProviderMax = 64;
+
+export const agentccConnectorsAppsOauthCreateBodyDiscoveryUrlMax = 2048;
+
+export const agentccConnectorsAppsOauthCreateBodyUrlVariablesMaxOne = 128;
+
+export const agentccConnectorsAppsOauthCreateBodyUrlVariablesDefault = {};
+export const agentccConnectorsAppsOauthCreateBodyClientIdMax = 2048;
+
+export const agentccConnectorsAppsOauthCreateBodyRegistrationHostMax = 255;
+
+export const AgentccConnectorsAppsOauthCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyProviderIdMax)
+    .optional(),
+  provider: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyProviderMax)
+    .optional(),
+  discovery_url: zod
+    .string()
+    .max(agentccConnectorsAppsOauthCreateBodyDiscoveryUrlMax)
+    .optional(),
+  mode: zod.enum(["shared", "per_user"]),
+  registration: zod.enum(["dcr", "manual"]),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsOauthCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsOauthCreateBodyUrlVariablesDefault),
+  client_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyClientIdMax)
+    .optional(),
+  client_secret: zod.string().optional(),
+  confirm_registration: zod.boolean().optional(),
+  registration_host: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyRegistrationHostMax)
+    .optional(),
+});
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyProviderMax = 64;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyDiscoveryUrlMax = 2048;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesMaxOne = 128;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesDefault =
+  {};
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyProviderIdMax)
+    .optional(),
+  provider: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyProviderMax)
+    .optional(),
+  discovery_url: zod
+    .string()
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyDiscoveryUrlMax)
+    .optional(),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesDefault),
+});
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    issuer: zod.string().min(1),
+    dcr_supported: zod.boolean(),
+    pkce_s256: zod.boolean(),
+    redirect_uri: zod.string().min(1),
+    registration_host: zod.string().min(1).optional(),
+  }),
+});
+
 export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
   "^[a-z][a-z0-9-]{0,31}$",
 );
@@ -6320,6 +6449,134 @@ export const AgentccConnectorsCatalogReadParams = zod.object({
 export const AgentccConnectorsCatalogReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.record(zod.string(), zod.string()),
+});
+
+export const agentccConnectorsOauthClientsListQueryLimitMax = 200;
+
+export const AgentccConnectorsOauthClientsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccConnectorsOauthClientsListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccConnectorsOauthClientsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid(),
+      client_group: zod.string().min(1),
+      server_id: zod.string().min(1),
+      client_id: zod.string().min(1),
+      label: zod.string(),
+      status: zod.string().min(1),
+      version: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      has_secret: zod.boolean(),
+    }),
+  ),
+});
+
+export const agentccConnectorsOauthClientsCreateBodyClientGroupMax = 40;
+
+export const agentccConnectorsOauthClientsCreateBodyServerIdMax = 64;
+
+export const agentccConnectorsOauthClientsCreateBodyClientIdMax = 2048;
+
+export const agentccConnectorsOauthClientsCreateBodyLabelDefault = ``;
+export const agentccConnectorsOauthClientsCreateBodyLabelMax = 255;
+
+export const AgentccConnectorsOauthClientsCreateBody = zod.object({
+  client_group: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyClientGroupMax)
+    .optional(),
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyServerIdMax)
+    .optional(),
+  client_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyClientIdMax),
+  client_secret: zod.string(),
+  label: zod
+    .string()
+    .max(agentccConnectorsOauthClientsCreateBodyLabelMax)
+    .default(agentccConnectorsOauthClientsCreateBodyLabelDefault),
+});
+
+export const AgentccConnectorsOauthClientsReadParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
+});
+
+export const AgentccConnectorsOauthClientsDeleteParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateBody = zod.object({
+  client_secret: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
 });
 
 /**

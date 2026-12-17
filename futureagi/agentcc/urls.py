@@ -3,6 +3,9 @@ from rest_framework.routers import DefaultRouter
 
 from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
 from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlpatterns
+from agentcc.urls_connector_oauth_clients import (
+    urlpatterns as connector_oauth_clients_urlpatterns,
+)
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
 from agentcc.urls_mcp_connect import urlpatterns as mcp_connect_urlpatterns
 from agentcc.urls_mcp_credentials import urlpatterns as mcp_credentials_urlpatterns
@@ -126,6 +129,7 @@ urlpatterns = [
     *mcp_revisions_urlpatterns,
     *mcp_toolcalls_urlpatterns,
     *connector_catalog_urlpatterns,
+    *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
     *router.urls,
