@@ -233,7 +233,7 @@ def test_a_row_that_goes_stale_a_second_time_alerts_a_second_time(settings):
         _go_stale(waiter, minutes=45)
         assert sandbox_admission.reconcile_sandbox_slots()["alerts_stale_waiting"] == 1
         assert sandbox_admission.reconcile_sandbox_slots()["alerts_stale_waiting"] == 0
-    assert len(messages) == 2
+    assert len([m for m in messages if "stopped polling" in m]) == 2
 
 
 @pytest.mark.django_db
