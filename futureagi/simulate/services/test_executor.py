@@ -4546,24 +4546,32 @@ class TestExecutor:
                     emit = None
                 from simulate.services.voice_billing import (
                     billable_voice_sim_minutes,
+                    billable_voice_sim_seconds,
                 )
 
-                emit(
-                    UsageEvent(
-                        event_id=voice_call_usage_event_id(call_execution),
-                        org_id=str(organization.id),
-                        event_type=BillingEventType.VOICE_CALL,
-                        amount=float(
-                            billable_voice_sim_minutes(call_execution.duration_seconds)
-                        ),
-                        properties={
-                            "source": "simulate",
-                            "source_id": str(call_execution.id),
-                            "duration_seconds": call_execution.duration_seconds,
-                            "provider": call_execution.service_provider_call_id or "",
-                        },
-                    )
+                billable_secs = billable_voice_sim_seconds(
+                    call_execution.duration_seconds
                 )
+                billable_mins = billable_voice_sim_minutes(
+                    call_execution.duration_seconds
+                )
+                if billable_secs > 0 and billable_mins > 0:
+                    emit(
+                        UsageEvent(
+                            event_id=voice_call_usage_event_id(call_execution),
+                            org_id=str(organization.id),
+                            event_type=BillingEventType.VOICE_CALL,
+                            amount=float(billable_mins),
+                            properties={
+                                "source": "simulate",
+                                "source_id": str(call_execution.id),
+                                "duration_seconds": call_execution.duration_seconds,
+                                "billable_seconds": float(billable_secs),
+                                "provider": call_execution.service_provider_call_id
+                                or "",
+                            },
+                        )
+                    )
             except Exception:
                 pass
 

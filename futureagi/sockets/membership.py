@@ -221,6 +221,15 @@ class MembershipSocketGuard:
         organization_id = getattr(self.consumer, "organization_id", None)
         user = getattr(self.consumer, "user", None)
         if organization_id is None or user is None:
+            if organization_id is None and not getattr(
+                self, "_warned_missing_org", False
+            ):
+                self._warned_missing_org = True
+                logger.warning(
+                    "socket_membership_missing_organization",
+                    consumer=type(self.consumer).__name__,
+                    has_user=user is not None,
+                )
             return False
 
         now = time.monotonic()

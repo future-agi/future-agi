@@ -995,6 +995,7 @@ class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
     examples_from_feedback = True
+    actor_user_id: str | uuid.UUID | None = None
 
     def __init__(
         self,
@@ -1538,8 +1539,15 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
+            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(
-                eval_cost, model=getattr(self.user_eval_metric, "model", None)
+                eval_cost,
+                model=getattr(self.user_eval_metric, "model", None),
+                eval_id=(
+                    str(self.user_eval_metric.id)
+                    if self.user_eval_metric is not None
+                    else ""
+                ),
             )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
@@ -1547,6 +1555,7 @@ class EvaluationRunner:
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
+            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1555,8 +1564,13 @@ class EvaluationRunner:
                 _model = self.user_eval_metric.model or "unknown"
                 _fallback = calculate_total_cost(_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
+                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            _pricing_source = (
+                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
+            )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1618,27 +1632,32 @@ class EvaluationRunner:
                         else f"{self.replace_column_id}:{row.id}"
                     ),
                 ):
+                    event_props = {
+                        "source": self.source,
+                        "source_id": str(
+                            self.source_id
+                            or (
+                                str(self.user_eval_metric.template.id)
+                                if self.user_eval_metric
+                                else ""
+                            )
+                        ),
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if raw_llm_cost is None and _pricing_source == "unknown":
+                        event_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
                             amount=1,
-                            properties={
-                                "source": self.source,
-                                "source_id": str(
-                                    self.source_id
-                                    or (
-                                        str(self.user_eval_metric.template.id)
-                                        if self.user_eval_metric
-                                        else ""
-                                    )
-                                ),
-                                "unit": "check" if _is_code_eval else "run",
-                                "count_is_runs": True,
-                                "legacy_credits": str(credits),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
         except Exception:
@@ -3032,8 +3051,9 @@ class EvaluationRunner:
                     else:
                         cell_values_strings.append(cell.value if cell.value else "")
                 else:
-                    logger.error(
-                        f"unable to retrieve cell value for column id : {column_id}"
+                    logger.warning(
+                        "unable to retrieve cell value for column id : %s",
+                        column_id,
                     )
                     cell_values_strings.append("")
 

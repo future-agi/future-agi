@@ -35,7 +35,7 @@ function renderItem(theme) {
           lastModified="2026-11-10T12:00:00Z"
           extraData={{
             prompt_folder: "f1",
-            prompt_folderName: "Marketing",
+            prompt_folder_name: "Marketing",
             collaborators: [],
           }}
           isSearching
