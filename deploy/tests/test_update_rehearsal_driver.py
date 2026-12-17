@@ -369,8 +369,9 @@ class RehearsalDriverTests(unittest.TestCase):
             for plan in (row_plan, qi_plan, sc_plan):
                 self.assertEqual(sum(plan.values()), rows)
                 self.assertTrue(all(v > 0 for v in plan.values()))
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
         for name in ('ROW', 'QUEUEITEM', 'SCORE'):
-            verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(shipping._MODEL_HUB_REFERENCE_COMMON):]
+            verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(model_hub_reference._MODEL_HUB_REFERENCE_COMMON):]
             self.assertIn('with transaction.atomic():\n    read_only()', verify)
             self.assertLess(verify.index('read_only()'), verify.index('instances('))
             for token in ('write_chunk(', 'bulk_create', 'bulk_update', '.save(', '.create(', '.update(', '.delete('):
@@ -462,6 +463,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_test_execution_reference as execution_reference
         self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:
