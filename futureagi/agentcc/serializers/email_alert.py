@@ -20,6 +20,9 @@ SENSITIVE_CONFIG_KEYS = frozenset({"api_key", "password"})
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
     provider_config = serializers.SerializerMethodField()
+    # Whether a Temporal worker is sending event emails, set by the list view
+    # (None elsewhere): with none, events are not emailed.
+    delivery_worker_available = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentccEmailAlert
@@ -35,6 +38,9 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "is_active",
             "cooldown_minutes",
             "last_triggered_at",
+            "last_error",
+            "last_error_at",
+            "delivery_worker_available",
             "created_at",
             "updated_at",
         ]
@@ -42,9 +48,14 @@ class AgentccEmailAlertSerializer(serializers.ModelSerializer):
             "id",
             "organization",
             "last_triggered_at",
+            "last_error",
+            "last_error_at",
             "created_at",
             "updated_at",
         ]
+
+    def get_delivery_worker_available(self, obj):
+        return self.context.get("delivery_worker_available")
 
     def get_provider_config(self, obj):
         """Return masked config (hide sensitive values)."""

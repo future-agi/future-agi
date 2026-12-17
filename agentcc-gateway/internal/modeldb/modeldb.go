@@ -210,10 +210,10 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if provider == "" || model == "" {
 		return model
 	}
-	if _, ok := db.Get(model); ok && !strings.Contains(model, "/") {
+	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
@@ -249,9 +249,22 @@ func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
 	return db.pricingForProvider(id, "", "")
 }
 
+// ProviderPricing returns pricing info for model served by provider (and its
+// optional price table), refusing unsourced cross-vendor fallback entries.
+func (db *ModelDB) ProviderPricing(model, provider, table string) (*PricingInfo, bool) {
+	if db == nil {
+		return nil, false
+	}
+	return db.pricingForProvider(model, provider, table)
+}
+
 func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingInfo, bool) {
-	if m, ok := db.Get(db.PriceKey(model, provider, table)); ok {
-		return &m.Pricing, true
+	key := db.PriceKey(model, provider, table)
+	if m, ok := db.Get(key); ok {
+		if db.isSourcedEntry(m, key, model, provider, table) {
+			return &m.Pricing, true
+		}
+		return nil, false
 	}
 	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
@@ -262,31 +275,38 @@ func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingIn
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
-		if m := db.models[name+"/"+dashed]; m != nil {
-			return &m.Pricing, true
+		prefixed := name + "/" + dashed
+		if m := db.models[prefixed]; m != nil {
+			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
+				return &m.Pricing, true
+			}
+			return nil, false
 		}
 	}
 	// A Bedrock inference profile prices as its regional model, never as
 	// another provider path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
-		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return &m.Pricing, true
 		}
 		return nil, false
 	}
-	key := db.PriceKey(dashed, provider, table)
+	key = db.PriceKey(dashed, provider, table)
 	if m := db.models[key]; m != nil {
-		return &m.Pricing, true
+		if db.isSourcedEntry(m, key, dashed, provider, table) {
+			return &m.Pricing, true
+		}
+		return nil, false
 	}
 	// Stripping a provider from an alternate spelling must not borrow a rate
 	// from an unrelated provider.
 	prefix, bare, ok := strings.Cut(key, "/")
-	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix && db.isSourcedEntry(m, bare, dashed, provider, table) {
 		return &m.Pricing, true
 	}
 	return nil, false

@@ -2252,12 +2252,18 @@ def _resolve_dataset_row_aliases(missing_ids, *, organization, workspace):
 
     # 1. Versioned dataset example_id -> legacy_row (indexed on example_id)
     try:
-        from model_hub.models.dataset_versions import DatasetVersionItem
+        from model_hub.models.dataset_versions import (
+            DatasetVersionItem as _DatasetVersionItem,
+        )
     except ImportError:
-        DatasetVersionItem = None
-    if DatasetVersionItem is not None and remaining:
+        _dataset_version_item: Any = None
+    else:
+        _dataset_version_item = _DatasetVersionItem
+    if _dataset_version_item is not None and remaining:
         dvi_mgr = getattr(
-            DatasetVersionItem, "no_workspace_objects", DatasetVersionItem.objects
+            _dataset_version_item,
+            "no_workspace_objects",
+            _dataset_version_item.objects,
         )
         for item in (
             dvi_mgr.filter(
