@@ -92,6 +92,9 @@ const NonEditableColumns = [
 export const getTypeDefinitions = () => {
   return {
     json: {
+      // A custom type names the type it extends; without it AG Grid logs
+      // warning #45 ("The data type definition undefined does not exist").
+      extendsDataType: "object",
       baseDataType: "object",
       valueParser: (params) => {
         try {
@@ -324,6 +327,48 @@ const onConfigureDynamicColumn = (column) => {
   }
 };
 
+// AG Grid has no "integer" or "float" data type: naming one logs warning #47
+// and AG Grid then ignores it, so those columns take no AG Grid data type.
+const toGridCellDataType = (colDataType) => {
+  const type = AGGridCellDataType[colDataType];
+  return type === "integer" || type === "float" ? false : type;
+};
+
+// Fields getColumnConfig adds for the app's own readers. AG Grid logs an
+// "invalid colDef property" warning for each, so the dataset grid gets them
+// under colDef.context; readers use colDef.context?.X ?? colDef.X.
+const APP_COLUMN_FIELDS = ["col", "dataType", "originType", "id"];
+
+export const toGridColumnDefs = (columnDefs) =>
+  (columnDefs ?? []).map((colDef) => {
+    if (!colDef || typeof colDef !== "object") return colDef;
+    const gridColDef = { ...colDef };
+    const context = { ...(colDef.context ?? {}) };
+    for (const field of APP_COLUMN_FIELDS) {
+      if (field in gridColDef) {
+        if (field !== "id") context[field] = gridColDef[field];
+        delete gridColDef[field];
+      }
+    }
+    if (Array.isArray(colDef.children)) {
+      gridColDef.children = toGridColumnDefs(colDef.children);
+    }
+    return Object.keys(context).length
+      ? { ...gridColDef, context }
+      : gridColDef;
+  });
+
+// The column as getColumnConfig built it, for code outside the grid that
+// reads col / dataType / originType from a grid column definition.
+export const fromGridColDef = (colDef) => {
+  if (!colDef?.context) return colDef;
+  const appFields = {};
+  for (const field of APP_COLUMN_FIELDS) {
+    if (field in colDef.context) appFields[field] = colDef.context[field];
+  }
+  return { ...colDef, ...appFields };
+};
+
 export const getColumnConfig = ({
   eachCol,
   children,
@@ -429,8 +474,9 @@ export const getColumnConfig = ({
     },
     editable: inlineEditable,
     // Text typing also prevents AG Grid's numeric parser rounding edits.
+    // Float takes no AG Grid data type (no "float" type exists: warning #47).
     cellDataType:
-      colDataType === "integer" ? "text" : AGGridCellDataType[colDataType],
+      colDataType === "integer" ? "text" : toGridCellDataType(colDataType),
     dataType: colDataType,
     pinned: colIsFrozen,
     hide: !colIsVisible,
@@ -732,7 +778,8 @@ const getMainMenuItems =
   (params) => {
     const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
     const menuItems = allMenuItems.slice(0);
-    const column = params.column.colDef.col;
+    const column =
+      params.column.colDef?.context?.col ?? params.column.colDef.col;
     const extraMenuItems = columnActionMenuItems(
       column,
       isViewerRole,
@@ -827,7 +874,9 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const rowId = params?.data?.row_id ?? params?.data?.rowId;
   const newValue = params?.newValue;
   const oldValue = params?.oldValue;
-  const dataType = params?.column?.colDef?.dataType;
+  const dataType =
+    params?.column?.colDef?.context?.dataType ??
+    params?.column?.colDef?.dataType;
   const _fileName = params?.fileName;
 
   const gridApi = params.api;

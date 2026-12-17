@@ -1,10 +1,11 @@
 import { Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import type {
   ColDef,
   ColGroupDef,
   ColumnHeaderClickedEvent,
   GetMainMenuItemsParams,
+  GridApi,
   GridOptions,
   IRowNode,
   IServerSideDatasource,
@@ -184,7 +185,8 @@ function ClassicExperimentDataViewInner() {
   });
 
   const [experimentSearch, setExperimentSearch] = useState("");
-  const gridApiRef = useRef<AgGridReact | null>(null);
+  // Holds the grid component instance (src/components/ag-grid/AgGridReact).
+  const gridApiRef = useRef<{ api: GridApi } | null>(null);
   const isRefreshingColumns = useRef<boolean | null>(null);
   const columnCountRef = useRef(0);
 

@@ -21,8 +21,9 @@ const COMPUTED_ORIGINS = [
  * on a user column, never the selection column (integration C1).
  */
 export function opensMediaEditor(event, { selectionColumnId } = {}) {
-  const dataType = event?.colDef?.dataType;
-  const originType = event?.colDef?.originType;
+  const dataType = event?.colDef?.context?.dataType ?? event?.colDef?.dataType;
+  const originType =
+    event?.colDef?.context?.originType ?? event?.colDef?.originType;
   const colId = event?.column?.colId;
   return (
     MEDIA_TYPES.includes(dataType) &&
@@ -42,7 +43,9 @@ export function opensTextSheet(event, { phone, selectionColumnId } = {}) {
       colDef?.cellEditor === "TextCellEditor" &&
       colDef?.editable &&
       event?.column?.colId !== selectionColumnId &&
-      !COMPUTED_ORIGINS.includes(colDef?.originType),
+      !COMPUTED_ORIGINS.includes(
+        colDef?.context?.originType ?? colDef?.originType,
+      ),
   );
 }
 
@@ -54,7 +57,9 @@ export function opensTextSheet(event, { phone, selectionColumnId } = {}) {
 export function textSheetTitle(params) {
   const order = params?.data?.order;
   const rowNumber = Number.isFinite(order) ? order + 1 : null;
-  const columnName = params?.colDef?.headerName || params?.colDef?.col?.name;
+  const columnName =
+    params?.colDef?.headerName ||
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.name;
   if (rowNumber && columnName) return `Row ${rowNumber} · ${columnName}`;
   return columnName ? `Edit ${columnName}` : "Edit value";
 }
@@ -66,7 +71,7 @@ export function opensTextSheetFromKey(cell, key, phone) {
     Boolean(cell?.data?.row_id) &&
     !cell?.node?.rowPinned &&
     // Some non-text columns (e.g. float) also use TextCellEditor as a fallback.
-    cell.colDef?.dataType === "text" &&
+    (cell.colDef?.context?.dataType ?? cell.colDef?.dataType) === "text" &&
     opensTextSheet(cell, {
       phone,
       selectionColumnId: APP_CONSTANTS.AG_GRID_SELECTION_COLUMN,

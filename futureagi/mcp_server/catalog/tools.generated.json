@@ -8459,15 +8459,8 @@
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "title": "Description",
+            "type": "string"
           },
           "provider": {
             "anyOf": [
@@ -8734,7 +8727,7 @@
                   "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
-                    "maximum": 50000,
+                    "maximum": 500,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -14605,9 +14598,10 @@
               {
                 "title": "Max credits",
                 "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
               },
               {
                 "type": "null"
@@ -20525,7 +20519,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -20789,9 +20783,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "files": {
@@ -21328,7 +21322,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {

@@ -50,7 +50,12 @@ export function buildCellContextMenu(
 ) {
   const { column, node, value } = params;
   const data = node?.data;
-  const colDef = column?.getColDef?.();
+  // The dataset grid keeps col / dataType / originType under colDef.context
+  // (AG Grid Community rejects unknown colDef fields); read them back here.
+  const gridColDef = column?.getColDef?.();
+  const colDef = gridColDef?.context
+    ? { ...gridColDef, ...gridColDef.context }
+    : gridColDef;
   if (!data || data.__pending) return [];
   const rowId = data.row_id;
   const colId = column?.getColId?.();

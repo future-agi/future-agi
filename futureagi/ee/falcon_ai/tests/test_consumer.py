@@ -604,7 +604,9 @@ class TestFalconAIConsumer:
 
         assert mock_save_user_message.await_count == 1
         assert mock_save_assistant.await_count == 1
-        mock_update_tokens.assert_awaited_once_with(conversation_id, 165)
+        assert mock_save_assistant.await_args.args[1]["input_tokens"] == 120
+        assert mock_save_assistant.await_args.args[1]["output_tokens"] == 45
+        mock_update_tokens.assert_not_awaited()
         # The run gets the socket's own workspace check for its tool calls.
         assert (
             mock_agent_loop.call_args.kwargs["workspace_check"]
