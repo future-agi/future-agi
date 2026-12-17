@@ -13,10 +13,12 @@ consumer, which keeps one event per event id, charges the retry nothing more
 than the first attempt.
 
 Call cost. The deduct_call_cost activity of a call's workflow emits the call's
-voice_call or text_call usage event, under DB_RETRY_POLICY. An attempt can be
-lost after its event reached the stream (a worker that stops, an attempt past
-its timeout), and Temporal runs the activity again. The event is keyed to the
-call and the workflow run, never the attempt, so the consumer keeps one.
+voice_call usage event, under DB_RETRY_POLICY. An attempt can be lost after its
+event reached the stream (a worker that stops, an attempt past its timeout),
+and Temporal runs the activity again. The event is keyed to the call and the
+workflow run, never the attempt, so the consumer keeps one. A chat call is
+billed by the chat executor (emit_text_call_usage, under
+text_call_usage_event_id), never by this activity, so it is charged once.
 
 A rerun a person starts is a new workflow run, also when it reuses the call's
 row and the workflow's id, so its events are new and are charged. An event
@@ -514,26 +516,41 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_a_first_chat_call_is_charged_once(
+async def test_a_first_chat_call_is_charged_once_by_the_chat_executor(
     chat_call_execution, organization, call_charges
 ):
+    """The chat executor charges a chat call's tokens; the call cost activity
+    bills voice calls only, so it adds no second charge, even when the row
+    carries a token count."""
+    from simulate.services.test_executor import (
+        emit_text_call_usage,
+        text_call_usage_event_id,
+    )
+
     chat_call_execution.call_metadata = {"total_tokens": 1800}
     await chat_call_execution.asave(update_fields=["call_metadata"])
-    events = await _deduct(
+    charged = await sync_to_async(emit_text_call_usage)(
+        chat_call_execution,
+        org_id=str(organization.id),
+        total_tokens=1800,
+        turns=4,
+        outcome="completed",
+    )
+    from_call_cost = await _deduct(
         chat_call_execution, organization, call_charges, workflow_run_id="run-1"
     )
 
-    assert len(events) == 1
-    (event,) = events
+    assert charged is True
+    assert from_call_cost == []
+    (event,) = call_charges.events
     assert event.org_id == str(organization.id)
     assert event.event_type == APICallTypeChoices.TEXT_CALL.value
     assert event.amount == 1800
-    assert event.properties == {
-        "source": "simulate",
-        "source_id": str(chat_call_execution.id),
-        "unit": "tokens",
-        "total_tokens": 1800,
-    }
+    assert event.event_id == text_call_usage_event_id(chat_call_execution, watermark=0)
+    assert event.properties["source"] == "simulate"
+    assert event.properties["source_id"] == str(chat_call_execution.id)
+    assert event.properties["unit"] == "tokens"
+    assert event.properties["total_tokens"] == 1800
 
 
 @pytest.mark.asyncio
