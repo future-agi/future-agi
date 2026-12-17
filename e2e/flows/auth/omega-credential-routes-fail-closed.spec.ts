@@ -7,7 +7,6 @@ import { newBackendRequest } from '../../lib/backend-request';
 // accounts/urls.py token_obtain_pair; frontend/src/utils/axios.js endpoints.auth.login.
 const TOKEN = '/accounts/token/';
 // accounts/urls.py omega_session_urls.
-const EXCHANGE = '/accounts/omega/session-exchange/';
 const OBSERVE_TARGET = '/accounts/omega/observe-target/';
 const ADMISSION = '/accounts/omega/trigger-admission/';
 // tracer/urls.py project list/create, as flows/insights-hub/hub.spec.ts seeds an Observe project.
@@ -15,12 +14,8 @@ const PROJECTS = '/tracer/project/';
 // accounts/views/keys.py: the Keys page's mint, a person's own key pinned to the request's
 // workspace (as flows/observe/catalog-permission-boundaries.spec.ts mints one).
 const MINT = '/accounts/key/generate_secret_key/';
-// accounts/omega_session.py AUDIENCE; accounts/serializers/omega_session.py
-// OmegaSessionExchangeRequestSerializer (audience is its only required field).
-const AUDIENCE = 'omega-squad';
-// accounts/views/omega_session.py UNCONFIGURED_CODE: the e2e stack sets no
-// OMEGA_SQUAD_DELEGATION_* signer, so the exchange answers before reading a credential.
-const UNCONFIGURED = 'omega_exchange_unconfigured';
+// The session exchange itself (with the e2e stack's delegation signer) is AUTH-E2E-022,
+// flows/auth/omega-session-exchange.spec.ts.
 // accounts/omega_api_key.py KEY_NOT_ADMITTED: a key that names no person (the actor's default
 // organization key) is refused before any scope check.
 const KEY_NOT_ADMITTED = 'omega_key_not_admitted';
@@ -32,21 +27,18 @@ interface TokenRow { id: string; interactive_auth_at: Date | null; created_at: D
 interface CreatedProject { result: { project_id: string; name: string } }
 interface MintedKey { result: { key_id: string; api_key: string; secret_key: string } }
 
-test('AUTH-E2E-022: a password sign-in records a fresh credential check and the Omega credential routes fail closed', {
+test('AUTH-E2E-023: a password sign-in records a fresh credential check and the Omega credential routes fail closed', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-022', area: 'auth',
-    userGoal: 'A person signing in with a password gets a session the server knows was checked just now; a server without an Omega signer mints no Omega credential, and the Observe target resolves only for the person\'s own workspace-pinned key',
+    id: 'AUTH-E2E-023', area: 'auth',
+    userGoal: 'A person signing in with a password gets a session the server knows was checked just now, and the Observe target resolves only for the person\'s own workspace-pinned key',
     steps: [
       'sign in through the login form with the actor\'s email and password',
-      'ask the Omega session exchange for an assertion with the browser\'s own session',
-      'ask the exchange again with the actor\'s own workspace-pinned API key pair',
       'ask the Observe-target lookup for the actor\'s Observe project with the browser\'s session, the organization key and the personal key pair',
       'send the Omega EE trigger-admission check without a configured channel',
     ],
     backendChecks: [
       'PG accounts_auth_token: the access row the form sign-in minted carries interactive_auth_at inside the sign-in window, and the refresh row beside it carries none',
-      'the session exchange answers 503 omega_exchange_unconfigured, no-store, with no accessToken, for the browser session and for the API key pair',
       'the Observe-target lookup refuses the browser session (401, API key pair required) and the organization key (403 omega_key_not_admitted) without naming the project, and resolves exactly the seeded Observe project for the personal key pair, no-store',
       'the trigger-admission check answers 503 admission_unavailable',
     ],
@@ -110,25 +102,13 @@ test('AUTH-E2E-022: a password sign-in records a fresh credential check and the 
     expect(refresh[0].interactive_auth_at, 'a refresh row never claims a credential check').toBeNull();
   });
 
-  // ---- API lane: no Omega credential without a signer; the Observe target only for a person's key ----
+  // ---- API lane: the Observe target only for a person's key ----
   const api = await newBackendRequest({ baseURL: E2E.apiUrl });
   try {
     const scope = { 'X-Organization-Id': actor.organizationId, 'X-Workspace-Id': actor.workspaceId };
     const browser = { Authorization: `Bearer ${browserAccess}`, ...scope };
     const keyPair = { 'X-Api-Key': minted.result.api_key, 'X-Secret-Key': minted.result.secret_key, ...scope };
     const json = async (r: APIResponse) => { try { return await r.json(); } catch { return await r.text(); } };
-
-    await test.step('the session exchange mints nothing', async () => {
-      for (const [who, headers] of [['browser session', browser], ['personal API key pair', keyPair]] as const) {
-        const response = await api.post(EXCHANGE, { headers, data: { audience: AUDIENCE } });
-        const body = await json(response);
-        await attach(`exchange-${who}`, { status: response.status(), body });
-        expect(response.status(), who).toBe(503);
-        expect(body, who).toMatchObject({ code: UNCONFIGURED });
-        expect(JSON.stringify(body), who).not.toContain('accessToken');
-        expect(response.headers()['cache-control'], who).toBe('no-store');
-      }
-    });
 
     await test.step('the Observe-target lookup answers only a person\'s workspace key', async () => {
       const params = { project_id: projectId };

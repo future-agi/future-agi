@@ -58,7 +58,7 @@ export const DEFAULT_EPOCH_CONSTRAINTS: AgentEpochConstraints = {
   surfaces: ["prompt", "tools"],
   locked_paths: [],
   model: { mode: "locked", approved: [] },
-  budget_credits: 1500,
+  budget_credits: 15,
   max_minutes: null,
   cost_margin_pct: 25,
   reply_latency_margin_pct: 25,
@@ -71,8 +71,9 @@ export const COMMON_APPROVED_MODELS: readonly string[] = [
   "gemini-2.5-pro",
 ];
 
+// Whole credits ($1 each), up to the API's budget_credits maximum.
 export const CONSTRAINT_BUDGET_STEPS: readonly number[] = [
-  500, 1000, 1500, 2500, 5000, 10000, 25000, 50000,
+  5, 10, 15, 25, 50, 100, 250, 500,
 ];
 
 export const CONSTRAINT_MINUTE_STEPS: readonly number[] = [

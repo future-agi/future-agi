@@ -13,13 +13,15 @@ from mcp_server.models.usage import MCPUsageRecord
 
 
 def test_stdio_rate_limited_call_recorded_and_reported_separately(
-    auth_client, user, organization, workspace
+    auth_client, user, organization, workspace, django_capture_on_commit_callbacks
 ):
     """Admitting one stdio call and throttling the next records one execution
     and one rate-limited attempt without charging quota or distorting metrics."""
     rate_limit_effects = [None, RateLimitExceededError(retry_after=60)]
     mock_emit = MagicMock()
 
+    # The usage event is emitted once the call's row commits: run the commit
+    # callbacks while emit is still patched (the innermost context exits first).
     with (
         patch(
             "mcp_server.views.transport.check_rate_limit",
@@ -30,6 +32,7 @@ def test_stdio_rate_limited_call_recorded_and_reported_separately(
             return_value={"user": user.email},
         ) as mock_exec,
         patch("ee.usage.services.emitter.emit", mock_emit),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         resp1 = auth_client.post(
             "/mcp/internal/tool-call/",
