@@ -31,6 +31,7 @@ class TfcConfig(AppConfig):
         install_request_log_filter()
         install_fast_migrate()
         self._check_trusted_proxy_setting()
+        self._check_cors_origins_setting()
         self._check_admin_second_factor_setting()
         self._tighten_bundled_storage_policy()
 
@@ -64,6 +65,20 @@ class TfcConfig(AppConfig):
         check_trusted_proxy_setting(
             getattr(settings, "CLOUD_DEPLOYMENT", ""),
             structlog.get_logger("tfc.client_ip"),
+        )
+
+    @staticmethod
+    def _check_cors_origins_setting():
+        import structlog
+        from django.conf import settings
+
+        from tfc.settings.cors import check_cors_origins_setting
+
+        check_cors_origins_setting(
+            getattr(settings, "CLOUD_DEPLOYMENT", ""),
+            getattr(settings, "CORS_ALLOWED_ORIGINS", ()),
+            getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", ()),
+            structlog.get_logger("tfc.cors"),
         )
 
     @staticmethod
