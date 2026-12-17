@@ -426,6 +426,66 @@ export function roleOf(roles, event) {
   return unsure ? UNKNOWN_ROLE : null;
 }
 
+/**
+ * The changes from `since` on that every saved explanation naming them
+ * ruled out ("Not it"): checked against a number that moved, and found to
+ * have no effect on it. A change any explanation names as a cause, a part,
+ * or anything else keeps that role instead.
+ */
+export function noEffectChanges(events, roles, since) {
+  const from = timeOf(since);
+  return listOf(events).filter((event) => {
+    if (!hasId(event) || roleOf(roles, event)?.state !== STATE.NOT_IT) {
+      return false;
+    }
+    const at = timeOf(event.at);
+    return at !== null && (from === null || at >= from);
+  });
+}
+
+/**
+ * How many of the changes a saved explanation names as a cause or a part
+ * of one, or null until every snapshot was read (one not read could name
+ * any of them).
+ */
+export function movedCount(events, roles, settled) {
+  if (!settled) return null;
+  return listOf(events).filter((event) => {
+    const state = roleOf(roles, event)?.state;
+    return state === STATE.CAUSE || state === STATE.PARTLY;
+  }).length;
+}
+
+/**
+ * The count line's parts: `{ count, tail }`, "11 changes" (the button that
+ * opens every change) and " · Nov 18 – Dec 1 · 3 moved your numbers", the
+ * same fourteen days All changes lists. `tail` names how many moved only
+ * once that is known.
+ */
+export function changesLine(events, range, moved) {
+  const n = listOf(events).length;
+  const parts = [
+    windowText(range),
+    Number.isFinite(moved) ? `${moved} moved your numbers` : "",
+  ].filter(Boolean);
+  return {
+    count: `${n} change${n === 1 ? "" : "s"}`,
+    tail: parts.length ? ` · ${parts.join(" · ")}` : "",
+  };
+}
+
+/**
+ * What a change is, for a list row with nothing on the page to open: its
+ * name, when it landed, its lane and where it was read, as the design's
+ * toast says it ("Shipping FAQ · Dec 3, 09:00 UTC · Knowledge base · from
+ * marked changes"). Takes a row (`{ label, when, laneLabel, origin }`).
+ */
+export function changeDetails(change) {
+  return [change?.label, change?.when, change?.laneLabel, change?.origin]
+    .filter(isText)
+    .join(" · ");
+}
+
 /** The changes from `since` on that no saved explanation names. */
 export function unnamedChanges(events, roles, since) {
   const from = timeOf(since);
@@ -460,6 +520,7 @@ export function changeRow(event, roles, settled) {
     label: isText(event?.label) ? event.label : laneLabel || "Change",
     laneLabel,
     day: dayOf(event?.at),
+    when: formatWhen(event?.at),
     origin: isText(event?.origin) ? event.origin : "",
     role: role !== null ? role.word : settled ? NOT_EXPLAINED : "",
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,

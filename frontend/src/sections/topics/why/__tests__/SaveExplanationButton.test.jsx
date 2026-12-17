@@ -15,23 +15,23 @@ import { palette } from "src/theme/palette";
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }));
-vi.mock("src/components/snackbar", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/components/snackbar", () => ({
+  enqueueSnackbar: vi.fn(),
+  closeSnackbar: vi.fn(),
+}));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
   trackEvent: vi.fn(),
 }));
 
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import axios from "src/utils/axios";
-import { enqueueSnackbar } from "src/components/snackbar";
+import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import SaveExplanationButton, {
-  SAVED_TIP,
-  SAVE_TIP,
-  VIEWER_CANT_SAVE,
-} from "../SaveExplanationButton";
+import SaveExplanationButton from "../SaveExplanationButton";
 import { whyKeys } from "../whyApi";
-import { whyListKeys } from "../whyList";
+import { SAVED_TIP, SAVE_TIP, VIEWER_CANT_SAVE, whyListKeys } from "../whyList";
 import { explanation } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });
@@ -46,11 +46,24 @@ function renderButton({ saved = null, role = "Member", onChanged } = {}) {
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={{ authenticated: true, role }}>
-          <SaveExplanationButton
-            explanation={explanation({ saved_at: saved })}
-            projectId="p1"
-            onChanged={changed}
-          />
+          <MemoryRouter initialEntries={["/dashboard/insights/p1/why"]}>
+            <Routes>
+              <Route
+                path="/dashboard/insights/p1/why"
+                element={
+                  <SaveExplanationButton
+                    explanation={explanation({ saved_at: saved })}
+                    projectId="p1"
+                    onChanged={changed}
+                  />
+                }
+              />
+              <Route
+                path="/dashboard/insights/p1/reports/why"
+                element={<div>changes page</div>}
+              />
+            </Routes>
+          </MemoryRouter>
         </AuthContext.Provider>
       </QueryClientProvider>
     </ThemeProvider>,
@@ -86,7 +99,7 @@ describe("Save", () => {
     // Where it went, and when its numbers are from.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
       "Saved to What changed this week. Numbers as of Dec 2, 00:00 UTC.",
-      { variant: "success" },
+      { variant: "success", action: expect.any(Function) },
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({
@@ -107,6 +120,24 @@ describe("Save", () => {
         },
       ],
     ]);
+  });
+
+  it("offers Open in the saved toast, which goes to What changed this week", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e1", saved_at: SAVED_AT } },
+    });
+    renderButton();
+    fireEvent.click(button());
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
+    const [, options] = vi.mocked(enqueueSnackbar).mock.calls[0];
+    // The toast's own button, rendered as notistack renders it.
+    render(<MemoryRouter>{options.action("toast-1")}</MemoryRouter>);
+    const open = screen.getByRole("button", { name: "Open" });
+    act(() => {
+      fireEvent.click(open);
+    });
+    expect(closeSnackbar).toHaveBeenCalledWith("toast-1");
+    expect(screen.getByText("changes page")).toBeInTheDocument();
   });
 
   it("stops keeping a saved one when Saved is clicked", async () => {

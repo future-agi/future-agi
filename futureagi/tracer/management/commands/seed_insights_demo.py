@@ -2089,6 +2089,10 @@ def explanation_id(project_pk) -> uuid.UUID:
     return seed_id(project_pk, "explanation", "release-topic")
 
 
+def steady_explanation_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "explanation", "steady-topic")
+
+
 def report_config_id(project_pk) -> uuid.UUID:
     return seed_id(project_pk, "report")
 
@@ -2306,6 +2310,9 @@ class ProjectSeed:
         # channel, the units and values before and after it.
         self.story_days: list[Counter[str]] = [Counter() for _ in range(DAYS)]
         self.story_channels: dict[str, list[float]] = {}
+        # Every topic's units and resolved units per day, for the explanation
+        # of a topic whose rate held.
+        self.topic_days: dict[str, list[list[int]]] = {}
         # This week's units the report reads.
         self.sample: list[dict] = []
         self.sample_every = max(1, self.week_total // REPORT_SAMPLE)
@@ -2882,6 +2889,9 @@ class ProjectSeed:
 
         if story:
             self._keep_story(k, on_release, bucket, attrs)
+        tally = self.topic_days.setdefault(topic.key, [[0, 0] for _ in range(DAYS)])
+        tally[k][0] += 1
+        tally[k][1] += int(bucket == "resolved")
         if k >= WEEK:
             # This week's unit as the report, the root causes and the spans
             # read it: built once, from the values the fact holds.
@@ -3109,12 +3119,17 @@ def align_cause(project: Project, prompt: dict) -> str:
     )
     if live is None or live["id"] == old:
         return ""
-    # The id appears as a whole JSON string wherever the result names it.
-    text = json.dumps(result).replace(json.dumps(old), json.dumps(live["id"]))
-    explanation.result = json.loads(text)
-    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
-        result=explanation.result
-    )
+    # The id appears as a whole JSON string wherever the result names it. The
+    # steady topic's explanation lists the same changes, so it follows.
+    steady = WhyExplanation._base_manager.filter(
+        id=steady_explanation_id(project.id)
+    ).first()
+    for saved in (explanation, steady):
+        if saved is None:
+            continue
+        text = json.dumps(saved.result or {})
+        saved.result = json.loads(text.replace(json.dumps(old), json.dumps(live["id"])))
+        WhyExplanation._base_manager.filter(pk=saved.pk).update(result=saved.result)
     return f"Why: the explanation's cause now names the live change {live['id']}."
 
 
@@ -3263,6 +3278,106 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     request = explanations.request_for(metric, label, start, end, "day")
     return WhyExplanation.no_workspace_objects.create(
         id=explanation_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        status="completed",
+        stage="done",
+        progress={"step": len(explanations.STAGES), "steps": len(explanations.STAGES)},
+        request=request,
+        result=explanations.plain(result),
+        snapshot_at=timeline.end,
+        truth_status="still_true",
+        truth_checked_at=timeline.end,
+    )
+
+
+def topic_points(seed: ProjectSeed, key: str) -> list[dict]:
+    """One topic's daily resolution rate over the seeded days, as the
+    explainer's series reads it: ``[{t, n, value}]``, days with units only."""
+    points = []
+    for k, (n, resolved) in enumerate(seed.topic_days.get(key) or []):
+        if n:
+            points.append(
+                {
+                    "t": seed.timeline.day_start(k),
+                    "n": n,
+                    "value": 100.0 * resolved / n,
+                }
+            )
+    return points
+
+
+def seed_steady_explanation(
+    seed: ProjectSeed, release: WhyExplanation
+) -> WhyExplanation | None:
+    """A saved explanation of a topic whose resolution rate held, so What
+    changed has normal ups and downs to show beside the release's drop. The
+    topic is the largest one the release did not move whose daily rate the
+    explainer's own change-point test reads as normal ups and downs; its
+    last day is read against the range of the days before it. The changes
+    it lists are the release explanation's own. None when no topic held."""
+    from tracer.services.why import change_points, explain, explanations, topic_series
+
+    spec, project, timeline = seed.spec, seed.project, seed.timeline
+    size = {key: sum(n for n, _ in days) for key, days in seed.topic_days.items()}
+    picked: tuple[TopicSpec, list[dict], dict] | None = None
+    for topic in sorted(spec.want, key=lambda t: (-size.get(t.key, 0), t.key)):
+        if topic.prev_rates is not None:
+            continue
+        if spec.release is not None and topic.key == spec.release.topic:
+            continue
+        points = topic_points(seed, topic.key)
+        if len(points) < 2 * change_points.MIN_SEGMENT:
+            continue
+        change = change_points.detect(points)
+        if change["is_noise"]:
+            picked = (topic, points, change)
+            break
+    if picked is None:
+        return None
+    topic, points, change = picked
+    saved = release.result or {}
+    events = explanations._events_back(saved.get("events") or [])
+    sources = saved.get("lanes") or []
+    answer = explain.explain(
+        change,
+        sources,
+        events,
+        {},
+        bucket="day",
+        metric=f"{topic.name.lower()} resolution rate",
+        latest=points[-1]["value"],
+        unit="%",
+    )
+    result = {
+        "series": {"points": points, "unit": "%"},
+        "change": change,
+        "events": events,
+        "lanes": sources,
+        "comparisons": {},
+        **answer,
+    }
+    asked = {
+        "type": topic_series.TYPE,
+        "id": MEASURE,
+        "topic_id": str(seed.topic_ids[("want", topic.key)]),
+        "lens": "want",
+    }
+    fallback = {
+        **asked,
+        "name": topic.name,
+        "unit": spec.unit,
+        "higher_is_better": True,
+        "measure_label": "Resolution rate",
+    }
+    metric = topic_series.resolve(project, asked) or fallback
+    start, end = timeline.day_start(0), timeline.window_end()
+    label = f"{topic.name} · Resolution rate"
+    request = explanations.request_for(metric, label, start, end, "day")
+    return WhyExplanation.no_workspace_objects.create(
+        id=steady_explanation_id(project.id),
         project=project,
         organization_id=project.organization_id,
         workspace_id=project.workspace_id,
@@ -3748,7 +3863,10 @@ def _seeded_extras(projects: list[Project]) -> dict:
     # it, then the question's config and its template (and versions).
     return {
         ChangeMarker: markers,
-        WhyExplanation: [explanation_id(support.id)],
+        WhyExplanation: [
+            explanation_id(support.id),
+            steady_explanation_id(support.id),
+        ],
         InsightConfig: [report_config_id(support.id)],
         PromptTemplate: [template],
         EvalTask: [ask_id(support.id, key, "task") for key in ASK_KEYS],
@@ -4023,7 +4141,10 @@ class Command(BaseCommand):
                 seeds.append(seed)
             support = seeds[0]
             prompt = seed_prompt(support)
-            seed_explanation(support, prompt)
+            explained = [seed_explanation(support, prompt)]
+            steady = seed_steady_explanation(support, explained[0])
+            if steady is not None:
+                explained.append(steady)
             run = seed_report(support)
             # Committed with the Topics rows, before ClickHouse is written: a
             # later --reset then finds whatever this run leaves there.
@@ -4046,8 +4167,9 @@ class Command(BaseCommand):
             self.stdout.write(line)
         markers = sum(seed.counts["markers"] for seed in seeds)
         self.stdout.write(
-            f"Release markers: {markers}. Explanations: 1. Prompt versions: "
-            f"{len(prompt) - 1}. Reports: 1 ({run.sample_size:,} units)."
+            f"Release markers: {markers}. Explanations: {len(explained)}. "
+            f"Prompt versions: {len(prompt) - 1}. Reports: 1 "
+            f"({run.sample_size:,} units)."
         )
         # The Topics rows are committed. ClickHouse comes after, so a refusal
         # there leaves them in place, and a rerun with --reset writes only the

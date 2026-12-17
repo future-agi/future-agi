@@ -1411,8 +1411,9 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     # server copies that explanation's topic filters, so their values never
     # reach the page. Not sent together with topic_filters.
     filters_from = serializers.UUIDField(required=False)
-    # For an Ask answer only: when the Ask page saw its share step, inside
-    # the window. The change is read across it rather than searched for.
+    # A time inside the window to read the change across rather than search
+    # for one: when an Ask page saw its share step, or the start of the last
+    # days compared with the days before them (Compare's "Previous 7 days").
     split_at = serializers.DateTimeField(required=False)
 
     def validate(self, data):
@@ -1447,10 +1448,6 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
                 {"filters_from": "Choose a live topic first."}
             )
         if "split_at" in data:
-            if data["metric"]["type"] != series.ASK_ANSWER:
-                raise serializers.ValidationError(
-                    {"split_at": "Only used for an Ask answer."}
-                )
             if data["compare"] != explanations.AUTO:
                 raise serializers.ValidationError(
                     {"split_at": "Not used to compare before a release."}

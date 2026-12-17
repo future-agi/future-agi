@@ -1,9 +1,11 @@
 import React, { useId } from "react";
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
   Button,
   Chip,
+  Link,
   Popover,
   Stack,
   Tooltip,
@@ -11,8 +13,10 @@ import {
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
+import { openInPage } from "./whyEntry";
 import {
   LANE_ICON,
   LANE_LABEL,
@@ -27,9 +31,12 @@ import {
   interactionGridOf,
   lowerIsWorse,
   partDigits,
+  releaseNotes,
+  templateIdOf,
   timeOf,
   toolProofOf,
   unitOf,
+  usePromptVersion,
 } from "./whyApi";
 
 // What one chip of the Checked strip stands for, in a 320px popover: the
@@ -431,11 +438,89 @@ BalanceNote.propTypes = {
 
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";
 
+const linkSx = { typography: "s1", alignSelf: "flex-start" };
+
+// "Open in Prompts" for a prompt version Prompts knows (the change carries
+// its id as `ref`): a link to its template once Prompts names it, nothing
+// while it is read or when it names none.
+function OpenPromptLink({ versionId, onClose }) {
+  const version = usePromptVersion(versionId);
+  const templateId = templateIdOf(version.data);
+  if (!templateId) return null;
+  return (
+    <Link
+      component={RouterLink}
+      to={`${paths.dashboard.workbench}/create/${encodeURIComponent(templateId)}`}
+      onClick={onClose}
+      underline="hover"
+      data-testid="why-chip-open-in"
+      sx={linkSx}
+    >
+      Open in Prompts
+    </Link>
+  );
+}
+
+OpenPromptLink.propTypes = {
+  versionId: PropTypes.string.isRequired,
+  onClose: PropTypes.func,
+};
+
+// Where the change itself lives, as the design's "Open in …": a prompt
+// version in Prompts, then openInPage. Nothing for a change no page of ours
+// holds.
+function OpenIn({ event, onClose, projectId = null }) {
+  if (event?.kind === "prompt" && typeof event.ref === "string" && event.ref) {
+    return <OpenPromptLink versionId={event.ref} onClose={onClose} />;
+  }
+  // A release's notes, where its marker links them (http(s) only).
+  const notes = releaseNotes(event).find((note) => note.href)?.href;
+  if (notes) {
+    return (
+      <Link
+        href={notes}
+        target="_blank"
+        rel="noopener noreferrer"
+        underline="hover"
+        data-testid="why-chip-open-in"
+        sx={linkSx}
+      >
+        Open release notes
+      </Link>
+    );
+  }
+  const page = openInPage(event, projectId);
+  if (!page) return null;
+  return (
+    <Link
+      component={RouterLink}
+      to={page[0]}
+      onClick={onClose}
+      underline="hover"
+      data-testid="why-chip-open-in"
+      sx={linkSx}
+    >
+      {page[1]}
+    </Link>
+  );
+}
+
+OpenIn.propTypes = {
+  event: PropTypes.object,
+  onClose: PropTypes.func,
+  projectId: PropTypes.string,
+};
+
+// Chip states whose change has a row under the waterfall: a cause or part
+// cause, or one checked and ruled out.
+const ROW_STATES = [STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT, STATE.AFTER];
+
 export default function ChipPopover({
   anchorEl,
   source,
   explanation,
   onClose,
+  onShowRow,
 }) {
   const titleId = useId();
   const result = explanation?.result;
@@ -531,6 +616,25 @@ export default function ChipPopover({
               ? "No data source is connected for this yet."
               : [source.word, origin].filter(Boolean).join(" · ")}
           </Typography>
+          <OpenIn
+            event={event}
+            onClose={onClose}
+            projectId={
+              explanation?.project_id ? String(explanation.project_id) : null
+            }
+          />
+          {/* The keyboard's way to what a double click on the chip does. */}
+          {onShowRow && source.eventId && ROW_STATES.includes(source.state) && (
+            <Button
+              size="small"
+              color="inherit"
+              data-testid="why-chip-show-row"
+              sx={{ alignSelf: "flex-start" }}
+              onClick={() => onShowRow(source)}
+            >
+              Show its row
+            </Button>
+          )}
           {source.state === STATE.NOT_TESTED && (
             <Box>
               {/* Focusable, so the reason shows from the keyboard too. */}
@@ -563,4 +667,6 @@ ChipPopover.propTypes = {
   /** The explanation: `{ request, result }`. */
   explanation: PropTypes.object,
   onClose: PropTypes.func.isRequired,
+  /** (source): jump to the change's row under the waterfall. */
+  onShowRow: PropTypes.func,
 };

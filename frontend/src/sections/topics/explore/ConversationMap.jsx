@@ -35,6 +35,11 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { Swatch } from "src/sections/projects/Insights/parts";
+import {
+  releaseLabel,
+  useReleaseMarkers,
+  utcDay,
+} from "src/sections/topics/why/releaseMarkers";
 import { useRunUnits } from "./useRunUnits";
 import OutcomeBar from "./OutcomeBars";
 import ConversationPlot from "./ConversationPlot";
@@ -152,12 +157,31 @@ const row = {
   gap: 1,
 };
 
-function MapTimeline({ days, versions, index, onIndex, markers, range }) {
+// A release's day among the timeline's days, or -1.
+const releaseIndex = (days, release) => {
+  const key = new Date(release.t).toISOString().slice(0, 10);
+  return days.findIndex((day) => String(day).slice(0, 10) === key);
+};
+
+function MapTimeline({
+  days,
+  versions,
+  releases = EMPTY,
+  index,
+  onIndex,
+  markers,
+  range,
+}) {
   const [playing, setPlaying] = useState(false);
   const end = days.length - 1;
   // The live map marks its releases; the report map its first-seen versions.
   const marks = markers ?? versions.slice(1);
   const last = range ?? formatDay(days[end]);
+  // The project's recorded releases on the scrubber, each a dashed tick
+  // labelled "Prompt v2.4 · Nov 24" that moves the scrubber to its day.
+  const released = releases
+    .map((release) => ({ release, i: releaseIndex(days, release) }))
+    .filter(({ i }) => i >= 0);
   useEffect(() => {
     if (!playing) return undefined;
     if (index >= end) {
@@ -192,6 +216,48 @@ function MapTimeline({ days, versions, index, onIndex, markers, range }) {
         {formatDay(days[0])}
       </Typography>
       <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
+        {released.length > 0 && (
+          <Box
+            data-testid="map-release-ticks"
+            sx={{
+              display: { xs: "none", md: "block" },
+              height: 16,
+              position: "relative",
+            }}
+          >
+            {released.map(({ release, i }) => (
+              <Tooltip
+                key={release.id ?? `${release.name}-${release.t}`}
+                title={`Released ${utcDay(release.t)}. Show sessions through that day.`}
+                describeChild
+              >
+                <ButtonBase
+                  sx={{
+                    position: "absolute",
+                    left: `${(100 * i) / end}%`,
+                    transform: i > end * 0.8 ? "translateX(-100%)" : undefined,
+                    borderLeft: i <= end * 0.8 ? "1px dashed" : undefined,
+                    borderRight: i > end * 0.8 ? "1px dashed" : undefined,
+                    borderColor: "text.secondary",
+                    borderRadius: 0,
+                    height: 18,
+                    px: 0.5,
+                    whiteSpace: "nowrap",
+                    maxWidth: "40%",
+                  }}
+                  onClick={() => {
+                    setPlaying(false);
+                    onIndex(i);
+                  }}
+                >
+                  <Typography variant="s1" color="text.secondary" noWrap>
+                    {releaseLabel(release)}
+                  </Typography>
+                </ButtonBase>
+              </Tooltip>
+            ))}
+          </Box>
+        )}
         {marks.length > 0 && (
           <Box sx={{ display: { xs: "none", md: "block" }, height: 16 }}>
             {marks.map((item) => {
@@ -258,11 +324,32 @@ function MapTimeline({ days, versions, index, onIndex, markers, range }) {
 MapTimeline.propTypes = {
   days: PropTypes.array.isRequired,
   versions: PropTypes.array.isRequired,
+  /** The project's releases in the map's days: `[{ id, name, t }]`. */
+  releases: PropTypes.array,
   index: PropTypes.number.isRequired,
   onIndex: PropTypes.func.isRequired,
   // Release markers ({date, label, title}) and the week's range label.
   markers: PropTypes.array,
   range: PropTypes.string,
+};
+
+// The scrubber with the project's recorded releases in the map's days
+// (`releasesOf`, `{ projectId, start, end }`), read as the explainer's
+// charts read them.
+function ReleaseTimeline({ releasesOf, ...timeline }) {
+  const releases = useReleaseMarkers(releasesOf.projectId, {
+    start: releasesOf.start,
+    end: releasesOf.end,
+  });
+  return <MapTimeline {...timeline} releases={releases} />;
+}
+
+ReleaseTimeline.propTypes = {
+  releasesOf: PropTypes.shape({
+    projectId: PropTypes.string.isRequired,
+    start: PropTypes.string,
+    end: PropTypes.string,
+  }).isRequired,
 };
 
 function ClusterPanel({
@@ -695,6 +782,7 @@ export function MapView({
   onWhy,
   readings = null,
   range = null,
+  releasesOf = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -1757,6 +1845,8 @@ export function MapView({
       ) : (
         <EmptyState title="No matching sessions" icon="solar:magnifer-linear" />
       )}
+      {/* The live (spatial) map marks the releases its read names on its
+          own scrubber; a report map reads the project's recorded releases. */}
       {spatial ? (
         <MapScrubber
           days={days}
@@ -1769,6 +1859,14 @@ export function MapView({
           markers={markers}
           compare={compare}
           small={size !== "full"}
+        />
+      ) : releasesOf?.projectId ? (
+        <ReleaseTimeline
+          releasesOf={releasesOf}
+          days={days}
+          versions={versions}
+          index={index}
+          onIndex={setThrough}
         />
       ) : (
         <MapTimeline
@@ -1819,6 +1917,12 @@ MapView.propTypes = {
   readings: PropTypes.instanceOf(Map),
   // The map's window and filters ({start, end, filters}) for hand-offs.
   range: PropTypes.object,
+  /** Where to read releases: `{ projectId, start, end }`, or none. */
+  releasesOf: PropTypes.shape({
+    projectId: PropTypes.string,
+    start: PropTypes.string,
+    end: PropTypes.string,
+  }),
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

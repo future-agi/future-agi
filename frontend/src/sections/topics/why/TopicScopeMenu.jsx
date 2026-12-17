@@ -17,7 +17,8 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import { SelectText } from "./CompareMenu";
-import { topicExplanationRequest } from "./whyApi";
+import MenuSearch from "./MenuSearch";
+import { menuMatch, topicExplanationRequest } from "./whyApi";
 import {
   lensTopics,
   topicScopeText,
@@ -42,26 +43,35 @@ export function topicScopeValue(explanation) {
 }
 
 function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
+  const [query, setQuery] = useState("");
   const metric = explanation.request?.metric ?? {};
   const topics = useLensTopics(projectId, explanation);
   const lens = useLensName(projectId, metric.lens);
-  const rows = lensTopics(topics.data);
+  const all = lensTopics(topics.data);
+  // The search filters the lens's topics by name.
+  const rows = all.filter((row) => menuMatch(row.name, query));
   return (
     <Menu
       open
       anchorEl={anchorEl}
       onClose={onClose}
+      // The search box takes the focus; the arrow keys reach the topics.
+      autoFocus={false}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       transformOrigin={{ vertical: "top", horizontal: "left" }}
       MenuListProps={{ "aria-label": SCOPE_MENU_TITLE }}
     >
+      <MenuSearch value={query} onChange={setQuery} label="Search topics..." />
       <ListSubheader>{lens.name || "Topics"}</ListSubheader>
       {topics.isPending && <MenuItem disabled>Loading topics</MenuItem>}
       {topics.isError && (
         <MenuItem disabled>Couldn&apos;t load topics</MenuItem>
       )}
-      {topics.isSuccess && rows.length === 0 && (
+      {topics.isSuccess && all.length === 0 && (
         <MenuItem disabled>No topics in this lens</MenuItem>
+      )}
+      {query && all.length > 0 && rows.length === 0 && (
+        <MenuItem disabled>No topics match</MenuItem>
       )}
       {rows.map((row) => (
         <MenuItem

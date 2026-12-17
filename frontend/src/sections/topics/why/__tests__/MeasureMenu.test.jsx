@@ -288,6 +288,35 @@ describe("Measure", () => {
     expect(document.body).not.toHaveTextContent(/\bp(50|95)\b/);
   });
 
+  it("filters the numbers by what is typed in its search box, which has the focus", async () => {
+    renderMenu();
+    const menu = await openMenu();
+    await within(menu).findByRole("menuitem", { name: "Tone" });
+    const search = within(menu).getByRole("textbox", {
+      name: "Search numbers...",
+    });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "latency SLOWEST" } });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Latency (slowest 1 in 20)", "No evals match"]);
+    // A letter typed in the box stays there: the menu does not jump to an
+    // item that starts with it.
+    fireEvent.keyDown(search, { key: "t" });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "tone" } });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["No measures match", "Tone"]);
+    // The arrow key moves from the box to the items.
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(within(menu).getByRole("menuitem", { name: "Tone" })).toHaveFocus();
+  });
+
   it("starts the same windows' explanation for the picked measure and opens it", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { result: { id: "e2", status: "pending" } },

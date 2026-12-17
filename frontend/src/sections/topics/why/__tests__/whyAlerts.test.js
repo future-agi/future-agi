@@ -15,10 +15,18 @@ import {
   CHECKED_EVERY,
   MONITOR_TYPE,
   NAME_MAX,
+  REPEAT_POINTS_MAX,
+  TOPIC_CHECKED,
+  TOPIC_CONDITION,
   alertOnOffer,
   alertPlan,
   monitorFor,
   monitorPayload,
+  repeatPoints,
+  sameTopicAlert,
+  topicAlertPayload,
+  topicAlertPlan,
+  topicMonitorFor,
 } from "../whyAlerts";
 import { explanation } from "./whyFixtures";
 
@@ -542,5 +550,205 @@ describe("alertOnOffer", () => {
     expect(
       alertOnOffer(passFail(), [listed({ id: EVAL_ID.toUpperCase() })]),
     ).not.toBeNull();
+  });
+});
+
+describe("topic alerts", () => {
+  const TOPIC_ID = "5b1e7c2a-0000-4000-8000-0000000000a1";
+  const PROJECT_ID = "3f1c9a52-0000-4000-8000-0000000000aa";
+  // The fixture's window ends Dec 2; its change began Nov 24 at 22:00.
+  const NOW = Date.parse("2026-12-02T00:00:00Z");
+  const topicMetric = (over = {}) => ({
+    type: "topic_measure",
+    id: "resolution_rate",
+    topic_id: TOPIC_ID,
+    lens: "want",
+    name: "Refund status",
+    unit: "sessions",
+    higher_is_better: true,
+    measure_label: "Resolution rate",
+    ...over,
+  });
+  const topic = ({ metric = {}, result = {}, ...rest } = {}) => {
+    const base = explanation();
+    return explanation({
+      ...rest,
+      request: {
+        ...base.request,
+        metric: topicMetric(metric),
+        label: "Refund status · Resolution rate",
+        window: { ...base.request.window, bucket: "day" },
+      },
+      result,
+    });
+  };
+  // A change of `delta` from `before`, in percent.
+  const moved = (before, delta) => {
+    const base = explanation().result.change;
+    return {
+      ...base,
+      onset: { ...base.onset, delta, direction: delta < 0 ? "down" : "up" },
+      segments: [{ ...base.segments[0], mean: before }, base.segments[1]],
+    };
+  };
+
+  it("watches a live topic's rate, named by its measure and topic", () => {
+    expect(topicMonitorFor(topic())).toEqual({
+      type: MONITOR_TYPE.TOPIC,
+      topicId: TOPIC_ID,
+      lens: "want",
+      measure: "resolution_rate",
+      higherIsBetter: true,
+      name: "Resolution rate on Refund status",
+    });
+  });
+
+  it.each([
+    ["a report's sample", { metric: { run_id: "r1" } }],
+    [
+      "a measure whose better side is unknown",
+      { metric: { higher_is_better: null } },
+    ],
+    [
+      "a measure not read in percent",
+      { result: { series: { unit: "USD", points: [] } } },
+    ],
+  ])("watches nothing for %s", (_label, over) => {
+    expect(topicMonitorFor(topic(over))).toBeNull();
+  });
+
+  it("watches nothing for a topic asked inside filters", () => {
+    const exp = topic();
+    exp.request.scope = { filters: [{ column_id: "channel" }] };
+    expect(topicMonitorFor(exp)).toBeNull();
+    exp.request.scope = { filter_count: 2 };
+    expect(topicMonitorFor(exp)).toBeNull();
+  });
+
+  it("watches a repeat of a drop as a drop of half as many points, at most 10", () => {
+    expect(repeatPoints(-31)).toBe(REPEAT_POINTS_MAX);
+    expect(repeatPoints(-6)).toBe(3);
+    expect(repeatPoints(-1)).toBe(1);
+    expect(repeatPoints(null)).toBeNull();
+    const plan = alertPlan(topic(), { now: NOW });
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.REPEAT,
+      label: "Alert on repeat",
+      condition: TOPIC_CONDITION.DROP,
+      value: 10,
+      threshold: 0.1,
+      name: "Resolution rate on Refund status drops 10+ points",
+      checked: TOPIC_CHECKED,
+    });
+    const small = topic({ result: { change: moved(92, -6) } });
+    expect(topicAlertPlan(small, { now: NOW })).toMatchObject({
+      name: "Resolution rate on Refund status drops 3+ points",
+      threshold: 0.03,
+    });
+  });
+
+  // The drop alert compares the last 24 hours with the 7 days before
+  // yesterday: a day after the change those days still hold the drop.
+  it("offers no drop alert that would read this drop at once, unless it recovered", () => {
+    const soon = Date.parse("2026-11-26T00:00:00Z");
+    expect(topicAlertPlan(topic(), { now: soon })).toBeNull();
+    const recovered = topic({ truth_status: "recovered" });
+    expect(topicAlertPlan(recovered, { now: soon })).toMatchObject({
+      condition: TOPIC_CONDITION.DROP,
+    });
+  });
+
+  it("watches a rise where lower is better for crossing halfway past it again", () => {
+    const rose = topic({
+      metric: {
+        id: "escalation_rate",
+        higher_is_better: false,
+        measure_label: "Escalation rate",
+      },
+      result: { change: moved(10, 15) },
+    });
+    expect(topicAlertPlan(rose, { now: NOW })).toMatchObject({
+      kind: ALERT_KIND.REPEAT,
+      condition: TOPIC_CONDITION.ABOVE,
+      value: 17,
+      threshold: 0.17,
+      name: "Escalation rate on Refund status above 17%",
+    });
+  });
+
+  it("watches normal ups and downs for leaving the range on the bad side", () => {
+    const result = noise({ lo: 85.2, hi: 95 });
+    expect(topicAlertPlan(topic({ result }), { now: NOW })).toMatchObject({
+      kind: ALERT_KIND.OUTSIDE,
+      label: "Alert outside range",
+      condition: TOPIC_CONDITION.BELOW,
+      threshold: 0.85,
+      name: "Resolution rate on Refund status below 85%",
+    });
+    const lowerBetter = topic({ metric: { higher_is_better: false }, result });
+    expect(topicAlertPlan(lowerBetter, { now: NOW })).toMatchObject({
+      condition: TOPIC_CONDITION.ABOVE,
+      threshold: 0.95,
+    });
+  });
+
+  it("watches a change for the better for going back past the level before", () => {
+    const better = topic({ result: { change: moved(80, 8) } });
+    expect(topicAlertPlan(better, { now: NOW })).toMatchObject({
+      kind: ALERT_KIND.REVERSED,
+      label: "Alert if reversed",
+      condition: TOPIC_CONDITION.BELOW,
+      name: "Resolution rate on Refund status below 80%",
+    });
+  });
+
+  it("offers none for a change in how it is measured, or none explained", () => {
+    const measured = topic({ result: { family: "measurement" } });
+    expect(topicAlertPlan(measured, { now: NOW })).toBeNull();
+    const unknown = topic({ result: { verdict: { kind: "unknown" } } });
+    expect(topicAlertPlan(unknown, { now: NOW })).toBeNull();
+  });
+
+  it("sends the body Topics' alert create takes", () => {
+    const plan = alertPlan(topic(), { now: NOW });
+    const data = topicAlertPayload(plan, {
+      projectId: PROJECT_ID,
+      emails: ["ana@example.com"],
+    });
+    expect(data).toEqual({
+      project_id: PROJECT_ID,
+      topic_id: TOPIC_ID,
+      lens: "want",
+      kind: "measure_drop_points",
+      measure: "resolution_rate",
+      threshold: 0.1,
+      name: "Resolution rate on Refund status drops 10+ points",
+      emails: ["ana@example.com"],
+    });
+    const checked = validateContractedRequestConfig({
+      url: "/tracer/topics/alerts/",
+      method: "post",
+      data,
+    });
+    expect(checked).toMatchObject({ ok: true });
+    expect(checked.skipped).toBeUndefined();
+    // An alert already watching this keeps where it sends.
+    const kept = topicAlertPayload(plan, { projectId: PROJECT_ID });
+    expect(kept).not.toHaveProperty("emails");
+  });
+
+  it("finds the topic's alert already watching the same condition", () => {
+    const plan = alertPlan(topic(), { now: NOW });
+    const mine = {
+      id: "a1",
+      name: "Topic · Refund status · resolution rate drops 5 points",
+      topic_id: TOPIC_ID.toUpperCase(),
+      lens: "want",
+      kind: "measure_drop_points",
+    };
+    const other = { ...mine, id: "a2", kind: "measure_below" };
+    expect(sameTopicAlert(plan, [other, mine])).toBe(mine);
+    expect(sameTopicAlert(plan, [other])).toBeNull();
+    expect(sameTopicAlert(plan, undefined)).toBeNull();
   });
 });

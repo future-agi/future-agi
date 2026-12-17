@@ -7,12 +7,14 @@ import {
   CONFIDENCE,
   CONFIDENCE_WORD,
   OPEN_STATUSES,
+  formatWhen,
   metricLabel,
   questionOf,
   shouldRetry,
   shownConfidence,
   snapshotNotes,
   timeOf,
+  verdictSentence,
 } from "./whyApi";
 
 // A project's saved change explanations: the list read, the start of a new
@@ -173,14 +175,18 @@ export function subjectHint(row) {
 
 export const GROUP = Object.freeze({
   MOVED: "moved",
+  NO_EFFECT: "no_effect",
   UNEXPLAINED: "unexplained",
   NOISE: "noise",
   UNFINISHED: "unfinished",
   HISTORY: "history",
 });
 
+// The changes in "No effect found" were checked against a number that
+// moved and ruled out; those in "Not explained" no explanation names yet.
 export const GROUP_ORDER = [
   GROUP.MOVED,
+  GROUP.NO_EFFECT,
   GROUP.UNEXPLAINED,
   GROUP.NOISE,
   GROUP.UNFINISHED,
@@ -189,11 +195,30 @@ export const GROUP_ORDER = [
 
 export const GROUP_TITLE = {
   [GROUP.MOVED]: "Moved your numbers",
+  [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not explained",
-  [GROUP.NOISE]: "Normal ups and downs",
+  [GROUP.NOISE]: "Not a real change",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
 };
+
+/** A group title's tooltip, where the design gives one. */
+export const GROUP_TIP = {
+  [GROUP.NOISE]: "Moves inside the normal range",
+};
+
+/** The empty list's title when the week had no change. */
+export const NO_CHANGES = "No changes found this week";
+
+/** Where changes come from, under "No changes found", as the design says. */
+export const CHANGES_COME_FROM =
+  "Changes come from Prompts, span attributes and markers you send from CI.";
+
+/** "No changes found in Support bot this week", or without a name. */
+export function noChangesTitle(projectName) {
+  const name = typeof projectName === "string" ? projectName.trim() : "";
+  return name ? `No changes found in ${name} this week` : NO_CHANGES;
+}
 
 // The headline the server gives a noise verdict; the noise group's title
 // says it already, no other group's does.
@@ -221,7 +246,7 @@ function movedAt(row, snapshot) {
  * - "Saved history": completed, with its number moving before `since` (the
  *   week's start), by the onset of its snapshot in `snapshots` (by id)
  *   when read, else the end of its window;
- * - "Normal ups and downs": completed this week, with no real change;
+ * - "Not a real change": completed this week, with no real change;
  * - "Moved your numbers": every other completed one, also one whose cause
  *   was not found (the number still moved);
  * - "In progress or failed": still working, or failed;
@@ -250,11 +275,16 @@ export function groupExplanations(rows, since = null, snapshots = null) {
   return groups;
 }
 
-/** The family as the hero's eyebrow says it; noise is its own group. */
+/**
+ * The family as the hero's eyebrow says it; a noise card's grey eyebrow
+ * reads "Normal ups and downs", under the group "Not a real change", as the
+ * design has it.
+ */
 export const FAMILY_WORD = {
   agent: "Your agent changed",
   users: "Your users changed",
   measurement: "How it's measured changed",
+  noise: "Normal ups and downs",
 };
 
 /** A row's eyebrow: what kind of change it found, or "". */
@@ -338,6 +368,22 @@ export function runBadge(row) {
   return null;
 }
 
+// ---------------------------------------------------------------- save
+
+// The Save button's words, as it says them.
+export const SAVE_TIP = "Keep in What changed this week";
+// Once saved, the tooltip says what a click does now.
+export const SAVED_TIP = "Saved in What changed this week. Click to remove it.";
+export const VIEWER_CANT_SAVE = "Viewers can read this but can't save it.";
+
+/** The toast once saved: where it went, and when its numbers are from. */
+export function savedToast(explanation) {
+  const asOf = formatWhen(explanation?.snapshot_at);
+  return asOf
+    ? `Saved to What changed this week. Numbers as of ${asOf}.`
+    : "Saved to What changed this week.";
+}
+
 // ---------------------------------------------------------------- share
 
 const hasSnapshot = (result) =>
@@ -346,21 +392,35 @@ const hasSnapshot = (result) =>
   Object.keys(result).length > 0;
 
 /**
- * The three lines Share copies: the question, the headline with how sure,
- * and the link. Only the question, the templated headline and the
- * confidence go in: no verdict sentence, example, behaviour or other text
- * that can quote a session.
+ * The three lines Share copies: the question, the verdict with how sure,
+ * and the link. The verdict is the server's templated sentence (changes,
+ * times and the measure, never session text), then what restoring the
+ * version before the cause should bring it to, then how sure: "Prompt v2.4
+ * caused almost all of the drop: … Restoring v2.3 should bring it near
+ * 91%. Likely." Without a sentence it is the templated headline with how
+ * sure. No example, behaviour, check or other text that can quote a
+ * session goes in.
  */
 export function shareLines(explanation, link) {
   const result = explanation?.result;
-  // With the snapshot at hand, what the page shows: its headline, and its
-  // own cap on how sure it says it is. Else the list row's summary.
+  // With the snapshot at hand, what the page shows: its sentence or
+  // headline, and its own cap on how sure it says it is. Else the list
+  // row's summary.
   const snapshot = hasSnapshot(result);
   const headline = snapshot ? result.verdict?.headline : explanation?.headline;
   const confidence = snapshot
     ? shownConfidence(result)
     : explanation?.confidence;
   const word = CONFIDENCE_WORD[confidence] ?? "";
+  const sentence = snapshot ? verdictSentence(explanation) : "";
+  if (sentence) {
+    const sure = word && !saysAlready(sentence, word) ? ` ${word}.` : "";
+    return [
+      questionOf(explanation),
+      `${oneLine(sentence)}${sure}`,
+      String(link ?? ""),
+    ];
+  }
   const verdict = [
     isText(headline) ? oneLine(headline) : "No verdict",
     // "Can't separate yet: 2 changes landed together" says it already.

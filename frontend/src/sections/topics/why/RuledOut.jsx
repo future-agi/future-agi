@@ -6,6 +6,7 @@ import { ReleaseNotes } from "./CauseRows";
 import { BalanceNote, PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
+import { flashSx, useLeadFocus } from "./leadFocus";
 import { LANE_ICON, STATE, STATE_WORD, sourceTip, toolProofOf } from "./whyApi";
 
 // The changes that were checked and are not the cause, one quiet line per
@@ -28,7 +29,7 @@ const focusRing = {
   },
 };
 
-function RuledOutRow({ row, unit, lowerWorse, result }) {
+function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
   const [open, setOpen] = useState(false);
   const proofId = useId();
   const proof = Boolean(row.comparison);
@@ -45,6 +46,12 @@ function RuledOutRow({ row, unit, lowerWorse, result }) {
     Boolean(row.reason) ||
     notes.length > 0 ||
     Boolean(toolProof);
+  const { ref, flash } = useLeadFocus(
+    focus,
+    row.eventId ? [row.eventId] : [],
+    setOpen,
+    expandable,
+  );
   const word = STATE_WORD[row.state] ?? STATE_WORD[STATE.NOT_IT];
   const tip = sourceTip([row.lane], row.at);
   const content = (
@@ -68,9 +75,12 @@ function RuledOutRow({ row, unit, lowerWorse, result }) {
   );
   return (
     <Box
+      ref={ref}
       data-testid="why-ruled-out-row"
       data-lane={row.lane}
       data-state={row.state ?? STATE.NOT_IT}
+      data-flash={flash ? "true" : undefined}
+      sx={flashSx(flash)}
     >
       <Stack direction="row" alignItems="center" gap={1} sx={{ minHeight: 32 }}>
         <Iconify
@@ -192,6 +202,7 @@ RuledOutRow.propTypes = {
   unit: PropTypes.string,
   lowerWorse: PropTypes.bool,
   result: PropTypes.object,
+  focus: PropTypes.object,
 };
 
 export default function RuledOut({
@@ -199,6 +210,7 @@ export default function RuledOut({
   unit = "",
   lowerWorse = null,
   result = null,
+  focus = null,
 }) {
   if (!rows.length) return null;
   return (
@@ -217,6 +229,7 @@ export default function RuledOut({
           unit={unit}
           lowerWorse={lowerWorse}
           result={result}
+          focus={focus}
         />
       ))}
     </Box>
@@ -242,4 +255,9 @@ RuledOut.propTypes = {
   lowerWorse: PropTypes.bool,
   /** The explanation's snapshot, for a tool change's proof. */
   result: PropTypes.object,
+  /**
+   * `{ eventId, n }`: the change a strip chip was double-clicked on; its
+   * row opens, scrolls into view and is highlighted.
+   */
+  focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
 };

@@ -1,0 +1,120 @@
+import {
+  ERROR_ANSWER,
+  SKIPPED_ANSWER,
+} from "src/sections/projects/LLMTracing/InstantEval/instantEvalAnswers";
+
+// When an Ask answer's share stepped on a day inside the run, for the
+// timeline's "Why “No” rose" link. Only an honest step counts: the share
+// before and after a day boundary at least 8 points apart and 3 standard
+// errors apart, with 30 or more answers on each side. A run whose share
+// only drifts gets no link.
+
+const DAY_MS = 24 * 3600 * 1000;
+export const ASK_STEP = Object.freeze({ minEach: 30, minGap: 0.08, minZ: 3 });
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+
+// Each UTC day's answers to the question, and how many were `answer`.
+function dailyAnswers(timeline, configId, answer) {
+  const days = new Map();
+  const bins = Array.isArray(timeline?.bins) ? timeline.bins : [];
+  bins.forEach((bin) => {
+    const t = Date.parse(bin?.t ?? "");
+    const counts = bin?.counts?.[configId];
+    if (!Number.isFinite(t) || !counts || typeof counts !== "object") return;
+    let n = 0;
+    let k = 0;
+    Object.entries(counts).forEach(([label, count]) => {
+      if (!Number.isFinite(count) || count <= 0) return;
+      if (label === ERROR_ANSWER || label === SKIPPED_ANSWER) return;
+      n += count;
+      if (label === answer) k += count;
+    });
+    const day = Math.floor(t / DAY_MS) * DAY_MS;
+    const held = days.get(day) ?? { n: 0, k: 0 };
+    days.set(day, { n: held.n + n, k: held.k + k });
+  });
+  return days;
+}
+
+/**
+ * The strongest day the share of `answer` stepped on: `{ at, up, before,
+ * after }`, `at` the UTC midnight the after side starts (ms) and `before`
+ * and `after` the shares (0–1) either side. Null without such a step.
+ */
+export function askStep(timeline, configId, answer, rule = ASK_STEP) {
+  if (!isText(configId) || !isText(answer)) return null;
+  const days = dailyAnswers(timeline, configId, answer);
+  const order = [...days.keys()].sort((a, b) => a - b);
+  let best = null;
+  for (let split = 1; split < order.length; split += 1) {
+    let nb = 0;
+    let kb = 0;
+    let na = 0;
+    let ka = 0;
+    order.forEach((day, index) => {
+      const { n, k } = days.get(day);
+      if (index < split) {
+        nb += n;
+        kb += k;
+      } else {
+        na += n;
+        ka += k;
+      }
+    });
+    if (nb < rule.minEach || na < rule.minEach) continue;
+    const pb = kb / nb;
+    const pa = ka / na;
+    const pooled = (kb + ka) / (nb + na);
+    const se = Math.sqrt(
+      Math.max(1e-9, pooled * (1 - pooled) * (1 / nb + 1 / na)),
+    );
+    const z = Math.abs(pa - pb) / se;
+    if (Math.abs(pa - pb) >= rule.minGap && z >= rule.minZ) {
+      if (!best || z > best.z) {
+        best = { at: order[split], up: pa > pb, z, before: pb, after: pa };
+      }
+    }
+  }
+  if (!best) return null;
+  const { at, up, before, after } = best;
+  return { at, up, before, after };
+}
+
+/**
+ * The answer the link asks about: the one in focus, else the question's
+ * "No" when it has one; "" otherwise.
+ */
+export function askWhyAnswer(labels, focus) {
+  if (isText(focus)) return focus;
+  const list = Array.isArray(labels) ? labels : [];
+  return list.find((label) => String(label).toLowerCase() === "no") ?? "";
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/**
+ * The link's words and tooltip: `{ label, tip }`, 'Why “No” rose' and 'Why
+ * did “No” go up on Nov 28?'.
+ */
+export function askStepWords(answer, step) {
+  const day = new Date(step.at);
+  const when = `${MONTHS[day.getUTCMonth()]} ${day.getUTCDate()}`;
+  return {
+    label: `Why “${answer}” ${step.up ? "rose" : "fell"}`,
+    tip: `Why did “${answer}” go ${step.up ? "up" : "down"} on ${when}?`,
+  };
+}

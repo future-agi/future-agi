@@ -356,11 +356,16 @@ describe("Live Topics workspace", () => {
     expect(
       state.get.mock.calls.some(([url]) => url.endsWith("/changes/")),
     ).toBe(false);
+    // The changes pill beside the live status first asks the app's
+    // capabilities whether the explainer is licensed, and only then reads
+    // the cached count of the two weeks' changes (a summary, not a view).
+    // Nothing here grants it, so no count is read.
     expect(new Set(state.get.mock.calls.map(([url]) => url))).toEqual(
       new Set([
         "/tracer/topics/config/",
         "/tracer/topics/overview/",
         "/tracer/topics/measures/",
+        "/api/capabilities/",
       ]),
     );
     expect(state.post).not.toHaveBeenCalled();

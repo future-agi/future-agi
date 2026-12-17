@@ -287,6 +287,7 @@ export function DetailChart({
     (group, i) => i > 0 && group.date <= releases[i - 1].last,
   );
   const markers = releases.slice(1).filter((group) => group.index >= 0);
+  const releasedOn = (day) => markers.find((group) => group.date === day);
   const y = (r) => 100 * (1 - share(r));
   const path = linePath(series, x, y, smooth);
   // A smooth line shows a dot only where it is read, and on a day with no
@@ -321,8 +322,11 @@ export function DetailChart({
           {lineLabel}
         </Typography>
         {selection ? (
-          <Typography variant="s1" sx={numbers}>
+          <Typography variant="s1" sx={numbers} data-testid="detail-readout">
             {pointLabel(selection)}
+            {/* The hovered day's release, as the chart's line names it. */}
+            {releasedOn(selection.day) &&
+              ` · Release: ${releasedOn(selection.day).label}`}
           </Typography>
         ) : periodShown && rate ? (
           <Typography
@@ -380,7 +384,7 @@ export function DetailChart({
         </Stack>
       </Stack>
       <Box sx={{ position: "relative", height: 170, mx: 4.5, mb: 3 }}>
-        {markers.map(({ date, label, index: firstSeen }, i) => (
+        {markers.map(({ date, label, index: firstSeen, onOpen }, i) => (
           <Box
             key={date}
             sx={{
@@ -393,10 +397,18 @@ export function DetailChart({
               pointerEvents: "none",
             }}
           >
+            {/* A release with an explanation to open: its label opens it. */}
             <Typography
               variant="s1"
               color="text.secondary"
               noWrap
+              {...(onOpen && {
+                component: "button",
+                type: "button",
+                onClick: onOpen,
+                title: `See why this changed around ${label}`,
+                "data-testid": "topic-release-why",
+              })}
               sx={{
                 position: "absolute",
                 top: -23,
@@ -406,6 +418,19 @@ export function DetailChart({
                   : "none",
                 maxWidth: { xs: "25vw", sm: "20vw" },
                 fontSize: 11,
+                ...(onOpen && {
+                  pointerEvents: "auto",
+                  cursor: "pointer",
+                  border: 0,
+                  p: 0,
+                  bgcolor: "transparent",
+                  textDecoration: "underline dotted",
+                  "&:hover": { color: "text.primary" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                  },
+                }),
               }}
             >
               {label} · first seen {dayLabel(date)}

@@ -8,6 +8,7 @@ import {
   Button,
   ButtonBase,
   Checkbox,
+  Link,
   ListItemText,
   Menu,
   MenuItem,
@@ -27,6 +28,8 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import EvalChangedLink from "src/sections/topics/why/EvalChangedLink";
+import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import { panel, titleStyle, TopicChip } from "../TopicAttention";
 import { Choice } from "../TopicsScope";
 import {
@@ -285,7 +288,7 @@ function movedCaption(model) {
   return `${what}${unit ? ` (${unit})` : ""} · ${span}`;
 }
 
-function WaterfallColumn({ column, unit, color, onClick, expanded }) {
+function WaterfallColumn({ column, unit, color, onClick, expanded, onWhy }) {
   const anchor = column.from === undefined;
   const text = anchor
     ? anchorText(column.value, unit)
@@ -341,7 +344,7 @@ function WaterfallColumn({ column, unit, color, onClick, expanded }) {
       >
         {column.name}
       </Typography>
-      {cause && (
+      {cause && !onWhy && (
         <Typography
           variant="s2"
           color="text.secondary"
@@ -370,13 +373,16 @@ function WaterfallColumn({ column, unit, color, onClick, expanded }) {
         {content}
       </Box>
     );
-  return (
+  // A cause that opens its explanation sits under the step's button.
+  const stacked = Boolean(cause && onWhy);
+  const button = (
     <ButtonBase
       onClick={onClick}
       aria-label={label}
       aria-expanded={expanded}
       sx={{
         ...sx,
+        ...(stacked && { flex: "0 0 auto", minWidth: 0, maxWidth: "none" }),
         "&:hover": { bgcolor: "action.hover" },
         "&.Mui-focusVisible": {
           outline: "2px solid",
@@ -387,6 +393,36 @@ function WaterfallColumn({ column, unit, color, onClick, expanded }) {
       {content}
     </ButtonBase>
   );
+  if (!stacked) return button;
+  // The cause opens its explanation, beside the step's own way to the
+  // topic, so it sits under the step rather than inside it.
+  return (
+    <Box
+      sx={{
+        flex: "1 1 0",
+        minWidth: 72,
+        maxWidth: 168,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {button}
+      <Tooltip title={seeWhyTip(column.item.why)} arrow describeChild>
+        <Link
+          component="button"
+          type="button"
+          variant="s2"
+          color="text.secondary"
+          underline="hover"
+          onClick={onWhy}
+          data-testid="why-moved-cause"
+          sx={{ textAlign: "center", alignSelf: "center" }}
+        >
+          {cause}
+        </Link>
+      </Tooltip>
+    </Box>
+  );
 }
 WaterfallColumn.propTypes = {
   column: PropTypes.object.isRequired,
@@ -394,6 +430,8 @@ WaterfallColumn.propTypes = {
   color: PropTypes.string.isRequired,
   onClick: PropTypes.func,
   expanded: PropTypes.bool,
+  /** Opens the explanation of the step's change, named under it. */
+  onWhy: PropTypes.func,
 };
 
 function MovedView({ data, open }) {
@@ -451,6 +489,12 @@ function MovedView({ data, open }) {
               : column.kind === "others" && smaller.length
                 ? toggle
                 : undefined;
+          // A step whose change is explained, or fits a change by timing,
+          // names its cause as a way into the explanation.
+          const onWhy =
+            column.kind === "step" && refOpens(column.item?.why)
+              ? () => open(column.item, "why")
+              : undefined;
           return (
             <WaterfallColumn
               key={column.key}
@@ -459,6 +503,7 @@ function MovedView({ data, open }) {
               color={colors[column.tone]}
               onClick={onClick}
               expanded={column.kind === "others" ? more : undefined}
+              onWhy={onWhy}
             />
           );
         })}
@@ -1731,6 +1776,13 @@ export default function LiveInsights({ scope, view, onView, onOpen }) {
             <Typography variant="s1" color="text.secondary">
               {data?.scope_tag}
             </Typography>
+            {view === "evals" && extra.eval_changed && (
+              <EvalChangedLink
+                scope={scope}
+                evalId={extra.eval_id}
+                changed={extra.eval_changed}
+              />
+            )}
           </Stack>
           {notesFor(data, view, rows.length > 0).map((note) => (
             <Typography

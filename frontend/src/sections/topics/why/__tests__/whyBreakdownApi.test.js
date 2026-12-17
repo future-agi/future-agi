@@ -8,6 +8,7 @@ import {
   causeRows,
   changeWindows,
   countWords,
+  explainedTopic,
   formatLevel,
   formatPart,
   formatPartSize,
@@ -18,11 +19,13 @@ import {
   promptDiffLines,
   promptDiffTitle,
   releaseNotes,
+  releaseTools,
   reportQuestion,
   reportSeed,
   rolloutText,
   roundLikeHeadline,
   ruledOutRows,
+  scopeText,
   segmentWord,
   sourceTip,
   versionSplit,
@@ -830,6 +833,40 @@ describe("alsoMovedOf", () => {
   });
 });
 
+describe("releaseTools", () => {
+  const release = (metadata) => ({ ...AGENT_AFTER_EVENT, metadata });
+
+  it("reads the tools a release added and removed, each once", () => {
+    expect(
+      releaseTools(
+        release({
+          tools_added: " code_search, web_fetch,code_search ,",
+          tools_removed: "docs_lookup",
+        }),
+      ),
+    ).toEqual({
+      added: ["code_search", "web_fetch"],
+      removed: ["docs_lookup"],
+    });
+  });
+
+  it("names none for a release without them, or another change", () => {
+    const none = { added: [], removed: [] };
+    expect(releaseTools(release({ commit: "abc123" }))).toEqual(none);
+    expect(
+      releaseTools({ kind: "prompt", metadata: { tools_added: "x" } }),
+    ).toEqual(none);
+    expect(releaseTools(null)).toEqual(none);
+  });
+
+  it("keeps the tool lists out of the notes", () => {
+    const notes = releaseNotes(
+      release({ commit: "abc123", tools_added: "code_search" }),
+    );
+    expect(notes.map((note) => note.key)).toEqual(["commit"]);
+  });
+});
+
 describe("releaseNotes", () => {
   const release = (metadata) => ({ ...AGENT_AFTER_EVENT, metadata });
 
@@ -1316,6 +1353,12 @@ describe("the hand-off seeds", () => {
       explanationId: "e1",
       windows: { before: BEFORE, after: AFTER },
       split: SPLIT,
+      // Ask's banner names the explanation and leads back to it.
+      back: {
+        label: "Back",
+        href: "/dashboard/insights/p1/reports/why/e1",
+        from: "From the explanation: Why did Task completion drop?",
+      },
       questions: [{ question: "Which replies escalated?" }],
     });
     // Ask reads the window as a custom range over the explanation's days.
@@ -1491,5 +1534,42 @@ describe("the hand-off seeds", () => {
       request: { ...explanation().request, scope: { filters } },
     });
     expect(askSeed(scoped, "Why?").filters).toEqual(filters);
+  });
+
+  it("scopes a live topic's hand-offs to the topic, in Topics' units", () => {
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const asked = explanation({
+      request: { ...explanation().request, metric: topic },
+    });
+    expect(explainedTopic(asked)).toEqual({
+      lens: "want",
+      topicId: "refund-status",
+      name: "Refund status",
+    });
+    expect(scopeText(asked)).toBe("Refund status · Nov 18 – Dec 1");
+    const seed = askSeed(asked, "Why?", { unit: "traces" });
+    expect(seed.unit).toBe("traces");
+    expect(seed.topic).toEqual(explainedTopic(asked));
+    expect(reportSeed(asked).label).toBe("Refund status · Nov 24 – Dec 1");
+    // A report sample's topic lives in its run, which Ask does not read.
+    const sample = explanation({
+      request: {
+        ...explanation().request,
+        metric: { ...topic, run_id: "r1" },
+      },
+    });
+    expect(explainedTopic(sample)).toBeNull();
+    expect(askSeed(sample, "Why?")).not.toHaveProperty("topic");
+  });
+
+  it("leaves the way back out without the ids that make the link", () => {
+    const anonymous = explanation({ project_id: null });
+    expect(askSeed(anonymous, "Why?")).not.toHaveProperty("back");
   });
 });

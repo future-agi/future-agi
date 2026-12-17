@@ -498,15 +498,21 @@ def test_the_step_the_ask_page_found_is_read_by_rows_across_its_time(
     assert change["segments"][0]["mean"] == pytest.approx(10)
     assert change["segments"][1]["mean"] == pytest.approx(100 * 720 / 2448)
 
-    # The step's time is for an Ask answer only, and inside the window.
-    system = {"type": "system_metric", "id": "error_rate"}
+    # The step's time is inside the window. Any metric may name one: Compare's
+    # "Previous 7 days" splits a system metric the same way.
     for bad in (
-        {**_body(observe_project, system), "split_at": ONSET.isoformat()},
         {**body, "split_at": END.isoformat()},
         {**body, "split_at": (T0 - timedelta(hours=1)).isoformat()},
     ):
         response = auth_client.post(EXPLANATIONS, bad, format="json")
         assert response.status_code == status.HTTP_400_BAD_REQUEST, bad
+    system = {"type": "system_metric", "id": "error_rate"}
+    response = auth_client.post(
+        EXPLANATIONS,
+        {**_body(observe_project, system), "split_at": ONSET.isoformat()},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
 
 
 def test_a_share_split_holds_only_by_the_ask_pages_rule():

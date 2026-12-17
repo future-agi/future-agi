@@ -198,6 +198,101 @@ def test_measure_drop_points_compares_with_the_week_before(
     assert "fell 20 points" in senders.messages[0]
 
 
+def _marked(project, metric, at):
+    """A change marked as expected from an explanation of ``metric``, at
+    ``at``, as marking one from the why page records it."""
+    from tracer.models.why import EXPECTED, ChangeMarker, WhyExplanation
+
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status="completed",
+        request={"metric": metric},
+    )
+    return ChangeMarker.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        kind=EXPECTED,
+        name=f"Tone v4 {at:%H%M%S%f}",
+        at=at,
+        metadata={"explanation_id": str(explanation.id)},
+    )
+
+
+def test_a_drop_alert_skips_a_step_marked_as_expected(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.7, before=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_drop_points", 0.1)
+    same = {
+        "type": "topic_measure",
+        "id": "resolution_rate",
+        "topic_id": str(refunds.id).upper(),
+        "lens": "want",
+    }
+    _marked(observe_project, same, NOW - timedelta(days=2))
+
+    run(watch)
+
+    assert fired(watch) == 0
+    assert senders.sent == []
+    # Once the step has left the days the drop compares, it fires again.
+    run(watch, NOW + timedelta(days=7))
+    assert fired(watch) == 1
+
+
+@pytest.mark.parametrize(
+    "metric,days_ago",
+    [
+        # Another topic's measure, or another measure of this topic.
+        ({"type": "topic_measure", "id": "resolution_rate", "topic_id": "x"}, 2),
+        ({"type": "topic_measure", "id": "escalation_rate", "topic_id": None}, 2),
+        # The same number, marked before the days the drop compares.
+        ({"type": "topic_measure", "id": "resolution_rate", "topic_id": None}, 9),
+    ],
+)
+def test_a_drop_alert_still_fires_past_another_marked_change(
+    observe_project, monkeypatch, senders, metric, days_ago
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.7, before=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_drop_points", 0.1)
+    if metric["topic_id"] is None:
+        metric = {**metric, "topic_id": str(refunds.id)}
+    _marked(observe_project, metric, NOW - timedelta(days=days_ago))
+
+    run(watch)
+
+    assert fired(watch) == 1
+
+
+def test_an_eval_measure_skips_the_evals_own_marked_change(observe_project):
+    """An eval's change marked as expected is a step on every chart of that
+    eval, so a topic alert on the eval's measure skips it too."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    since, until = NOW - timedelta(days=8), NOW
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=1)
+    )
+    assert alerts.expected_step(
+        observe_project, str(refunds.id), f"eval:{tone}", since, until
+    )
+    other = "eval:7d9f3c1e-0000-4000-8000-000000000002"
+    assert not alerts.expected_step(
+        observe_project, str(refunds.id), other, since, until
+    )
+    assert not alerts.expected_step(
+        observe_project, str(refunds.id), "resolution_rate", since, until
+    )
+
+
 def test_volume_jump_uses_the_daily_average_of_the_week_before(
     observe_project, monkeypatch, senders
 ):

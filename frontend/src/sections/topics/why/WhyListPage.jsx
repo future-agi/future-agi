@@ -1,10 +1,11 @@
-import React, { useId, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
   Navigate,
   useLocation,
   useNavigate,
+  useOutletContext,
   useParams,
   useSearchParams,
 } from "react-router-dom";
@@ -13,11 +14,11 @@ import {
   Box,
   Button,
   IconButton,
+  Link,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
-  Popover,
   Stack,
   Tooltip,
   Typography,
@@ -39,6 +40,7 @@ import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
+import AllChangesPopover from "./AllChangesPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
@@ -53,12 +55,16 @@ import {
   windowText,
 } from "./whyApi";
 import {
+  CHANGES_COME_FROM,
   GROUP,
   GROUP_ORDER,
+  GROUP_TIP,
   GROUP_TITLE,
   LIST_CAP,
+  NO_CHANGES,
   familyWord,
   groupExplanations,
+  noChangesTitle,
   rowChip,
   rowLine,
   runBadge,
@@ -67,12 +73,14 @@ import {
   useWhyExplanations,
 } from "./whyList";
 import {
-  ALL_CHANGES_DAYS,
   cardDelta,
   cardTitle,
   changeRow,
+  changesLine,
   countLine,
   eventRoles,
+  movedCount,
+  noEffectChanges,
   sparkModel,
   unnamedChanges,
   useRecentChanges,
@@ -80,12 +88,15 @@ import {
 } from "./whatChanged";
 
 // /dashboard/insights/:observeId/reports/why, "What changed this week": a
-// project's saved explanations. Each change card shows the number it
-// explains with its change, its line and its cause; the changes no
-// explanation names sit under "Not explained"; noise is grey. The header
-// has "⋯" (All changes, and Explain a number, which starts a new
-// explanation) and "Add marker", which shows how to record a release. With
-// nothing listed, the empty state's own button starts an explanation.
+// project's saved explanations. Under the title, the count line ("11
+// changes · Nov 18 – Dec 1 · 3 moved your numbers"), whose count opens
+// every change of the two weeks. Each change card shows the number it
+// explains with its change, its line and its cause; the week's changes the
+// explanations ruled out sit under "No effect found", those no explanation
+// names under "Not explained"; noise is grey. The header's "⋯" holds All
+// changes, Explain a number (which starts a new explanation) and Mark a
+// change. With nothing listed, the empty state's own button starts an
+// explanation.
 //
 // ?state=loading|error|empty previews those states; any other value is
 // ignored.
@@ -96,7 +107,6 @@ const PAGE_TITLE = "What changed this week";
 const GONE = "This project doesn't exist or you don't have access";
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 const LOAD_FAILED = "Could not load change explanations";
-const NO_CHANGES = "No changes found this week";
 // With changes this week, or none known, the empty state says only that
 // nothing is saved.
 const NOTHING_SAVED = "No explanations saved yet";
@@ -106,6 +116,7 @@ const FAMILY_ICON = {
   agent: LANE_ICON.agent,
   users: LANE_ICON.traffic,
   measurement: LANE_ICON.eval,
+  noise: "solar:graph-up-linear",
 };
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
 const FALLBACK_ICON = "solar:notes-linear";
@@ -273,15 +284,17 @@ function Frame({ observeId, line, action, children }) {
 
 Frame.propTypes = {
   observeId: PropTypes.string,
-  line: PropTypes.string,
+  /** The count line: text, or the count as a button and its days. */
+  line: PropTypes.node,
   action: PropTypes.node,
   children: PropTypes.node,
 };
 
-// How sure, as a chip, then the run's state, or whether the change has
-// held and when the numbers are from, as small text. The row is a link, so
+// How sure, as a chip, "Replayed" once a replay of the same conversations
+// confirmed the cause, then the run's state, or whether the change has held
+// and when the numbers are from, as small text. The row is a link, so
 // nothing here has a tooltip of its own: the visible text is its name.
-function RowEnd({ row }) {
+function RowEnd({ row, replayed = false }) {
   const chip = rowChip(row);
   const badge = runBadge(row);
   const truth = badge ? null : truthNote(row);
@@ -304,6 +317,14 @@ function RowEnd({ row }) {
           dot={false}
           label={chip}
           data-testid="why-row-confidence"
+        />
+      )}
+      {replayed && (
+        <StatusBadge
+          status="resolved"
+          label="Replayed"
+          size="sm"
+          data-testid="why-row-replayed"
         />
       )}
       {badge && (
@@ -341,7 +362,11 @@ function RowEnd({ row }) {
   );
 }
 
-RowEnd.propTypes = { row: PropTypes.object.isRequired };
+RowEnd.propTypes = {
+  row: PropTypes.object.isRequired,
+  /** A replay confirmed the cause (the snapshot's `replay_confirmed`). */
+  replayed: PropTypes.bool,
+};
 
 // A run still working, or failed: a row, with its state at the end.
 function ExplanationRow({ row, observeId }) {
@@ -717,7 +742,10 @@ const ExplanationCard = React.memo(function ExplanationCard({
               />
             </Stack>
           )}
-          <RowEnd row={row} />
+          <RowEnd
+            row={row}
+            replayed={snapshot?.result?.replay_confirmed === true}
+          />
         </Stack>
       </Box>
     </Box>
@@ -731,10 +759,21 @@ ExplanationCard.propTypes = {
   group: PropTypes.string,
 };
 
-// A change no explanation names, as a muted mini-card: its lane's icon, its
-// name and its day, with the lane and where it was read in the tooltip.
-function UnexplainedCard({ change }) {
-  const tip = [change.laneLabel, change.origin].filter(Boolean).join(" · ");
+// The tooltip's last words for a change explanations ruled out.
+const NO_EFFECT_NOTE = "No measurable effect on the numbers explained";
+
+// A change no explanation names, or one they ruled out, as a muted
+// mini-card: its lane's icon, its name and its day, with the lane, where it
+// was read and, for a change ruled out, that it had no effect, in the
+// tooltip.
+function UnexplainedCard({
+  change,
+  note = "",
+  testId = "why-unexplained-card",
+}) {
+  const tip = [change.laneLabel, change.origin, note]
+    .filter(Boolean)
+    .join(" · ");
   const card = (
     <Stack
       component="li"
@@ -742,7 +781,7 @@ function UnexplainedCard({ change }) {
       alignItems="center"
       gap={0.75}
       tabIndex={tip ? 0 : undefined}
-      data-testid="why-unexplained-card"
+      data-testid={testId}
       sx={{
         listStyle: "none",
         minWidth: 0,
@@ -790,7 +829,11 @@ function UnexplainedCard({ change }) {
   );
 }
 
-UnexplainedCard.propTypes = { change: PropTypes.object.isRequired };
+UnexplainedCard.propTypes = {
+  change: PropTypes.object.isRequired,
+  note: PropTypes.string,
+  testId: PropTypes.string,
+};
 
 const GRID = {
   display: "grid",
@@ -809,9 +852,11 @@ function Group({ group, count, children }) {
       component="span"
       sx={{ display: "inline-flex", alignItems: "baseline", gap: 1 }}
     >
-      <span id={id} role="heading" aria-level={3}>
-        {GROUP_TITLE[group]}
-      </span>
+      <Tooltip title={GROUP_TIP[group] ?? ""} describeChild>
+        <span id={id} role="heading" aria-level={3}>
+          {GROUP_TITLE[group]}
+        </span>
+      </Tooltip>
       <Typography
         component="span"
         variant="s3"
@@ -840,200 +885,22 @@ Group.propTypes = {
   children: PropTypes.node,
 };
 
-// One change in "All changes": its lane's icon, its name, its day, then its
-// lane and role. A change an explanation names opens it.
-function AllChangesRow({ change, observeId, onOpen, linkState = null }) {
-  const role = [change.laneLabel, change.role].filter(Boolean).join(" · ");
-  const linked = Boolean(change.explanationId);
-  return (
-    <Box component="li" sx={{ listStyle: "none" }}>
-      <Box
-        {...(linked
-          ? {
-              component: RouterLink,
-              state: linkState?.(change.explanationId) ?? WEEKLY_ORIGIN,
-              to: paths.dashboard.insightsHub.why(
-                observeId,
-                change.explanationId,
-              ),
-              onClick: onOpen,
-            }
-          : {})}
-        data-testid="why-all-changes-row"
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-          px: 1,
-          py: 0.75,
-          mx: -1,
-          borderRadius: 1,
-          color: "text.primary",
-          textDecoration: "none",
-          ...(linked && {
-            "&:hover": { bgcolor: "action.hover" },
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: "border.focus",
-            },
-          }),
-        }}
-      >
-        <Iconify
-          icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
-          width={14}
-          sx={{ flexShrink: 0, color: "text.secondary" }}
-        />
-        <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
-          {change.label}
-        </Typography>
-        {change.day && (
-          <Typography
-            variant="s3"
-            noWrap
-            sx={{
-              flexShrink: 0,
-              color: "text.tertiary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {change.day}
-          </Typography>
-        )}
-        {role && (
-          <Typography
-            variant="s3"
-            noWrap
-            data-testid="why-all-changes-role"
-            sx={{
-              ml: "auto",
-              flexShrink: 0,
-              color: change.lead ? "text.primary" : "text.tertiary",
-              fontWeight: change.lead ? 500 : 400,
-            }}
-          >
-            {role}
-          </Typography>
-        )}
-      </Box>
-    </Box>
-  );
-}
-
-AllChangesRow.propTypes = {
-  change: PropTypes.object.isRequired,
-  observeId: PropTypes.string,
-  onOpen: PropTypes.func,
-  /** The link state for an explanation's id. */
-  linkState: PropTypes.func,
-};
-
-/**
- * "All changes": every change of the last two weeks in a popover, each with
- * its lane, its day and the role the explanation that names it gave it. A
- * named change opens that explanation. Its title names its span ("Last 14
- * days"), so it is not read as the week or as a card's days, and the days
- * it covers sit under it. Open while `anchorEl` is set.
- */
-function AllChanges({
-  changes,
-  range,
-  observeId,
-  anchorEl,
-  onClose,
-  linkState = null,
-}) {
-  const titleId = useId();
-  const days = windowText(range);
-  return (
-    <Popover
-      open={Boolean(anchorEl)}
-      anchorEl={anchorEl}
-      onClose={onClose}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      transformOrigin={{ vertical: "top", horizontal: "right" }}
-      slotProps={{
-        paper: {
-          role: "dialog",
-          "aria-labelledby": titleId,
-          sx: { width: 340, p: 1.5 },
-        },
-      }}
-    >
-      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 1 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography id={titleId} variant="m3" component="div" noWrap>
-            {`All changes · Last ${ALL_CHANGES_DAYS} days`}
-          </Typography>
-          {days && (
-            <Typography
-              variant="s3"
-              component="div"
-              data-testid="why-all-changes-days"
-              sx={{
-                color: "text.tertiary",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {days}
-            </Typography>
-          )}
-        </Box>
-        <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} />
-        </IconButton>
-      </Stack>
-      <Box
-        component="ul"
-        sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}
-      >
-        {changes.map((change) => (
-          <AllChangesRow
-            key={change.id}
-            change={change}
-            observeId={observeId}
-            onOpen={onClose}
-            linkState={linkState}
-          />
-        ))}
-      </Box>
-    </Popover>
-  );
-}
-
-AllChanges.propTypes = {
-  changes: PropTypes.array.isRequired,
-  range: PropTypes.object,
-  observeId: PropTypes.string,
-  anchorEl: PropTypes.object,
-  onClose: PropTypes.func.isRequired,
-  linkState: PropTypes.func,
-};
-
-// The ⋯ button carries a hairline border, so it reads as a button beside
-// the outlined Add marker. The theme sets the rest.
+// The ⋯ button carries a hairline border, so it reads as a button. The
+// theme sets the rest.
 const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
 
 /**
  * The header's "⋯": "All changes (N)", once the last two weeks' changes are
- * read and there are some, which opens them in a popover, then "Explain a
- * number" when `onExplain` is given, which starts a new explanation. A
- * Viewer can read explanations but not start one, so for them that item is
- * disabled and says why. Nothing with neither.
+ * read and there are some, which opens them in a popover (`onAllChanges`,
+ * with the ⋯ button as its anchor), then "Explain a number" when
+ * `onExplain` is given, which starts a new explanation, then "Mark a
+ * change", as the design's menu has it. A Viewer can read explanations but
+ * not start one, so for them that item is disabled and says why.
  */
-function MoreMenu({
-  changes,
-  range,
-  observeId,
-  onExplain = null,
-  linkState = null,
-}) {
+function MoreMenu({ changes, onAllChanges, onExplain = null, onMark }) {
   const canRun = useCanStartRuns();
   const [menuAnchor, setMenuAnchor] = useState(null);
-  // All changes opens from the ⋯ button, which outlives the closed menu.
-  const [allAnchor, setAllAnchor] = useState(null);
   const listed = Array.isArray(changes) && changes.length > 0;
-  if (!listed && !onExplain) return null;
   return (
     <>
       <IconButton
@@ -1059,7 +926,9 @@ function MoreMenu({
             aria-haspopup="dialog"
             data-testid="why-all-changes"
             onClick={() => {
-              setAllAnchor(menuAnchor);
+              // All changes opens from the ⋯ button, which outlives the
+              // closed menu.
+              onAllChanges(menuAnchor);
               setMenuAnchor(null);
             }}
           >
@@ -1091,32 +960,40 @@ function MoreMenu({
             />
           </MenuItem>
         )}
+        <MenuItem
+          data-testid="why-add-marker"
+          onClick={() => {
+            setMenuAnchor(null);
+            onMark();
+          }}
+        >
+          <ListItemIcon>
+            <Iconify icon={LANE_ICON.agent} width={16} />
+          </ListItemIcon>
+          Mark a change
+        </MenuItem>
       </Menu>
-      {listed && (
-        <AllChanges
-          changes={changes}
-          range={range}
-          observeId={observeId}
-          anchorEl={allAnchor}
-          onClose={() => setAllAnchor(null)}
-          linkState={linkState}
-        />
-      )}
     </>
   );
 }
 
 MoreMenu.propTypes = {
   changes: PropTypes.array,
-  range: PropTypes.object,
-  observeId: PropTypes.string,
+  /** Opens All changes on the given anchor. */
+  onAllChanges: PropTypes.func.isRequired,
   onExplain: PropTypes.func,
-  linkState: PropTypes.func,
+  /** Opens the Mark a change drawer. */
+  onMark: PropTypes.func.isRequired,
 };
 
-function NoChanges({ title = NO_CHANGES, action }) {
+function NoChanges({ title = NO_CHANGES, description = null, action }) {
   return (
-    <EmptyState icon="solar:chart-2-linear" title={title} action={action} />
+    <EmptyState
+      icon="solar:chart-2-linear"
+      title={title}
+      description={description ?? undefined}
+      action={action}
+    />
   );
 }
 
@@ -1140,7 +1017,11 @@ function StaleNote({ onRetry }) {
 
 StaleNote.propTypes = { onRetry: PropTypes.func.isRequired };
 
-NoChanges.propTypes = { title: PropTypes.string, action: PropTypes.node };
+NoChanges.propTypes = {
+  title: PropTypes.string,
+  description: PropTypes.string,
+  action: PropTypes.node,
+};
 
 // The server lists only the newest LIST_CAP, with no further pages, so a
 // full list says older ones may be left out.
@@ -1168,6 +1049,10 @@ export default function WhyListPage() {
   // The release marker drawer: null until first opened, so it is mounted
   // only once asked for, then kept for its closing slide.
   const [marking, setMarking] = useState(null);
+  // All changes, open on `{ el, align }`: the count or the ⋯ button.
+  const [allOpen, setAllOpen] = useState(null);
+  // The hub page above holds the project it checked.
+  const workspace = useOutletContext();
   const { currentWorkspaceId } = useWorkspace();
   const canCreate = useCanStartRuns();
   const fromTemplate = searchParams.get("new") === "1";
@@ -1188,7 +1073,10 @@ export default function WhyListPage() {
   if (!flag.enabled) return <Navigate to="/404" replace />;
 
   const week = changeWindow();
-  const line = countLine(weekCount, week);
+  // The week's count until the two weeks' changes are read; then the
+  // design's line, its count opening those changes.
+  let line = countLine(weekCount, week);
+  const projectName = workspace?.project?.name;
   const open = () => setSaving(true);
   const dialog = (
     <WhySaveDialog
@@ -1213,19 +1101,6 @@ export default function WhyListPage() {
         workspaceId={currentWorkspaceId ?? undefined}
       />
     );
-  // How to record a release, so the next change in the Agent lane is named.
-  const addMarker = (
-    <Button
-      variant="outlined"
-      color="inherit"
-      size="small"
-      startIcon={<Iconify icon={LANE_ICON.agent} width={16} />}
-      onClick={() => setMarking(true)}
-      data-testid="why-add-marker"
-    >
-      Add marker
-    </Button>
-  );
   const frame = (content, { action = null, withLine = true } = {}) => (
     <Frame observeId={observeId} line={withLine ? line : ""} action={action}>
       {content}
@@ -1237,10 +1112,12 @@ export default function WhyListPage() {
     <ContentSkeleton variant="page" label="Loading change explanations" />
   );
   const retry = () => query.refetch();
-  // In an empty state the empty block's button is the primary.
+  // In an empty state the empty block's button is the primary. With no
+  // changes at all, it names the project and where changes come from.
   const emptyState = (title) => (
     <NoChanges
-      title={title}
+      title={title === NO_CHANGES ? noChangesTitle(projectName) : title}
+      description={title === NO_CHANGES ? CHANGES_COME_FROM : null}
       action={<SaveButton onClick={open} label="Explain a number" />}
     />
   );
@@ -1293,8 +1170,13 @@ export default function WhyListPage() {
     complete && snapshots.list.length > 0
       ? weekChanges.map((event) => changeRow(event, roles, true))
       : [];
-  // The header's actions: ⋯ (All changes, then Explain a number unless the
-  // empty state offers it), and Add marker.
+  // The week's changes the explanations checked and ruled out.
+  const noEffect =
+    complete && recent.events
+      ? noEffectChanges(recent.events, roles, week.start).map((event) =>
+          changeRow(event, roles, true),
+        )
+      : [];
   // A change's explanation opens as its card does, named while it loads.
   const linkState = (explanationId) => {
     const id = String(explanationId);
@@ -1302,23 +1184,64 @@ export default function WhyListPage() {
     const saved = snapshots.byId.get(id) ?? row;
     return saved ? weeklyState(saved) : WEEKLY_ORIGIN;
   };
+  if (changes) {
+    const parts = changesLine(
+      recent.events,
+      recent.range,
+      movedCount(recent.events, roles, complete),
+    );
+    line = (
+      <>
+        {changes.length > 0 ? (
+          <Link
+            component="button"
+            type="button"
+            variant="s1"
+            aria-haspopup="dialog"
+            data-testid="why-list-count-link"
+            onClick={(event) =>
+              setAllOpen({ el: event.currentTarget, align: "left" })
+            }
+            sx={{ verticalAlign: "baseline" }}
+          >
+            {parts.count}
+          </Link>
+        ) : (
+          parts.count
+        )}
+        {parts.tail}
+      </>
+    );
+  }
+  const allChanges = changes && changes.length > 0 && (
+    <AllChangesPopover
+      changes={changes}
+      range={recent.range}
+      observeId={observeId}
+      anchorEl={allOpen?.el ?? null}
+      align={allOpen?.align ?? "right"}
+      onClose={() => setAllOpen(null)}
+      linkState={linkState}
+    />
+  );
+  // The header's ⋯: All changes, then Explain a number unless the empty
+  // state offers it, then Mark a change.
   const actions = ({ explain = true } = {}) => (
-    <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
-      <MoreMenu
-        changes={changes}
-        range={recent.range}
-        observeId={observeId}
-        onExplain={explain ? open : null}
-        linkState={linkState}
-      />
-      {addMarker}
-    </Stack>
+    <MoreMenu
+      changes={changes}
+      onAllChanges={(el) => setAllOpen({ el, align: "right" })}
+      onExplain={explain ? open : null}
+      onMark={() => setMarking(true)}
+    />
   );
 
   const stale = query.isError ? <StaleNote onRetry={retry} /> : null;
   const groups = groupExplanations(query.data, week.start, snapshots.byId);
-  const sizeOf = (group) =>
-    group === GROUP.UNEXPLAINED ? unnamed.length : groups[group].length;
+  const sizeOf = (group) => {
+    if (group === GROUP.UNEXPLAINED) return unnamed.length;
+    if (group === GROUP.NO_EFFECT) return noEffect.length;
+    return groups[group].length;
+  };
   const shown = GROUP_ORDER.filter((group) => sizeOf(group) > 0);
   if (shown.length === 0) {
     // "No changes" only when the week's changes were read and there were
@@ -1328,13 +1251,15 @@ export default function WhyListPage() {
       <>
         {stale}
         {emptyState(quiet ? NO_CHANGES : NOTHING_SAVED)}
+        {allChanges}
       </>,
       { action: actions({ explain: false }) },
     );
   }
 
   const listOf = (group) => {
-    if (group === GROUP.UNEXPLAINED) {
+    if (group === GROUP.UNEXPLAINED || group === GROUP.NO_EFFECT) {
+      const ruledOut = group === GROUP.NO_EFFECT;
       return (
         <Box
           component="ul"
@@ -1345,8 +1270,15 @@ export default function WhyListPage() {
             gap: 1.5,
           }}
         >
-          {unnamed.map((change) => (
-            <UnexplainedCard key={change.id} change={change} />
+          {(ruledOut ? noEffect : unnamed).map((change) => (
+            <UnexplainedCard
+              key={change.id}
+              change={change}
+              {...(ruledOut && {
+                note: NO_EFFECT_NOTE,
+                testId: "why-no-effect-card",
+              })}
+            />
           ))}
         </Box>
       );
@@ -1388,6 +1320,7 @@ export default function WhyListPage() {
           {listOf(group)}
         </Group>
       ))}
+      {allChanges}
     </>,
     { action: actions() },
   );

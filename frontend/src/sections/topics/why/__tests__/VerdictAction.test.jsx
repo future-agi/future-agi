@@ -204,3 +204,48 @@ describe("Restore", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+describe("Open the new kind of request", () => {
+  const TOPIC_ACTION = {
+    id: ACTION.OPEN_TOPIC,
+    label: "Open Cancel subscription",
+    tip: "Opens the topic in Topics, where its fix plan is",
+    topic: { lens: "want", topicId: "t9" },
+  };
+  const renderTopic = (projectId) =>
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={["/why"]}>
+          <Routes>
+            <Route
+              path="/why"
+              element={
+                <VerdictAction action={TOPIC_ACTION} projectId={projectId} />
+              }
+            />
+            <Route
+              path="/dashboard/insights/:id/topics/:lens/:topic"
+              element={<div>topic page</div>}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+  it("opens its topic in Topics", () => {
+    renderTopic("p1");
+    const link = screen.getByRole("link", { name: "Open Cancel subscription" });
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics/want/t9",
+    );
+    expect(link).toHaveAttribute("data-action", ACTION.OPEN_TOPIC);
+    fireEvent.click(link);
+    expect(screen.getByText("topic page")).toBeInTheDocument();
+  });
+
+  it("shows nothing without the project", () => {
+    renderTopic(null);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});

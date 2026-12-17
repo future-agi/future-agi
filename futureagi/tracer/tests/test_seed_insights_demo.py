@@ -498,6 +498,53 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
 
 
+def test_a_topic_whose_rate_held_reads_as_normal_ups_and_downs(organization, workspace):
+    _run(organization, workspace, scale=STORY_SCALE)
+    project = _project(organization, workspace)
+    release = WhyExplanation.no_workspace_objects.get(
+        pk=seed.explanation_id(project.id)
+    )
+    steady = WhyExplanation.no_workspace_objects.get(
+        pk=seed.steady_explanation_id(project.id)
+    )
+    assert steady.status == "completed"
+    metric = steady.request["metric"]
+    assert metric["type"] == "topic_measure"
+    assert metric["id"] == "resolution_rate"
+    assert metric["lens"] == "want"
+    # Not the release's topic, nor any topic whose rates the story moves.
+    moved = {
+        str(seed.seed_id(project.id, "topic", "want", topic.key))
+        for topic in seed.SUPPORT.want
+        if topic.prev_rates is not None
+    }
+    assert metric["topic_id"] != release.request["metric"]["topic_id"]
+    assert metric["topic_id"] not in moved
+
+    result = steady.result
+    # The explainer's own change-point test found no break in its days.
+    assert result["change"]["is_noise"] is True
+    assert result["change"]["onset"] is None
+    assert result["family"] == explain.NOISE
+    assert result["verdict"]["kind"] == explain.NOISE
+    assert result["verdict"]["headline"] in (
+        "Not a real change",
+        "Not a lasting change",
+    )
+    assert "normal" in result["verdict"]["sentence"]
+    assert result["cause_event_id"] is None
+    assert result["waterfall"] == []
+    assert result["series"]["unit"] == "%"
+    points = result["series"]["points"]
+    assert len(points) == seed.DAYS
+    assert all(0 <= point["value"] <= 100 and point["n"] > 0 for point in points)
+    # The same changes as the release's explanation, none of them a cause.
+    assert [e["id"] for e in result["events"]] == [
+        e["id"] for e in release.result["events"]
+    ]
+    assert all(row["state"] != explain.CAUSE for row in result["sources"])
+
+
 def test_coding_and_voice_projects_read_as_traces(organization, workspace):
     from tracer.services.topics import analytics
 
@@ -562,7 +609,8 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     assert counts["projects"] == 3
     assert counts["configs"] == 3
     assert counts["markers"] == 2
-    assert counts["explanations"] == 1
+    # The release topic's drop, and a topic whose rate held.
+    assert counts["explanations"] == 2
     assert counts["runs"] == 1
     assert counts["prompt_versions"] == 2
     assert counts["facts"] > 0 and counts["units"] > 0

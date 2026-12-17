@@ -6,6 +6,7 @@ import {
   PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
 } from "src/config/runtime_limits";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { paths } from "src/routes/paths";
 const WHY_SEED_SOURCE = "Change explanation";
 
 // The saved change explanation the explainer page shows, and the pure
@@ -350,6 +351,76 @@ export function shownChecks(result) {
       (isText(check.label) || isText(check.text)) &&
       !UNRUN_CHECKS.has(check.state),
   );
+}
+
+// The check the server names when it re-scores old sessions instead.
+const RESCORED_CHECK = "Re-scored old sessions";
+
+// A check's name in the ⓘ, which no first-time reader can take for a
+// control: "Timing fits", "Same-day check", "Re-scored old sessions",
+// "Replay agrees" or "Replay not run".
+function checkName(check) {
+  if (check.id === "timing") return "Timing fits";
+  if (check.id === "same_days") {
+    return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
+  }
+  if (check.id === "replay") {
+    if (check.state === "pass") return "Replay agrees";
+    if (check.state === "fail") return "Replay disagrees";
+    return "Replay not run";
+  }
+  return isText(check.label) ? check.label : "";
+}
+
+/**
+ * The check rows the headline's ⓘ lists, each with its mark: `[{ id,
+ * label, state, text }]`, `state` "pass", "fail" or "not_run" (an empty
+ * circle). Checks that could not apply or are not available are left out,
+ * and so is the timing row for normal ups and downs, which have no start.
+ */
+export function howChecks(result) {
+  const kind = result?.verdict?.kind;
+  return shownChecks(result)
+    .filter((check) => !(kind === "noise" && check.id === "timing"))
+    .map((check) => ({
+      id: check.id,
+      label: checkName(check),
+      state: ["pass", "fail"].includes(check.state) ? check.state : "not_run",
+      text: isText(check.text) ? check.text : "",
+    }));
+}
+
+/**
+ * The ⓘ's last line: how much the run read. "7 sources checked · 11
+ * changes in 14 days · 3 near when it started." Sources are the lanes that
+ * were connected; the changes are the snapshot's, over the request's
+ * window; those near the start fit by timing. Normal ups and downs have no
+ * start, so they leave that out. "" when the snapshot has no lanes.
+ */
+export function checkedFooter(explanation) {
+  const result = explanation?.result;
+  if (!Array.isArray(result?.sources) || !result.sources.length) return "";
+  const isRead = (source) => source.state !== STATE.NOT_CONNECTED;
+  const read = stripSources(result).filter(isRead).length;
+  const events = Array.isArray(result?.events) ? result.events.length : 0;
+  const range = explanation?.request?.window ?? {};
+  const start = timeOf(range.start);
+  const end = timeOf(range.end);
+  const days =
+    start !== null && end !== null && end > start
+      ? Math.round((end - start) / (24 * HOUR_MS))
+      : null;
+  const plural = (n) => (n === 1 ? "" : "s");
+  const span = days ? ` in ${days} day${plural(days)}` : "";
+  const parts = [
+    `${read} source${plural(read)} checked`,
+    `${events} change${plural(events)}${span}`,
+  ];
+  if (result?.verdict?.kind !== "noise" && changeOf(result)) {
+    const near = timingFits(result, range.bucket).length;
+    parts.push(`${near} near when it started`);
+  }
+  return `${parts.join(" · ")}.`;
 }
 
 /** The change that leads: the cause, or else the largest measured part. */
@@ -769,6 +840,20 @@ export function fitLine(points) {
   return { a: my - b * mx, b };
 }
 
+// The dose chart says the number follows the rollout only when the fitted
+// line holds at least this share of the days' spread (its R²).
+const FOLLOWS_FIT = 0.8;
+
+/** The share of the points' spread the line y = a + b·x holds (R²). */
+export function fitShare(points, a, b) {
+  if (points.length < 2) return 0;
+  const mean = points.reduce((sum, p) => sum + p.y, 0) / points.length;
+  const total = points.reduce((sum, p) => sum + (p.y - mean) ** 2, 0);
+  if (!(total > 0)) return 0;
+  const left = points.reduce((sum, p) => sum + (p.y - (a + b * p.x)) ** 2, 0);
+  return 1 - left / total;
+}
+
 const TICK_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100];
 
 /**
@@ -829,9 +914,18 @@ export function doseModel(
       : Math.max(digits, Math.min(leadDigits(perTen), SLOPE_MAX_DIGITS)),
   );
   const amount = unit === "%" ? `${part} points` : part;
+  // The design's words, "Drop follows rollout", only where the days sit
+  // close to the fitted line; else the line is named as a fit.
+  const follows = sign !== 0 && fitShare(points, a, b) >= FOLLOWS_FIT;
   let title = "Flat fitted line";
-  if (sign < 0) title = "Fitted line falls";
-  else if (sign > 0) title = "Fitted line rises";
+  if (sign < 0) title = follows ? "Drop follows rollout" : "Fitted line falls";
+  else if (sign > 0) {
+    title = follows ? "Rise follows rollout" : "Fitted line rises";
+  }
+  // The change by its short name, as the design writes it: "v2.4".
+  const name = isText(event?.label)
+    ? event.label.trim().replace(/^Prompt\s+/i, "")
+    : "";
   const before = model?.columns?.find((column) => column.key === "before");
   const rest = model?.columns?.find((column) => column.kind === "rest");
   const own = model?.columns?.find(
@@ -847,7 +941,9 @@ export function doseModel(
       : null;
   return {
     title,
-    slopeText: `${amount} per 10% more`,
+    slopeText: name
+      ? `Each 10% on ${name} · ${amount}`
+      : `Each 10% more · ${amount}`,
     sign,
     points,
     a,
@@ -1111,17 +1207,99 @@ const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
 const SHARE_VERDICTS = new Set(["cause", "partial"]);
 const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 
+// The server's headline for normal ups and downs, which the page words as
+// the design does.
+const NOISE_HEADLINE = "Not a real change";
+const INSIDE_RANGE = "Inside the normal range";
+const NOT_SURE = "Not sure yet";
+// A change new kinds of requests caused, as the headline names it.
+const NEW_REQUEST = "New request: ";
+
+// A change fits by timing when it lands at most this long before the onset
+// (the backend's FIT_BEFORE), or inside the onset's own bucket.
+const FIT_BEFORE_MS = 3 * 24 * HOUR_MS;
+
+/**
+ * The changes in the snapshot that fit by timing: those that landed at most
+ * three days before the onset, or inside the onset's own hour (or day, for
+ * a daily `bucket`), as the run reads them.
+ */
+export function timingFits(result, bucket = null) {
+  const onset = timeOf(result?.change?.onset?.t);
+  if (onset === null) return [];
+  const step = bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  const end = Math.floor(onset / step) * step + step;
+  const events = Array.isArray(result?.events) ? result.events : [];
+  return events.filter((event) => {
+    const at = timeOf(event?.at);
+    return at !== null && at >= onset - FIT_BEFORE_MS && at < end;
+  });
+}
+
+// The whole change for changes that landed together: "−31 points" for a
+// rate, else as a share of the level before ("+22%").
+function togetherAmount(result) {
+  const change = changeOf(result);
+  if (!change) return "";
+  const unit = unitOf(result);
+  if (unit === "%") {
+    const sign = change.delta < 0 ? "−" : "+";
+    return `${sign}${formatAmount(change.delta, unit)}`;
+  }
+  if (!isNumber(change.before) || change.before === 0) return "";
+  return formatPercentChange(change.delta / Math.abs(change.before));
+}
+
+// The headline of a verdict that names no single cause, as the design
+// words it, or null to keep the server's.
+function designHeadline(result, text, bucket) {
+  const kind = result?.verdict?.kind;
+  // Only a run that read a normal range can say the number sits inside it.
+  const band = result?.change?.normal_band;
+  if (
+    kind === "noise" &&
+    text === NOISE_HEADLINE &&
+    isNumber(band?.lo) &&
+    isNumber(band?.hi)
+  ) {
+    return INSIDE_RANGE;
+  }
+  if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
+    // Changes that fit by timing only: no same-days comparison read them.
+    const unread = (event) => !comparisonFor(result, event?.id);
+    const n = timingFits(result, bucket).filter(unread).length;
+    if (!n) return null;
+    return `${NOT_SURE} · ${n} change${n === 1 ? " fits" : "s fit"} by timing`;
+  }
+  if (kind === "overlap") {
+    const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+    const joint = steps.find((step) => step?.kind === "joint");
+    const amount = togetherAmount(result);
+    if (!isText(joint?.label) || !amount) return null;
+    return `${joint.label.trim()} · ${amount} together`;
+  }
+  return null;
+}
+
 /**
  * The headline as the page shows it: `{ text, points }`. A cause or part
  * causes read as their share of the change, "Prompt v2.4 · explains 97%",
- * and their points ("30 of 31 points") move to the ⓘ. Any other headline
- * shows as the server wrote it, and a missing one as "No verdict" (a
- * completed snapshot is final, so it is not "yet").
+ * and their points ("30 of 31 points") move to the ⓘ; one new kinds of
+ * requests caused starts "New request: ". Normal ups and downs read
+ * "Inside the normal range"; "Not sure yet" counts the changes that fit by
+ * timing ("Not sure yet · 2 changes fit by timing"); changes that landed
+ * together are named with the change they made together ("Prompt v5.1 +
+ * Long-run routing · +22% together"). Any other headline shows as the
+ * server wrote it, and a missing one as "No verdict" (a completed snapshot
+ * is final, so it is not "yet"). `bucket` is the request's ("hour" or
+ * "day"), for which changes fit by timing.
  */
-export function headlineOf(result) {
+export function headlineOf(result, bucket = null) {
   const verdict = result?.verdict;
   if (!isText(verdict?.headline)) return { text: "No verdict", points: null };
   const text = verdict.headline.trim();
+  const worded = designHeadline(result, text, bucket);
+  if (worded) return { text: worded, points: null };
   const match = SHARE_VERDICTS.has(verdict.kind)
     ? POINTS_TAIL.exec(text)
     : null;
@@ -1132,8 +1310,9 @@ export function headlineOf(result) {
     return { text, points: null };
   }
   const share = Math.min(100, Math.round((part / whole) * 100));
+  const prefix = result?.family === "users" ? NEW_REQUEST : "";
   return {
-    text: `${match[1]} · explains ${share}%`,
+    text: `${prefix}${match[1]} · explains ${share}%`,
     points: `${match[2]} of ${match[3]} points`,
   };
 }
@@ -1183,27 +1362,51 @@ export function snapshotNotes(explanation) {
   return notes;
 }
 
-const NOISE_TIP =
-  "How often normal ups and downs alone would make a gap this big.";
-const RANGE_TIP = "Where the real gap most likely sits, 95 times in 100.";
-const BAND_TIP = "Where this number sits on ordinary days.";
+// Each tile's ⓘ names the method the run used, then what the number means.
+// The same-days pair test: the gap between sessions with and without the
+// change on the same days, against both groups' 95% ranges.
+const PAIR_TIP =
+  "Pair test: sessions with and without the change on the same days. How often chance alone would make a gap this big.";
+const PAIR_RANGE_TIP =
+  "From both groups' 95% ranges: where the real gap most likely sits, 95 times in 100.";
+// Normal ups and downs: the last point against the normal range.
+const BAND_ODDS_TIP =
+  "Day-to-day wobble: how far the last point sits from the middle of its normal range, and how often ordinary days land that far.";
+const BAND_TIP = {
+  same_weekday_4w:
+    "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
+  before_change:
+    "Day-to-day wobble: every point before it, ± 2 standard deviations.",
+};
+const BAND_TIP_ANY = "Where this number sits on ordinary days.";
+// Changes that landed together have no groups to pair, so the move itself
+// is tested against the ups and downs before it.
+const STEP_TIP =
+  "Step test: the move against the day-to-day wobble before it. How often normal ups and downs alone would make a step this big.";
 
 /**
  * The two "how sure" tiles from `result.odds`: the chance of noise, and the
- * likely range of the gap (or, with no change, the normal range). No odds,
- * no tiles: nothing is shown that the run did not measure.
+ * likely range of the gap (or, with no change, the normal range). Each
+ * tile's tooltip names the method behind it: the pair test on the same
+ * days, the step test against the wobble before, or the normal range. No
+ * odds, no tiles: nothing is shown that the run did not measure.
  */
 export function oddsTiles(result) {
   const odds = result?.odds;
   if (!odds || typeof odds !== "object") return [];
   const unit = unitOf(result);
+  const band = isNumber(odds.lo) && isNumber(odds.hi);
   const tiles = [];
   if (isText(odds.bucket)) {
+    // Changes that landed together have no pair: the step itself is tested.
+    let tooltip = PAIR_TIP;
+    if (band) tooltip = BAND_ODDS_TIP;
+    else if (result?.verdict?.kind === "overlap") tooltip = STEP_TIP;
     tiles.push({
       key: "noise",
       value: odds.bucket,
       label: "Chance of noise",
-      tooltip: NOISE_TIP,
+      tooltip,
     });
   }
   if (isNumber(odds.range)) {
@@ -1211,14 +1414,15 @@ export function oddsTiles(result) {
       key: "range",
       value: `±${formatAmount(odds.range, unit)}`,
       label: "Likely range",
-      tooltip: RANGE_TIP,
+      tooltip: PAIR_RANGE_TIP,
     });
-  } else if (isNumber(odds.lo) && isNumber(odds.hi)) {
+  } else if (band) {
+    const method = result?.change?.normal_band?.method;
     tiles.push({
       key: "range",
       value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
       label: "Normal range",
-      tooltip: BAND_TIP,
+      tooltip: BAND_TIP[method] ?? BAND_TIP_ANY,
     });
   }
   return tiles;
@@ -1946,6 +2150,30 @@ export function httpLink(value) {
   }
 }
 
+// The marker metadata a release names its tool list's changes in, each a
+// comma-separated list of tool names: `tools_added` and `tools_removed`.
+const TOOLS_ADDED = "tools_added";
+const TOOLS_REMOVED = "tools_removed";
+const TOOL_KEYS = [TOOLS_ADDED, TOOLS_REMOVED];
+const MAX_TOOLS = 10;
+
+/**
+ * The tools a release added and removed, as its marker's metadata names
+ * them (`tools_added`, `tools_removed`: "code_search, web_fetch"): `{ added,
+ * removed }`, each at most MAX_TOOLS names, each once. Empty lists for any
+ * other change or a release that names none.
+ */
+export function releaseTools(event) {
+  const metadata = event?.kind === "agent" ? event.metadata : null;
+  const names = (key) => {
+    const value = isRow(metadata) ? metadata[key] : null;
+    if (!isText(value)) return [];
+    const listed = value.split(",").map((name) => name.trim());
+    return [...new Set(listed.filter(Boolean))].slice(0, MAX_TOOLS);
+  };
+  return { added: names(TOOLS_ADDED), removed: names(TOOLS_REMOVED) };
+}
+
 /**
  * A release's notes from its marker's `metadata`, `{ key, name, text,
  * href }`: at most ten string values, each shown as text. Only the `url`
@@ -1955,7 +2183,7 @@ export function releaseNotes(event) {
   const metadata = event?.kind === "agent" ? event.metadata : null;
   if (!isRow(metadata) || Array.isArray(metadata)) return [];
   return Object.entries(metadata)
-    .filter(([, value]) => isText(value))
+    .filter(([name, value]) => isText(value) && !TOOL_KEYS.includes(name))
     .slice(0, MAX_NOTES)
     .map(([name, value]) => ({
       key: name,
@@ -2014,6 +2242,8 @@ export function causeRows(
         label: column.label,
         lanes: column.lanes,
         eventId,
+        // Every change the row stands for, so a strip chip can find it.
+        eventIds: column.eventIds,
         at: landed.at,
         until: landed.until,
         shown: column.shown,
@@ -2025,6 +2255,7 @@ export function causeRows(
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
+        tools: single ? releaseTools(event) : { added: [], removed: [] },
         dose: single ? doseModel(result, eventId, model, request) : null,
       };
     });
@@ -2568,25 +2799,67 @@ export function versionSplit(result) {
   };
 }
 
-/** The scope in words: "Whole project · Nov 18 – Dec 1". */
+/**
+ * The live topic an explanation is about, as Ask's hand-over takes one:
+ * `{ lens, topicId, name }`, or null for any other number and for a report
+ * sample's topic, which lives in its report run rather than in Topics.
+ */
+export function explainedTopic(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
+  if (!isText(metric.topic_id) || !isText(metric.lens)) return null;
+  return {
+    lens: metric.lens,
+    topicId: metric.topic_id,
+    name: isText(metric.name) ? metric.name.trim() : "",
+  };
+}
+
+/**
+ * The scope in words: "Whole project · Nov 18 – Dec 1", or the topic's
+ * name in its place for a topic ("Refund status · Nov 18 – Dec 1").
+ */
 export function scopeText(explanation) {
-  return ["Whole project", windowLabel(explanation?.request)]
+  const topic = explainedTopic(explanation);
+  return [
+    topic ? topic.name || "This topic" : "Whole project",
+    windowLabel(explanation?.request),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
 
+// The banner Ask shows over a question handed over from an explanation:
+// where it came from, and the way back to it. Null without the ids that
+// make the link.
+function explanationBack(explanation) {
+  const id = explanation?.id;
+  const key = id === undefined || id === null ? "" : String(id);
+  const projectId = explanation?.project_id;
+  if (!isText(key) || !isText(projectId)) return null;
+  return {
+    label: "Back",
+    href: paths.dashboard.insightsHub.why(projectId, key),
+    from: `From the explanation: ${shortQuestionOf(explanation)}`,
+  };
+}
+
 // The seed both hand-offs share: the explanation's scope (the whole
-// project, its window as a custom range), the windows it compares, the
-// split by version, and the page's question without its levels and id, so
-// the page it opens can name the explanation and go back to it.
-function scopeSeed(explanation) {
+// project or its topic, its window as a custom range), the windows it
+// compares, the split by version, the page's question without its levels
+// and id, so the page it opens can name the explanation, and the way back
+// to it. A topic's units are Topics' own (`unit`, sessions unless said).
+function scopeSeed(explanation, { unit = "sessions" } = {}) {
   const windows = changeWindows(explanation);
   const scope = explanation?.request?.scope;
   const id = explanation?.id;
+  const topic = explainedTopic(explanation);
+  const back = explanationBack(explanation);
   return {
-    unit: "traces",
+    unit: topic ? unit : "traces",
     filters: Array.isArray(scope?.filters) ? scope.filters : [],
     ...(windows ? { dateOption: "Custom", window: windows.window } : {}),
+    ...(topic ? { topic } : {}),
     label: scopeText(explanation),
     source: WHY_SEED_SOURCE,
     title: shortQuestionOf(explanation),
@@ -2594,6 +2867,7 @@ function scopeSeed(explanation) {
       id === undefined || id === null || id === "" ? null : String(id),
     windows: windows ? { before: windows.before, after: windows.after } : null,
     split: versionSplit(explanation?.result),
+    ...(back ? { back } : {}),
   };
 }
 
@@ -2607,12 +2881,12 @@ function scopeSeed(explanation) {
  * worse answer carries it as `bad`, so the split can show which side reads
  * worse.
  */
-export function askSeed(explanation, question) {
+export function askSeed(explanation, question, options = {}) {
   const bad = askQuestions(explanation).find(
     (item) => item.question === question,
   )?.bad;
   return {
-    ...scopeSeed(explanation),
+    ...scopeSeed(explanation, options),
     questions: [{ question }],
     ...(bad ? { bad } : {}),
   };
@@ -2724,22 +2998,23 @@ function modelFilter(value) {
  * window alone. The windows and the split ride along; the report reads the
  * scope and the question.
  */
-export function reportSeed(explanation) {
-  const seed = scopeSeed(explanation);
+export function reportSeed(explanation, options = {}) {
+  const seed = scopeSeed(explanation, options);
   const after = seed.windows?.after ?? null;
   const byModel = seed.split?.lane === "model";
   const days = after
     ? windowLabel({ window: { start: after[0], end: after[1] } })
     : windowLabel(explanation?.request);
+  let scope = "Whole project";
+  if (byModel) scope = seed.split.label;
+  else if (seed.topic) scope = seed.topic.name || "This topic";
   return {
     ...seed,
     filters: byModel
       ? [...seed.filters, modelFilter(seed.split.value)]
       : seed.filters,
     ...(after ? { dateOption: "Custom", window: after } : {}),
-    label: [byModel ? seed.split.label : "Whole project", days]
-      .filter(Boolean)
-      .join(" · "),
+    label: [scope, days].filter(Boolean).join(" · "),
     question: reportQuestion(explanation),
   };
 }
@@ -2764,6 +3039,10 @@ export function splitRequest(explanation, projectId, segmentKey) {
     return null;
   }
   if (!isText(metric?.type) || !isText(metric?.id)) return null;
+  // A topic's measure is not a series the split reads: its saved split is
+  // the only one, so "Split by" stays a plain label rather than offer picks
+  // the server refuses.
+  if (metric.type === "topic_measure") return null;
   // A split reads the whole project: an explanation asked inside filters
   // keeps its saved split only, rather than compare traffic it left out.
   if (listOf(explanation?.request?.scope?.filters).length > 0) {
@@ -2842,6 +3121,20 @@ export function splitOptions(metrics) {
     options.push({ key, label: segmentWord(key) });
   });
   return options;
+}
+
+/**
+ * Whether a menu item's `label` matches what was typed in its menu's search
+ * box: every word of `query`, in any order and case. An empty search
+ * matches everything.
+ */
+export function menuMatch(label, query) {
+  const words = String(query ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const text = String(label ?? "").toLowerCase();
+  return words.every((word) => text.includes(word));
 }
 
 // ---------------------------------------------------------------- words
@@ -2969,6 +3262,63 @@ export function explanationRequest(explanation, { markerId = null } = {}) {
     body.marker_id = markerId;
   }
   return body;
+}
+
+// Compare's "Previous 7 days": the last days of the window against as many
+// days before them.
+export const PREVIOUS_DAYS = 7;
+const PREVIOUS_MS = PREVIOUS_DAYS * 24 * HOUR_MS;
+
+/**
+ * A start's body (`body`, the same question with no release) asked as the
+ * last PREVIOUS_DAYS days of its window against the PREVIOUS_DAYS before
+ * them: the window is the two weeks up to its end, and the change is read
+ * across their midpoint (`split_at`), not searched for. Null when the
+ * window has no end.
+ */
+export function previousDaysRequest(body) {
+  const end = timeOf(body?.end);
+  if (end === null) return null;
+  return {
+    ...body,
+    start: new Date(end - 2 * PREVIOUS_MS).toISOString(),
+    split_at: new Date(end - PREVIOUS_MS).toISOString(),
+  };
+}
+
+/**
+ * Whether the explanation compares the last PREVIOUS_DAYS days with the
+ * days before them, as "Previous 7 days" asks: a number other than an Ask
+ * answer read across a time that many days before the window's end.
+ */
+export function comparesPreviousDays(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return false;
+  }
+  const split = timeOf(request.split_at);
+  const end = timeOf(request.window?.end);
+  return split !== null && end !== null && end - split === PREVIOUS_MS;
+}
+
+/**
+ * The days either side for "Previous 7 days", as its menu item and toast
+ * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
+ * explanation's window end; null without one, and for an Ask answer, whose
+ * rows hold only its run's own days.
+ */
+export function previousDaysWindows(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return null;
+  }
+  const end = timeOf(request.window?.end);
+  if (end === null) return null;
+  const split = end - PREVIOUS_MS;
+  return {
+    before: dayRange(split - PREVIOUS_MS, split - 1),
+    after: dayRange(split, end - 1),
+  };
 }
 
 /** The release a saved explanation was compared against, or null. */
@@ -3227,10 +3577,10 @@ export function topicExplanationRequest(
 
 /**
  * What a start from this page passes on to the page it opens: where this
- * page was opened from (`from`, with Observe's `sourceProjectId`) and the
- * filters on there, so its first crumb and "Unfiltered" stay the same; and
- * what the new page is about (`subject`, `{ topic, name, lens }`), which
- * its crumb names while it loads.
+ * page was opened from (`from`, with Observe's `sourceProjectId` or the Ask
+ * page's `back`) and the filters on there, so its first crumb and
+ * "Unfiltered" stay the same; and what the new page is about (`subject`,
+ * `{ topic, name, lens }`), which its crumb names while it loads.
  */
 export function forwardedState(locationState, subject = null) {
   const state = {};
@@ -3238,6 +3588,7 @@ export function forwardedState(locationState, subject = null) {
   if (isText(locationState?.sourceProjectId)) {
     state.sourceProjectId = locationState.sourceProjectId;
   }
+  if (isText(locationState?.back)) state.back = locationState.back;
   if (Array.isArray(locationState?.filters)) {
     state.filters = locationState.filters;
   }
@@ -3264,6 +3615,7 @@ export const BUILT_ACTIONS = Object.freeze([
   ACTION.OPEN_PROMPT,
   ACTION.RESTORE_PROMPT,
   ACTION.ADD_MARKER,
+  ACTION.OPEN_TOPIC,
 ]);
 
 // Verdicts with no measured cause (besides changes that landed together),
@@ -3277,17 +3629,42 @@ const MARK_EXPECTED_ACTION = {
   tip: "",
 };
 const ALERT_ACTION = { id: ACTION.ALERT, label: "Set alert", tip: "" };
-const OPEN_TOPIC_ACTION = {
-  id: ACTION.OPEN_TOPIC,
-  label: "Open topic",
-  tip: "",
-};
-const ADD_MARKER_ACTION = {
-  id: ACTION.ADD_MARKER,
-  label: "Add release marker",
-  tip: "Record a release your traces don't show",
-};
 
+/**
+ * "Open Cancel subscription": the new kind of request that leads, opened in
+ * Topics, when the change names its topic (the traffic lane keeps its
+ * `{ topic_id, lens, name }` as the change's `diff`). Null otherwise.
+ */
+export function openTopicAction(result, eventId = leadEventId(result)) {
+  const event = eventById(result, eventId);
+  const diff = event?.diff;
+  if (event?.kind !== "traffic") return null;
+  if (!isText(diff?.topic_id) || !isText(diff?.lens)) return null;
+  const name = isText(diff.name) ? diff.name.trim() : event.label;
+  return {
+    id: ACTION.OPEN_TOPIC,
+    label: isText(name) ? `Open ${name}` : "Open topic",
+    tip: "Opens the topic in Topics, where its fix plan is",
+    topic: { lens: diff.lens, topicId: diff.topic_id },
+  };
+}
+
+/**
+ * "Open Cancel subscription" when nothing was measured but a new kind of
+ * request fits by timing: the server cannot compare one (it has no group
+ * of runs without it), so it stays a lead "not checked" in the Kinds of
+ * requests row, and its topic is where to look next. Null otherwise.
+ */
+export function timingTopicAction(result) {
+  const rows = Array.isArray(result?.sources) ? result.sources : [];
+  const row = rows.find(
+    (item) =>
+      item?.source === "traffic" &&
+      item?.state === "not_tested" &&
+      isText(item?.event_id),
+  );
+  return row ? openTopicAction(result, row.event_id) : null;
+}
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries
 // its id as `ref`) can be found there. The snapshot does not say which
@@ -3336,22 +3713,186 @@ export function restorePromptAction(result, plan) {
   ) {
     return null;
   }
+  // Where it should land: the level the sessions without the change held
+  // on the same days.
+  const back = restoredLevel(result);
   return {
     id: ACTION.RESTORE_PROMPT,
     label: `Restore ${version}`,
-    tip: `Makes ${version} the default in Prompts`,
+    tip: [
+      `Restore ${version}`,
+      back ? `back near ${back}` : "",
+      `Makes ${version} the default in Prompts`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     plan,
     done: plan.restore.is_default === true,
   };
 }
 
+// The level the sessions without the cause held on the same days, in the
+// number's unit ("91%"), or "" when the snapshot has none.
+function restoredLevel(result) {
+  const without = comparisonFor(result, result?.cause_event_id)?.withoutValue;
+  return isNumber(without) ? formatValue(without, unitOf(result)) : "";
+}
+
+// An eval change's label ends with the version it made the default.
+const EVAL_VERSION_TAIL = /\s+v\d+$/i;
+
+/**
+ * The eval whose scoring can go back to the version before, for a change
+ * in how it is measured that the eval itself caused: `{ name, label }`
+ * ("Tone", "Tone v4"), or null. Only when the change names the eval and
+ * the one version before it, which is what the server reverts to.
+ */
+export function revertEvalOffer(result) {
+  if (result?.family !== "measurement") return null;
+  const event = eventById(result, result?.cause_event_id);
+  const diff = event?.diff;
+  if (
+    event?.kind !== "eval" ||
+    !isText(diff?.config_id) ||
+    !isText(diff?.old_version_id)
+  ) {
+    return null;
+  }
+  const label = isText(event.label) ? event.label.trim() : "";
+  const name = label.replace(EVAL_VERSION_TAIL, "");
+  return { name: name || "the eval", label };
+}
+
+/**
+ * Scoring of the eval behind the explanation goes back to the version
+ * before the change, from now on: `{ eval_config_id, version, lands }`.
+ */
+export async function revertEval(explanationId) {
+  const response = await axios.post(
+    apiPath("/tracer/why/actions/revert-eval/"),
+    { explanation_id: explanationId, confirm: true },
+  );
+  return response?.data?.result ?? null;
+}
+
+// The lanes whose runs a guard can split: the prompt version or the model
+// each run used.
+const GUARDED_KINDS = ["prompt", "model"];
+const UUID_TEXT =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Whether a saved request reads less than the whole project: scope filters
+// or one topic. The server saves no runs for those yet.
+export function isScopedRequest(request) {
+  const scope = request?.scope;
+  if (Array.isArray(scope?.filters) && scope.filters.length > 0) return true;
+  if (Number(scope?.filter_count) > 0) return true;
+  if (request?.metric?.type === "topic_measure") return true;
+  const nested = scope?.topic;
+  const topic = nested && typeof nested === "object" ? nested : scope;
+  return isText(topic?.topic_id);
+}
+
+/**
+ * "Guard next version": the failing runs of the change that leads are saved
+ * as a dataset (and a Simulate scenario when the project has an agent), so
+ * the next version is tested on them before release. Offered only where the
+ * server can save them: a whole-project answer whose leading change is a
+ * prompt version Prompts knows, or a model, that ramped up on the spans.
+ * `{ label, tip, lead }`, or null.
+ */
+export function guardOffer(explanation) {
+  if (explanation?.status !== "completed") return null;
+  if (isScopedRequest(explanation?.request)) return null;
+  const result = explanation?.result;
+  const lead = eventById(result, leadEventId(result));
+  if (!lead || !GUARDED_KINDS.includes(lead.kind)) return null;
+  if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
+    return null;
+  }
+  if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) return null;
+  const name = isText(lead.label) ? lead.label.trim() : lead.ref;
+  return {
+    label: "Guard next version",
+    tip: `Saves the runs that failed with ${name} as a dataset and a Simulate scenario`,
+    lead: name,
+  };
+}
+
+/**
+ * Saves the failing runs of the explanation's leading change:
+ * `{ dataset_id, dataset_url, saved, existing, scenario_id, simulate_url }`.
+ */
+export async function guardNextVersion(explanationId) {
+  const response = await axios.post(apiPath("/tracer/why/actions/guard/"), {
+    explanation_id: explanationId,
+  });
+  return response?.data?.result ?? null;
+}
+
+/**
+ * What the toast says once the runs are saved, as the design words it, and
+ * where its link goes: `{ message, link: { label, to } | null }`. Simulate
+ * when a scenario was made, else the dataset.
+ */
+export function guardSaved(saved) {
+  const n = Number(saved?.saved);
+  const runs =
+    Number.isFinite(n) && n > 0
+      ? `${n.toLocaleString()} failing conversation${n === 1 ? "" : "s"}`
+      : "the failing conversations";
+  const scenario = isText(saved?.simulate_url);
+  const where = scenario ? "a dataset and a Simulate scenario" : "a dataset";
+  const verb = n === 1 ? "is" : "are";
+  const message = saved?.existing
+    ? `Already saved: ${runs} ${verb} in ${where}.`
+    : `Saved ${runs} as ${where}. The next version is tested on them before release.`;
+  let link = null;
+  if (scenario) link = { label: "Open in Simulate", to: saved.simulate_url };
+  else if (isText(saved?.dataset_url)) {
+    link = { label: "Open dataset", to: saved.dataset_url };
+  }
+  return { message, link };
+}
+
+/**
+ * What restoring the version before the cause should bring the number to,
+ * as the design's verdict sentence ends: "Restoring v2.3 should bring it
+ * near 91%." Only for a change for the worse whose cause the server's live
+ * plan can restore (restorePromptAction), not yet restored, and with the
+ * level the sessions without the change held; "" otherwise.
+ */
+export function restoreLine(explanation) {
+  const result = explanation?.result;
+  if (actionWorse(explanation?.request, changeOf(result)?.delta) !== true) {
+    return "";
+  }
+  const action = restorePromptAction(result, explanation?.prompt_restore);
+  const back = restoredLevel(result);
+  if (!action || action.done || !back) return "";
+  return `Restoring ${action.plan.restore.version} should bring it near ${back}.`;
+}
+
+/**
+ * The verdict as one sentence a PM can paste: the server's templated
+ * sentence, then restoreLine(). "" with no sentence.
+ */
+export function verdictSentence(explanation) {
+  const sentence = explanation?.result?.verdict?.sentence;
+  if (!isText(sentence)) return "";
+  return [sentence.trim(), restoreLine(explanation)].filter(Boolean).join(" ");
+}
+
 /**
  * The one primary action that fits the verdict: `{ id, label, tip }`, or
  * null when none does. Normal ups and downs get an alert. Changes that
- * landed together are replayed, else a missing release is recorded. A
+ * landed together are replayed. Recording a missing release is never the
+ * primary: as in the design, it is always in the ⋯ menu instead. A
  * change in how it is measured is marked as expected. Changes that fit
  * only by timing, or none at all, go the way of changes that landed
- * together. A change for the better is marked as expected; a change in
+ * together, except that a new kind of request fitting by timing opens its
+ * topic when the number is the whole project's (not `scoped` to a topic or
+ * filters). A change for the better is marked as expected; a change in
  * the kinds of requests opens its topic; a prompt that caused a change
  * for the worse is restored to the version before it when `restore` (the
  * server's plan, for those who can change Prompts) names one, else opens
@@ -3361,19 +3902,22 @@ export function restorePromptAction(result, plan) {
  */
 export function primaryAction(
   result,
-  { worse = null, built = BUILT_ACTIONS, restore = null } = {},
+  { worse = null, built = BUILT_ACTIONS, restore = null, scoped = false } = {},
 ) {
   const kind = result?.verdict?.kind;
   if (!isText(kind)) return null;
-  const findOne = [REPLAY_ACTION, ADD_MARKER_ACTION];
+  const findOne = [REPLAY_ACTION];
   let candidates = [];
   if (kind === "noise") candidates = [ALERT_ACTION];
   else if (kind === "overlap") candidates = findOne;
   else if (result.family === "measurement") {
     candidates = [MARK_EXPECTED_ACTION];
-  } else if (NO_CAUSE_VERDICTS.includes(kind)) candidates = findOne;
-  else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
-  else if (result.family === "users") candidates = [OPEN_TOPIC_ACTION];
+  } else if (NO_CAUSE_VERDICTS.includes(kind)) {
+    // A whole-project number only: a topic's own explanation would open
+    // another topic as its one button.
+    candidates = [scoped ? null : timingTopicAction(result), ...findOne];
+  } else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
+  else if (result.family === "users") candidates = [openTopicAction(result)];
   else if (kind === "cause" && worse === true) {
     candidates = [
       restorePromptAction(result, restore),
@@ -3546,6 +4090,82 @@ export function useWhyMarkers(
     // toast, also for a 404 while the server's switch is off.
     meta: { errorHandled: true },
   });
+}
+
+/** The kinds a change can be marked as, in the Mark a change form's order. */
+export const MARKER_KIND_TITLE = Object.freeze({
+  release: "Release",
+  code: "Code revision",
+  agent: "Agent version",
+  config: "Configuration",
+  prompt: "Prompt",
+  model: "Model",
+  tool: "Tool",
+  kb: "Knowledge base",
+  gateway: "Gateway",
+  eval: "Eval",
+  traffic: "Traffic",
+  other: "Other",
+});
+
+// The kinds that are a deployment of the agent: they are recorded as a
+// release and read in the Agent lane.
+export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
+  "release",
+  "code",
+  "agent",
+  "config",
+]);
+
+/**
+ * The toast once a change is marked: the lane it shows in, as the Checked
+ * strip names it, and when it is checked.
+ */
+export function markerAddedMessage(name, kind) {
+  const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
+  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
+  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
+}
+
+/**
+ * Every change a person recorded for the project, of every kind they can
+ * record, the newest 100 first (the server's cap), for the Mark a change
+ * drawer's list. Signed-in sessions only, as the server reads it.
+ */
+export async function fetchRecordedChanges(projectId, signal) {
+  const response = await axios.get(apiPath("/tracer/why/markers/"), {
+    params: { project_id: projectId, kinds: "all" },
+    signal,
+    upgradeRefusalHandled: true,
+  });
+  const markers = response?.data?.result?.markers;
+  return Array.isArray(markers)
+    ? markers.filter((marker) => marker && isText(marker.id))
+    : [];
+}
+
+export function useRecordedChanges(projectId, { enabled = true } = {}) {
+  return useQuery({
+    // Under the project's markers, so a change added or removed reads it
+    // again with the charts' lists.
+    queryKey: [...whyKeys.projectMarkers(projectId), "recorded"],
+    queryFn: ({ signal }) => fetchRecordedChanges(projectId, signal),
+    enabled: enabled && Boolean(projectId),
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+    meta: { errorHandled: true },
+  });
+}
+
+/**
+ * Removes a recorded change. The same name and time can be recorded again
+ * afterwards.
+ */
+export async function deleteMarker(markerId) {
+  const response = await axios.delete(
+    apiPath("/tracer/why/markers/{marker_id}/", { marker_id: markerId }),
+  );
+  return response?.data?.result ?? null;
 }
 
 /**

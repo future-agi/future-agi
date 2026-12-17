@@ -69,6 +69,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
+import AskWhyLink from "src/sections/topics/why/AskWhyLink";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -1914,6 +1915,19 @@ export default function AskRunView({
           </Alert>
         ) : (
           <>
+            {/* Only when the answer's share stepped on a day of the run. */}
+            {inHub && !running && (
+              <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                <AskWhyLink
+                  projectId={projectId}
+                  taskId={run.taskId}
+                  question={question}
+                  focusAnswer={focusAnswer}
+                  summary={summary}
+                  runWindow={run.window}
+                />
+              </Box>
+            )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
               <AskTimeline {...chartProps} />
             </AskChartBoundary>

@@ -416,6 +416,93 @@ describe("When it started", () => {
   });
 });
 
+describe("Previous 7 days", () => {
+  // Asked as the last 7 days of the window against the 7 before them.
+  const lastWeek = () => {
+    const base = explanation();
+    return explanation({
+      request: {
+        ...base.request,
+        window: { ...base.request.window, start: "2026-11-18T00:00:00.000Z" },
+        split_at: "2026-11-25T00:00:00.000Z",
+      },
+    });
+  };
+
+  it("names the days either side of each choice", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).toHaveTextContent(
+      "When it startedFound for you · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+    const previous = screen.getByTestId("why-compare-previous");
+    expect(previous).toHaveTextContent(
+      "Previous 7 daysBefore Nov 18–24 · After Nov 25–Dec 1",
+    );
+    expect(previous).not.toHaveClass("Mui-selected");
+  });
+
+  it("asks the last 7 days against the 7 before them, and says so", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e2", status: "pending" } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-previous"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: {
+        type: "eval_metric",
+        id: "7d9f3c1e-0000-4000-8000-000000000001",
+      },
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "hour",
+      split_at: "2026-11-25T00:00:00.000Z",
+    });
+    expect(await screen.findByText("opened e2")).toBeInTheDocument();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing the last 7 days with the 7 days before them: Before Nov 18–24 · After Nov 25–Dec 1.",
+      { variant: "info" },
+    );
+  });
+
+  it("names what a last-7-days explanation compares, and goes back to when it started", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e3", status: "pending" } },
+    });
+    expect(compareValue(lastWeek())).toBe("Previous 7 days");
+    renderMenu("Member", lastWeek());
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
+    fireEvent.click(compareButton());
+    const previous = await screen.findByTestId("why-compare-previous");
+    expect(previous).toHaveClass("Mui-selected");
+    // Picking what it compares already starts nothing.
+    fireEvent.click(previous);
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-auto"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    // The change found in the series again: no split.
+    expect(vi.mocked(axios.post).mock.calls[0][1]).not.toHaveProperty(
+      "split_at",
+    );
+    expect(await screen.findByText("opened e3")).toBeInTheDocument();
+  });
+});
+
 describe("Compare, for a topic", () => {
   const TOPIC_ID = "11111111-0000-4000-8000-000000000001";
   const topicExplanation = ({ metric = {}, scope = {} } = {}) => {

@@ -31,6 +31,8 @@ import {
   formatWhen,
 } from "src/sections/projects/Insights/insightsFormat";
 import { useWhyInTopics } from "../../why/whyList";
+import ChangesPill from "../../why/ChangesPill";
+import { useReleaseMarkers } from "../../why/releaseMarkers";
 import { defaultMeasureId } from "../measures";
 import { unitWords } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
@@ -628,6 +630,13 @@ function ReadyDashboard({
   ]);
   const overviewParams = { ...scope, sort: sort.id, with_why: why.on ? 1 : 0 };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
+  // The project's releases in the window, on the Over time chart; read
+  // only while that view shows.
+  const releases = useReleaseMarkers(
+    projectId,
+    { start: scope.start, end: scope.end },
+    { enabled: why.on && view === "time" },
+  );
   const source = useHeld(
     overview,
     JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
@@ -764,6 +773,8 @@ function ReadyDashboard({
     live: true,
     busy: false,
     whyOn,
+    // With filters on, the way into why explains the filtered units.
+    filtered: narrowed,
     explain: (topic) => open(topic, "why"),
     check: (topic) => open(topic, "fix"),
   };
@@ -933,6 +944,7 @@ function ReadyDashboard({
           topicPath={topicPath}
           onOpen={(t) => open(t)}
           handoffs={handoffs}
+          releases={releases}
         />
         {view === "bars" && explore}
       </>
@@ -1032,7 +1044,10 @@ function ReadyDashboard({
           </TopicsActionSlot>
         </Stack>
         <Stack {...row} sx={{ minHeight: map ? 0 : 28 }}>
+          {/* On the map the status sits in the map's own toolbar row. */}
           {!map && <StatusItem config={config} view={statusView} />}
+          {/* The two weeks' changes, beside the live status. */}
+          {!map && why.on && <ChangesPill projectId={projectId} />}
           {grid && (
             <SortButton
               sort={sort}

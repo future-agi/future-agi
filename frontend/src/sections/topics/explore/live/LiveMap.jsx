@@ -210,6 +210,9 @@ export default function LiveMap({
         onWhy={onWhy}
         readings={readings}
         range={{ start: scope.start, end, filters }}
+        // The project's recorded releases in the map's days, on its
+        // scrubber.
+        releasesOf={{ projectId: project_id, start, end }}
       />
     </Stack>
   );

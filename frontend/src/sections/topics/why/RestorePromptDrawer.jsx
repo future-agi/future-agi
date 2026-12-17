@@ -84,6 +84,8 @@ export default function RestorePromptDrawer({
   const [error, setError] = useState("");
   const version = plan?.restore?.version ?? "";
   const row = restoreRow(explanation);
+  // "Prompts › Support": the page the restore changes.
+  const lands = ["Prompts", plan?.template_name].filter(isText).join(" › ");
 
   const close = () => {
     if (busy) return;
@@ -140,7 +142,8 @@ export default function RestorePromptDrawer({
               variant="s1"
               sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
             >
-              {["Prompts", plan?.template_name].filter(isText).join(" · ")}
+              {/* Where it lands, as the design says it. */}
+              {`Lands in ${lands}`}
             </Typography>
           </Box>
           <IconButton aria-label="Close" onClick={close}>

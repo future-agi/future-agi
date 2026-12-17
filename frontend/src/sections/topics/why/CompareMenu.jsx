@@ -26,10 +26,13 @@ import {
   RECENT_MARKER_DAYS,
   changeDayWindows,
   comparedMarkerId,
+  comparesPreviousDays,
   dayRange,
   explanationRequest,
   formatWhen,
   forwardedState,
+  previousDaysRequest,
+  previousDaysWindows,
   recentMarkers,
   startExplanation,
   timeOf,
@@ -37,15 +40,19 @@ import {
 } from "./whyApi";
 import { subjectHint } from "./whyList";
 
-// Compare: ask the same question again, this time as the days before a
-// release against the days after it, or, from a comparison around a
-// release, as the change found in the series ("When it started"). Choosing
-// one starts that explanation and opens it. The releases are read only
-// while the menu is open. The button names what the explanation compares
-// now, "Compare When it started: Nov 25", and its tooltip the days on
-// either side.
+// Compare: ask the same question again, this time as the last 7 days
+// against the 7 before them ("Previous 7 days"), as the days before a
+// release against the days after it, or, from either, as the change found
+// in the series ("When it started"). Each item names the days either side.
+// Choosing one starts that explanation, says what it compares, and opens
+// it. The releases are read only while the menu is open. The button names
+// what the explanation compares now, "Compare When it started: Nov 25",
+// and its tooltip the days on either side.
 
 export const WHEN_IT_STARTED = "When it started";
+const PREVIOUS_LABEL = "Previous 7 days";
+// The menu item's value for "Previous 7 days".
+const PREVIOUS = "previous";
 
 /**
  * A toolbar control's words: its name in the quiet colour, then its value,
@@ -104,6 +111,7 @@ export function compareValue(explanation) {
   if (release) {
     return isText(release.name) ? `Before ${release.name}` : "Before a release";
   }
+  if (comparesPreviousDays(explanation)) return PREVIOUS_LABEL;
   const windows = changeDayWindows(explanation);
   if (windows) return `${WHEN_IT_STARTED}: ${windows.after.split("–")[0]}`;
   return windowDays(explanation) || "The whole window";
@@ -129,9 +137,33 @@ export function compareTip(explanation) {
     .join(" · ");
 }
 
-function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
+// "Before Nov 18–24 · After Nov 25–Dec 1", or "" without both.
+const sidesText = (windows) =>
+  windows?.before && windows?.after
+    ? `Before ${windows.before} · After ${windows.after}`
+    : "";
+
+function ReleaseList({
+  anchorEl,
+  projectId,
+  current,
+  previous,
+  found,
+  previousDays,
+  onClose,
+  onPick,
+  onAdd,
+}) {
   const query = useWhyMarkers(projectId, { recent: true });
   const markers = recentMarkers(query.data);
+  const itemText = (primary, secondary) => (
+    <ListItemText
+      primary={primary}
+      secondary={secondary}
+      primaryTypographyProps={{ variant: "s1", noWrap: true }}
+      secondaryTypographyProps={{ variant: "s3" }}
+    />
+  );
   return (
     <Menu
       open
@@ -142,19 +174,27 @@ function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
       MenuListProps={{ "aria-label": "Compare" }}
     >
       {/* The change found in the series: what every explanation compares
-          unless it was asked around a release. */}
+          unless it was asked around a release or over the last 7 days. */}
       <MenuItem
-        selected={!current}
+        selected={!current && !previous}
         data-testid="why-compare-auto"
         onClick={() => onPick(null)}
       >
-        <ListItemText
-          primary={WHEN_IT_STARTED}
-          secondary="Found for you"
-          primaryTypographyProps={{ variant: "s1", noWrap: true }}
-          secondaryTypographyProps={{ variant: "s3" }}
-        />
+        {itemText(
+          WHEN_IT_STARTED,
+          ["Found for you", sidesText(found)].filter(Boolean).join(" · "),
+        )}
       </MenuItem>
+      {/* The last 7 days against the 7 before them. */}
+      {previousDays && (
+        <MenuItem
+          selected={previous}
+          data-testid="why-compare-previous"
+          onClick={() => onPick(PREVIOUS)}
+        >
+          {itemText(PREVIOUS_LABEL, sidesText(previousDays))}
+        </MenuItem>
+      )}
       <ListSubheader>Before a release</ListSubheader>
       {query.isPending && <MenuItem disabled>Loading releases</MenuItem>}
       {query.isError && (
@@ -195,10 +235,28 @@ ReleaseList.propTypes = {
   anchorEl: PropTypes.object.isRequired,
   projectId: PropTypes.string,
   current: PropTypes.string,
+  /** Whether the explanation compares the last 7 days already. */
+  previous: PropTypes.bool,
+  /** changeDayWindows(): the days either side of the change found. */
+  found: PropTypes.object,
+  /** previousDaysWindows(), or null when the window has no end. */
+  previousDays: PropTypes.object,
   onClose: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,
 };
+
+// What a pick compares, said once the new explanation starts: the last 7
+// days with the days before them, or the change found in the series. A
+// release names itself on the button.
+function choiceToast(choice, explanation) {
+  if (choice === PREVIOUS) {
+    const sides = sidesText(previousDaysWindows(explanation));
+    return `Comparing the last 7 days with the 7 days before them${sides ? `: ${sides}` : ""}.`;
+  }
+  if (!choice) return "Comparing from when it started, found in the series.";
+  return "";
+}
 
 // The same question again: around the release `markerId` names, or with
 // none (null), as the change found in the series over the saved window.
@@ -231,19 +289,31 @@ export default function CompareMenu({
   }, []);
   const build = buildRequest ?? sameQuestion(explanation);
 
-  // `marker` is a release, or null for "When it started".
-  const pick = async (marker) => {
+  const previous = comparesPreviousDays(explanation);
+  // `choice` is a release, PREVIOUS for "Previous 7 days", or null for
+  // "When it started".
+  const pick = async (choice) => {
     close();
-    // "When it started" is what it compares already, unless it was asked
-    // around a release.
-    if (!marker && !releaseCompare(explanation)) return;
+    // What it compares already starts nothing: "When it started" unless it
+    // was asked around a release or over the last 7 days, and "Previous 7
+    // days" once it was.
+    if (!choice && !releaseCompare(explanation) && !previous) return;
+    if (choice === PREVIOUS && previous) return;
     // One start at a time, Measure's included.
     if (busy) return;
+    const body =
+      choice === PREVIOUS
+        ? previousDaysRequest(build(null))
+        : build(choice?.id ?? null);
+    if (!body) return;
     setBusy(true);
     const stillHere = () => mountedRef.current;
     try {
-      const started = await startExplanation(build(marker?.id ?? null));
+      const started = await startExplanation(body);
       if (started?.id && stillHere()) {
+        // What the new explanation compares, as the design's toast says.
+        const said = choiceToast(choice, explanation);
+        if (said) enqueueSnackbar(said, { variant: "info" });
         // The page it opens keeps this page's way back.
         navigate(paths.dashboard.insightsHub.why(projectId, started.id), {
           state: forwardedState(location.state, subjectHint(explanation)),
@@ -296,6 +366,13 @@ export default function CompareMenu({
           anchorEl={anchorEl}
           projectId={projectId}
           current={comparedMarkerId(explanation)}
+          previous={previous}
+          found={
+            !comparedMarkerId(explanation) && !previous
+              ? changeDayWindows(explanation)
+              : null
+          }
+          previousDays={previousDaysWindows(explanation)}
           onClose={close}
           onPick={pick}
           onAdd={() => {

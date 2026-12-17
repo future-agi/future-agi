@@ -600,29 +600,93 @@ describe("ForkChart", () => {
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
   });
 
-  it("names the project's level before beside the group without, outside its range only, and claims no movement", async () => {
+  it("names the project's level before beside the group without, outside its range only, and claims no movement under the flag's bar", async () => {
     // The group without at 85 against the project's 92 before: 7 points.
     // Inside a ±8 range that is no difference; outside a ±2 one it is.
     const without = (ci) => forkChartModel(withoutAt(85, ci)).forkLines[1];
     expect(without(8).baseline).toBeNull();
     expect(without(2).baseline).toBe(92);
-    renderChart(withoutAt(85, 2));
+    // 2 points off, outside a ±1.5 range: named, but too small to flag.
+    renderChart(withoutAt(90, 1.5));
     measure();
-    expect(screen.queryByTestId("why-fork-drift")).toBeNull();
     const label = screen
       .getAllByTestId("why-fork-end-label")
       .find((element) => element.dataset.role === "without");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^90%$/,
+    );
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 85% ± 2 points · Compared days' average · Project before: 92%",
+      "Other versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
     );
     expect(tip).not.toHaveTextContent(/→|moved/);
   });
 
+  it("flags the group without when it moved too, naming the open leads", async () => {
+    // The group without fell 12 of the 31 points, far past its ±1.4 range:
+    // something both groups share moved. The run left the tool open.
+    const base = withoutAt(80, 1.4);
+    const result = {
+      ...base,
+      sources: [
+        ...base.sources.filter((row) => row.source !== "tool"),
+        {
+          source: "tool",
+          origin: "from tool spans",
+          event_id: "tool:refund_lookup:latency",
+          state: "not_tested",
+          word: "refund_lookup slower, Nov 25, not checked",
+        },
+      ],
+      waterfall: [
+        { kind: "anchor", label: "Before", value: 92 },
+        { kind: "step", label: "Prompt v2.4", d: -19, event_id: PROMPT_EVENT },
+        {
+          kind: "rest",
+          label: "Not explained",
+          d: -12,
+          leads: { state: "not_tested", sources: ["tool"] },
+        },
+        { kind: "anchor", label: "After", value: 61 },
+      ],
+    };
+    expect(forkChartModel(result).forkLines[1].drift.glyph).toBe("↓");
+    // A change that landed days before the onset had sessions before it
+    // too, so the level before is not the group's own: nothing is flagged.
+    const early = {
+      ...result,
+      events: result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, at: "2026-11-22T22:10:00+00:00" }
+          : event,
+      ),
+    };
+    expect(forkChartModel(early).forkLines[1].drift).toBeUndefined();
+    // Inside its own range, or the other way, it is not flagged.
+    expect(
+      forkChartModel(withoutAt(80, 13)).forkLines[1].drift,
+    ).toBeUndefined();
+    expect(forkChartModel(withoutAt(97)).forkLines[1].drift).toBeUndefined();
+    renderChart(result);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "without");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^80% ↓$/,
+    );
+    fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "Other versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+    );
+  });
+
   it("keeps the group without's tooltip short for a duration", async () => {
     // A latency, so every number has its unit; the run also left three
-    // lanes open, which the tooltip does not list.
+    // lanes open, which the tooltip does not list while the group without
+    // held (30 ms of a 300 ms rise is too small to flag).
     const base = explanation().result;
     const result = {
       ...base,
@@ -646,7 +710,7 @@ describe("ForkChart", () => {
         [PROMPT_EVENT]: {
           ...base.comparisons[PROMPT_EVENT],
           with: { value: 1540, n: 1200, items: 1200, ci: 25 },
-          without: { value: 1260, n: 310, items: 310, ci: 20 },
+          without: { value: 1230, n: 310, items: 310, ci: 20 },
         },
       },
       waterfall: [
@@ -669,7 +733,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 1,260 ± 20 ms · Compared days' average · Project before: 1,200 ms",
+      "Other versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
     );
     expect(wordsIn(tip)).toBeLessThanOrEqual(12);
   });
@@ -1344,9 +1408,29 @@ describe("Each version's days", () => {
       ["Overall", "64%"],
       ["This change", "60%"],
       ["Other versions", "92%"],
+      // The day's traces with the change: 100 of 120.
+      ["Share on the new setting", "83%"],
+    ]);
+    // 110 of 132 the next day.
+    expect(labels(at(26) + 2 * HOUR).at(-1)).toEqual([
+      "Share on the new setting",
+      "83%",
     ]);
     // Before the change there is the overall line only.
     expect(labels(at(24) + 20 * HOUR)).toEqual([["Overall", "91%"]]);
+  });
+
+  it("reads no day's share when a group has no traces counted that day", () => {
+    const model = forkChartModel(
+      withDays({
+        with: [day(25, 60, 100), day(26, 56, 110)],
+        without: [day(26, 90, 22)],
+      }),
+      { bucket: "day" },
+    );
+    const keys = (t) => readoutAt(model, t, "%").rows.map((row) => row.key);
+    expect(keys(at(25) + 2 * HOUR)).not.toContain("share");
+    expect(keys(at(26) + 2 * HOUR)).toContain("share");
   });
 
   it("draws an hourly chart's versions as day-long steps from the change's hour", () => {
@@ -1535,10 +1619,12 @@ describe("Each version's days", () => {
     const readout = screen.getByTestId("why-fork-readout");
     expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
     const rows = within(readout).getAllByTestId("why-fork-readout-row");
+    // With the day's share on the new setting, from both groups' traces.
     expect(rows.map((row) => row.dataset.row)).toEqual([
       "overall",
       "with",
       "without",
+      "share",
     ]);
     for (const row of rows) {
       expect(wordsIn(row)).toBeLessThanOrEqual(6);
@@ -1546,7 +1632,7 @@ describe("Each version's days", () => {
     expect(rows[1]).toHaveTextContent("This change56%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%",
+      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%, Share on the new setting 83%",
     );
   });
 

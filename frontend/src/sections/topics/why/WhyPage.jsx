@@ -41,7 +41,10 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import { errorStatus } from "src/sections/projects/requestErrors";
+import {
+  actionErrorMessage,
+  errorStatus,
+} from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import AlertDrawer from "./AlertDrawer";
 import AskAboutChange from "./AskAboutChange";
@@ -56,6 +59,7 @@ import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import RestorePromptDrawer, { useCanEditPrompts } from "./RestorePromptDrawer";
+import RevertEvalDialog from "./RevertEvalDialog";
 import RuledOut from "./RuledOut";
 import SaveExplanationButton from "./SaveExplanationButton";
 import VerdictAction from "./VerdictAction";
@@ -63,7 +67,12 @@ import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
-import { alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
+import {
+  MONITOR_TYPE,
+  alertOnOffer,
+  alertPlan,
+  useAlertEvals,
+} from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
@@ -74,6 +83,7 @@ import {
   OPEN_STATUSES,
   STATE,
   actionWorse,
+  isScopedRequest,
   baselineWord,
   canMarkExpected,
   causeRows,
@@ -81,15 +91,20 @@ import {
   changeOf,
   deltaTip,
   eventById,
+  explainedTopic,
   filterText,
   formatAmount,
   formatPair,
+  guardNextVersion,
+  guardOffer,
+  guardSaved,
   isFinalError,
   lowerIsWorse,
   metricLabel,
   openedFiltered,
   primaryAction,
   questionOf,
+  revertEvalOffer,
   ruledOutRows,
   scopeFilters,
   shortQuestionOf,
@@ -121,6 +136,9 @@ const NOT_LICENSED = "Insights is not in your organization's plan or license";
 // The project's list of saved changes, as its page is titled.
 const CHANGES_TITLE = "What changed this week";
 
+// The ⋯ menu's way to record a change the lanes can't see.
+const MARK_CHANGE = "Mark a change";
+
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 const isTopic = (explanation) =>
@@ -131,9 +149,12 @@ const isTopic = (explanation) =>
 const FROM_CHANGES = "weekly-changes";
 
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is the hub itself, whose home is Topics. It never
-// depends on the explanation, so it does not change once that is read.
-function rootCrumb(from, observeId) {
+// With no known origin it is Reports, the tab the page sits under. Opened
+// from Ask, it goes back to the Ask page that opened it when the link names
+// one of this project's (location.state.back), else to the Ask tab. It
+// never depends on the explanation, so it does not change once that is
+// read.
+function rootCrumb(from, observeId, back = null) {
   if (from === FROM_CHANGES) {
     return {
       key: "changes",
@@ -157,16 +178,15 @@ function rootCrumb(from, observeId) {
     };
   }
   if (from === "ask") {
-    return {
-      key: "ask",
-      label: "Ask",
-      to: paths.dashboard.insightsHub.tab(observeId, "ask"),
-    };
+    const askTab = paths.dashboard.insightsHub.tab(observeId, "ask");
+    const ownAsk =
+      isText(back) && (back === askTab || back.startsWith(`${askTab}/`));
+    return { key: "ask", label: "Ask", to: ownAsk ? back : askTab };
   }
   return {
-    key: "insights",
-    label: "Insights",
-    to: paths.dashboard.insightsHub.overview(observeId),
+    key: "reports",
+    label: "Reports",
+    to: paths.dashboard.insightsHub.tab(observeId, "reports"),
   };
 }
 
@@ -367,6 +387,7 @@ LensCrumbs.propTypes = {
 function Frame({
   observeId,
   from,
+  back = null,
   explanation = null,
   subject = null,
   title,
@@ -375,7 +396,7 @@ function Frame({
   loading = false,
   children,
 }) {
-  const root = rootCrumb(from, observeId);
+  const root = rootCrumb(from, observeId, back);
   const projectId = explanation?.project_id ?? observeId;
   // Under Topics, a topic's crumb follows its lens's, as on its own page.
   const lensId = loading
@@ -449,6 +470,11 @@ Frame.propTypes = {
    * hub.
    */
   from: PropTypes.string,
+  /**
+   * location.state.back: the Ask page that opened it, which its "Ask"
+   * crumb goes back to when it is one of this project's.
+   */
+  back: PropTypes.string,
   /** The explanation on the page, for the crumbs after the first. */
   explanation: PropTypes.object,
   /**
@@ -468,6 +494,23 @@ Frame.propTypes = {
   children: PropTypes.node,
 };
 
+// The menu's item for an alert the verdict offers.
+function AlertItem({ plan, onPick, ...other }) {
+  return (
+    <MenuItem {...other} onClick={() => onPick(plan)}>
+      <ListItemIcon>
+        <Iconify icon="solar:bell-linear" width={16} />
+      </ListItemIcon>
+      {plan.label}
+    </MenuItem>
+  );
+}
+
+AlertItem.propTypes = {
+  plan: PropTypes.object.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
 // The alert the verdict offers, once Alerts' list of the project's evals says
 // an alert can watch it; nothing while that list loads or fails. Mounted
 // only while the menu is open, so the list is read only then.
@@ -479,14 +522,7 @@ function AlertMenuItem({ candidate, projectId, onPick, ...other }) {
     evals.isSuccess && evals.isFetchedAfterMount && !evals.isFetching;
   const plan = alertOnOffer(candidate, current ? evals.data : undefined);
   if (!plan) return null;
-  return (
-    <MenuItem {...other} onClick={() => onPick(plan)}>
-      <ListItemIcon>
-        <Iconify icon="solar:bell-linear" width={16} />
-      </ListItemIcon>
-      {plan.label}
-    </MenuItem>
-  );
+  return <AlertItem plan={plan} onPick={onPick} {...other} />;
 }
 
 AlertMenuItem.propTypes = {
@@ -503,8 +539,18 @@ const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
 // The page's ⋯ menu, and the method popover it opens. `alertOffer` is the
 // alert the verdict may offer (`{ candidate, projectId, onPick }`), or null.
 // `promptLink` is the cause's template in Prompts while Restore is the
-// primary action, which then takes the place of "Open prompt".
-function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
+// primary action, which then takes the place of "Open prompt". `onRevert`
+// opens the confirmation to revert the eval that changed, when it can.
+// `guard` saves the failing runs of the change that leads for the next
+// version's tests (`{ label, tip, busy, onPick }`), where the server can.
+// "Mark a change" is always here, as in the design, never the primary.
+function PageMenu({
+  onAddMarker,
+  alertOffer = null,
+  promptLink = null,
+  onRevert = null,
+  guard = null,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
   // The popover opens from the ⋯ button, which outlives the closed menu.
   const [methodAnchor, setMethodAnchor] = useState(null);
@@ -527,17 +573,6 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem
-          onClick={() => {
-            setAnchorEl(null);
-            onAddMarker();
-          }}
-        >
-          <ListItemIcon>
-            <Iconify icon={LANE_ICON.agent} width={16} />
-          </ListItemIcon>
-          Add a release marker
-        </MenuItem>
         {promptLink && (
           <MenuItem
             component={RouterLink}
@@ -550,17 +585,66 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
             Open in Prompts
           </MenuItem>
         )}
-        {/* After the first item, which takes the menu's focus. */}
-        {alertOffer && (
-          <AlertMenuItem
-            candidate={alertOffer.candidate}
-            projectId={alertOffer.projectId}
-            onPick={(plan) => {
+        {onRevert && (
+          <MenuItem
+            onClick={() => {
               setAnchorEl(null);
-              alertOffer.onPick(plan);
+              onRevert();
             }}
-          />
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:restart-linear" width={16} />
+            </ListItemIcon>
+            Revert eval
+          </MenuItem>
         )}
+        {guard && (
+          <MenuItem
+            disabled={guard.busy}
+            title={guard.tip}
+            onClick={() => {
+              setAnchorEl(null);
+              guard.onPick();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:shield-check-linear" width={16} />
+            </ListItemIcon>
+            {guard.label}
+          </MenuItem>
+        )}
+        <MenuItem
+          onClick={() => {
+            setAnchorEl(null);
+            onAddMarker();
+          }}
+        >
+          <ListItemIcon>
+            <Iconify icon={LANE_ICON.agent} width={16} />
+          </ListItemIcon>
+          {MARK_CHANGE}
+        </MenuItem>
+        {/* After an item that always shows, which takes the menu's focus.
+            A topic's alert is Topics' own and needs no eval list. */}
+        {alertOffer &&
+          (alertOffer.candidate.monitor?.type === MONITOR_TYPE.TOPIC ? (
+            <AlertItem
+              plan={alertOffer.candidate}
+              onPick={(plan) => {
+                setAnchorEl(null);
+                alertOffer.onPick(plan);
+              }}
+            />
+          ) : (
+            <AlertMenuItem
+              candidate={alertOffer.candidate}
+              projectId={alertOffer.projectId}
+              onPick={(plan) => {
+                setAnchorEl(null);
+                alertOffer.onPick(plan);
+              }}
+            />
+          ))}
         <MenuItem
           onClick={() => {
             setMethodAnchor(anchorEl);
@@ -589,6 +673,13 @@ PageMenu.propTypes = {
     onPick: PropTypes.func.isRequired,
   }),
   promptLink: PropTypes.string,
+  onRevert: PropTypes.func,
+  guard: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    tip: PropTypes.string,
+    busy: PropTypes.bool,
+    onPick: PropTypes.func.isRequired,
+  }),
 };
 
 // Copies the question, the headline with how sure, and the link: three
@@ -917,6 +1008,7 @@ function CausedSection({
   label = "",
   lowerWorse = null,
   onOpenLead,
+  focus = null,
 }) {
   const model = useMemo(() => waterfallModel(result), [result]);
   const rows = causeRows(result, model, explanation?.request, label);
@@ -954,12 +1046,14 @@ function CausedSection({
         digits={model?.partDecimals}
         delta={model?.delta}
         worse={worse}
+        focus={focus}
       />
       <RuledOut
         rows={ruled}
         unit={unitOf(result)}
         lowerWorse={lowerWorse}
         result={result}
+        focus={focus}
       />
     </Section>
   );
@@ -979,6 +1073,8 @@ CausedSection.propTypes = {
   /** Which side of the measure is worse, for the grid's tint. */
   lowerWorse: PropTypes.bool,
   onOpenLead: PropTypes.func,
+  /** `{ eventId, n }`: the change a strip chip jumped to. */
+  focus: PropTypes.object,
 };
 
 // Read refusals a cached answer gives way to: no licence, no access, or not
@@ -993,6 +1089,18 @@ const hasContent = (result) =>
         (Array.isArray(result.sources) && result.sources.length > 0) ||
         result.verdict?.headline),
   );
+
+// Whether a pointer event landed on `element`'s box.
+function pointIsOn(element, event) {
+  const box = element?.getBoundingClientRect?.();
+  if (!box || typeof event?.clientX !== "number") return false;
+  return (
+    event.clientX >= box.left &&
+    event.clientX <= box.right &&
+    event.clientY >= box.top &&
+    event.clientY <= box.bottom
+  );
+}
 
 // The explanation's own project, when it names one.
 const projectOf = (explanation) => {
@@ -1093,6 +1201,25 @@ export default function WhyPage() {
   // The explanation Restore's drawer was opened on, or null while closed.
   const [openRestore, setOpenRestore] = useState(null);
   const restoreOpen = openRestore === shown;
+  // The explanation the eval's revert was opened on, or null while closed.
+  const [openRevert, setOpenRevert] = useState(null);
+  // Saving the failing runs for the next version's tests, one at a time.
+  const [guarding, setGuarding] = useState(false);
+  const navigate = useNavigate();
+  // The change a strip chip was last double-clicked on, `{ shown, eventId,
+  // n }`: its row under the waterfall opens and scrolls into view.
+  const [leadFocus, setLeadFocus] = useState(null);
+  const focusLead = useCallback(
+    (source) => {
+      setChip(null);
+      setLeadFocus((last) => ({
+        shown,
+        eventId: source.eventId,
+        n: (last?.n ?? 0) + 1,
+      }));
+    },
+    [shown],
+  );
   // Closed for good once the page moves on, so coming back does not reopen
   // them.
   useEffect(() => {
@@ -1100,6 +1227,8 @@ export default function WhyPage() {
     setOpenMarker(null);
     setOpenAlert(null);
     setOpenRestore(null);
+    setOpenRevert(null);
+    setLeadFocus(null);
   }, [shown]);
 
   // One view per explanation, once its answer shows. Ids and fixed words
@@ -1161,6 +1290,11 @@ export default function WhyPage() {
     <Frame
       observeId={observeId}
       from={typeof from === "string" ? from : undefined}
+      back={
+        typeof location.state?.back === "string"
+          ? location.state.back
+          : undefined
+      }
       explanation={refused ? null : explanation}
       subject={subjectOf(location.state)}
       title={shortQuestionOf(refused ? null : explanation)}
@@ -1265,6 +1399,7 @@ export default function WhyPage() {
   const action = primaryAction(result, {
     worse: actionWorse(explanation.request, changeOf(result)?.delta),
     restore: restorePlan,
+    scoped: isScopedRequest(explanation.request),
   });
   const restoring = action?.id === ACTION.RESTORE_PROMPT ? action : null;
   // While Restore is the primary action, the ⋯ menu still opens the prompt.
@@ -1293,6 +1428,47 @@ export default function WhyPage() {
       setOpenAlert({ shown, plan, open: true });
     },
   };
+  // Reverting the eval that changed writes its pin, so it takes the role
+  // adding an alert does.
+  const revertOffer = canAlert ? revertEvalOffer(result) : null;
+  // Guarding writes a dataset, so it takes the same role.
+  const guardItem = canAlert ? guardOffer(explanation) : null;
+  const runGuard = async () => {
+    if (guarding) return;
+    actionClicked("guard");
+    setGuarding(true);
+    try {
+      const { message, link } = guardSaved(
+        await guardNextVersion(String(explanationId)),
+      );
+      enqueueSnackbar(message, {
+        variant: "success",
+        ...(link && {
+          action: () => (
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate(link.to)}
+            >
+              {link.label}
+            </Button>
+          ),
+        }),
+      });
+    } catch (err) {
+      enqueueSnackbar(
+        actionErrorMessage(err, {
+          fallback: "Couldn't save the failing conversations.",
+        }),
+        { variant: "error" },
+      );
+    } finally {
+      setGuarding(false);
+    }
+  };
+  const guardMenu = guardItem
+    ? { ...guardItem, busy: guarding, onPick: runGuard }
+    : null;
   // The page offers the mark, and the chart notes a saved one, only for a
   // change in the eval itself or a change for the better.
   const markable = canMarkExpected(result, worse);
@@ -1312,6 +1488,7 @@ export default function WhyPage() {
         onAddMarker={() => setMarkerFrom("action")}
         onRestore={() => setOpenRestore(shown)}
         onClicked={actionClicked}
+        projectId={projectId ?? undefined}
       />
       {markable && (
         <MarkExpectedButton
@@ -1331,6 +1508,15 @@ export default function WhyPage() {
         onAddMarker={addMarker}
         alertOffer={alertMenu}
         promptLink={promptLink}
+        onRevert={
+          revertOffer
+            ? () => {
+                actionClicked("revert_eval");
+                setOpenRevert(shown);
+              }
+            : null
+        }
+        guard={guardMenu}
       />
     </Stack>
   );
@@ -1388,6 +1574,7 @@ export default function WhyPage() {
             selectedSource?.lane ?? (markerFrom === "chip" ? "agent" : null)
           }
           onOpenChip={openChip}
+          onFocusLead={focusLead}
           releases={releases}
           actions={heroActions}
         />
@@ -1404,7 +1591,21 @@ export default function WhyPage() {
         anchorEl={selectedSource ? chip.anchorEl : null}
         source={selectedSource}
         explanation={explanation}
-        onClose={() => setChip(null)}
+        onClose={(event, reason) => {
+          // A double click on the chip: the popover its first click opened
+          // takes the second, on its backdrop over the chip.
+          if (
+            reason === "backdropClick" &&
+            event?.detail >= 2 &&
+            selectedSource?.eventId &&
+            pointIsOn(chip?.anchorEl, event)
+          ) {
+            focusLead(selectedSource);
+            return;
+          }
+          setChip(null);
+        }}
+        onShowRow={focusLead}
       />
       <CausedSection
         result={result}
@@ -1414,6 +1615,7 @@ export default function WhyPage() {
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
+        focus={leadFocus?.shown === shown ? leadFocus : null}
       />
       <WhereItDropped
         // A split picked on one explanation does not carry to the next. No
@@ -1434,7 +1636,11 @@ export default function WhyPage() {
         worse={worse}
         projectId={projectId}
       />
-      {!isTopic(explanation) && (
+      {/* A report sample's topic lives in its report run, which Ask does
+          not read; a topic asked inside filters would reach Ask whole. */}
+      {(!isTopic(explanation) ||
+        (explainedTopic(explanation) &&
+          !(Number(explanation.request?.scope?.filter_count) > 0))) && (
         <AskAboutChange explanation={explanation} projectId={projectId} />
       )}
       <ReleaseMarkerDrawer
@@ -1442,6 +1648,7 @@ export default function WhyPage() {
         onClose={() => setMarkerFrom(null)}
         projectId={projectId}
         workspaceId={currentWorkspaceId ?? undefined}
+        showCi={markerFrom === "chip"}
       />
       {/* Closing keeps the plan, so the drawer slides shut with it. */}
       <AlertDrawer
@@ -1452,6 +1659,16 @@ export default function WhyPage() {
           setOpenAlert((current) => current && { ...current, open: false })
         }
       />
+      {revertOffer && (
+        <RevertEvalDialog
+          key={`revert-${shown}`}
+          open={openRevert === shown}
+          offer={revertOffer}
+          explanationId={String(explanationId)}
+          onClose={() => setOpenRevert(null)}
+          onReverted={reread}
+        />
+      )}
       {restoring && (
         <RestorePromptDrawer
           key={`restore-${shown}`}

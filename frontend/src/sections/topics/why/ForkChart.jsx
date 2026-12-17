@@ -11,6 +11,7 @@ import {
 } from "./releaseMarkers";
 import {
   COMPARE_AFTER_MS,
+  STATE_WORD,
   changeOf,
   comparisonFor,
   dailyOnset,
@@ -24,6 +25,63 @@ import {
   timeOf,
   unitOf,
 } from "./whyApi";
+
+// The line without the change moved too when, the same way as the number,
+// it moved past its own likely range, at least this share of the change,
+// and at least DRIFT_POINTS points for a rate or DRIFT_SHARE of the level
+// before for anything else: something both groups share moved. The
+// project's level before is that group's own only when every session
+// before was without the change: when the change landed in the onset's own
+// hour or day, or the one before it. Otherwise nothing is flagged.
+const DRIFT_PART = 0.15;
+const DRIFT_POINTS = 3;
+const DRIFT_SHARE = 0.05;
+
+/**
+ * Whether the line without the change also moved, as the design flags it
+ * on its end label: `{ glyph, tip }` ("↓", "The rest also fell, 92% → 80%:
+ * something both groups share moved, which is the part not explained. Not
+ * checked: refund_lookup slower, Nov 25."), or null. The open leads are the
+ * waterfall's, with their lanes' words.
+ */
+function sharedDrift(result, line, landedNear) {
+  const change = changeOf(result);
+  if (
+    !landedNear ||
+    !change ||
+    !isNumber(line?.value) ||
+    line.role !== "without"
+  ) {
+    return null;
+  }
+  const moved = line.value - change.before;
+  const unit = unitOf(result);
+  const big =
+    unit === "%"
+      ? Math.abs(moved) >= DRIFT_POINTS
+      : change.before !== 0 && Math.abs(moved / change.before) >= DRIFT_SHARE;
+  if (
+    moved * change.delta <= 0 ||
+    Math.abs(moved / change.delta) < DRIFT_PART ||
+    !big ||
+    (isNumber(line.ci) && Math.abs(moved) <= line.ci)
+  ) {
+    return null;
+  }
+  const way = moved < 0 ? "fell" : "rose";
+  const levels = `${formatValue(change.before, unit)} → ${formatValue(line.value, unit)}`;
+  let tip = `${line.name} also ${way}, ${levels}: something both groups share moved, which is the part not explained.`;
+  const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+  const leads = steps.find((step) => step?.kind === "rest")?.leads;
+  const rows = Array.isArray(result?.sources) ? result.sources : [];
+  const words = (Array.isArray(leads?.sources) ? leads.sources : [])
+    .map((lane) => rows.find((row) => row?.source === lane)?.word)
+    .filter((word) => typeof word === "string" && word.trim() !== "");
+  if (words.length && STATE_WORD[leads.state]) {
+    tip += ` ${STATE_WORD[leads.state]}: ${words.join("; ")}.`;
+  }
+  return { glyph: moved < 0 ? "↓" : "↑", tip };
+}
 
 // The hero chart. The metric over the window; from where it started to move,
 // the change that leads forks off as two lines over the same days: the
@@ -202,6 +260,33 @@ export function cohortDays(side) {
     })
     .filter((point) => point.x !== null && isNumber(point.y))
     .sort((a, b) => a.x - b.x);
+}
+
+/**
+ * The change's share of each day's traces, from both groups' own days:
+ * `with / (with + without)` by the day's start. A day either group lacks
+ * is left out, so a day before the change, or one a group had too few
+ * traces on, has no share.
+ */
+function dayShares(comparison) {
+  const counts = (side) => {
+    const byDay = new Map();
+    (Array.isArray(side?.daily) ? side.daily : []).forEach((point) => {
+      const t = timeOf(point?.t);
+      if (t !== null && isNumber(point?.n)) {
+        byDay.set(Math.floor(t / DAY_MS) * DAY_MS, point.n);
+      }
+    });
+    return byDay;
+  };
+  const got = counts(comparison?.with);
+  const other = counts(comparison?.without);
+  const shares = new Map();
+  got.forEach((n, day) => {
+    const rest = other.get(day);
+    if (isNumber(rest) && n + rest > 0) shares.set(day, n / (n + rest));
+  });
+  return shares;
 }
 
 /**
@@ -480,6 +565,18 @@ export function forkChartModel(
       },
     );
   }
+  // The line without the change that moved too carries the flag, when the
+  // change landed no earlier than the bucket before the onset's.
+  const step = daily ? DAY_MS : HOUR_MS;
+  const landed = timeOf(event?.at);
+  const landedNear =
+    found !== null &&
+    landed !== null &&
+    landed >= Math.floor(found / step) * step - step;
+  forkLines.forEach((line, index) => {
+    const drift = sharedDrift(result, line, landedNear);
+    if (drift) forkLines[index] = { ...line, drift };
+  });
   let band = null;
   let bandLabel = "";
   let lastPoint = null;
@@ -519,6 +616,11 @@ export function forkChartModel(
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
+    // A day's share is read from both groups' traces that day instead.
+    dayShares:
+      forkLines.length && daily
+        ? dayShares(result?.comparisons?.[leadId])
+        : new Map(),
     band,
     from,
     to: end,
@@ -643,7 +745,11 @@ export function readoutAt(model, t, unit) {
     const hi = formatValue(model.band.hi, unit);
     rows.push({ key: "normal", label: "Normal range", text: `${lo}–${hi}` });
   }
-  const share = shareAt(model.ramp ?? [], point.x);
+  // An hourly chart reads the ramp's hour; a daily one the day's traces.
+  let share = shareAt(model.ramp ?? [], point.x);
+  if (share === null && offset && model.dayShares instanceof Map) {
+    share = model.dayShares.get(point.x - offset) ?? null;
+  }
   if (share !== null) {
     rows.push({
       key: "share",
@@ -892,7 +998,7 @@ function levelTip(line, unit) {
   const ranged = line.ci !== null;
   const value = formatValue(line.value, ranged && unit === "ms" ? "" : unit);
   const range = ranged ? ` ± ${formatAmount(line.ci, unit)}` : "";
-  return [
+  const level = [
     `${line.name} ${value}${range}`,
     WINDOW_AVERAGE,
     isNumber(line.baseline)
@@ -901,15 +1007,19 @@ function levelTip(line, unit) {
   ]
     .filter(Boolean)
     .join(" · ");
+  // A line without the change that moved too says so, and names the leads.
+  return line.drift ? `${level}. ${line.drift.tip}` : level;
 }
 
 // The level labels in the room right of the plot. A long name is cut, never
-// the value.
+// the value. A line without the change that moved too ends with ↓ or ↑.
 function EndLabels({ lines, plot, unit, worse }) {
   const theme = useTheme();
   return lines.map((line) => {
     const ink = labelInk(theme, line.role, worse);
-    const value = formatValue(line.value, unit);
+    const value = line.drift
+      ? `${formatValue(line.value, unit)} ${line.drift.glyph}`
+      : formatValue(line.value, unit);
     const type = {
       color: ink.color,
       fontWeight: ink.weight,
@@ -1671,6 +1781,7 @@ export default function ForkChart({
                   }}
                 >
                   {formatValue(line.value, unit)}
+                  {line.drift ? ` ${line.drift.glyph}` : ""}
                 </Typography>
               </Tooltip>
             </Stack>

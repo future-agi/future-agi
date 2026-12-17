@@ -35,7 +35,10 @@ import {
   askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
+import { startExplanation } from "../../why/whyApi";
+import { causeTip, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
@@ -197,6 +200,10 @@ function whyLabel(lens, metrics) {
   return fell ? "Why it dropped" : "Why it rose";
 }
 
+// A recorded release's id, which a comparison around it can name.
+const MARKER_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const dayKey = (value) => {
   const at = Date.parse(value);
   return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
@@ -206,7 +213,8 @@ const dayKey = (value) => {
 // releases this topic is clearly worse on are drawn, each on the day it
 // shipped. The groups carry no counts, so the chart keeps its before and
 // after reading instead of a per-version comparison.
-function releaseMarker(markers, series) {
+// `opener(item)` gives a release's way into its explanation, or null.
+function releaseMarker(markers, series, opener = () => null) {
   if (!Array.isArray(markers) || series.length < 2) return null;
   const days = new Map(series.map((point) => [dayKey(point.day), point.day]));
   const seen = new Set();
@@ -216,7 +224,12 @@ function releaseMarker(markers, series) {
     const day = days.get(dayKey(item.at));
     if (!day || seen.has(day)) return;
     seen.add(day);
-    releases.push({ date: day, label: item.name || "Release" });
+    const onOpen = opener(item);
+    releases.push({
+      date: day,
+      label: item.name || "Release",
+      ...(onOpen ? { onOpen } : {}),
+    });
   });
   if (!releases.length) return null;
   releases.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
@@ -705,14 +718,20 @@ Transcript.propTypes = {
   onRemove: PropTypes.func,
 };
 
-function ChangeChip({ change, to }) {
-  const link = to
-    ? { component: RouterLink, to, clickable: true }
-    : { component: "span" };
+// A metric's change chip. It opens the explanation saved for the move
+// (`to`, with `state` so the explainer's crumbs lead back here), or, where
+// only a change fits by timing, starts one (`onStart`); its tooltip then
+// names the cause and how sure ("See why this changed: Prompt v2.4 ·
+// Likely"). Otherwise it is text.
+function ChangeChip({ change, to, state = null, why = null, onStart = null }) {
+  let link = { component: "span" };
+  if (to) link = { component: RouterLink, to, state, clickable: true };
+  else if (onStart) link = { component: "button", onClick: onStart };
+  const opens = Boolean(to || onStart);
   return (
     <Tooltip
       arrow
-      title={to ? `${change.tip}. Open the explanation.` : change.tip}
+      title={opens ? `${change.tip}. ${seeWhyTip(why)}` : change.tip}
     >
       <Chip
         size="small"
@@ -727,6 +746,10 @@ function ChangeChip({ change, to }) {
 ChangeChip.propTypes = {
   change: PropTypes.object.isRequired,
   to: PropTypes.string,
+  state: PropTypes.object,
+  /** The lookup ref behind the chip: the cause and how sure. */
+  why: PropTypes.object,
+  onStart: PropTypes.func,
 };
 
 // The time range and filters live here, outside the part keyed on the
@@ -999,6 +1022,51 @@ function ScopedTopic({ cohort, filters, start, end }) {
       question: `Was the request for “${topic.name}” resolved?`,
     },
   ];
+  // Starts an explanation of a move that fits a change by timing (the
+  // lookup's `create` body) and opens it, leading back to this topic.
+  const startWhy = async (body) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const started = await startExplanation(body);
+      if (started?.id) {
+        navigate(paths.dashboard.insightsHub.why(projectId, started.id), {
+          state: {
+            from: "topics",
+            subject: { topic: true, name: topic.name, lens },
+          },
+        });
+      }
+    } catch (err) {
+      enqueueSnackbar(
+        actionErrorMessage(err, { fallback: "Couldn't explain this change." }),
+        { variant: "error" },
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  // A release line's label on the chart opens its explanation: a recorded
+  // release (a marker id) explains the topic before against after it, for
+  // those who can start one; any other opens the explanation saved for the
+  // topic's move, when there is one.
+  const openRelease = (item) => {
+    if (!why.on || cohort) return null;
+    const body = MARKER_ID.test(String(item?.id ?? ""))
+      ? releaseCompareRequest({
+          projectId,
+          topicId,
+          lens,
+          measure,
+          markerId: item.id,
+          start: range.start,
+          end: range.end,
+        })
+      : null;
+    if (body && canRun) return () => startWhy(body);
+    if (whyHref) return () => navigate(whyHref, { state: whyState });
+    return null;
+  };
   const handoff = async (ask) => {
     if (busy) return;
     setError(null);
@@ -1177,18 +1245,43 @@ function ScopedTopic({ cohort, filters, start, end }) {
       ? paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id)
       : null;
   const chips = headerChips(topic, data.alert);
+  // The explainer opened from here leads back to this topic, under Topics.
+  const whyState = {
+    from: "topics",
+    subject: { topic: true, name: topic.name, lens },
+  };
   const strip = (data.metrics ?? []).map((cell) => {
     const change = changeOf(cell, against);
     const explained =
       explains && change?.moved && cell.why?.explanation_id
         ? paths.dashboard.insightsHub.why(projectId, cell.why.explanation_id)
         : undefined;
+    // A change that fits by timing, with no explanation saved: the chip
+    // starts one, for those who can.
+    const create =
+      explains &&
+      canRun &&
+      change?.moved &&
+      !explained &&
+      cell.why?.clickable === true &&
+      cell.why.create &&
+      typeof cell.why.create === "object"
+        ? cell.why.create
+        : null;
     return {
       key: cell.id,
       label: cell.label,
       value: metric(cell.value, cell.unit),
       tooltip: cell.hint || undefined,
-      hint: change ? <ChangeChip change={change} to={explained} /> : undefined,
+      hint: change ? (
+        <ChangeChip
+          change={change}
+          to={explained}
+          state={whyState}
+          why={cell.why}
+          onStart={create ? () => startWhy(create) : null}
+        />
+      ) : undefined,
     };
   });
   const entries = (data.series ?? []).map((d) => ({
@@ -1225,7 +1318,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
         <Box>
           <DetailChart
             series={dailyResolution}
-            marker={releaseMarker(data.markers, dailyResolution)}
+            marker={releaseMarker(data.markers, dailyResolution, openRelease)}
             period={chartPeriod(value, against)}
             fit
             smooth
@@ -1361,20 +1454,22 @@ function ScopedTopic({ cohort, filters, start, end }) {
         <Stack direction="row" alignItems="center" gap={1}>
           {topic.sessions > 0 &&
             (whyHref ? (
-              <Button
-                component={RouterLink}
-                to={whyHref}
-                state={{
-                  from: "topics",
-                  subject: { topic: true, name: topic.name, lens },
-                }}
-                size="small"
-                color="inherit"
-                variant="outlined"
-                startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
-              >
-                {whyLabel(lens, data.metrics)}
-              </Button>
+              // The cause the explanation names, and how sure, in the
+              // tooltip.
+              <Tooltip title={causeTip(topic.why)} arrow describeChild>
+                <Button
+                  component={RouterLink}
+                  to={whyHref}
+                  state={whyState}
+                  size="small"
+                  color="inherit"
+                  variant="outlined"
+                  startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
+                  data-testid="why-topic-header"
+                >
+                  {whyLabel(lens, data.metrics)}
+                </Button>
+              </Tooltip>
             ) : (
               <TopicWhyButton
                 projectId={projectId}

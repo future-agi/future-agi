@@ -350,6 +350,43 @@ describe("A topic's toolbar", () => {
     expect(within(menu).queryByText(/All topics/)).toBeNull();
   });
 
+  it("filters the lens's topics by what is typed in its search box", async () => {
+    renderMenus();
+    fireEvent.click(scopeButton());
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    const search = within(menu).getByRole("textbox", {
+      name: "Search topics...",
+    });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "order" } });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((row) => row.textContent),
+    ).toEqual(["Order tracking310"]);
+    fireEvent.change(search, { target: { value: "billing" } });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((row) => row.textContent),
+    ).toEqual(["No topics match"]);
+  });
+
+  it("filters the lens's measures by what is typed in its search box", async () => {
+    renderMenus();
+    fireEvent.click(measureButton());
+    const menu = await screen.findByRole("menu", { name: MEASURE_MENU_TITLE });
+    const search = within(menu).getByRole("textbox", {
+      name: "Search numbers...",
+    });
+    fireEvent.change(search, { target: { value: "re" } });
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Return rate", "Re-asked"]);
+  });
+
   it("reads a report sample's topics from its run", async () => {
     renderMenus({ saved: topicExplanation({ metric: { run_id: "r1" } }) });
     fireEvent.click(scopeButton());

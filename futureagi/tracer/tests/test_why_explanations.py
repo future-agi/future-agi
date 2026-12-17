@@ -470,6 +470,43 @@ def test_a_cost_change_saves_its_split_into_factors(
 
 
 @pytest.mark.django_db
+def test_a_time_asked_for_is_read_across_rather_than_searched_for(
+    observe_project, monkeypatch
+):
+    """Compare's "Previous 7 days" names the time to split at: the change is
+    the days after it against the days before, even where the series steps
+    at another time."""
+    # The error rate steps at hour 30; the question splits at hour 60.
+    monkeypatch.setattr(
+        series,
+        "build",
+        lambda project, metric, start, end, bucket, run=None, now=None: {
+            "points": _points(at=30),
+            "unit": "%",
+        },
+    )
+    split = T0 + timedelta(hours=60)
+    explanation = _explanation(observe_project)
+    explanation.request = explanations.request_for(
+        {"type": "system_metric", "id": "error_rate"},
+        "error rate",
+        T0,
+        END,
+        "hour",
+        split_at=split,
+    )
+    explanation.save(update_fields=["request"])
+    explanations.read_series(str(explanation.id), now=END + timedelta(hours=1))
+    explanation.refresh_from_db()
+    change = explanation.result["change"]
+    assert change["onset"]["t"] == split.isoformat()
+    assert change["onset"]["direction"] == "up"
+    # Hours 0 to 59 against 60 to 95: (30 * 10 + 30 * 30) / 60 = 20 before.
+    assert change["segments"][0]["mean"] == pytest.approx(20.0)
+    assert change["segments"][1]["mean"] == pytest.approx(30.0)
+
+
+@pytest.mark.django_db
 def test_the_bucket_still_filling_is_left_out_of_the_series(
     observe_project, services, monkeypatch
 ):

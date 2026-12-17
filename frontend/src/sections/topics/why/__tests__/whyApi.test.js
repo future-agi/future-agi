@@ -31,9 +31,12 @@ import {
   formatValue,
   forwardedState,
   groupSources,
+  checkedFooter,
   headlineOf,
+  howChecks,
   isCurrentMeasure,
   isFinalError,
+  isScopedRequest,
   leadEventId,
   markExpected,
   measureRequest,
@@ -41,6 +44,7 @@ import {
   oddsTiles,
   pollInterval,
   primaryAction,
+  revertEvalOffer,
   questionOf,
   restorePromptAction,
   rolloutFor,
@@ -60,6 +64,9 @@ import {
   unsaveExplanation,
   verdictCause,
   waterfallModel,
+  guardNextVersion,
+  guardOffer,
+  guardSaved,
 } from "../whyApi";
 import { forkChartModel, tooltipWhen } from "../ForkChart";
 import {
@@ -70,8 +77,127 @@ import {
   PROMPT_WATERFALL,
   RELEASE_COMPARE,
   comparedExplanation,
+  costOverlapExplanation,
   explanation,
+  rampDay,
 } from "./whyFixtures";
+
+// The basic explanation with its prompt cause ramped up on the spans, as
+// the server needs to split runs by it.
+const rampedExplanation = (overrides = {}) => {
+  const base = explanation();
+  return explanation({
+    ...overrides,
+    result: {
+      events: base.result.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, ramp: rampDay("2026-11-25", 0.6) }
+          : event,
+      ),
+      ...(overrides.result ?? {}),
+    },
+  });
+};
+
+describe("Guard next version", () => {
+  it("is offered for a whole-project answer led by a ramped prompt", () => {
+    expect(guardOffer(rampedExplanation())).toEqual({
+      label: "Guard next version",
+      tip: "Saves the runs that failed with Prompt v2.4 as a dataset and a Simulate scenario",
+      lead: "Prompt v2.4",
+    });
+  });
+
+  it("is not offered where the server saves no runs", () => {
+    // No ramp: the runs cannot be split by the version.
+    const base = explanation();
+    const unramped = explanation({
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+        ),
+      },
+    });
+    expect(guardOffer(unramped)).toBeNull();
+    // Inside filters, or one topic.
+    const ramped = rampedExplanation();
+    const filtered = rampedExplanation({
+      request: {
+        ...ramped.request,
+        scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
+      },
+    });
+    expect(guardOffer(filtered)).toBeNull();
+    const topic = rampedExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    });
+    expect(guardOffer(topic)).toBeNull();
+    // Not finished, or led by no prompt or model.
+    expect(guardOffer({ ...base, status: "running" })).toBeNull();
+    expect(
+      guardOffer(
+        rampedExplanation({ result: { cause_event_id: null, waterfall: [] } }),
+      ),
+    ).toBeNull();
+    const toolLeads = rampedExplanation({
+      result: {
+        events: [{ id: "tool:x", kind: "tool", ref: "x", ramp: [{}] }],
+        cause_event_id: "tool:x",
+      },
+    });
+    expect(guardOffer(toolLeads)).toBeNull();
+  });
+
+  it("posts the explanation to the guard route", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { status: true, result: { saved: 3 } },
+    });
+    try {
+      await expect(guardNextVersion("e1")).resolves.toEqual({ saved: 3 });
+      expect(post).toHaveBeenCalledWith("/tracer/why/actions/guard/", {
+        explanation_id: "e1",
+      });
+      expect(getContractedApiMethods("/tracer/why/actions/guard/")).toEqual([
+        "post",
+      ]);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("says what was saved, and opens Simulate or the dataset", () => {
+    expect(
+      guardSaved({
+        saved: 12,
+        existing: false,
+        simulate_url: "/dashboard/simulate/scenarios/s1",
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message:
+        "Saved 12 failing conversations as a dataset and a Simulate scenario. The next version is tested on them before release.",
+      link: {
+        label: "Open in Simulate",
+        to: "/dashboard/simulate/scenarios/s1",
+      },
+    });
+    // No agent in the project: no scenario, the dataset opens instead.
+    expect(
+      guardSaved({
+        saved: 1,
+        existing: true,
+        simulate_url: null,
+        dataset_url: "/dashboard/develop/d1?tab=data",
+      }),
+    ).toEqual({
+      message: "Already saved: 1 failing conversation is in a dataset.",
+      link: { label: "Open dataset", to: "/dashboard/develop/d1?tab=data" },
+    });
+  });
+});
 
 describe("the API contract", () => {
   // The page reads through apiPath(), which refuses a path the generated
@@ -351,17 +477,15 @@ describe("primaryAction", () => {
   });
 
   it.each(["overlap", "timing", "unknown"])(
-    "records a missing release when the verdict is %s",
+    "never makes recording a release the primary when the verdict is %s",
     (kind) => {
+      // As in the design, "Add a release marker" stays in the ⋯ menu.
       const result = resultWith({
         family: null,
         verdict: { kind, headline: "x" },
         cause_event_id: null,
       });
-      expect(primaryAction(result)).toMatchObject({
-        id: ACTION.ADD_MARKER,
-        label: "Add release marker",
-      });
+      expect(primaryAction(result)).toBeNull();
     },
   );
 
@@ -381,7 +505,6 @@ describe("primaryAction", () => {
       [resultWith({ family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [noCause("timing", { family: "measurement" }), {}, ACTION.MARK_EXPECTED],
       [resultWith(), { worse: false }, ACTION.MARK_EXPECTED],
-      [resultWith({ family: "users" }), {}, ACTION.OPEN_TOPIC],
       [
         resultWith({ family: "noise", verdict: { kind: "noise" } }),
         {},
@@ -398,29 +521,123 @@ describe("primaryAction", () => {
       ACTION.OPEN_PROMPT,
       ACTION.RESTORE_PROMPT,
       ACTION.ADD_MARKER,
+      ACTION.OPEN_TOPIC,
     ]);
   });
 
-  it("records a missing release for changes that landed together, whichever way it moved and whatever led", () => {
+  it("opens the new kind of request's topic when the users changed", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: {
+        topic_id: "t9",
+        lens: "want",
+        name: "Cancel subscription",
+        new: true,
+      },
+    };
+    const users = resultWith({
+      family: "users",
+      events: [cancel],
+      cause_event_id: cancel.id,
+    });
+    expect(primaryAction(users, { worse: true })).toEqual({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      tip: "Opens the topic in Topics, where its fix plan is",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    // A users change that names no topic offers nothing to open.
+    expect(primaryAction(resultWith({ family: "users" }))).toBeNull();
+  });
+
+  // As the server words it: a new kind of request is never compared, so
+  // with nothing measured it stays a lead "not checked" and the verdict
+  // fits by timing, with no family.
+  it("opens a new kind of request that only fits by timing", () => {
+    const cancel = {
+      id: "traffic:t9:20261125T0000",
+      kind: "traffic",
+      at: "2026-11-25T00:00:00+00:00",
+      label: "Cancel subscription",
+      ramp: null,
+      origin: "from Topics",
+      ref: "t9",
+      diff: { topic_id: "t9", lens: "want", name: "Cancel subscription" },
+    };
+    const row = (state, eventId) => ({
+      source: "traffic",
+      origin: "from Topics",
+      event_id: eventId,
+      state,
+      word: "Cancel subscription, Nov 25, not checked",
+    });
+    const timing = (sources) =>
+      noCause("timing", { family: null, events: [cancel], sources });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: true }),
+    ).toMatchObject({
+      id: ACTION.OPEN_TOPIC,
+      label: "Open Cancel subscription",
+      topic: { lens: "want", topicId: "t9" },
+    });
+    expect(
+      primaryAction(timing([row("not_tested", cancel.id)]), { worse: false }),
+    ).toMatchObject({ id: ACTION.OPEN_TOPIC });
+    // Ruled out, or a row that names no change, opens nothing.
+    expect(primaryAction(timing([row("not_it", cancel.id)]))).toBeNull();
+    expect(primaryAction(timing([row("not_tested", null)]))).toBeNull();
+    // A topic's own explanation (or one inside filters) never opens
+    // another topic as its one button.
+    const fits = timing([row("not_tested", cancel.id)]);
+    expect(primaryAction(fits, { worse: true, scoped: true })).toBeNull();
+  });
+
+  it("reads a topic or filtered request as scoped", () => {
+    expect(
+      isScopedRequest({
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      }),
+    ).toBe(true);
+    expect(isScopedRequest({ scope: { filters: [{ column_id: "x" }] } })).toBe(
+      true,
+    );
+    expect(isScopedRequest({ scope: { filter_count: 1 } })).toBe(true);
+    expect(
+      isScopedRequest({
+        metric: { type: "system_metric", id: "error_rate" },
+        scope: {},
+      }),
+    ).toBe(false);
+  });
+
+  it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {
     for (const family of [null, "agent", "measurement", "users"]) {
-      expect(
-        primaryAction(noCause("overlap", { family }), { worse: false })?.id,
-      ).toBe(ACTION.ADD_MARKER);
+      const overlap = noCause("overlap", { family });
+      expect(primaryAction(overlap, { worse: false })).toBeNull();
+      expect(primaryAction(overlap, { worse: false, built: every })?.id).toBe(
+        ACTION.REPLAY,
+      );
     }
   });
 
-  it("records a missing release for a change for the better with no cause", () => {
-    expect(primaryAction(noCause("unknown"), { worse: false })?.id).toBe(
-      ACTION.ADD_MARKER,
-    );
+  it("has no primary for a change for the better with no cause", () => {
+    expect(primaryAction(noCause("unknown"), { worse: false })).toBeNull();
   });
 
   it("keeps every label within three words", () => {
     const labels = [
       primaryAction(resultWith(), { worse: true }),
       primaryAction(resultWith(), { worse: true, restore: RESTORE_PLAN }),
+      // Recording a release is never the primary; a replay, once built, is.
       primaryAction(
         resultWith({ verdict: { kind: "unknown" }, cause_event_id: null }),
+        { built: every },
       ),
     ].map((action) => action.label);
     for (const label of labels) {
@@ -438,7 +655,8 @@ describe("Restore", () => {
     ).toEqual({
       id: ACTION.RESTORE_PROMPT,
       label: "Restore v2.3",
-      tip: "Makes v2.3 the default in Prompts",
+      // Where it should land: the level sessions without the change held.
+      tip: "Restore v2.3 · back near 91% · Makes v2.3 the default in Prompts",
       plan: RESTORE_PLAN,
       done: false,
     });
@@ -874,6 +1092,108 @@ describe("shownChecks", () => {
       }).map((check) => check.id),
     ).toEqual(["b"]);
     expect(shownChecks({ checks: "timing" })).toEqual([]);
+  });
+});
+
+describe("revertEvalOffer", () => {
+  const evalCause = (diff, family = "measurement") => ({
+    family,
+    cause_event_id: "eval:c1:v4",
+    events: [{ id: "eval:c1:v4", kind: "eval", label: "Tone v4", diff }],
+  });
+  const DIFF = { config_id: "c1", old_version_id: "v3", new_version_id: "v4" };
+
+  it("names the eval whose scoring can go back", () => {
+    expect(revertEvalOffer(evalCause(DIFF))).toEqual({
+      name: "Tone",
+      label: "Tone v4",
+    });
+  });
+
+  it("offers nothing without the version before, or for another change", () => {
+    expect(
+      revertEvalOffer(evalCause({ ...DIFF, old_version_id: null })),
+    ).toBeNull();
+    expect(revertEvalOffer(evalCause(DIFF, "agent"))).toBeNull();
+    expect(revertEvalOffer(explanation().result)).toBeNull();
+    expect(revertEvalOffer(null)).toBeNull();
+  });
+});
+
+describe("howChecks", () => {
+  it("names each check for the ⓘ, with a pass, a fail or not run", () => {
+    expect(howChecks(explanation().result)).toEqual([
+      {
+        id: "timing",
+        label: "Timing fits",
+        state: "pass",
+        text: "Prompt v2.4 landed just before it moved.",
+      },
+      {
+        id: "same_days",
+        label: "Same-day check",
+        state: "pass",
+        text: "With it 55 vs without 91, same days.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "eval_changed" },
+        checks: [
+          {
+            id: "same_days",
+            label: "Re-scored old sessions",
+            state: "not_run",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "same_days",
+        label: "Re-scored old sessions",
+        state: "not_run",
+        text: "",
+      },
+    ]);
+  });
+
+  it("lists no timing row for normal ups and downs", () => {
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text: "It stays within its normal range.",
+          },
+          { id: "same_days", label: "Same days", state: "not_applicable" },
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("checkedFooter", () => {
+  it("counts the lanes read, the changes in the window and those near the start", () => {
+    expect(checkedFooter(explanation())).toMatch(
+      /^\d+ sources? checked · 2 changes in 14 days · 1 near when it started\.$/,
+    );
+  });
+
+  it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
+    const base = explanation();
+    const noise = {
+      ...base,
+      result: {
+        ...base.result,
+        verdict: { kind: "noise", headline: "Not a real change" },
+        change: { ...base.result.change, is_noise: true },
+      },
+    };
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 14 days\.$/);
+    expect(checkedFooter({ result: {} })).toBe("");
   });
 });
 
@@ -1406,9 +1726,110 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
+  it("words normal ups and downs as the design does, when the run read a range", () => {
+    const band = { normal_band: { lo: 80, hi: 95, method: "before_change" } };
+    const none = { normal_band: { lo: null, hi: null, method: "none" } };
+    const noise = (headline, change) => ({
+      ...verdict("noise", headline),
+      change,
+    });
+    expect(headlineOf(noise("Not a real change", band))).toEqual({
+      text: "Inside the normal range",
+      points: null,
+    });
+    // With no range read, nothing says it is inside one.
+    for (const change of [undefined, none]) {
+      expect(headlineOf(noise("Not a real change", change)).text).toBe(
+        "Not a real change",
+      );
+    }
+    // A last point outside the range keeps the server's words.
+    expect(headlineOf(noise("Not a lasting change", band)).text).toBe(
+      "Not a lasting change",
+    );
+  });
+
+  it("counts the changes that fit by timing when it is not sure yet", () => {
+    const base = explanation().result;
+    // No same-days comparison read any of them, so they fit by timing only.
+    const unsure = (events, bucket = null, comparisons = {}) =>
+      headlineOf(
+        {
+          ...base,
+          events,
+          comparisons,
+          verdict: { kind: "unknown", headline: "Not sure yet" },
+        },
+        bucket,
+      ).text;
+    // The prompt landed ten minutes after the onset's hour began; the model
+    // a day and a half later.
+    expect(unsure(base.events)).toBe("Not sure yet · 1 change fits by timing");
+    const early = { ...base.events[1], id: "m0", at: "2026-11-22T09:00:00Z" };
+    expect(unsure([...base.events, early])).toBe(
+      "Not sure yet · 2 changes fit by timing",
+    );
+    // Over three days before it started does not fit.
+    const old = { ...early, id: "m1", at: "2026-11-21T21:00:00Z" };
+    expect(unsure([old])).toBe("Not sure yet");
+    // A daily run reads the onset's whole day.
+    const sameDay = { ...early, id: "m2", at: "2026-11-24T23:30:00Z" };
+    expect(unsure([sameDay])).toBe("Not sure yet");
+    expect(unsure([sameDay], "day")).toBe(
+      "Not sure yet · 1 change fits by timing",
+    );
+    // A change a same-days comparison read is not one that fits by timing
+    // only.
+    expect(unsure(base.events, null, base.comparisons)).toBe("Not sure yet");
+  });
+
+  it("names changes that landed together with the change they made together", () => {
+    const cost = costOverlapExplanation({
+      result: {
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 0.05 },
+          {
+            kind: "joint",
+            label: "Prompt coder-v16 + Long-run routing",
+            d: 0.011,
+          },
+          { kind: "rest", label: "Not explained", d: 0 },
+          { kind: "anchor", label: "After", value: 0.061 },
+        ],
+      },
+    }).result;
+    expect(headlineOf(cost)).toEqual({
+      text: "Prompt coder-v16 + Long-run routing · +22% together",
+      points: null,
+    });
+    // A rate moves in points.
+    const rate = {
+      ...explanation().result,
+      verdict: { kind: "overlap", headline: "Can't separate yet: 2 changes" },
+      waterfall: [{ kind: "joint", label: "Prompt v2.4 + gpt-5", d: -31 }],
+    };
+    expect(headlineOf(rate).text).toBe(
+      "Prompt v2.4 + gpt-5 · −31 points together",
+    );
+  });
+
+  it("starts a cause in the kinds of requests with New request", () => {
+    expect(
+      headlineOf({
+        family: "users",
+        verdict: {
+          kind: "cause",
+          headline: "Cancel subscription · 2.5 of 4.4 points",
+        },
+      }),
+    ).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
   it("keeps every other headline as the server wrote it", () => {
     for (const [kind, text] of [
-      ["noise", "Not a real change"],
       ["overlap", "Can't separate yet: 2 changes landed together"],
       ["unknown", "Not sure yet"],
       // Nothing to divide by.
@@ -1573,6 +1994,33 @@ describe("oddsTiles", () => {
       ["1 in 2", "Chance of noise"],
       ["900 ms–1,300 ms", "Normal range"],
     ]);
+  });
+
+  it("names the method behind each tile", () => {
+    const [pair, range] = oddsTiles(explanation().result);
+    expect(pair.tooltip).toMatch(/^Pair test: /);
+    expect(range.tooltip).toMatch(/^From both groups' 95% ranges/);
+    const [wobble, normal] = oddsTiles({
+      series: { unit: "ms" },
+      change: { normal_band: { method: "same_weekday_4w" } },
+      odds: { p: 0.4, bucket: "1 in 2", lo: 900, hi: 1300, inside: true },
+    });
+    expect(wobble.tooltip).toMatch(/^Day-to-day wobble: how far the last/);
+    expect(normal.tooltip).toBe(
+      "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
+    );
+    // Changes that landed together: only the step's own p.
+    const [step] = oddsTiles({
+      verdict: { kind: "overlap" },
+      odds: { p: 0.0004, bucket: "1 in 1,000" },
+    });
+    expect(step.tooltip).toMatch(/^Step test: /);
+    // A pair whose ranges were dropped is still the pair test.
+    const [bare] = oddsTiles({
+      verdict: { kind: "cause" },
+      odds: { p: 0.001, bucket: "1 in 1,000" },
+    });
+    expect(bare.tooltip).toMatch(/^Pair test: /);
   });
 
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {
