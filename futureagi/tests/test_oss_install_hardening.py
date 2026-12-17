@@ -7412,8 +7412,39 @@ def test_no_telemetry_names_the_senders_a_shell_value_keeps_on(tmp_path: Path) -
     ) in stderr
     assert "Possible causes:" in stderr
     assert "COMPOSE_ENV_FILES" in stderr
+    assert "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED." in stderr
+    assert "Clear with: unset FUTURE_AGI_TELEMETRY_DISABLED" in stderr
     assert "Telemetry: off in the current Compose configuration" not in stdout
     assert "this install registers with" in stdout
+
+
+def test_no_telemetry_names_exported_vars_without_printing_values(
+    tmp_path: Path,
+) -> None:
+    sentinel = "false-secret-marker"
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FUTURE_AGI_TELEMETRY_DISABLED=sentinel,
+        FUTURE_AGI_ANALYTICS="true",
+    )
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n", encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env\n" in stdout
+    assert (
+        "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED FUTURE_AGI_ANALYTICS."
+    ) in stderr
+    assert (
+        "Clear with: unset FUTURE_AGI_TELEMETRY_DISABLED FUTURE_AGI_ANALYTICS" in stderr
+    )
+    assert sentinel not in stdout and sentinel not in stderr
 
 
 def test_no_telemetry_checks_the_distributed_stack_and_its_override(
@@ -8565,6 +8596,41 @@ def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
         "Telemetry stays on in the configuration Docker Compose will use, for app,"
     ) in result.stdout
     assert "Possible causes:" in result.stdout
+    assert "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED." in result.stdout
+    assert "Clear with: Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED" in result.stdout
+    assert "went on" in result.stdout
+
+
+def test_power_shell_no_telemetry_names_exported_vars_without_values(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    sentinel = "false-secret-marker"
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "$NoTelemetry = $true",
+            "$shellComposeFile = $null; $newComposeSetting = ''; $wipe = $false",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, POWER_SHELL_CHECK),
+            "Write-Output 'went on'",
+        ],
+        dotenv=SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n",
+        FUTURE_AGI_TELEMETRY_DISABLED=sentinel,
+        FUTURE_AGI_ANALYTICS="true",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED, FUTURE_AGI_ANALYTICS."
+    ) in result.stdout
+    assert (
+        "Clear with: Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED; "
+        "Remove-Item Env:FUTURE_AGI_ANALYTICS"
+    ) in result.stdout
+    assert sentinel not in result.stdout and sentinel not in result.stderr
     assert "went on" in result.stdout
 
 
