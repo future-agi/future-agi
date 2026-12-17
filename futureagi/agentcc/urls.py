@@ -132,5 +132,6 @@ urlpatterns = [
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
+    path("", include("agentcc.urls_billing")),
     *router.urls,
 ]

@@ -4641,6 +4641,473 @@ export interface AgentccGuardrailPolicyApi {
   readonly updated_at?: string;
 }
 
+/**
+ * Why spending on Future AGI credits is paused, or empty: receivable_open (the organization owes for credit it already used, after a refunded or disputed payment; credit added pays it first) or dispute_open (a payment dispute is open). While paused the spendable balance is zero.
+ */
+export type ManagedCreditSummaryApiFreezeReason =
+  (typeof ManagedCreditSummaryApiFreezeReason)[keyof typeof ManagedCreditSummaryApiFreezeReason];
+
+export const ManagedCreditSummaryApiFreezeReason = {
+  receivable_open: "receivable_open",
+  dispute_open: "dispute_open",
+} as const;
+
+/**
+ * The gateway's hot-path credit account in USD.
+ */
+export interface GatewayCreditStateApi {
+  spent_usd: number;
+  held_usd: number;
+  available_usd: number;
+}
+
+/**
+ * Why gateway is null: syncing (the gateway held no account for this opted-in org; it was just pushed), unreachable, or managed_models_disabled (the gateway has no managed providers).
+ */
+export type ManagedCreditSummaryApiGatewayWarning =
+  (typeof ManagedCreditSummaryApiGatewayWarning)[keyof typeof ManagedCreditSummaryApiGatewayWarning];
+
+export const ManagedCreditSummaryApiGatewayWarning = {
+  syncing: "syncing",
+  unreachable: "unreachable",
+  managed_models_disabled: "managed_models_disabled",
+} as const;
+
+export interface ManagedCreditAutoReloadApi {
+  enabled: boolean;
+  threshold_usd: number;
+  amount_usd: number;
+  disabled_reason: string;
+  /** @minLength 1 */
+  readonly consent_version?: string;
+  /** @minLength 1 */
+  readonly consent_terms?: string;
+}
+
+export interface ManagedCreditSummaryApi {
+  /** Whether the gateway currently offers models on Future AGI credits. False when no provider offers credits or the gateway cannot be read. */
+  managed_models_available: boolean;
+  /** Whether this organization has opted in to Future AGI credits. */
+  enabled: boolean;
+  /** Whether this organization has an active credit wallet surface (opted into managed models, Cloud billing available, or recorded credit grants/balance). */
+  readonly wallet_enabled?: boolean;
+  /** The total credit recorded in the ledger. */
+  granted_usd: number;
+  /** Gateway spend settled in the ledger. */
+  settled_spend_usd: number;
+  /** Ledger balance: credits minus settled gateway spend minus wallet-funded platform spend; a negative balance is debt. */
+  available_usd: number;
+  /** The ledger refuses new spend on Future AGI credits: the balance is at or below zero until credit is added, or spending is paused (freeze_reason). */
+  balance_exhausted: boolean;
+  /** Why spending on Future AGI credits is paused, or empty: receivable_open (the organization owes for credit it already used, after a refunded or disputed payment; credit added pays it first) or dispute_open (a payment dispute is open). While paused the spendable balance is zero. */
+  freeze_reason: ManagedCreditSummaryApiFreezeReason;
+  /** The gateway's hot-path account; null when unreachable, syncing, or managed_models_disabled (the shipped default). */
+  gateway: GatewayCreditStateApi;
+  /** Why gateway is null: syncing (the gateway held no account for this opted-in org; it was just pushed), unreachable, or managed_models_disabled (the gateway has no managed providers). */
+  gateway_warning: ManagedCreditSummaryApiGatewayWarning;
+  /** Spent at the gateway and not yet settled into the ledger. */
+  pending_settlement_usd: number;
+  min_topup_usd: number;
+  low_balance_threshold_usd: number;
+  auto_reload: ManagedCreditAutoReloadApi;
+  last_reconciled_at: string;
+  /** Credits can be bought here (cloud billing is installed); without it, checkout answers 503 billing_unavailable. */
+  billing_available: boolean;
+  /** @minLength 1 */
+  currency: string;
+}
+
+export interface ManagedCreditSummaryResponseApi {
+  status: boolean;
+  result: ManagedCreditSummaryApi;
+}
+
+export type ManagedCreditErrorResponseApiType =
+  (typeof ManagedCreditErrorResponseApiType)[keyof typeof ManagedCreditErrorResponseApiType];
+
+export const ManagedCreditErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+/**
+ * String or JSON object.
+ */
+export type ManagedCreditErrorResponseApiResult = {
+  message: string;
+  amount_usd?: number;
+  spent_usd?: number;
+  refunded_usd?: number;
+};
+
+export type ManagedCreditErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface ManagedCreditErrorResponseApi {
+  status?: boolean;
+  type?: ManagedCreditErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  /** String or JSON object. */
+  result?: ManagedCreditErrorResponseApiResult;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: ManagedCreditErrorResponseApiDetails;
+}
+
+export interface ManagedCreditAdjustRequestApi {
+  /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
+  org_id?: string;
+  /**
+   * Positive adds credit, negative removes it.
+   * @minimum -1000000000
+   * @maximum 1000000000
+   */
+  amount_usd: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+}
+
+export type ManagedCreditEntryApiKind =
+  (typeof ManagedCreditEntryApiKind)[keyof typeof ManagedCreditEntryApiKind];
+
+export const ManagedCreditEntryApiKind = {
+  spend: "spend",
+  usage_debit: "usage_debit",
+  topup: "topup",
+  grant: "grant",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export interface ManagedCreditEntryApi {
+  id: string;
+  /** Ledger organization id; empty only if an older entry lacks it. */
+  org_id: string;
+  /**
+   * Gateway API key id; null when blank or absent.
+   * @minLength 1
+   */
+  api_key_id: string;
+  /**
+   * Agent run id; null when blank or absent.
+   * @minLength 1
+   */
+  agent_run_id: string;
+  /**
+   * Always null in this release; the ledger entry does not record the agent.
+   * @minLength 1
+   */
+  agent_id: string;
+  occurred_at: string;
+  kind: ManagedCreditEntryApiKind;
+  /** Credits positive, spend negative. */
+  amount_usd: number;
+  request_id: string;
+  model: string;
+  provider: string;
+  markup_usd: number;
+  /** Basis points applied to the spend (0 = upstream pass-through). */
+  markup_bps: number;
+  cost_source: string;
+  stripe_ref: string;
+}
+
+export interface ManagedCreditWriteApi {
+  entry: ManagedCreditEntryApi;
+  /** False when the request repeats an earlier one: nothing was written. */
+  created: boolean;
+  /**
+   * The key as sent (grant and adjust).
+   * @minLength 1
+   */
+  idempotency_key?: string;
+  /** Grant amount used to repay existing debt before crediting the remainder. Replays report the original allocation; null for legacy entries without a recorded allocation. */
+  debt_repaid_usd?: number;
+}
+
+export interface ManagedCreditWriteResponseApi {
+  status: boolean;
+  result: ManagedCreditWriteApi;
+}
+
+export type ManagedCreditContextErrorResponseApiType =
+  (typeof ManagedCreditContextErrorResponseApiType)[keyof typeof ManagedCreditContextErrorResponseApiType];
+
+export const ManagedCreditContextErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+/**
+ * String or JSON object.
+ */
+export type ManagedCreditContextErrorResponseApiResult = {
+  message: string;
+  amount_usd?: number;
+  spent_usd?: number;
+  refunded_usd?: number;
+};
+
+export type ManagedCreditContextErrorResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface ManagedCreditContextErrorResponseApi {
+  status?: boolean;
+  type?: ManagedCreditContextErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  /** String or JSON object. */
+  result?: ManagedCreditContextErrorResponseApiResult;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: ManagedCreditContextErrorResponseApiDetails;
+}
+
+export interface AutoReloadTriggerRequestApi {
+  intent_id: string;
+}
+
+export type AutoReloadTriggerResultApiStatus =
+  (typeof AutoReloadTriggerResultApiStatus)[keyof typeof AutoReloadTriggerResultApiStatus];
+
+export const AutoReloadTriggerResultApiStatus = {
+  queued: "queued",
+  duplicate: "duplicate",
+} as const;
+
+export interface AutoReloadTriggerResultApi {
+  status: AutoReloadTriggerResultApiStatus;
+}
+
+export interface AutoReloadTriggerResponseApi {
+  status: boolean;
+  result: AutoReloadTriggerResultApi;
+}
+
+export interface ManagedCreditCheckoutRequestApi {
+  /**
+   * @minimum 0.01
+   * @maximum 99999999.99
+   */
+  amount_usd: number;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  success_url: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  cancel_url: string;
+}
+
+export interface ManagedCreditCheckoutApi {
+  /** @minLength 1 */
+  checkout_url: string;
+  /** @minLength 1 */
+  session_id: string;
+}
+
+export interface ManagedCreditCheckoutResponseApi {
+  status: boolean;
+  result: ManagedCreditCheckoutApi;
+}
+
+export type ManagedCreditCheckoutStatusApiStatus =
+  (typeof ManagedCreditCheckoutStatusApiStatus)[keyof typeof ManagedCreditCheckoutStatusApiStatus];
+
+export const ManagedCreditCheckoutStatusApiStatus = {
+  pending: "pending",
+  complete: "complete",
+} as const;
+
+export interface ManagedCreditCheckoutStatusApi {
+  /**
+   * Ledger-confirmed session id; null while the session is pending.
+   * @minLength 1
+   */
+  session_id: string;
+  status: ManagedCreditCheckoutStatusApiStatus;
+  /** The ledger holds this org's top-up for the session. */
+  credited: boolean;
+}
+
+export interface ManagedCreditCheckoutStatusResponseApi {
+  status: boolean;
+  result: ManagedCreditCheckoutStatusApi;
+}
+
+export interface ManagedCreditEntriesPageApi {
+  entries: ManagedCreditEntryApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface ManagedCreditEntriesResponseApi {
+  status: boolean;
+  result: ManagedCreditEntriesPageApi;
+}
+
+export interface ManagedCreditGrantRequestApi {
+  /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
+  org_id?: string;
+  /**
+   * @minimum 0.000001
+   * @maximum 1000000000
+   */
+  amount_usd: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  note: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+}
+
+export interface ManagedCreditRefundRequestApi {
+  /** The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in. */
+  org_id?: string;
+  /**
+   * The spend entry's own request_id, as entries/ shows it: a managed capability attempt is <request_id>.<n>.
+   * @minLength 1
+   * @maxLength 200
+   */
+  request_id: string;
+  /**
+   * Defaults to the entry's whole spend.
+   * @minimum 0.000001
+   * @maximum 1000000000
+   */
+  amount_usd?: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+}
+
+export interface ManagedCreditSettingsApi {
+  low_balance_threshold_usd: number;
+  auto_reload: ManagedCreditAutoReloadApi;
+  min_topup_usd: number;
+}
+
+export interface ManagedCreditSettingsResponseApi {
+  status: boolean;
+  result: ManagedCreditSettingsApi;
+}
+
+export interface ManagedCreditAutoReloadRequestApi {
+  enabled: boolean;
+  /**
+   * Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.
+   * @maxLength 64
+   */
+  consent_version?: string;
+  /**
+   * @minimum 0
+   * @maximum 1000000000
+   */
+  threshold_usd?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000000
+   */
+  amount_usd?: number;
+}
+
+export interface ManagedCreditSettingsRequestApi {
+  /**
+   * @minimum 0
+   * @maximum 1000000000
+   */
+  low_balance_threshold_usd: number;
+  auto_reload: ManagedCreditAutoReloadRequestApi;
+}
+
+export interface CreditsByKindApi {
+  topup: number;
+  grant: number;
+  refund: number;
+  adjustment: number;
+  expiry: number;
+  /** Stripe refunds of top-ups (negative). */
+  topup_reversal: number;
+  /** Top-up money held by a dispute (negative). */
+  dispute_hold: number;
+  /** Holds given back by won disputes. */
+  dispute_release: number;
+}
+
+export interface SpendByModelApi {
+  model: string;
+  count: number;
+  /** Billed to the org, positive. */
+  spend_usd: number;
+  /** Billed on an estimate: the upstream reported no usage, so the gateway billed its own estimated token count. */
+  estimated: boolean;
+}
+
+export interface ManagedCreditStatementApi {
+  /** @minLength 1 */
+  month: string;
+  /** @minLength 1 */
+  currency: string;
+  /** Sum of every entry before the month. */
+  opening_balance: number;
+  credits_by_kind: CreditsByKindApi;
+  spend_by_model: SpendByModelApi[];
+  /** opening_balance plus every entry of the month. */
+  closing_balance: number;
+}
+
+export interface ManagedCreditStatementResponseApi {
+  status: boolean;
+  result: ManagedCreditStatementApi;
+}
+
 export interface _ClientApi {
   /** @minLength 1 */
   client_id: string;
@@ -4916,210 +5383,6 @@ export interface MCPRunGuardStateApi {
   max_calls: number;
   on_breach: string;
   paused: boolean;
-}
-
-export type MCPOwnConnectionApiStatus =
-  (typeof MCPOwnConnectionApiStatus)[keyof typeof MCPOwnConnectionApiStatus];
-
-export const MCPOwnConnectionApiStatus = {
-  active: "active",
-  expired: "expired",
-  needs_reauth: "needs_reauth",
-  revoked: "revoked",
-} as const;
-
-/**
- * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
- */
-export type MCPOwnConnectionApiUpstreamRevocation =
-  (typeof MCPOwnConnectionApiUpstreamRevocation)[keyof typeof MCPOwnConnectionApiUpstreamRevocation];
-
-export const MCPOwnConnectionApiUpstreamRevocation = {
-  pending: "pending",
-  confirmed: "confirmed",
-  unconfirmed: "unconfirmed",
-  revocation_not_supported: "revocation_not_supported",
-} as const;
-
-/**
- * ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.
- */
-export type MCPOwnConnectionStartApiState =
-  (typeof MCPOwnConnectionStartApiState)[keyof typeof MCPOwnConnectionStartApiState];
-
-export const MCPOwnConnectionStartApiState = {
-  ready: "ready",
-  needs_admin: "needs_admin",
-  unknown: "unknown",
-  unavailable: "unavailable",
-} as const;
-
-/**
- * Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
- */
-export type MCPOwnConnectionStartApiReason =
-  (typeof MCPOwnConnectionStartApiReason)[keyof typeof MCPOwnConnectionStartApiReason];
-
-export const MCPOwnConnectionStartApiReason = {
-  org_oauth_app: "org_oauth_app",
-  platform_oauth_app: "platform_oauth_app",
-  org_oauth_app_required: "org_oauth_app_required",
-  oauth_client_unreadable: "oauth_client_unreadable",
-  client_not_confirmed: "client_not_confirmed",
-  mcp_off: "mcp_off",
-  per_user_channel_off: "per_user_channel_off",
-  server_changed: "server_changed",
-  sign_in_not_served: "sign_in_not_served",
-  server_disabled: "server_disabled",
-  cleanup_pending: "cleanup_pending",
-  microsoft_coming_soon: "microsoft_coming_soon",
-} as const;
-
-export interface MCPOwnConnectionStartApi {
-  /** ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here. */
-  state: MCPOwnConnectionStartApiState;
-  /** Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
-  reason: MCPOwnConnectionStartApiReason;
-}
-
-export interface MCPOwnConnectionApi {
-  /** @minLength 1 */
-  server_id: string;
-  /** Whether the gateway uses your account on this server for your calls. */
-  connected: boolean;
-  /** Your connection's state; null when you never connected one. */
-  status: MCPOwnConnectionApiStatus;
-  /** Retry Disconnect to finish upstream revocation or gateway cache eviction. */
-  cleanup_pending: boolean;
-  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
-  upstream_revocation: MCPOwnConnectionApiUpstreamRevocation;
-  connected_at: string;
-  rotated_at: string;
-  start: MCPOwnConnectionStartApi;
-  /**
-   * Where the console POSTs to start your sign-in; only when start.state is ready.
-   * @minLength 1
-   */
-  start_url: string;
-  /**
-   * Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.
-   * @minLength 1
-   */
-  disconnect_url: string;
-}
-
-export interface MCPOwnConnectionListResultApi {
-  connections: MCPOwnConnectionApi[];
-}
-
-export interface MCPOwnConnectionListResponseApi {
-  status: boolean;
-  result: MCPOwnConnectionListResultApi;
-}
-
-/**
- * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
- */
-export type MCPDisconnectResultApiUpstreamRevocation =
-  (typeof MCPDisconnectResultApiUpstreamRevocation)[keyof typeof MCPDisconnectResultApiUpstreamRevocation];
-
-export const MCPDisconnectResultApiUpstreamRevocation = {
-  pending: "pending",
-  confirmed: "confirmed",
-  unconfirmed: "unconfirmed",
-  revocation_not_supported: "revocation_not_supported",
-} as const;
-
-export interface MCPDisconnectResultApi {
-  /** @minLength 1 */
-  server_id: string;
-  disconnected: boolean;
-  gateway_synced: boolean;
-  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
-  upstream_revocation: MCPDisconnectResultApiUpstreamRevocation;
-  /** Local revocation is recorded, but upstream or cache cleanup still needs retry. */
-  cleanup_pending: boolean;
-}
-
-export interface MCPDisconnectResponseApi {
-  status: boolean;
-  result: MCPDisconnectResultApi;
-}
-
-/**
- * user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.
- */
-export type MCPConnectStartRequestApiMode =
-  (typeof MCPConnectStartRequestApiMode)[keyof typeof MCPConnectStartRequestApiMode];
-
-export const MCPConnectStartRequestApiMode = {
-  user: "user",
-  shared: "shared",
-} as const;
-
-export interface MCPConnectStartRequestApi {
-  /**
-   * The sealed binding of a gateway connect link, when the connect comes from one.
-   * @minLength 1
-   * @maxLength 4096
-   */
-  binding?: string;
-  /** user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding. */
-  mode?: MCPConnectStartRequestApiMode;
-}
-
-export interface MCPConnectStartResultApi {
-  /**
-   * Open in this browser to sign in to the server's account.
-   * @minLength 1
-   */
-  authorize_url: string;
-  /** Seconds the sign-in may take before it must start again. */
-  expires_in: number;
-}
-
-export interface MCPConnectStartResponseApi {
-  status: boolean;
-  result: MCPConnectStartResultApi;
-}
-
-export interface MCPAccountToolApi {
-  /**
-   * The tool's name on the app.
-   * @minLength 1
-   */
-  name: string;
-  title: string;
-  description: string;
-  read_only: boolean;
-  destructive: boolean;
-}
-
-export interface MCPAccountToolsResultApi {
-  /** @minLength 1 */
-  server_id: string;
-  tools: MCPAccountToolApi[];
-}
-
-export interface MCPAccountToolsResponseApi {
-  status: boolean;
-  result: MCPAccountToolsResultApi;
-}
-
-export interface MCPPersonalKeyRequestApi {
-  /** Whether the key acts as you on MCP servers that connect each member's own account. */
-  personal: boolean;
-}
-
-export interface MCPPersonalKeyResultApi {
-  /** @minLength 1 */
-  key_id: string;
-  personal: boolean;
-}
-
-export interface MCPPersonalKeyResponseApi {
-  status: boolean;
-  result: MCPPersonalKeyResultApi;
 }
 
 export interface MCPRunStopRequestApi {
@@ -82029,6 +82292,213 @@ export interface MCPProbeResponseApi {
   result: MCPProbeResultApi;
 }
 
+/**
+ * Your connection's state; null when you never connected one.
+ */
+export type MCPOwnConnectionApiStatus =
+  (typeof MCPOwnConnectionApiStatus)[keyof typeof MCPOwnConnectionApiStatus];
+
+export const MCPOwnConnectionApiStatus = {
+  active: "active",
+  expired: "expired",
+  needs_reauth: "needs_reauth",
+  revoked: "revoked",
+} as const;
+
+/**
+ * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
+ */
+export type MCPOwnConnectionApiUpstreamRevocation =
+  (typeof MCPOwnConnectionApiUpstreamRevocation)[keyof typeof MCPOwnConnectionApiUpstreamRevocation];
+
+export const MCPOwnConnectionApiUpstreamRevocation = {
+  pending: "pending",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  revocation_not_supported: "revocation_not_supported",
+} as const;
+
+/**
+ * ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.
+ */
+export type MCPOwnConnectionStartApiState =
+  (typeof MCPOwnConnectionStartApiState)[keyof typeof MCPOwnConnectionStartApiState];
+
+export const MCPOwnConnectionStartApiState = {
+  ready: "ready",
+  needs_admin: "needs_admin",
+  unknown: "unknown",
+  unavailable: "unavailable",
+} as const;
+
+/**
+ * Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.
+ */
+export type MCPOwnConnectionStartApiReason =
+  (typeof MCPOwnConnectionStartApiReason)[keyof typeof MCPOwnConnectionStartApiReason];
+
+export const MCPOwnConnectionStartApiReason = {
+  org_oauth_app: "org_oauth_app",
+  platform_oauth_app: "platform_oauth_app",
+  org_oauth_app_required: "org_oauth_app_required",
+  oauth_client_unreadable: "oauth_client_unreadable",
+  client_not_confirmed: "client_not_confirmed",
+  mcp_off: "mcp_off",
+  per_user_channel_off: "per_user_channel_off",
+  server_changed: "server_changed",
+  sign_in_not_served: "sign_in_not_served",
+  server_disabled: "server_disabled",
+  cleanup_pending: "cleanup_pending",
+  microsoft_coming_soon: "microsoft_coming_soon",
+} as const;
+
+export interface MCPOwnConnectionStartApi {
+  /** ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here. */
+  state: MCPOwnConnectionStartApiState;
+  /** Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release. */
+  reason: MCPOwnConnectionStartApiReason;
+}
+
+export interface MCPOwnConnectionApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** Whether the gateway uses your account on this server for your calls. */
+  connected: boolean;
+  /** Your connection's state; null when you never connected one. */
+  status: MCPOwnConnectionApiStatus;
+  /** Retry Disconnect to finish upstream revocation or gateway cache eviction. */
+  cleanup_pending: boolean;
+  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
+  upstream_revocation: MCPOwnConnectionApiUpstreamRevocation;
+  connected_at: string;
+  rotated_at: string;
+  start: MCPOwnConnectionStartApi;
+  /**
+   * Where the console POSTs to start your sign-in; only when start.state is ready.
+   * @minLength 1
+   */
+  start_url: string;
+  /**
+   * Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.
+   * @minLength 1
+   */
+  disconnect_url: string;
+}
+
+export interface MCPOwnConnectionListResultApi {
+  connections: MCPOwnConnectionApi[];
+}
+
+export interface MCPOwnConnectionListResponseApi {
+  status: boolean;
+  result: MCPOwnConnectionListResultApi;
+}
+
+/**
+ * Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.
+ */
+export type MCPDisconnectResultApiUpstreamRevocation =
+  (typeof MCPDisconnectResultApiUpstreamRevocation)[keyof typeof MCPDisconnectResultApiUpstreamRevocation];
+
+export const MCPDisconnectResultApiUpstreamRevocation = {
+  pending: "pending",
+  confirmed: "confirmed",
+  unconfirmed: "unconfirmed",
+  revocation_not_supported: "revocation_not_supported",
+} as const;
+
+export interface MCPDisconnectResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  disconnected: boolean;
+  gateway_synced: boolean;
+  /** Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt. */
+  upstream_revocation: MCPDisconnectResultApiUpstreamRevocation;
+  /** Local revocation is recorded, but upstream or cache cleanup still needs retry. */
+  cleanup_pending: boolean;
+}
+
+export interface MCPDisconnectResponseApi {
+  status: boolean;
+  result: MCPDisconnectResultApi;
+}
+
+/**
+ * user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.
+ */
+export type MCPConnectStartRequestApiMode =
+  (typeof MCPConnectStartRequestApiMode)[keyof typeof MCPConnectStartRequestApiMode];
+
+export const MCPConnectStartRequestApiMode = {
+  user: "user",
+  shared: "shared",
+} as const;
+
+export interface MCPConnectStartRequestApi {
+  /**
+   * The sealed binding of a gateway connect link, when the connect comes from one.
+   * @minLength 1
+   * @maxLength 4096
+   */
+  binding?: string;
+  /** user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding. */
+  mode?: MCPConnectStartRequestApiMode;
+}
+
+export interface MCPConnectStartResultApi {
+  /**
+   * Open in this browser to sign in to the server's account.
+   * @minLength 1
+   */
+  authorize_url: string;
+  /** Seconds the sign-in may take before it must start again. */
+  expires_in: number;
+}
+
+export interface MCPConnectStartResponseApi {
+  status: boolean;
+  result: MCPConnectStartResultApi;
+}
+
+export interface MCPAccountToolApi {
+  /**
+   * The tool's name on the app.
+   * @minLength 1
+   */
+  name: string;
+  title: string;
+  description: string;
+  read_only: boolean;
+  destructive: boolean;
+}
+
+export interface MCPAccountToolsResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  tools: MCPAccountToolApi[];
+}
+
+export interface MCPAccountToolsResponseApi {
+  status: boolean;
+  result: MCPAccountToolsResultApi;
+}
+
+export interface MCPPersonalKeyRequestApi {
+  /** Whether the key acts as you on MCP servers that connect each member's own account. */
+  personal: boolean;
+}
+
+export interface MCPPersonalKeyResultApi {
+  /** @minLength 1 */
+  key_id: string;
+  personal: boolean;
+}
+
+export interface MCPPersonalKeyResponseApi {
+  status: boolean;
+  result: MCPPersonalKeyResultApi;
+}
+
 export type AttachmentCompletedRecordingImportApiMimeType =
   (typeof AttachmentCompletedRecordingImportApiMimeType)[keyof typeof AttachmentCompletedRecordingImportApiMimeType];
 
@@ -82840,6 +83310,108 @@ export type AgentccGuardrailPoliciesList200 = {
   previous?: string;
   results: AgentccGuardrailPolicyApi[];
 };
+
+export type AgentccManagedCreditsListParams = {
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: AgentccManagedCreditsListFormat;
+};
+
+export type AgentccManagedCreditsListFormat =
+  (typeof AgentccManagedCreditsListFormat)[keyof typeof AgentccManagedCreditsListFormat];
+
+export const AgentccManagedCreditsListFormat = {
+  json: "json",
+} as const;
+
+export type AgentccManagedCreditsCheckoutReadParams = {
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: AgentccManagedCreditsCheckoutReadFormat;
+};
+
+export type AgentccManagedCreditsCheckoutReadFormat =
+  (typeof AgentccManagedCreditsCheckoutReadFormat)[keyof typeof AgentccManagedCreditsCheckoutReadFormat];
+
+export const AgentccManagedCreditsCheckoutReadFormat = {
+  json: "json",
+} as const;
+
+export type AgentccManagedCreditsEntriesListParams = {
+  /**
+   * With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+   */
+  format?: AgentccManagedCreditsEntriesListFormat;
+  /**
+   * One kind or a comma-separated list of spend, usage_debit, topup, grant, refund, adjustment, expiry, topup_reversal, dispute_hold, dispute_release.
+   * @minLength 1
+   */
+  kind?: string;
+  /**
+   * Entries before this time (exclusive).
+   */
+  to?: string;
+  /**
+   * next_cursor from the previous page.
+   * @minLength 1
+   */
+  cursor?: string;
+  /**
+   * Page size (JSON only; the CSV holds every matching entry).
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * Entries at or after this time.
+   */
+  from?: string;
+};
+
+export type AgentccManagedCreditsEntriesListFormat =
+  (typeof AgentccManagedCreditsEntriesListFormat)[keyof typeof AgentccManagedCreditsEntriesListFormat];
+
+export const AgentccManagedCreditsEntriesListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type AgentccManagedCreditsSettingsListParams = {
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: AgentccManagedCreditsSettingsListFormat;
+};
+
+export type AgentccManagedCreditsSettingsListFormat =
+  (typeof AgentccManagedCreditsSettingsListFormat)[keyof typeof AgentccManagedCreditsSettingsListFormat];
+
+export const AgentccManagedCreditsSettingsListFormat = {
+  json: "json",
+} as const;
+
+export type AgentccManagedCreditsStatementListParams = {
+  /**
+   * With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+   */
+  format?: AgentccManagedCreditsStatementListFormat;
+  /**
+   * The calendar month (UTC), YYYY-MM.
+   * @minLength 1
+   * @pattern ^(\d{4})-(0[1-9]|1[0-2])$
+   */
+  month: string;
+};
+
+export type AgentccManagedCreditsStatementListFormat =
+  (typeof AgentccManagedCreditsStatementListFormat)[keyof typeof AgentccManagedCreditsStatementListFormat];
+
+export const AgentccManagedCreditsStatementListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
 
 export type AgentccMcpOauthConsentsListParams = {
   scope?: AgentccMcpOauthConsentsListScope;
@@ -95529,6 +96101,23 @@ export const AgentccMcpRevisionsListStatus = {
   all: "all",
 } as const;
 
+export type AgentccMcpCredentialsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
 export type AgentccMcpConnectListParams = {
   /**
    * Only this MCP server's row.
@@ -95552,20 +96141,3 @@ export const AgentccMcpConnectDeleteMode = {
   user: "user",
   shared: "shared",
 } as const;
-
-export type AgentccMcpCredentialsListParams = {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  server_id?: string;
-  /**
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * @minimum 1
-   * @maximum 200
-   */
-  limit?: number;
-};
