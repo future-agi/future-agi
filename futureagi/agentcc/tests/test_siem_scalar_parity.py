@@ -17,7 +17,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentcc.services import siem_hec, siem_payloads, siem_redactor, siem_scalar
+from agentcc.models.siem import (
+    STREAM_AUDIT_EVENTS,
+    STREAM_SPANS,
+    AgentccSIEMDestination,
+)
+from agentcc.services import (
+    siem_delivery,
+    siem_hec,
+    siem_payloads,
+    siem_redactor,
+    siem_scalar,
+    siem_signing,
+)
+from agentcc.services.credential_manager import encrypt_token
 from agentcc.tests.siem_privacy_corpus import OPAQUE
 
 CORPUS = os.environ.get("AGENTCC_SIEM_CORPUS", "")
@@ -138,46 +151,116 @@ def test_never_keeps_what_the_gateway_redacts():
     assert missed == []
 
 
-def _sample_tool_call_row():
-    return SimpleNamespace(
-        event_id="evt-1",
-        tool_call_id="call-1",
-        request_id="req-1",
-        started_at=datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC),
-        organization_id="org-tenant-secret-42",
-        api_key_id="key-1",
-        principal_kind="api_key",
-        virtual_server_id="vs-1",
-        server_id="srv-1",
-        tool="search",
-        upstream_tool="search",
-        tool_revision="rev-1",
-        via="mcp",
-        protocol_version="2025-11-25",
-        session_hash="a" * 64,
-        agent_id="agent-1",
-        agent_run_id="run-1",
-        agent_step="step-1",
-        outcome="success",
-        is_error=False,
-        error_class="",
-        error_origin="",
-        error_code="",
-        approval_id="",
-        latency_ms=45,
-        upstream_latency_ms=30,
-        gateway_overhead_ms=15,
-        bytes_in=128,
-        bytes_out=256,
-        billing_mode="managed",
-        credential_source="platform",
-        upstream_cost_micros=4000,
-        billed_cost_micros=5000,
-        markup_micros=1000,
-        dispatched=True,
-        budget_scope="workspace",
-        content_mode="metadata",
-    )
+def _sample_tool_call_row(**overrides):
+    fields = {
+        "event_id": "evt-1",
+        "tool_call_id": "call-1",
+        "request_id": "req-1",
+        "started_at": datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC),
+        "organization_id": "org-tenant-secret-42",
+        "api_key_id": "key-1",
+        "principal_kind": "api_key",
+        "virtual_server_id": "vs-1",
+        "server_id": "srv-1",
+        "tool": "search",
+        "upstream_tool": "search",
+        "tool_revision": "rev-1",
+        "via": "mcp",
+        "protocol_version": "2025-11-25",
+        "session_hash": "a" * 64,
+        "agent_id": "agent-1",
+        "agent_run_id": "run-1",
+        "agent_step": "step-1",
+        "outcome": "success",
+        "is_error": False,
+        "error_class": "",
+        "error_origin": "",
+        "error_code": "",
+        "approval_id": "",
+        "latency_ms": 45,
+        "upstream_latency_ms": 30,
+        "gateway_overhead_ms": 15,
+        "bytes_in": 128,
+        "bytes_out": 256,
+        "billing_mode": "managed",
+        "credential_type": "managed",
+        "credential_source": "platform",
+        "upstream_cost_micros": 4000,
+        "billed_cost_micros": 5000,
+        "dispatched": True,
+        "budget_scope": "workspace",
+        "content_mode": "metadata",
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def _sink_requests(row, redactor=None):
+    now = row.started_at
+    webhook_secret = encrypt_token(siem_signing.new_signing_secret())
+    hec_token = encrypt_token("hec-token-value")
+    otlp_secret = encrypt_token("otlp-api-key")
+    sinks = {
+        "hec": (
+            SimpleNamespace(
+                kind=AgentccSIEMDestination.Kind.HEC,
+                url="https://splunk.example.com:8088/services/collector/event",
+                encrypted_secret=hec_token,
+                auth_header="",
+            ),
+            STREAM_AUDIT_EVENTS,
+        ),
+        "otlp_spans": (
+            SimpleNamespace(
+                kind=AgentccSIEMDestination.Kind.OTLP_HTTP,
+                url="https://otel.example.com",
+                encrypted_secret=otlp_secret,
+                auth_header="X-Api-Key",
+            ),
+            STREAM_SPANS,
+        ),
+        "otlp_logs": (
+            SimpleNamespace(
+                kind=AgentccSIEMDestination.Kind.OTLP_HTTP,
+                url="https://otel.example.com",
+                encrypted_secret=otlp_secret,
+                auth_header="X-Api-Key",
+            ),
+            STREAM_AUDIT_EVENTS,
+        ),
+        "webhook_audit": (
+            SimpleNamespace(
+                kind=AgentccSIEMDestination.Kind.WEBHOOK,
+                url="https://siem.example.com/audit",
+                encrypted_secret=webhook_secret,
+                auth_header="",
+            ),
+            STREAM_AUDIT_EVENTS,
+        ),
+        "webhook_spans": (
+            SimpleNamespace(
+                kind=AgentccSIEMDestination.Kind.WEBHOOK,
+                url="https://siem.example.com/spans",
+                encrypted_secret=webhook_secret,
+                auth_header="",
+            ),
+            STREAM_SPANS,
+        ),
+    }
+    bodies = {}
+    for name, (destination, stream) in sinks.items():
+        delivery = SimpleNamespace(
+            id=f"deliv-{name}",
+            stream=stream,
+            organization_id=row.organization_id,
+        )
+        _, raw, _ = siem_delivery._request(destination, delivery, [row], now, redactor)
+        bodies[name] = raw.decode("utf-8")
+    return bodies
+
+
+def _attr_map(attributes):
+    return {attr["key"]: attr["value"] for attr in attributes}
 
 
 def test_audit_and_otlp_payloads_omit_internal_billing_only_field():
@@ -188,21 +271,29 @@ def test_audit_and_otlp_payloads_omit_internal_billing_only_field():
     events = siem_payloads.audit_events([row])
     assert len(events) == 1
     assert disallowed_field not in events[0]
-    assert events[0]["upstream_cost_micros"] == 4000
-    assert events[0]["billed_cost_micros"] == 5000
+    assert "upstream_cost_micros" not in events[0]
+    assert "billed_cost_micros" not in events[0]
+    assert events[0]["paid_cost_micros"] == 5000
 
     span_payload = siem_payloads.spans([row])
     spans = span_payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
     assert spans
     for span in spans:
-        attr_keys = {attr["key"] for attr in span["attributes"]}
-        assert disallowed_attr not in attr_keys
+        attrs = _attr_map(span["attributes"])
+        assert disallowed_attr not in attrs
+        assert "mcp.upstream_cost_micros" not in attrs
+        assert "mcp.billed_cost_micros" not in attrs
+        assert attrs["mcp.paid_cost_micros"] == {"intValue": "5000"}
+        assert attrs["agentcc.cost_usd"] == {"doubleValue": 0.005}
 
     log_payload = siem_payloads.logs([row], row.started_at)
     records = log_payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
     assert len(records) == 1
-    log_attr_keys = {attr["key"] for attr in records[0]["attributes"]}
-    assert f"agentcc.{disallowed_field}" not in log_attr_keys
+    log_attrs = _attr_map(records[0]["attributes"])
+    assert f"agentcc.{disallowed_field}" not in log_attrs
+    assert "agentcc.upstream_cost_micros" not in log_attrs
+    assert "agentcc.billed_cost_micros" not in log_attrs
+    assert log_attrs["agentcc.paid_cost_micros"] == {"intValue": "5000"}
 
 
 def test_hec_encode_events_redacts_tenant_identifier_when_privacy_redactor_active():
@@ -210,7 +301,220 @@ def test_hec_encode_events_redacts_tenant_identifier_when_privacy_redactor_activ
     full = _redactor({"enabled": True, "mode": "full"})
 
     raw = siem_hec.encode_events([row], full)
-    decoded = json.loads(raw.decode("utf-8"))
-    assert "org-tenant-secret-42" not in raw.decode("utf-8")
+    text = raw.decode("utf-8")
+    decoded = json.loads(text)
+    assert "org-tenant-secret-42" not in text
     assert decoded["event"]["organization_id"] == REDACTED
     assert "markup" + "_micros" not in decoded["event"]
+    assert "upstream_cost_micros" not in decoded["event"]
+    assert "4000" not in text
+    assert decoded["event"]["paid_cost_micros"] == 5000
+
+
+@pytest.mark.parametrize("billed", [5678, 0])
+def test_credits_row_exports_only_paid_cost_on_all_five_sinks(billed):
+    provider_cost = 4321
+    difference = billed - provider_cost
+    removed_billing_field = "mark" + "up_micros"
+    row = _sample_tool_call_row(
+        billing_mode="managed",
+        credential_type="managed",
+        credential_source="platform",
+        upstream_cost_micros=provider_cost,
+        billed_cost_micros=billed,
+    )
+    setattr(row, removed_billing_field, max(difference, 0))
+    bodies = _sink_requests(row)
+    assert set(bodies) == {
+        "hec",
+        "otlp_spans",
+        "otlp_logs",
+        "webhook_audit",
+        "webhook_spans",
+    }
+
+    for sink_name, text in bodies.items():
+        assert removed_billing_field not in text, sink_name
+        assert "upstream_cost_micros" not in text, sink_name
+        assert "billed_cost_micros" not in text, sink_name
+        assert str(provider_cost) not in text, sink_name
+        assert f"{provider_cost / 1e6:.6f}" not in text, sink_name
+        if difference > 0:
+            assert str(difference) not in text, sink_name
+
+    hec_event = json.loads(bodies["hec"])["event"]
+    assert hec_event["paid_cost_micros"] == billed
+
+    webhook_event = json.loads(bodies["webhook_audit"])["events"][0]
+    assert webhook_event["paid_cost_micros"] == billed
+
+    otlp_log_record = json.loads(bodies["otlp_logs"])["resourceLogs"][0]["scopeLogs"][
+        0
+    ]["logRecords"][0]
+    assert _attr_map(otlp_log_record["attributes"])["agentcc.paid_cost_micros"] == {
+        "intValue": str(billed)
+    }
+
+    for span_sink in ("otlp_spans", "webhook_spans"):
+        payload = json.loads(bodies[span_sink])
+        otlp = payload["otlp"] if span_sink == "webhook_spans" else payload
+        spans = otlp["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        assert len(spans) == 2
+        for span in spans:
+            attrs = _attr_map(span["attributes"])
+            assert attrs["mcp.paid_cost_micros"] == {"intValue": str(billed)}
+            assert attrs["agentcc.cost_usd"] == {"doubleValue": billed / 1e6}
+
+
+def test_byok_row_exports_provider_price_as_paid_cost_on_all_five_sinks():
+    row = _sample_tool_call_row(
+        billing_mode="byok",
+        credential_type="byok",
+        credential_source="org_shared",
+        upstream_cost_micros=3210,
+        billed_cost_micros=0,
+    )
+    bodies = _sink_requests(row)
+
+    for sink_name, text in bodies.items():
+        assert "upstream_cost_micros" not in text, sink_name
+        assert "billed_cost_micros" not in text, sink_name
+
+    assert json.loads(bodies["hec"])["event"]["paid_cost_micros"] == 3210
+    assert json.loads(bodies["webhook_audit"])["events"][0]["paid_cost_micros"] == 3210
+    log_attrs = _attr_map(
+        json.loads(bodies["otlp_logs"])["resourceLogs"][0]["scopeLogs"][0][
+            "logRecords"
+        ][0]["attributes"]
+    )
+    assert log_attrs["agentcc.paid_cost_micros"] == {"intValue": "3210"}
+
+    for span_sink in ("otlp_spans", "webhook_spans"):
+        payload = json.loads(bodies[span_sink])
+        otlp = payload["otlp"] if span_sink == "webhook_spans" else payload
+        for span in otlp["resourceSpans"][0]["scopeSpans"][0]["spans"]:
+            attrs = _attr_map(span["attributes"])
+            assert attrs["mcp.paid_cost_micros"] == {"intValue": "3210"}
+            assert attrs["agentcc.cost_usd"] == {"doubleValue": 0.00321}
+
+
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        (
+            {
+                "billing_mode": "managed",
+                "credential_type": "",
+                "credential_source": "",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5000,
+            },
+            5000,
+        ),
+        (
+            {
+                "billing_mode": "credits",
+                "credential_type": "",
+                "credential_source": "",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5000,
+            },
+            5000,
+        ),
+        (
+            {
+                "billing_mode": "",
+                "credential_type": "managed",
+                "credential_source": "",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 0,
+            },
+            0,
+        ),
+        (
+            {
+                "billing_mode": "",
+                "credential_type": "managed_vendor",
+                "credential_source": "",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5500,
+            },
+            5500,
+        ),
+        (
+            {
+                "billing_mode": "",
+                "credential_type": "",
+                "credential_source": "managed",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5200,
+            },
+            5200,
+        ),
+        (
+            {
+                "billing_mode": "",
+                "credential_type": "",
+                "credential_source": "platform",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5300,
+            },
+            5300,
+        ),
+        (
+            {
+                "server_id": "fagi.exa",
+                "billing_mode": "",
+                "credential_type": "",
+                "credential_source": "",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 5400,
+            },
+            5400,
+        ),
+        (
+            {
+                "server_id": "fagi.exa",
+                "billing_mode": "byok",
+                "credential_type": "byok",
+                "credential_source": "org_shared",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": 0,
+            },
+            4000,
+        ),
+        (
+            {
+                "billing_mode": "byok",
+                "credential_type": "none",
+                "credential_source": "user",
+                "upstream_cost_micros": 2500,
+                "billed_cost_micros": 0,
+            },
+            2500,
+        ),
+        (
+            {
+                "billing_mode": "managed",
+                "upstream_cost_micros": 4000,
+                "billed_cost_micros": -50,
+            },
+            0,
+        ),
+        (
+            {
+                "billing_mode": "byok",
+                "credential_type": "byok",
+                "credential_source": "user",
+                "upstream_cost_micros": None,
+                "billed_cost_micros": 0,
+            },
+            0,
+        ),
+    ],
+)
+def test_paid_cost_micros_matches_managed_credits_and_own_key_rules(
+    overrides, expected
+):
+    row = _sample_tool_call_row(**overrides)
+    assert siem_payloads.paid_cost_micros(row) == expected

@@ -77,8 +77,7 @@ INT_COLUMNS = frozenset(
         "gateway_overhead_ms",
         "bytes_in",
         "bytes_out",
-        "upstream_cost_micros",
-        "billed_cost_micros",
+        "paid_cost_micros",
     }
 )
 BOOL_COLUMNS = frozenset({"is_error", "dispatched"})
@@ -113,8 +112,7 @@ COLUMNS = (
     "bytes_out",
     "billing_mode",
     "credential_source",
-    "upstream_cost_micros",
-    "billed_cost_micros",
+    "paid_cost_micros",
     "dispatched",
     "budget_scope",
     "content_mode",
@@ -145,15 +143,65 @@ def timestamp(value):
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+_MANAGED_BILLING_MODES = frozenset({"managed", "credits"})
+_MANAGED_CREDENTIAL_VALUES = frozenset(
+    {"managed", "managed_vendor", "platform", "credits"}
+)
+_OWN_KEY_CREDENTIAL_VALUES = frozenset(
+    {"byok", "api_key", "oauth2", "org", "org_shared", "user", "vault", "stored"}
+)
+
+
+def _non_negative_int(value):
+    if value is None or isinstance(value, bool):
+        return 0
+    return max(int(value), 0)
+
+
+def _is_managed_credits_row(row):
+    """Whether ``row`` is billed on Future AGI credits rather than an org key."""
+    billing_mode = str(getattr(row, "billing_mode", "") or "").strip().lower()
+    credential_type = str(getattr(row, "credential_type", "") or "").strip().lower()
+    credential_source = str(getattr(row, "credential_source", "") or "").strip().lower()
+    if (
+        billing_mode in _MANAGED_BILLING_MODES
+        or credential_type in _MANAGED_CREDENTIAL_VALUES
+        or credential_source in _MANAGED_CREDENTIAL_VALUES
+    ):
+        return True
+    server_id = str(getattr(row, "server_id", "") or "").strip().lower()
+    return bool(
+        server_id.startswith("fagi.")
+        and billing_mode != "byok"
+        and credential_type not in _OWN_KEY_CREDENTIAL_VALUES
+        and credential_source not in _OWN_KEY_CREDENTIAL_VALUES
+    )
+
+
+def paid_cost_micros(row):
+    """Micro-dollars the org pays for ``row`` on its route.
+
+    Matches ``paidCostMicros`` in the console: on Future AGI credits this is
+    the debited ``billed_cost_micros`` (even when zero), keeping the provider
+    price internal; on an organization's own key it is ``upstream_cost_micros``.
+    """
+    if _is_managed_credits_row(row):
+        return _non_negative_int(getattr(row, "billed_cost_micros", 0))
+    return _non_negative_int(getattr(row, "upstream_cost_micros", 0))
+
+
 def audit_values(row, redactor=None):
     """The closed columns of one AgentccToolCall row, in COLUMNS order."""
     values = {}
     for column in COLUMNS:
+        if column == "paid_cost_micros":
+            values[column] = paid_cost_micros(row)
+            continue
         raw = getattr(row, column)
         if column == "started_at":
             values[column] = timestamp(raw)
         elif column in INT_COLUMNS:
-            values[column] = max(int(raw or 0), 0)
+            values[column] = _non_negative_int(raw)
         elif column in BOOL_COLUMNS:
             values[column] = bool(raw)
         else:
@@ -237,9 +285,8 @@ def _span_attributes(row, values, redactor):
             ("gen_ai.tool.call.id", values["tool_call_id"] or values["event_id"]),
             ("mcp.outcome", values["outcome"]),
             ("agentcc.billing_mode", values["billing_mode"]),
-            ("mcp.billed_cost_micros", values["billed_cost_micros"]),
-            ("mcp.upstream_cost_micros", values["upstream_cost_micros"]),
-            ("agentcc.cost_usd", values["billed_cost_micros"] / 1e6),
+            ("mcp.paid_cost_micros", values["paid_cost_micros"]),
+            ("agentcc.cost_usd", values["paid_cost_micros"] / 1e6),
             ("mcp.dispatched", values["dispatched"]),
             ("mcp.content_mode", values["content_mode"]),
             ("mcp.session.id", values["session_hash"]),
