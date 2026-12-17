@@ -224,12 +224,15 @@ def test_collector_repeated_event_id_is_billed_once_either_order(
     assert rows[0].amount_raw == want
     assert rows[0].properties["billing_basis"] == first
 
-    # The consumer counts an event in the period of its own timestamp.
-    period = by_name[first]["fields"]["timestamp"][:7]
+    # The consumer counts an event in the period of its own timestamp, under the
+    # dimension it resolved for this organization: a Pricing V2 dimension counts
+    # display units (observe_add: GB), a legacy one raw units. Either way the
+    # counter holds the first event alone, not the sum of both.
+    row = rows[0]
+    assert row.period == by_name[first]["fields"]["timestamp"][:7]
     counter = billing_stream.get(
-        f"usage:{organization.id}:{call_type.dimension}:{period}"
+        f"usage:{organization.id}:{row.dimension}:{row.period}"
     )
-    assert (
-        counter is not None
-        and Decimal(counter.decode() if isinstance(counter, bytes) else counter) == want
-    )
+    assert counter is not None
+    counted = Decimal(counter.decode() if isinstance(counter, bytes) else counter)
+    assert counted.quantize(Decimal("0.000001")) in {row.amount_raw, row.amount_display}
