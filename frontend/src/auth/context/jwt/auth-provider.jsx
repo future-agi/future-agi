@@ -30,6 +30,8 @@ import {
   SS_KEY_USER_ID,
 } from "src/utils/sessionKeys";
 import {
+  awaitPendingSsoHandoff,
+  hasPendingSsoHandoff,
   SAML_AUTH_GENERATION_KEY,
   SESSION_KEYS_TO_CLEAR,
 } from "src/auth/saml-bootstrap";
@@ -135,6 +137,9 @@ export function AuthProvider({ children }) {
 
   const initialize = useCallback(async () => {
     try {
+      if (hasPendingSsoHandoff()) {
+        await awaitPendingSsoHandoff();
+      }
       dropSosRefreshToken();
       const storedToken = localStorage.getItem(STORAGE_KEY);
       const current = storedToken ? await readStoredSession(storedToken) : null;
@@ -413,6 +418,8 @@ export function AuthProvider({ children }) {
       sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem(AUTH_ACCOUNT_ID_KEY);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
+      // A return path stored for this session must not steer the next login.
+      localStorage.removeItem("redirectUrl");
       resetAllUserStores();
       dispatch({
         type: "LOGOUT",

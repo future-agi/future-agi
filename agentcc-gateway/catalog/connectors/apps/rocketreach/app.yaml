@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rocketreach"
-version: "1.0.0"
+version: "1.0.1"
 name: "RocketReach"
 description: "Contact intelligence API for finding verified B2B emails, direct dials, and company profiles."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://rocketreach.co/api/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://rocketreach.co/api/docs/"

@@ -359,6 +359,15 @@ class BaseModelHandler(ABC):
         """
         end_time = time.time()
 
+        if failure is not None and error is not None:
+            from agentic_eval.core_evals.run_prompt.error_handler import (
+                AUTH_ERROR_USER_MESSAGE,
+                is_provider_auth_error,
+            )
+
+            if is_provider_auth_error(error):
+                failure = AUTH_ERROR_USER_MESSAGE
+
         return HandlerResponse(
             response=response,
             start_time=start_time,
@@ -617,8 +626,11 @@ class BaseModelHandler(ABC):
                 num_results=self.context.num_results,
                 output_format=self.context.output_format or "string",
             )
-        except Exception as ws_error:
-            self.logger.exception(f"Failed to send WebSocket error message: {ws_error}")
+        except Exception as ws_error:  # noqa: BLE001 - best-effort WebSocket error send
+            self.logger.error(
+                "Failed to send WebSocket error message",
+                error_type=type(ws_error).__name__,
+            )
 
     async def _ws_send_started_async(self, ws_manager):
         """Send streaming started message (async)."""
@@ -663,18 +675,21 @@ class BaseModelHandler(ABC):
                 num_results=self.context.num_results,
                 output_format=self.context.output_format or "string",
             )
-        except Exception as ws_error:
-            self.logger.exception(f"Failed to send WebSocket error message: {ws_error}")
+        except Exception as ws_error:  # noqa: BLE001 - best-effort WebSocket error send
+            self.logger.error(
+                "Failed to send WebSocket error message",
+                error_type=type(ws_error).__name__,
+            )
 
     def _ws_error_text(self, error: Exception) -> str:
         """The error the UI is told about. When the provider rejected the
         credentials, a fixed message stands in for its text, which can quote
         them; a rejected saved key gets the message an LLM run gives."""
         from agentic_eval.core_evals.run_prompt.error_handler import (
-            find_provider_auth_error,
+            is_provider_auth_error,
         )
 
-        if find_provider_auth_error(error) is None:
+        if not is_provider_auth_error(error):
             return str(error)
         if self.context.uses_saved_provider_key:
             from model_hub.services.provider_key_auth import (
@@ -696,6 +711,14 @@ class BaseModelHandler(ABC):
         self._ws_send_started(ws_manager)
         try:
             response = self.execute_sync(streaming=False)
+            if response.failure:
+                ws_error = (
+                    response.error
+                    if isinstance(response.error, Exception)
+                    else Exception(response.failure)
+                )
+                self._ws_send_error(ws_manager, self._ws_error_text(ws_error))
+                return response
             if response.response:
                 self._ws_send_running(ws_manager, response.response, 0)
             self._ws_send_completed(ws_manager, response.metadata)
@@ -710,6 +733,16 @@ class BaseModelHandler(ABC):
         await self._ws_send_started_async(ws_manager)
         try:
             response = await self.execute_async(streaming=False)
+            if response.failure:
+                ws_error = (
+                    response.error
+                    if isinstance(response.error, Exception)
+                    else Exception(response.failure)
+                )
+                await self._ws_send_error_async(
+                    ws_manager, self._ws_error_text(ws_error)
+                )
+                return response
             if response.response:
                 await self._ws_send_running_async(ws_manager, response.response, 0)
             await self._ws_send_completed_async(ws_manager, response.metadata)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import time
 from collections.abc import Iterable
 from functools import partial
@@ -14,6 +13,9 @@ from django.conf import settings
 from django.db import transaction
 from redis.backoff import NoBackoff
 from redis.retry import Retry
+
+from accounts import api_secrets
+from accounts.services.org_api_key_secret import is_encrypted_secret
 
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
@@ -40,20 +42,26 @@ def _revocation_redis_client():
     return client
 
 
-def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
-    """Evict credential pairs from collector authentication caches over one
-    bounded Redis connection. Best effort; never raises into the caller.
+def publish_key_revocations(pairs: Iterable[tuple[str, str | None]]) -> int:
+    """Evict API keys from collector authentication caches over one bounded
+    Redis connection. Best effort; never raises into the caller.
 
-    Each pair gets a timestamped ``fi:auth:revoked:<hash>`` marker before its
-    Pub/Sub eviction, so a collector that missed the message still refuses a
-    cached entry filled before the revocation."""
-    cache_keys = list(
-        dict.fromkeys(
-            hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
-            for api_key, secret_key in pairs
-            if api_key and secret_key
+    Always publishes an ``apikey:<sha256(api_key)>`` revocation so eviction works
+    even when ``secret_key`` cannot be decrypted, plus the legacy
+    ``sha256(api_key:secret_key)`` digest when usable plaintext is available."""
+    tokens: list[str] = []
+    for api_key, secret_key in pairs:
+        if not api_key:
+            continue
+        plain = (
+            secret_key
+            if isinstance(secret_key, str)
+            and secret_key
+            and not is_encrypted_secret(secret_key)
+            else None
         )
-    )
+        tokens.extend(api_secrets.revocation_payloads(api_key, plain))
+    cache_keys = list(dict.fromkeys(tokens))
     if not cache_keys:
         return 0
     try:
@@ -82,7 +90,7 @@ def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
         return 0
 
 
-def publish_key_revocation(api_key: str, secret_key: str) -> None:
+def publish_key_revocation(api_key: str, secret_key: str | None = None) -> None:
     """Evict this credential pair from collector authentication caches.
 
     Best effort, and called synchronously after key saves commit (key creation,
@@ -95,7 +103,7 @@ def publish_key_revocation(api_key: str, secret_key: str) -> None:
 
 def user_key_pairs(
     user_id: Any, *, organization_id: Any = None, using: str = "default"
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str | None]]:
     """Credential pairs of the API keys belonging to ``user_id`` (optionally
     scoped to ``organization_id``), plus the organization system keys when
     ``user_id`` is that organization's founding user. Raises on lookup errors."""
@@ -106,7 +114,7 @@ def user_key_pairs(
     )
     if organization_id is not None:
         qs = qs.filter(organization_id=organization_id)
-    pairs: list[tuple[str, str]] = list(qs.values_list("api_key", "secret_key"))
+    pairs: list[tuple[str, str | None]] = list(qs.values_list("api_key", "secret_key"))
 
     founder_org_id = organization_id
     if founder_org_id is None:

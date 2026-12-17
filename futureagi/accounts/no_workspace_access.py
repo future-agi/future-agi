@@ -111,7 +111,6 @@ _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: names is on it.
 SOCKET_ROUTE_NAMES = {
     "/ws/connect/": "socket-connect",
-    "/ws/graphs/": "socket-graphs",
     "/ws/prompt-stream/": "socket-prompt-stream",
     "/ws/simulation-updates/": "socket-simulation-updates",
     "/ws/falcon-ai/": "socket-falcon-ai",

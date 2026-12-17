@@ -1,4 +1,4 @@
-"""GET /accounts/omega/observe-target/: an exact Observe project for a pinned personal key."""
+"""GET /accounts/omega/observe-target/: an exact Observe project for a pinned personal key (OME-2220)."""
 
 from __future__ import annotations
 

@@ -59,6 +59,7 @@ class AuthToken(BaseModel):
 
 
 AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES = 2 * 24 * 60  # 2 days
+PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES = 60
 REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
 # The ``purpose`` a password reset link carries inside its encrypted payload.
@@ -72,12 +73,18 @@ PASSWORD_RESET_PURPOSE: str = "password_reset"
 # field's choices, and with them the migration state, stay as they are.
 PASSWORD_RESET_ORIGIN: str = "password_reset"
 
-# The ``auth_origin`` of both rows of a session a support operator starts for a
-# user (SOS). Such a session signs in as the user, but it is not the user's own
-# sign-in: it never adds a sign-in factor, mints a key or approves a connected
-# app. An access row a refresh exchange issues keeps its refresh row's origin.
-# Kept outside ``AuthTokenOrigin`` for the same reason as the reset origin.
+# The ``auth_origin`` of a session a support operator starts for a user (SOS).
+# Such a session signs in as the user, but it is not the user's own sign-in: it
+# never adds a sign-in factor, mints a key or approves a connected app. A new
+# support session is one access row with no refresh row. Older sessions also
+# had a refresh row with this origin; an access row a refresh exchange issues
+# keeps its refresh row's origin. Kept outside ``AuthTokenOrigin`` for the same
+# reason as the reset origin.
 SOS_ORIGIN: str = "sos"
+
+# A support session's access row authenticates for at most this long after it
+# was created, however recently it was used, and it cannot be renewed.
+SOS_SESSION_LIFETIME_MINUTES = 60
 
 # The ``auth_origin`` values for OAuth sign-in access rows, which are minted
 # without a refresh sibling. Kept outside ``AuthTokenOrigin`` so the field's

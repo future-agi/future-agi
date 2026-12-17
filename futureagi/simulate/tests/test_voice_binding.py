@@ -577,11 +577,14 @@ def test_proven_unowned_row_and_unreadable_owned_row(agent, version):
     )
     result = resolve(agent, expected_provider="retell")
     assert isinstance(result, Bound) and result.source == "legacy"
-    ProviderCredentials.objects.create(
+    unreadable = ProviderCredentials.objects.create(
         agent_version=version,
         provider_type="retell",
-        api_key="enc::unreadable",
+        api_key="",
         assistant_id="retell-a",
+    )
+    ProviderCredentials.no_workspace_objects.filter(pk=unreadable.pk).update(
+        api_key="enc::unreadable"
     )
     assert resolve(agent, expected_provider="retell") == Refused(Reason.UNREADABLE)
 

@@ -18,15 +18,21 @@ import {
 } from "@simplewebauthn/browser";
 
 import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 
 import { createAssertionMinter } from "../console/session-assertion";
 
-export const STEPUP_PASSWORD_PATH = apiPath("/accounts/step-up/password/");
-export const STEPUP_PASSKEY_OPTIONS_PATH = apiPath(
+// The step-up routes are pending backend work, so they are registered in
+// api-contract-exceptions.js until the server serves them.
+export const STEPUP_PASSWORD_PATH = uncontractedApiPath(
+  "/accounts/step-up/password/",
+);
+export const STEPUP_PASSKEY_OPTIONS_PATH = uncontractedApiPath(
   "/accounts/step-up/passkey/options/",
 );
-export const STEPUP_PASSKEY_PATH = apiPath("/accounts/step-up/passkey/");
+export const STEPUP_PASSKEY_PATH = uncontractedApiPath(
+  "/accounts/step-up/passkey/",
+);
 
 const FAILED = Object.freeze({ state: "failed" });
 

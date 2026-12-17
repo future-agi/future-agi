@@ -29,6 +29,10 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor
     AudioProcessor,
 )
 from model_hub.utils.custom_model_credentials import audio_credential_kwargs
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -75,12 +79,15 @@ class SpeechAPIHandler(BaseModelHandler):
         credential = audio_credential_kwargs(
             self.context.api_key, self.context.provider, self.context.model
         )
+        has_api_key = "api_key" in credential
         params = AudioProcessor.build_speech_params(
             model=self.context.model,
             input_text=input_text,
-            api_key=credential.pop("api_key"),
+            api_key=credential.pop("api_key", None),
             run_prompt_config=self.context.run_prompt_config,
         )
+        if not has_api_key:
+            params.pop("api_key", None)
         # A saved credential goes only to its own provider.
         params.update(credential)
         return params
@@ -153,7 +160,12 @@ class SpeechAPIHandler(BaseModelHandler):
             )
 
             # Execute speech API call with drop_params=True to handle provider differences
-            audio_response = litellm.speech(**speech_params, drop_params=True)
+            with guarded_litellm_client(
+                speech_params, provider=self.context.provider, operation="speech"
+            ) as client_kwargs:
+                audio_response = litellm.speech(
+                    **speech_params, drop_params=True, **client_kwargs
+                )
 
             # Validate response is not None
             self._validate_response_not_empty(audio_response, response_type="TTS")
@@ -237,7 +249,12 @@ class SpeechAPIHandler(BaseModelHandler):
             )
 
             # Execute speech API call with drop_params=True to handle provider differences
-            audio_response = await litellm.aspeech(**speech_params, drop_params=True)
+            async with async_guarded_litellm_client(
+                speech_params, provider=self.context.provider, operation="speech"
+            ) as client_kwargs:
+                audio_response = await litellm.aspeech(
+                    **speech_params, drop_params=True, **client_kwargs
+                )
 
             # Validate response is not None
             self._validate_response_not_empty(audio_response, response_type="TTS")

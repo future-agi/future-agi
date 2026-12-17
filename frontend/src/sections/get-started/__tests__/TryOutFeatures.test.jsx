@@ -158,4 +158,27 @@ describe("TryOutFeatures", () => {
     }
     expect(buttonLabels()).toEqual(BASE_BUTTONS);
   });
+
+  it("hides paused Omega products and shows Console, Sandboxes, and Deployments when all are admitted", () => {
+    mockConsoleEnabled.mockReturnValue(true);
+    mockStatusOf.mockImplementation((product) =>
+      product === "deployments"
+        ? PRODUCT_STATUS.PAUSED
+        : PRODUCT_STATUS.ADMITTED,
+    );
+
+    const { unmount } = render(<TryOutFeatures />);
+    expect(screen.getByText("Omega Console")).toBeInTheDocument();
+    expect(screen.getByText("Sandboxes")).toBeInTheDocument();
+    expect(screen.queryByText("Deployments")).toBeNull();
+    unmount();
+
+    mockStatusOf.mockReturnValue(PRODUCT_STATUS.ADMITTED);
+    render(<TryOutFeatures />);
+    expect(screen.getByText("Omega Console")).toBeInTheDocument();
+    expect(screen.getByText("Sandboxes")).toBeInTheDocument();
+    expect(screen.getByText("Deployments")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Deployments" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboard/deployments");
+  });
 });

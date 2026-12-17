@@ -1,5 +1,5 @@
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 
 import { isEmbedDoc } from "./protocol";
 
@@ -32,11 +32,10 @@ import { isEmbedDoc } from "./protocol";
 // omega-embed-1.additions.json.
 export const EMBED_MODELS_MESSAGE = "embed.models";
 export const EMBED_MODELS_REQUEST_MESSAGE = "embed.models.request";
-// Both routes are pending backend work, so they are registered in
-// api-contract-exceptions.js until the server serves them.
-export const CONSOLE_MODELS_PATH = uncontractedApiPath(
-  "/agentcc/console-models/",
-);
+// The models route is in the generated Swagger surface. The run
+// authorizations route is still pending backend work, so it stays registered
+// in api-contract-exceptions.js until the server serves it.
+export const CONSOLE_MODELS_PATH = apiPath("/agentcc/console-models/");
 export const RUN_AUTHORIZATIONS_PATH = uncontractedApiPath(
   "/agentcc/console-run/authorizations/",
 );

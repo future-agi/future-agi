@@ -1,4 +1,4 @@
-"""POST /accounts/omega/session-exchange/ fails closed.
+"""POST /accounts/omega/session-exchange/ fails closed (OME-2220).
 
 The Omega gateway branches on the response's top-level ``code``, so every refusal here is
 checked by its status and its code, not the status alone.
