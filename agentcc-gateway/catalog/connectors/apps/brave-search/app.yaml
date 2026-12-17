@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "brave-search"
-version: "1.0.1"
+version: "1.0.0"
 name: "Brave Search"
 description: "Query independent web, news, image, video, and autocomplete search indexes via the Brave Search."
 vendor:
@@ -18,8 +18,7 @@ tags:
 docsUrl: "https://api.search.brave.com/app/documentation/web-search/get-started"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://api.search.brave.com/app/documentation/web-search/get-started"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "metabase"
-version: "1.0.1"
+version: "1.0.0"
 name: "Metabase"
 description: "Inspect Metabase BI databases, saved questions (cards), dashboards, and run ad-hoc SQL queries."
 vendor:
@@ -20,8 +20,7 @@ tags:
 docsUrl: "https://www.metabase.com/docs/latest/api-documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://www.metabase.com/docs/latest/api-documentation"

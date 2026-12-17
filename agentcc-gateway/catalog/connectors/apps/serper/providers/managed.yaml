@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "serper"
 id: "managed"
-version: "1.0.2"
+version: "1.0.1"
 kind: "rest"
 hostKind: "vendor_saas"
 publisher: "futureagi"
@@ -40,8 +40,7 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "upstream.spec"
     url: "https://serper.dev/playground"

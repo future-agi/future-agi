@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "woocommerce"
-version: "1.0.1"
+version: "1.0.0"
 name: "WooCommerce"
 description: "Manage WooCommerce store products, orders, inventory, and customers via the WooCommerce WP-JSON."
 vendor:
@@ -17,8 +17,7 @@ tags:
 docsUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://woocommerce.github.io/woocommerce-rest-api-docs/"

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "confluence"
 id: "futureagi-rest"
-version: "2.0.2"
+version: "2.0.1"
 kind: "rest"
 hostKind: "vendor_saas"
 publisher: "futureagi"
@@ -62,8 +62,7 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "upstream.spec"
     url: "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/"

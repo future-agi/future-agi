@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "ghost-cms"
 id: "futureagi-rest"
-version: "2.0.2"
+version: "2.0.1"
 kind: "rest"
 hostKind: "self_hosted"
 publisher: "futureagi"
@@ -56,8 +56,7 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "upstream.spec"
     url: "https://ghost.org/docs/admin-api/"
