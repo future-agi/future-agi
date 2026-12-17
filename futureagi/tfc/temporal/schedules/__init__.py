@@ -15,6 +15,10 @@ import importlib.util
 
 from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.agentcc_retention import AGENTCC_RETENTION_SCHEDULES
+from tfc.temporal.schedules.attachment_lifecycle import (
+    ATTACHMENT_LIFECYCLE_SCHEDULES,
+)
+from tfc.temporal.schedules.attachments import ATTACHMENT_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.data_retention import DATA_RETENTION_SCHEDULES
@@ -67,6 +71,9 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    # Empty unless FI_ATTACHMENTS_ENABLED=true.
+    *ATTACHMENT_SCHEDULES,
+    *ATTACHMENT_LIFECYCLE_SCHEDULES,
     # Workflow schedules on the ``webhooks`` queue, which the embedded and
     # all-queues workers poll; on hosted, opt in via WEBHOOKS_SCHEDULES_ENABLED=true.
     *webhooks_schedules(),

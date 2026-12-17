@@ -110,6 +110,7 @@ from analytics.utils import (
     mixpanel_tracker,
     track_mixpanel_event,
 )
+from common.utils.page_limits import clamp_page_size
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
@@ -2646,13 +2647,10 @@ class ManageTeamView(APIView):
         else:
             return self._gm.bad_request(get_error_message("INVALID_VALUE_OF_is_active"))
 
+        page_size = clamp_page_size(request.query_params.get("page_size"), default=10)
         try:
-            page_size = request.query_params.get("page_size", 10)
-            page = request.query_params.get("page", 1)
-            page = int(page)
-            page_size = int(page_size)
+            page = max(1, int(request.query_params.get("page", 1)))
         except (ValueError, TypeError):
-            page_size = 10
             page = 1
 
         # Get all organization members (primary + invited), deduplicated

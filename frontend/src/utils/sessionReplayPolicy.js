@@ -18,6 +18,7 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/annotations",
   "/dashboard/error-feed",
   "/dashboard/insights",
+  "/dashboard/topics",
 ];
 
 // Routes that show one-time secrets or credential-bearing URLs. Always blocked:

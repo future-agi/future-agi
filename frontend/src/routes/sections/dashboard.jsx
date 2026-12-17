@@ -529,6 +529,10 @@ const WorkspaceGeneral = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceGeneral"),
 );
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const FalconAIPage = lazyWithRetry(
   () => import("src/pages/dashboard/falcon-ai/FalconAI"),
 );
@@ -547,6 +551,36 @@ const InsightsHubPage = lazyWithRetry(
 );
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
+);
+// Preserve shared links from the early standalone Topics preview.
+function TopicPreviewRedirect() {
+  const { observeId, lens, topicId, explanationId } = useParams();
+  const { pathname, search, hash, state } = useLocation();
+  const hub = paths.dashboard.insightsHub;
+  const target = !observeId
+    ? hub.root
+    : topicId
+      ? hub.topic(observeId, lens, topicId)
+      : explanationId
+        ? hub.why(observeId, explanationId)
+        : pathname.replace(/\/$/, "").endsWith("/changes")
+          ? hub.whyList(observeId)
+          : hub.overview(observeId);
+  return (
+    <Navigate replace to={{ pathname: target, search, hash }} state={state} />
+  );
+}
+
+const TopicsOverview = lazyWithRetry(
+  () => import("src/sections/topics/explore/TopicsOverview"),
+);
+const TopicPage = lazyWithRetry(
+  () => import("src/sections/topics/explore/TopicPage"),
+);
+// The change explainer under the hub's Reports (behind the whyExplainer flag).
+const WhyPage = lazyWithRetry(() => import("src/sections/topics/why/WhyPage"));
+const WhyListPage = lazyWithRetry(
+  () => import("src/sections/topics/why/WhyListPage"),
 );
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
@@ -795,10 +829,14 @@ const DashboardRoutes = () => {
   );
 };
 
+// `whyExplainer`: whether the change explainer routes (the list and one
+// explanation) are registered. The Router passes useWhyExplainerRoute();
+// with it false (the default) their URLs reach the 404, as before the pages
+// existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false, omega } = {},
+  { isCloud = false, whyExplainer = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -848,6 +886,14 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
           <OrgSettings />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "audit-log",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <WorkspaceAuditLog />
         </RoleProtection>
       ),
     },
@@ -1164,6 +1210,14 @@ export const dashboardRoutes = (
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
                   <WorkspaceAIProviders />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "audit-log",
+              element: (
+                <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
+                  <WorkspaceAuditLog />
                 </WorkspaceRoleProtection>
               ),
             },
@@ -1757,7 +1811,14 @@ export const dashboardRoutes = (
         },
       ],
     },
-    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    ...[
+      "topics",
+      "topics/:observeId",
+      "topics/:observeId/topic/:lens/:topicId",
+      "topics/:observeId/changes",
+      "topics/:observeId/changes/:explanationId",
+    ].map((path) => ({ path, element: <TopicPreviewRedirect /> })),
+    // The Insights hub: Topics, Ask and Reports for any
     // project. With the insightsHub flag off every path here opens Observe.
     // The tabs mount the same pages, in the same gates, as the Observe routes.
     {
@@ -1765,6 +1826,11 @@ export const dashboardRoutes = (
       element: <InsightsHubGate />,
       children: [
         { index: true, element: <InsightsHubLanding /> },
+        // Topics needs the topicsTab flag too (PickProject, InsightsHubPage).
+        {
+          path: HUB_TABS.TOPICS,
+          element: <InsightsHubPickProject tab={HUB_TABS.TOPICS} />,
+        },
         {
           path: HUB_TABS.ASK,
           element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
@@ -1777,6 +1843,22 @@ export const dashboardRoutes = (
           path: ":observeId",
           element: <InsightsHubPage />,
           children: [
+            {
+              path: HUB_TABS.TOPICS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicsOverview />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicPage />
+                </CapabilityGate>
+              ),
+            },
             {
               path: HUB_TABS.ASK,
               element: (
@@ -1793,6 +1875,28 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            // The saved change explanations and each one, pages of Reports
+            // in the same Insights gate.
+            ...(whyExplainer
+              ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyListPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                  {
+                    path: `${HUB_TABS.REPORTS}/why/:explanationId`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
       ],

@@ -146,6 +146,7 @@ export const paths = {
     // The Insights hub (behind the insightsHub flag). Not the Observe
     // project's Insights tab, which stays at observe/:observeId/insights.
     insightsHub: {
+      overview: (id) => `${ROOTS.DASHBOARD}/insights/${id}/topics`,
       root: `${ROOTS.DASHBOARD}/insights`,
       // A tab of one project, or the tab's "pick a project" page without one.
       tab: (id, t) =>
@@ -154,6 +155,12 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+      // A project's saved change explanations, under Reports (whyExplainer
+      // flag).
+      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
+      // One saved change explanation, under Reports (whyExplainer flag).
+      why: (id, explanationId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {

@@ -118,8 +118,38 @@ def stringify_error_value(value: Any) -> str:
     return str(value)
 
 
+def _is_indexed_mapping_errors(value: Mapping[object, object]) -> bool:
+    """Return True for DRF 3.18+ ListSerializer errors keyed by integer index."""
+    return (
+        bool(value)
+        and all(isinstance(key, int) for key in value)
+        and any(isinstance(item, Mapping) for item in value.values())
+    )
+
+
+def _flatten_indexed_mapping_errors(
+    indexed_items: list[tuple[int, object]],
+) -> dict[str, list[str]]:
+    indexed_details: dict[str, list[str]] = {}
+    for index, item in indexed_items:
+        if not isinstance(item, Mapping):
+            continue
+        for key, item_value in item.items():
+            indexed_key = f"{index}.{key}"
+            indexed_details[indexed_key] = (
+                [stringify_error_value(error) for error in item_value]
+                if isinstance(item_value, (list, tuple, set))
+                else [stringify_error_value(item_value)]
+            )
+    return indexed_details
+
+
 def error_details(value: Any) -> dict[str, list[str]] | None:
     if isinstance(value, Mapping):
+        if _is_indexed_mapping_errors(value):
+            indexed_details = _flatten_indexed_mapping_errors(list(value.items()))
+            if indexed_details:
+                return indexed_details
         return {
             str(key): (
                 [stringify_error_value(item) for item in item_value]
@@ -129,17 +159,7 @@ def error_details(value: Any) -> dict[str, list[str]] | None:
             for key, item_value in value.items()
         }
     if isinstance(value, (list, tuple)):
-        indexed_details = {}
-        for index, item in enumerate(value):
-            if not isinstance(item, Mapping):
-                continue
-            for key, item_value in item.items():
-                indexed_key = f"{index}.{key}"
-                indexed_details[indexed_key] = (
-                    [stringify_error_value(error) for error in item_value]
-                    if isinstance(item_value, (list, tuple, set))
-                    else [stringify_error_value(item_value)]
-                )
+        indexed_details = _flatten_indexed_mapping_errors(list(enumerate(value)))
         if indexed_details:
             return indexed_details
         return {"non_field_errors": [stringify_error_value(item) for item in value]}
@@ -150,6 +170,12 @@ def error_message(value: Any) -> str:
     if isinstance(value, str) or value is None:
         return value or "Request failed."
     if isinstance(value, Mapping):
+        if _is_indexed_mapping_errors(value):
+            parts = [
+                part for item in value.values() if (part := stringify_error_value(item))
+            ]
+            if parts:
+                return ", ".join(parts)
         for key in ("message", "detail", "error", "non_field_errors"):
             if key in value:
                 return stringify_error_value(value[key])
