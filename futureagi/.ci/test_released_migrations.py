@@ -324,6 +324,46 @@ class TagTest(unittest.TestCase):
         code, out = strict(repo.path)
         self.assertEqual(code, 0, out)
 
+    def test_a_prerelease_tag_run_is_compared_below_its_own_version(self):
+        # v1.64.1-rc.1 is cut from the older line after v1.66.0 exists: it
+        # never had what v1.65.0 and v1.66.0 added, and must not be held to it.
+        repo = GitRepo(self)
+        repo.release("v1.64.0", {})
+        repo.release("v1.66.0", {WAITLIST: "x\n"})
+        repo.git("checkout", "-q", "-b", "maintenance", "v1.64.0")
+        repo.commit({}, "cut the prerelease")
+        repo.tag("v1.64.1-rc.1")
+        for ref in ("refs/tags/v1.64.1-rc.1", "refs/tags/v1.64.1-beta.2"):
+            code, out = strict(repo.path, "--ref", ref)
+            self.assertEqual(code, 0, (ref, out))
+            self.assertIn("v1.64.0", out)
+        # a branch push still compares with the newest release
+        code, out = strict(repo.path, "--ref", "refs/heads/maintenance")
+        self.assertEqual(code, 1, out)
+        self.assertIn("v1.66.0", out)
+
+    def test_the_tags_are_read_in_one_git_call(self):
+        repo = GitRepo(self)
+        for minor in range(12):
+            repo.release(f"v1.{minor}.0", {})
+        calls = []
+        real = released_migrations.run_git
+
+        def counting(path, *args):
+            calls.append(args[0])
+            return real(path, *args)
+
+        with mock.patch.object(released_migrations, "run_git", counting):
+            tags = released_migrations.release_tags(repo.path)
+        self.assertEqual(len(tags), 12)
+        self.assertEqual(calls, ["for-each-ref"])
+
+    def test_a_release_tag_whose_tree_holds_no_migration_is_no_verdict(self):
+        repo = GitRepo(self, files={"README.md": "x\n"})
+        repo.release("v1.0.0", {})
+        code, out = strict(repo.path)
+        self.assertEqual(code, 2, out)
+
     def test_an_annotated_tag_reads_its_commit(self):
         repo = GitRepo(self)
         repo.release("v1.0.0", {WAITLIST: "x\n"}, annotated=True)
@@ -489,11 +529,17 @@ class DeltaModeTest(unittest.TestCase):
         shallow = repo.clone(self, depth=1)
         subprocess.run(
             ["git", "-C", str(shallow), "fetch", "-q", "--depth=1", "--tags", "origin"],
-            check=False,
+            check=True,
             capture_output=True,
+            env={
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
         )
         code, out = run(shallow, "--event", "pull_request", "--target", "dev")
         self.assertEqual(code, 2, out)
+        self.assertIn("parent", out)
 
     def test_a_head_with_one_parent_is_no_verdict(self):
         repo = self.shipped()
@@ -518,13 +564,15 @@ class DeltaModeTest(unittest.TestCase):
 
 
 class MergeGroupTest(unittest.TestCase):
+    GROUP = ("--event", "merge_group", "--target", "dev", "--merge-group-base")
+
     def test_debt_on_the_base_warns_and_an_entry_that_removes_a_name_fails(self):
         repo = GitRepo(self)
         repo.release("v1.68.0", {WAITLIST: "x\n", WAITLIST_MERGE: "x\n"})
         repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
         base = repo.git("rev-parse", "HEAD")
         repo.commit({WAITLIST_MERGE: None}, "entry removes 0044")
-        code, out = run(repo.path, "--event", "merge_group", "--merge-group-base", base)
+        code, out = run(repo.path, *self.GROUP, base)
         self.assertEqual(code, 1, out)
         self.assertIn(WAITLIST_MERGE, out)
         self.assertIn("warning", out.lower())  # 0039 was already missing
@@ -536,7 +584,7 @@ class MergeGroupTest(unittest.TestCase):
         repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
         base = repo.git("rev-parse", "HEAD")
         repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
-        code, out = run(repo.path, "--event", "merge_group", "--merge-group-base", base)
+        code, out = run(repo.path, *self.GROUP, base)
         self.assertEqual(code, 0, out)
 
     def test_a_base_that_is_not_an_ancestor_or_not_a_commit_is_no_verdict(self):
@@ -550,9 +598,53 @@ class MergeGroupTest(unittest.TestCase):
                 repo.path,
                 "--event",
                 "merge_group",
+                "--target",
+                "dev",
                 *(["--merge-group-base", base] if base else []),
             )
             self.assertEqual(code, 2, (base, out))
+
+    def test_a_merge_group_into_main_is_strict(self):
+        repo = GitRepo(self)
+        repo.release("v1.68.0", {WAITLIST: "x\n"})
+        repo.commit({WAITLIST: None}, "main lost it earlier")
+        base = repo.git("rev-parse", "HEAD")
+        repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
+        for target, expected in (("dev", 0), ("main", 1)):
+            code, out = run(
+                repo.path,
+                "--event",
+                "merge_group",
+                "--target",
+                target,
+                "--merge-group-base",
+                base,
+            )
+            self.assertEqual(code, expected, (target, out))
+
+    def test_a_pull_request_or_group_that_names_no_target_is_strict(self):
+        repo = GitRepo(self)
+        repo.release("v1.68.0", {WAITLIST: "x\n"})
+        repo.commit({WAITLIST: None}, "dev lost it earlier")
+        base, head = repo.pull_request({"futureagi/accounts/models.py": "x\n"})
+        code, out = run(repo.path, "--event", "pull_request", "--head-sha", head)
+        self.assertEqual(code, 1, out)
+        code, out = run(repo.path, "--event", "merge_group", "--merge-group-base", base)
+        self.assertEqual(code, 1, out)
+
+    def test_the_error_annotation_names_the_failure_not_the_debt(self):
+        repo = GitRepo(self)
+        repo.release("v1.68.0", {WAITLIST: "x\n", WAITLIST_MERGE: "x\n"})
+        repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
+        base = repo.git("rev-parse", "HEAD")
+        repo.commit({WAITLIST_MERGE: None}, "entry removes 0044")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            code, out = run(repo.path, *self.GROUP, base)
+        self.assertEqual(code, 1, out)
+        annotations = [x for x in out.splitlines() if x.startswith("::error")]
+        self.assertEqual(len(annotations), 1, out)
+        self.assertIn("removed by this change", annotations[0])
+        self.assertNotIn("already missing", annotations[0])
 
 
 class OptionsTest(unittest.TestCase):
@@ -622,6 +714,7 @@ class WorkflowTest(unittest.TestCase):
                     "GIT_CONFIG_GLOBAL": os.devnull,
                     "GIT_CONFIG_NOSYSTEM": "1",
                     "RUNNER_TEMP": temp,
+                    "GITHUB_REF": "refs/heads/dev",
                     **env,
                 },
                 capture_output=True,
@@ -687,32 +780,84 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(WAITLIST, out)
 
-    def test_a_merge_group_runs_delta_from_the_group_base(self):
+    STUB = "import sys\nsys.stdout.write('CANDIDATE CODE RAN\\n')\nsys.exit(0)\n"
+
+    def queue(self, files=None):
+        """The branch as it stands landed, with the guard and a release."""
         repo = GitRepo(self)
-        repo.release("v1.68.0", {WAITLIST: "x\n", WAITLIST_MERGE: "x\n"})
+        repo.release("v1.68.0", files or {WAITLIST: "x\n", WAITLIST_MERGE: "x\n"})
+        return repo
+
+    def land(self, repo, name="dev"):
+        landed = repo.git("rev-parse", "HEAD")
+        repo.git("update-ref", f"refs/remotes/origin/{name}", landed)
+        return landed
+
+    def group(self, repo, sha, base, target="dev"):
+        return self.run_step(
+            repo.path,
+            GITHUB_EVENT_NAME="merge_group",
+            GITHUB_SHA=sha,
+            MERGE_GROUP_BASE=base,
+            BASE_REF=target,
+        )
+
+    def test_a_merge_group_runs_delta_from_the_landed_branch(self):
+        repo = self.queue()
         repo.commit({WAITLIST: None}, "dev lost 0039 earlier")
         self.with_script(repo)
-        base = repo.git("rev-parse", "HEAD")
-        repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
-        sha = repo.git("rev-parse", "HEAD")
-        code, out = self.run_step(
-            repo.path,
-            GITHUB_EVENT_NAME="merge_group",
-            GITHUB_SHA=sha,
-            MERGE_GROUP_BASE=base,
-            BASE_REF="",
-        )
+        base = self.land(repo)
+        sha = repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
+        code, out = self.group(repo, sha, base)
         self.assertEqual(code, 0, out)
-        repo.commit({WAITLIST_MERGE: None}, "entry removes 0044")
-        sha = repo.git("rev-parse", "HEAD")
-        code, out = self.run_step(
-            repo.path,
-            GITHUB_EVENT_NAME="merge_group",
-            GITHUB_SHA=sha,
-            MERGE_GROUP_BASE=base,
-            BASE_REF="",
-        )
+        sha = repo.commit({WAITLIST_MERGE: None}, "entry removes 0044")
+        code, out = self.group(repo, sha, base)
         self.assertEqual(code, 1, out)
+
+    def test_a_later_queue_entry_does_not_inherit_an_earlier_entrys_deletion(self):
+        # Entry 2 is tested on top of entry 1, and GitHub names entry 1's
+        # unlanded head as the group's base. Entry 1's deletion is not debt.
+        repo = self.queue()
+        self.with_script(repo)
+        self.land(repo)
+        first = repo.commit({WAITLIST: None}, "entry 1 deletes 0039")
+        sha = repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry 2")
+        code, out = self.group(repo, sha, first)
+        self.assertEqual(code, 1, out)
+        self.assertIn(WAITLIST, out)
+
+    def test_a_queue_entry_runs_the_landed_guard_not_an_earlier_entrys(self):
+        repo = self.queue()
+        self.with_script(repo)
+        self.land(repo)
+        first = repo.commit(
+            {"futureagi/.ci/released_migrations.py": self.STUB},
+            "entry 1 switches the guard off",
+        )
+        sha = repo.commit({WAITLIST: None}, "entry 2 deletes 0039")
+        code, out = self.group(repo, sha, first)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("CANDIDATE CODE RAN", out)
+
+    def test_a_merge_group_into_main_is_strict_in_the_step(self):
+        repo = self.queue({WAITLIST: "x\n"})
+        repo.commit({WAITLIST: None}, "main lost it earlier")
+        self.with_script(repo)
+        base = self.land(repo, "main")
+        repo.git("update-ref", "refs/remotes/origin/dev", base)
+        sha = repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
+        code, out = self.group(repo, sha, base, "main")
+        self.assertEqual(code, 1, out)
+        code, out = self.group(repo, sha, base, "dev")
+        self.assertEqual(code, 0, out)
+
+    def test_a_merge_group_that_names_no_branch_fails_the_step(self):
+        repo = self.queue()
+        self.with_script(repo)
+        base = self.land(repo)
+        sha = repo.commit({"futureagi/accounts/models.py": "x\n"}, "entry")
+        code, out = self.group(repo, sha, base, target="")
+        self.assertNotEqual(code, 0, out)
 
     def test_a_checkout_that_is_not_the_event_commit_fails_the_step(self):
         repo = GitRepo(self)
@@ -723,14 +868,112 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertNotEqual(code, 0, out)
 
+    def test_a_root_commit_runs_no_candidate_code(self):
+        # No parent: the loader must not take the commit itself as the policy.
+        repo = GitRepo(
+            self,
+            files={**BASE_FILES, "futureagi/.ci/released_migrations.py": self.STUB},
+        )
+        sha = repo.git("rev-parse", "HEAD")
+        code, out = self.run_step(
+            repo.path,
+            GITHUB_EVENT_NAME="pull_request",
+            GITHUB_SHA=sha,
+            BASE_REF="dev",
+            PR_HEAD=sha,
+        )
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("CANDIDATE CODE RAN", out)
+
+    def test_a_policy_commit_that_cannot_be_read_runs_no_candidate_code(self):
+        repo = GitRepo(
+            self,
+            files={**BASE_FILES, "futureagi/.ci/released_migrations.py": self.STUB},
+        )
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        head = repo.git("rev-parse", "HEAD")
+        text = (
+            f"tree {tree}\nparent {'1' * 40}\nparent {head}\n"
+            "author ci <ci@example.invalid> 1 +0000\n"
+            "committer ci <ci@example.invalid> 1 +0000\n\nmerge\n"
+        )
+        done = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo.path),
+                "hash-object",
+                "-t",
+                "commit",
+                "-w",
+                "--literally",
+                "--stdin",
+            ],
+            input=text,
+            capture_output=True,
+            text=True,
+            check=True,
+            env={
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
+        )
+        sha = done.stdout.strip()
+        repo.git("update-ref", "refs/heads/dev", sha)
+        code, out = self.run_step(
+            repo.path,
+            GITHUB_EVENT_NAME="pull_request",
+            GITHUB_SHA=sha,
+            BASE_REF="dev",
+            PR_HEAD=head,
+        )
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("CANDIDATE CODE RAN", out)
+
+    def test_a_pull_request_head_that_is_not_the_second_parent_fails_the_step(self):
+        repo = GitRepo(self)
+        repo.release("v1.68.0", {WAITLIST: "x\n"})
+        self.with_script(repo)
+        base, head = repo.pull_request({"futureagi/accounts/models.py": "x\n"})
+        sha = repo.git("rev-parse", "HEAD")
+        code, out = self.run_step(
+            repo.path,
+            GITHUB_EVENT_NAME="pull_request",
+            GITHUB_SHA=sha,
+            BASE_REF="dev",
+            PR_HEAD=base,
+        )
+        self.assertNotEqual(code, 0, out)
+
+    def test_a_prerelease_tag_push_is_compared_below_its_own_version(self):
+        repo = GitRepo(self)
+        repo.release("v1.64.0", {})
+        repo.release("v1.66.0", {WAITLIST: "x\n"})
+        repo.git("checkout", "-q", "-b", "maintenance", "v1.64.0")
+        repo.commit({}, "cut the prerelease")
+        self.with_script(repo)
+        sha = repo.git("rev-parse", "HEAD")
+        repo.tag("v1.64.1-rc.1")
+        code, out = self.run_step(
+            repo.path,
+            GITHUB_EVENT_NAME="push",
+            GITHUB_SHA=sha,
+            GITHUB_REF="refs/tags/v1.64.1-rc.1",
+            BASE_REF="",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("v1.64.0", out)
+
     def test_the_daily_step_is_strict_and_runs_only_on_the_schedule(self):
         safety = self.job("update-ci.yml", "safety")
         step = self.step(safety, "Released migrations stay in the tree")
         self.assertIn("if: github.event_name == 'schedule'", step)
         self.assertIn("python3 -I futureagi/.ci/released_migrations.py", step)
         self.assertIn("--event schedule", step)
-        # The first run on main, before the file reaches it, says so and passes.
-        self.assertIn("-f futureagi/.ci/released_migrations.py", step)
+        # A missing guard script fails the step; it is never a silent pass.
+        self.assertNotIn("-f futureagi/.ci/released_migrations.py", step)
+        self.assertNotIn("exit 0", step)
 
 
 if __name__ == "__main__":
