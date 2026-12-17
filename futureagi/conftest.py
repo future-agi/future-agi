@@ -254,7 +254,34 @@ def _configure_xdist_worker(config: pytest.Config) -> None:
         return
     if config.getoption("loadgroup", False):
         config.pluginmanager.register(_SerialGroupPlugin(), "fi-xdist-serial-group")
+    from tfc.tests import mem_trim
+
+    if mem_trim.available():
+        config.pluginmanager.register(mem_trim, "fi-xdist-mem-trim")
+    _check_xdist_worker_redis_db()
     _reset_xdist_worker_ch_database(recreate=True)
+
+
+def _check_xdist_worker_redis_db() -> None:
+    """Fail clearly when the test Redis has no db for this worker."""
+    from tfc.settings.xdist_isolation import BASE_REDIS_DBS, xdist_worker_index
+
+    url = os.environ.get("REDIS_URL")
+    index = xdist_worker_index()
+    if not url or index is None or index + 2 < BASE_REDIS_DBS:
+        return
+    import redis
+
+    try:
+        redis.Redis.from_url(url, socket_connect_timeout=2).ping()
+    except redis.ResponseError as exc:
+        raise pytest.UsageError(
+            f"xdist worker gw{index} needs Redis db {index + 2} ({url}): {exc}. "
+            "Start the test Redis with more --databases "
+            "(docker-compose.test.yml) or run fewer workers."
+        ) from exc
+    except redis.RedisError:
+        pass  # unreachable Redis fails the tests that need it, as serially
 
 
 def _reset_xdist_worker_ch_database(*, recreate: bool) -> None:
@@ -1230,6 +1257,90 @@ def _teardown_workspace_aware_clients():
     # reliable way to unwind it.
     APIView.initial = _original_apiview_initial
     _WORKSPACE_INITIAL_PATCH_ACTIVE = False
+
+
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    # Serial runs keep pytest-django's own django_db_setup; this copy of it
+    # (pytest-django 4.11) clones a worker's missing test DB from a template.
+
+    @pytest.fixture(scope="session")
+    def django_db_setup(
+        request,
+        django_test_environment,
+        django_db_blocker,
+        django_db_use_migrations,
+        django_db_keepdb,
+        django_db_createdb,
+        django_db_modify_db_settings,
+    ):
+        from django.conf import settings
+        from django.test.utils import setup_databases, teardown_databases
+        from pytest_django.fixtures import (
+            _disable_migrations,
+            _get_databases_for_setup,
+        )
+
+        from tfc.tests import db_template
+
+        setup_args: dict[str, bool] = {}
+        if not django_db_use_migrations:
+            _disable_migrations()
+        if django_db_keepdb and not django_db_createdb:
+            setup_args["keepdb"] = True
+        aliases, serialized_aliases = _get_databases_for_setup(request.session.items)
+
+        def setup(**extra: bool):
+            return setup_databases(
+                verbosity=request.config.option.verbose,
+                interactive=False,
+                aliases=aliases,
+                serialized_aliases=serialized_aliases,
+                **{**setup_args, **extra},
+            )
+
+        # workerinput, not the env: a pytest a test starts inherits the env.
+        workerinput = getattr(request.config, "workerinput", None)
+        drop_template = None
+        with django_db_blocker.unblock():
+            db = settings.DATABASES["default"]
+            worker_db = db["TEST"]["NAME"]
+            if (
+                workerinput
+                and "default" in aliases
+                and not (setup_args.get("keepdb") and db_template.exists(db, worker_db))
+            ):
+                # The migrations key a kept template; a model-built (--nomigrations)
+                # or --create-db run uses its own, dropped at the end.
+                fresh = django_db_createdb or not django_db_use_migrations
+                run_id = workerinput["testrunuid"] if fresh else None
+                template = db_template.template_name(
+                    re.sub(r"_gw\d+$", "", worker_db), run_id
+                )
+                built = {}
+                if db_template.clone_or_build(
+                    db, worker_db, template, lambda: built.update(cfg=setup())
+                ):
+                    built["cfg"] = setup(keepdb=True)
+                if run_id:
+                    drop_template = (db, template)
+                db_cfg = built["cfg"]
+            else:
+                db_cfg = setup()
+
+        yield
+
+        if not django_db_keepdb:
+            with django_db_blocker.unblock():
+                try:
+                    teardown_databases(db_cfg, verbosity=request.config.option.verbose)
+                except Exception as exc:  # noqa: BLE001
+                    request.node.warn(
+                        pytest.PytestWarning(
+                            f"Error when trying to teardown test databases: {exc!r}"
+                        )
+                    )
+        if drop_template:
+            db_template.drop(*drop_template)
 
 
 @pytest.fixture
