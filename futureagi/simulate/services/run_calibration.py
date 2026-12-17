@@ -142,7 +142,7 @@ def list_overrides(test_execution: TestExecution, grader_key: str | None = None)
     return list(overrides.order_by("call_execution_id", "grader_key", "created_at"))
 
 
-def grader_label(row: Any, threshold: float) -> str | None:
+def grader_label(row: object, threshold: float) -> str | None:
     """A stored grader result as ``pass`` or ``fail``; None when it is not a readable verdict."""
     if not is_sealed_verdict(row):
         return None

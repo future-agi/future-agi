@@ -1,7 +1,6 @@
 """Recurring runs of a named suite: API, idempotent tick, skips and regression alerts."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -92,7 +91,7 @@ def _execution(environment, status, completed=True):
 
 class TestSlots:
     def test_daily_slot_is_today_after_the_hour_and_yesterday_before(self):
-        schedule = SimpleNamespace(cadence="daily", hour_utc=6, weekday=None)
+        schedule = SuiteSchedule(cadence="daily", hour_utc=6, weekday=None)
         after = datetime(2026, 3, 4, 7, 30, tzinfo=UTC)
         before = datetime(2026, 3, 4, 5, 0, tzinfo=UTC)
         assert services.latest_slot(schedule, after) == datetime(
@@ -104,7 +103,7 @@ class TestSlots:
 
     def test_weekly_slot_lands_on_its_weekday(self):
         # 2026-03-04 is a Wednesday (2); the schedule is Monday (0) at 09:00.
-        schedule = SimpleNamespace(cadence="weekly", hour_utc=9, weekday=0)
+        schedule = SuiteSchedule(cadence="weekly", hour_utc=9, weekday=0)
         now = datetime(2026, 3, 4, 12, tzinfo=UTC)
         assert services.latest_slot(schedule, now) == datetime(
             2026, 3, 2, 9, tzinfo=UTC
@@ -279,6 +278,7 @@ class TestTick:
         assert second["launched"] == 0
         rows = SuiteScheduleRun.no_workspace_objects.filter(schedule=schedule)
         assert rows.count() == 1
+        assert again is not None
         assert again.id == rows.get().id
         assert rows.get().run_id == launched.id
 

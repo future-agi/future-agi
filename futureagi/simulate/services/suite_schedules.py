@@ -10,7 +10,7 @@ the next slot is the next chance; nothing retries it.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import structlog
@@ -28,6 +28,9 @@ from simulate.models.suite_schedule import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.evaluation_denials import EvaluationDenied
+
+if TYPE_CHECKING:
+    from accounts.models import User
 
 logger = structlog.get_logger(__name__)
 
@@ -150,7 +153,7 @@ def create_schedule(
     environment_version_id: UUID | None = None,
     trials: int = 1,
     regression_threshold_pts: int | None = None,
-    user: Any = None,
+    user: User | None = None,
 ) -> SuiteSchedule:
     cadence, hour_utc, weekday = _clean_cadence(cadence, hour_utc, weekday)
     if not 1 <= int(trials) <= MAX_SCHEDULE_TRIALS:
