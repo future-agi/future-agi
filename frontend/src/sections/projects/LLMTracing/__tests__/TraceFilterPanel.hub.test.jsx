@@ -178,6 +178,45 @@ describe("Basic or Query", () => {
   });
 });
 
+describe("the value picker's keys", () => {
+  it("move through the values with the arrows and pick with Enter", () => {
+    panel({
+      ValuePickerOverride: undefined,
+      properties: [
+        {
+          id: "status",
+          name: "Status",
+          category: "system",
+          type: "string",
+          choices: ["OK", "ERROR", "UNSET"],
+        },
+      ],
+      currentFilters: [
+        {
+          field: "status",
+          fieldName: "Status",
+          fieldCategory: "system",
+          fieldType: "string",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="status"]'),
+    );
+    const search = screen.getByPlaceholderText("Search values...");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement, { key: "ArrowDown" });
+    const focused = document.activeElement;
+    expect(focused).toHaveAttribute("data-filter-value-option", "ERROR");
+    fireEvent.keyDown(focused, { key: "Enter" });
+    expect(
+      document.querySelector('[data-filter-value-option="ERROR"]'),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
 describe("the match count", () => {
   const count = { matched: 1204, total: 184230, many: "sessions" };
 

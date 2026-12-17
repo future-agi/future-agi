@@ -3696,6 +3696,21 @@ const boundExactValueSearchInput = (value, maxUtf8Bytes) =>
 const pickerValueKey = (value, storageType) =>
   getPickerValueIdentity(value, storageType);
 
+// The arrow keys move through a value picker's rows, from its search field
+// too; Enter or Space then picks the row in focus.
+function moveValueFocus(event) {
+  const rows = [
+    ...event.currentTarget.querySelectorAll("[data-filter-value-option]"),
+  ];
+  if (!rows.length) return;
+  event.preventDefault();
+  const at = rows.indexOf(document.activeElement);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  let next = at + step;
+  if (at < 0) next = step > 0 ? 0 : rows.length - 1;
+  rows[Math.min(rows.length - 1, Math.max(0, next))].focus();
+}
+
 // A one-line label (a field name, a value) that names itself in full on hover,
 // only when the line cuts it off (the shared OverflowTooltip measures on hover).
 // Long ids have no spaces, so the tooltip may break them anywhere.
@@ -4225,6 +4240,8 @@ function ValuePicker({
                 e.stopPropagation();
                 closePicker({ restoreFocus: true });
               }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp")
+                moveValueFocus(e);
             }}
             sx={{
               width: { xs: 280, sm: 320 },
@@ -4393,6 +4410,7 @@ function ValuePicker({
                   cursor: "pointer",
                   bgcolor: isSelected ? "action.selected" : "transparent",
                   "&:hover": { bgcolor: "action.hover" },
+                  "&:focus-visible": { bgcolor: "action.hover" },
                 }}
               >
                 {singleSelect ? (
