@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import uuid4
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from simulate.models import AgentDefinition, CallExecution, TestExecution
@@ -126,7 +126,7 @@ def prepare_livekit_tools(
                 return False
             if new_columns:
                 append_tool_columns_to_execution_metadata(execution, new_columns)
-    except Exception:
+    except (DatabaseError, RuntimeError):
         # Django rolls back the database, not the caller's in-memory objects.
         call.refresh_from_db(fields=["tool_outputs", "evaluation_data"])
         execution.refresh_from_db(fields=["execution_metadata"])
