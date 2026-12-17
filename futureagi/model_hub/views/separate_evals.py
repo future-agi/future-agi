@@ -5288,6 +5288,11 @@ class CompositeEvalCreateView(APIView):
                     return self._gm.bad_request(
                         "Composite evals cannot contain other composite evals."
                     )
+                if child.eval_type == "dag":
+                    return self._gm.bad_request(
+                        "DAG evaluations cannot be used as composite children. "
+                        "Run them separately."
+                    )
 
             # Enforce homogeneity — every child must match the axis.
             # _validate_child_matches_axis is a no-op if axis is empty.
@@ -5694,6 +5699,11 @@ class CompositeEvalDetailView(APIView):
                         if c.template_type == "composite":
                             return self._gm.bad_request(
                                 "Composite evals cannot contain other composite evals."
+                            )
+                        if c.eval_type == "dag":
+                            return self._gm.bad_request(
+                                "DAG evaluations cannot be used as composite children. "
+                                "Run them separately."
                             )
 
                     # Enforce homogeneity against the effective axis
