@@ -123,6 +123,16 @@ def configuration(org: Organization, app_id: str) -> OAuthAppConfiguration:
     )
 
 
+def _verify_discovery_url(data: Mapping[str, object], rendered_url: str) -> None:
+    supplied = data.get("discovery_url")
+    if isinstance(supplied, str) and supplied and supplied != rendered_url:
+        raise catalog.ConnectorInvalid(
+            "discovery_url_mismatch",
+            "discovery_url does not match the catalog URL for this provider.",
+            param="discovery_url",
+        )
+
+
 def test_discovery(app_id: str, data: Mapping[str, object]) -> OAuthDiscoverySummary:
     """Run SSRF-safe OAuth discovery against a catalog app's rendered MCP URL."""
     provider_id = data.get("provider_id")
@@ -135,6 +145,7 @@ def test_discovery(app_id: str, data: Mapping[str, object]) -> OAuthDiscoverySum
         plan.variables,
         raw_vars if isinstance(raw_vars, Mapping) else {},
     )
+    _verify_discovery_url(data, url)
     if catalog.oauth2_by_org_app(plan.provider_record):
         declared = org_app.declared(_org_app_entry(plan, url, values))
         if declared is None:
@@ -183,6 +194,7 @@ def configure(
         plan.variables,
         raw_vars if isinstance(raw_vars, Mapping) else {},
     )
+    _verify_discovery_url(data, url)
     registration = str(data.get("registration") or "manual")
     declared = (
         org_app.declared(_org_app_entry(plan, url, values))

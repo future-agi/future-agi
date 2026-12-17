@@ -30,17 +30,40 @@ ERRORS = {
 }
 
 
+def _normalize_provider_alias(attrs: dict[str, object]) -> dict[str, object]:
+    provider = attrs.pop("provider", None)
+    provider_id = attrs.get("provider_id")
+    if provider is not None:
+        if provider_id is not None and provider_id != provider:
+            raise serializers.ValidationError(
+                {"provider": "Conflicting provider and provider_id values."}
+            )
+        attrs["provider_id"] = provider
+    return attrs
+
+
 class MCPOAuthDiscoveryRequestSerializer(serializers.Serializer):
     provider_id = serializers.CharField(max_length=64, required=False)
+    provider = serializers.CharField(max_length=64, required=False)
+    discovery_url = serializers.CharField(
+        max_length=vault.URL_MAX_LENGTH, required=False, allow_blank=True
+    )
     url_variables = serializers.DictField(
         child=serializers.CharField(max_length=128),
         required=False,
         default=dict,
     )
 
+    def validate(self, attrs: dict[str, object]) -> dict[str, object]:
+        return _normalize_provider_alias(attrs)
+
 
 class MCPOAuthAppRequestSerializer(serializers.Serializer):
     provider_id = serializers.CharField(max_length=64, required=False)
+    provider = serializers.CharField(max_length=64, required=False)
+    discovery_url = serializers.CharField(
+        max_length=vault.URL_MAX_LENGTH, required=False, allow_blank=True
+    )
     mode = serializers.ChoiceField(choices=["shared", "per_user"])
     registration = serializers.ChoiceField(choices=["dcr", "manual"])
     url_variables = serializers.DictField(
@@ -52,9 +75,11 @@ class MCPOAuthAppRequestSerializer(serializers.Serializer):
         max_length=vault.URL_MAX_LENGTH, trim_whitespace=False, required=False
     )
     client_secret = SealedSecretField(required=False)
+    confirm_registration = serializers.BooleanField(required=False)
     registration_host = serializers.CharField(max_length=255, required=False)
 
     def validate(self, attrs: dict[str, object]) -> dict[str, object]:
+        attrs = _normalize_provider_alias(attrs)
         present = bool(attrs.get("client_id")) or bool(attrs.get("client_secret"))
         if attrs["registration"] == "manual" and not (
             attrs.get("client_id") and attrs.get("client_secret")
@@ -66,7 +91,10 @@ class MCPOAuthAppRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Dynamic registration takes no manual client credentials."
             )
-        if attrs["registration"] == "dcr" and not attrs.get("registration_host"):
+        if attrs["registration"] == "dcr" and (
+            not attrs.get("registration_host")
+            or attrs.get("confirm_registration") is False
+        ):
             raise serializers.ValidationError(
                 "Dynamic registration requires confirming registration_host."
             )

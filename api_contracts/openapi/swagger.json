@@ -10999,6 +10999,241 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/oauth/": {
+            "get": {
+                "operationId": "agentcc_connectors_apps_oauth_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPOAuthConfigurationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_connectors_apps_oauth_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPOAuthAppRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPOAuthConfigurationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/apps/{app_id}/oauth/discovery/": {
+            "post": {
+                "operationId": "agentcc_connectors_apps_oauth_discovery_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/MCPOAuthDiscoveryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/MCPOAuthDiscoveryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/catalog/": {
             "get": {
                 "operationId": "agentcc_connectors_catalog_list",
@@ -11161,6 +11396,301 @@
             "parameters": [
                 {
                     "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/oauth-clients/": {
+            "get": {
+                "operationId": "agentcc_connectors_oauth-clients_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_connectors_oauth-clients_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/connectors/oauth-clients/{credential_id}/": {
+            "get": {
+                "operationId": "agentcc_connectors_oauth-clients_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_connectors_oauth-clients_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "credential_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/oauth-clients/{credential_id}/rotate/": {
+            "post": {
+                "operationId": "agentcc_connectors_oauth-clients_rotate_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientRotateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OAuthClientResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "credential_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -153040,6 +153570,240 @@
                 }
             }
         },
+        "MCPOAuthConfiguration": {
+            "required": [
+                "configured",
+                "mode",
+                "registration",
+                "has_secret",
+                "discovery_url",
+                "redirect_uri"
+            ],
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "title": "Configured",
+                    "type": "boolean"
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "shared",
+                        "per_user"
+                    ]
+                },
+                "registration": {
+                    "title": "Registration",
+                    "type": "string",
+                    "enum": [
+                        "dcr",
+                        "manual"
+                    ]
+                },
+                "has_secret": {
+                    "title": "Has secret",
+                    "type": "boolean"
+                },
+                "discovery_url": {
+                    "title": "Discovery url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
+                }
+            }
+        },
+        "MCPOAuthConfigurationResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPOAuthConfiguration"
+                }
+            }
+        },
+        "MCPOAuthAppRequest": {
+            "required": [
+                "mode",
+                "registration"
+            ],
+            "type": "object",
+            "properties": {
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "discovery_url": {
+                    "title": "Discovery url",
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "shared",
+                        "per_user"
+                    ]
+                },
+                "registration": {
+                    "title": "Registration",
+                    "type": "string",
+                    "enum": [
+                        "dcr",
+                        "manual"
+                    ]
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "client_secret": {
+                    "title": "Client secret",
+                    "type": "string"
+                },
+                "confirm_registration": {
+                    "title": "Confirm registration",
+                    "type": "boolean"
+                },
+                "registration_host": {
+                    "title": "Registration host",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "MCPOAuthDiscoveryRequest": {
+            "type": "object",
+            "properties": {
+                "provider_id": {
+                    "title": "Provider id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "discovery_url": {
+                    "title": "Discovery url",
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "MCPOAuthDiscovery": {
+            "required": [
+                "issuer",
+                "dcr_supported",
+                "pkce_s256",
+                "redirect_uri"
+            ],
+            "type": "object",
+            "properties": {
+                "issuer": {
+                    "title": "Issuer",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "dcr_supported": {
+                    "title": "Dcr supported",
+                    "type": "boolean"
+                },
+                "pkce_s256": {
+                    "title": "Pkce s256",
+                    "type": "boolean"
+                },
+                "redirect_uri": {
+                    "title": "Redirect uri",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "registration_host": {
+                    "title": "Registration host",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "MCPOAuthDiscoveryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/MCPOAuthDiscovery"
+                }
+            }
+        },
         "ConnectorCatalogMeta": {
             "required": [
                 "version",
@@ -153131,6 +153895,181 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                }
+            }
+        },
+        "OAuthClient": {
+            "required": [
+                "id",
+                "client_group",
+                "server_id",
+                "client_id",
+                "label",
+                "status",
+                "version",
+                "created_at",
+                "rotated_at",
+                "has_secret"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "client_group": {
+                    "title": "Client group",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "has_secret": {
+                    "title": "Has secret",
+                    "type": "boolean"
+                }
+            }
+        },
+        "OAuthClientListResponse": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "total_pages",
+                "current_page",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OAuthClient"
+                    }
+                }
+            }
+        },
+        "OAuthClientCreateRequest": {
+            "required": [
+                "client_id",
+                "client_secret"
+            ],
+            "type": "object",
+            "properties": {
+                "client_group": {
+                    "title": "Client group",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "client_secret": {
+                    "title": "Client secret",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                }
+            }
+        },
+        "OAuthClientResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/OAuthClient"
+                }
+            }
+        },
+        "OAuthClientRotateRequest": {
+            "required": [
+                "client_secret"
+            ],
+            "type": "object",
+            "properties": {
+                "client_secret": {
+                    "title": "Client secret",
+                    "type": "string"
                 }
             }
         },

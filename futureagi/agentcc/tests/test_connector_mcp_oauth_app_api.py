@@ -305,3 +305,120 @@ def test_agentcc_check_catalog_refs_command_reports_counts_and_non_catalog_write
     call_command("agentcc_check_catalog_refs", stdout=verbose)
     assert "server=cal" in verbose.getvalue()
     assert "NON-CATALOG" in verbose.getvalue()
+
+
+def test_console_oauth_app_check_and_save_request_bodies():
+    """Verify the exact MCPOAuthApp console payloads work for Check, Manual Save, and DCR Save."""
+    org_manual, _, _, admin_manual = _make_org_and_client()
+    app_url = "/agentcc/connectors/apps/cal/oauth/"
+    disc_url = "/agentcc/connectors/apps/cal/oauth/discovery/"
+
+    plan = catalog_oauth.resolve_oauth_plan("cal")
+    rendered_url, _ = catalog_oauth.render_url(plan.url_template, plan.variables, {})
+
+    fake_found = discovery.Discovery(
+        issuer="https://auth.cal.com",
+        authorization_endpoint="https://auth.cal.com/authorize",
+        token_endpoint="https://auth.cal.com/token",
+        registration_endpoint="https://reg.cal.com/register",
+        auth_methods=("client_secret_basic",),
+    )
+
+    console_target = {
+        "provider": plan.provider_id,
+        "discovery_url": rendered_url,
+        "url_variables": {},
+    }
+
+    # Console Check payload succeeds with 200
+    with patch.object(discovery, "discover", return_value=fake_found) as discover_mock:
+        check_resp = admin_manual.post(disc_url, console_target, format="json")
+    assert check_resp.status_code == 200
+    assert check_resp.json()["result"]["registration_host"] == "reg.cal.com"
+    discover_mock.assert_called_once_with(rendered_url)
+
+    # Tampered discovery_url fails closed before any discovery call
+    with patch.object(discovery, "discover", return_value=fake_found) as tamper_mock:
+        tamper_resp = admin_manual.post(
+            disc_url,
+            {
+                "provider": plan.provider_id,
+                "discovery_url": "http://169.254.169.254/latest/meta-data/",
+                "url_variables": {},
+            },
+            format="json",
+        )
+    assert tamper_resp.status_code == 400
+    assert tamper_resp.json()["code"] == "discovery_url_mismatch"
+    tamper_mock.assert_not_called()
+
+    # Conflicting provider and provider_id rejected with 400
+    conflict_resp = admin_manual.post(
+        disc_url,
+        {"provider": plan.provider_id, "provider_id": "other-provider"},
+        format="json",
+    )
+    assert conflict_resp.status_code == 400
+
+    # Console Manual Save payload succeeds with 201 and encrypts secret at rest
+    manual_secret = "console-manual-secret-value-123"
+    with (
+        patch.object(discovery, "discover", return_value=fake_found),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        manual_resp = admin_manual.post(
+            app_url,
+            {
+                **console_target,
+                "mode": "per_user",
+                "registration": "manual",
+                "client_id": "console-manual-cid",
+                "client_secret": manual_secret,
+            },
+            format="json",
+        )
+    assert manual_resp.status_code == 201
+    assert manual_secret not in manual_resp.content.decode("utf-8")
+    assert manual_resp.json()["result"]["configured"] is True
+    assert manual_resp.json()["result"]["registration"] == "manual"
+    saved_row = AgentccMCPCredential.objects.get(
+        organization=org_manual,
+        server_id="server:cal",
+        kind=AgentccMCPCredential.Kind.OAUTH_CLIENT,
+    )
+    assert saved_row.encrypted_secret.startswith(ENCRYPTED_PREFIX)
+    assert decrypt_token(saved_row.encrypted_secret) == manual_secret
+
+    # Console DCR Save payload (with confirm_registration=True) succeeds on a fresh org
+    _, _, _, admin_dcr = _make_org_and_client()
+    with (
+        patch.object(discovery, "discover", return_value=fake_found),
+        patch("agentcc.services.config_push.push_org_config", return_value=True),
+    ):
+        unconfirmed = admin_dcr.post(
+            app_url,
+            {
+                **console_target,
+                "mode": "per_user",
+                "registration": "dcr",
+                "confirm_registration": False,
+                "registration_host": "reg.cal.com",
+            },
+            format="json",
+        )
+        assert unconfirmed.status_code == 400
+
+        dcr_resp = admin_dcr.post(
+            app_url,
+            {
+                **console_target,
+                "mode": "per_user",
+                "registration": "dcr",
+                "confirm_registration": True,
+                "registration_host": "reg.cal.com",
+            },
+            format="json",
+        )
+    # Request body passes serializer + host check (not 400 Unknown field) and reaches the PR-G DCR gate
+    assert dcr_resp.status_code == 409
+    assert dcr_resp.json()["code"] == "dcr_not_yet_available"
