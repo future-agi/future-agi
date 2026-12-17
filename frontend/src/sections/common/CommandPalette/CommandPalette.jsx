@@ -12,7 +12,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  Dialog,
   IconButton,
   InputAdornment,
   InputBase,
@@ -21,6 +20,7 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useSettingsContext } from "src/components/settings";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
@@ -177,7 +177,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
       }}
     >
       <Iconify
-        icon={cmd.icon ?? "mdi:chevron-right"}
+        icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
         width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -438,7 +438,7 @@ export default function CommandPalette({ host = "app" }) {
           group: "Glossary",
           label: `What does “${entry.label}” mean?`,
           hint: entry.short,
-          icon: "mdi:book-open-variant",
+          icon: "solar:book-2-linear",
           run: () => openSheet({ tab: "glossary", query: entry.label }),
         }),
       );
@@ -487,7 +487,7 @@ export default function CommandPalette({ host = "app" }) {
             id: "falcon.askText",
             group: "Falcon",
             label: `Ask Falcon: “${q}”`,
-            icon: "mdi:creation-outline",
+            icon: "solar:magic-stick-3-linear",
             run: () => askFalcon(q),
           },
         ],
@@ -577,10 +577,11 @@ export default function CommandPalette({ host = "app" }) {
 
   let index = -1;
   return (
-    <Dialog
+    <ClosableDialog
       data-dsx-command-palette=""
       open={open}
       onClose={close}
+      closeLabel="Close dialog"
       maxWidth={false}
       sx={{ "& .MuiDialog-container": { alignItems: "flex-start" } }}
       PaperProps={{
@@ -620,17 +621,18 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="mdi:magnify" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={20} />
             </InputAdornment>
           }
           endAdornment={
             touch ? (
               <IconButton
+                size="large"
                 aria-label="Close command palette"
                 onClick={close}
-                sx={{ mr: 1, width: 44, height: 44 }}
+                sx={{ mr: 1 }}
               >
-                <Iconify icon="mdi:close" width={20} />
+                <Iconify icon="solar:close-linear" width={20} />
               </IconButton>
             ) : (
               <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
@@ -683,7 +685,6 @@ export default function CommandPalette({ host = "app" }) {
                 px: 2.25,
                 pt: 1,
                 pb: 0.5,
-                textTransform: "uppercase",
                 letterSpacing: 0.4,
               }}
             >
@@ -757,7 +758,7 @@ export default function CommandPalette({ host = "app" }) {
           {paletteScopeText(Boolean(datasetId))}
         </Typography>
       </Stack>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
