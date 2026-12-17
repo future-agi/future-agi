@@ -235,6 +235,21 @@ class TestAddToNewDatasetBulkSyncSessions:
                 assert project_id == str(project.id)
                 return [fake_span]
 
+            # The session resolver reads root ids only, then checks that each
+            # span id names a single trace.
+            def root_ids_by_session_ids(
+                self, ids, *, project_id, limit=None, deadline=None
+            ):
+                assert list(ids) == [session_id]
+                assert project_id == str(project.id)
+                return [fake_span]
+
+            def span_ids_in_several_traces(
+                self, span_ids, *, project_id, deadline=None
+            ):
+                assert project_id == str(project.id)
+                return set()
+
             def list_by_ids(self, ids, project_id=None, org_id=None):
                 assert ids == [span_id]
                 assert project_id == str(project.id)
