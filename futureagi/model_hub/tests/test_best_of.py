@@ -86,9 +86,7 @@ def evidence(organization, workspace, user):
 
 
 def _url(dataset):
-    return reverse(
-        "dataset-experiment-runs", kwargs={"dataset_id": dataset.id}
-    ).replace("/experiment-runs/", "/best-of/")
+    return reverse("dataset-best-of", kwargs={"dataset_id": dataset.id})
 
 
 def _body(evidence, **extra):
