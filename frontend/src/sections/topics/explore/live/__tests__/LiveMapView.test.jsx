@@ -1076,8 +1076,10 @@ describe("a group's panel and a selection", () => {
     await vi.waitFor(() =>
       expect(screen.getByRole("toolbar", { name: "Selection" })).toBeVisible(),
     );
+    // The part's one dot stands for 300 sessions: the message says it was
+    // seeded with that dot's own session.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Split “Refunds” into 2 topics in What users want. They fill in as sessions are re-sorted.",
+      "Split “Refunds” into 2 topics in What users want · seeded with 1 of its about 300 sessions, one for each dot. They fill in as sessions are re-sorted.",
       expect.objectContaining({ variant: "success" }),
     );
   });

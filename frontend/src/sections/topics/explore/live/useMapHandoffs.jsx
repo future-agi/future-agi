@@ -96,6 +96,14 @@ export function useMapHandoffs({
     n > MAX_EDIT_IDS
       ? ` · seeded with the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)}`
       : "";
+  // A part is seeded with its dots' own units, each dot standing for many:
+  // the message says so when the part holds more.
+  const seededFrom = (part) => {
+    const n = part.unit_ids.length;
+    const held = Number.isFinite(part.sessions) ? part.sessions : 0;
+    if (n > MAX_EDIT_IDS || held <= n) return seeded(n);
+    return ` · seeded with ${formatCount(n)} of its about ${formatCount(held)} ${many}, one for each dot`;
+  };
   const firstOf = (n) =>
     n > MAX_EDIT_IDS
       ? ` (the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)} selected)`
@@ -267,7 +275,7 @@ export function useMapHandoffs({
         description: `Split from ${topic.name}.`,
         unit_ids: part.unit_ids.slice(0, MAX_EDIT_IDS),
       },
-      message: `Split “${topic.name}” into 2 topics in ${lensName}${seeded(part.unit_ids.length)}. They fill in as ${many} are re-sorted.`,
+      message: `Split “${topic.name}” into 2 topics in ${lensName}${seededFrom(part)}. They fill in as ${many} are re-sorted.`,
     });
     if (!done) return;
     const ids = new Set(part.unit_ids);
