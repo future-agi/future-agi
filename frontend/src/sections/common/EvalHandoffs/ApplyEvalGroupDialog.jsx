@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -21,6 +20,7 @@ import {
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
@@ -251,7 +251,7 @@ export default function ApplyEvalGroupButton({
   return (
     <>
       <AddEvalGroupButton existing={existing} onPick={setPick} />
-      <Dialog
+      <ClosableDialog
         open={Boolean(pick)}
         onClose={() => setPick(null)}
         maxWidth={false}
@@ -276,7 +276,7 @@ export default function ApplyEvalGroupButton({
             />
           </>
         ) : null}
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 }
