@@ -104,7 +104,11 @@ test(
     await expect(
       page.getByRole("heading", { level: 1, name: "Run not found" }),
     ).toBeVisible({ timeout: UI_READY });
-    await page.getByRole("link", { name: "Runs" }).click();
+    // The page's back link; the gateway rail carries a Runs link of its own.
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Runs", exact: true })
+      .click();
     await expect(page).toHaveURL(/\/dashboard\/gateway\/runs\/?$/);
   },
 );

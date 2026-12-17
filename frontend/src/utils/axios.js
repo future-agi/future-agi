@@ -137,15 +137,31 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
 ];
 const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
 
-export const usesCookieTokenTransport = (config) => {
-  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
-  let path;
+const OMEGA_SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange";
+const OMEGA_REAUTHENTICATION_REQUIRED_CODE = "omega_reauthentication_required";
+
+const requestPathname = (config) => {
   try {
-    path = new URL(String(config?.url ?? ""), "http://relative.invalid")
+    return new URL(String(config?.url ?? ""), "http://relative.invalid")
       .pathname;
   } catch {
+    return "";
+  }
+};
+
+const isOmegaReauthenticationRequired = (error) => {
+  if (error?.response?.status !== RESPONSE_CODES.UNAUTHORIZED) return false;
+  if (error?.response?.data?.code !== OMEGA_REAUTHENTICATION_REQUIRED_CODE) {
     return false;
   }
+  const path = requestPathname(error?.config).replace(/\/+$/, "");
+  return path.endsWith(OMEGA_SESSION_EXCHANGE_PATH);
+};
+
+export const usesCookieTokenTransport = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
+  const path = requestPathname(config);
+  if (!path) return false;
   return (
     COOKIE_TOKEN_TRANSPORT_PATHS.some((suffix) => path.endsWith(suffix)) ||
     COOKIE_TOKEN_TRANSPORT_PREFIXES.some((prefix) => path.includes(prefix))
@@ -262,12 +278,20 @@ axiosInstance.interceptors.response.use(
       return axiosInstance(originalRequest);
     }
 
+    // Omega session exchange refuses non-interactive/stale browser sessions
+    // (SSO, refreshed, or past max interactive age) with 401
+    // omega_reauthentication_required while the host session itself is still
+    // valid. Exempt it so non-remember-me users are not logged out and
+    // remember-me/SSO sessions do not refresh into another refusal.
+    const omegaReauthRequired = isOmegaReauthenticationRequired(error);
+
     // Handle 401 and try refresh
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
       url !== endpoints.auth.refreshToken &&
       !originalRequest?._retry &&
-      !signedOutOnSharedLink
+      !signedOutOnSharedLink &&
+      !omegaReauthRequired
     ) {
       const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
@@ -2231,6 +2255,48 @@ export const endpoints = {
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
         { test_execution_id: id, ask_id: askId },
       ),
+    // Insights reports over a run's calls: saved reports, one report, a
+    // preview, the price, a start, one report run, its calls, and a question.
+    insightConfigs: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/",
+        { test_execution_id: id },
+      ),
+    insightConfig: (id, configId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/",
+        { test_execution_id: id, config_id: configId },
+      ),
+    insightPreview: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/preview/",
+        { test_execution_id: id },
+      ),
+    insightEstimate: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/",
+        { test_execution_id: id },
+      ),
+    insightRuns: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/",
+        { test_execution_id: id },
+      ),
+    insightRun: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunUnits: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunAsk: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/",
+        { test_execution_id: id, run_id: runId },
+      ),
   },
   // Sandbox logs across build, run, trial, scan, preflight, and epoch surfaces.
   sandboxLogs: {
@@ -2519,6 +2585,10 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    readMcpResource: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-resources/read/", { id: id }),
+    getMcpPrompt: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-prompts/get/", { id: id }),
     mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
       uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
@@ -2580,11 +2650,11 @@ export const endpoints = {
         },
       ),
     connectorAdd: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorAddApp: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
       }),
     connectorConnection: (appId) =>

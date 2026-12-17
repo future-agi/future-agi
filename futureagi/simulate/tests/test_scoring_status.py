@@ -5927,3 +5927,76 @@ def test_cancel_rerun_calls_retries_when_own_eval_only_claim_in_flight(
     analyzing_call.refresh_from_db()
     assert analyzing_call.status == CallExecution.CallStatus.FAILED
     assert EVAL_ONLY_RERUN_ID_KEY not in analyzing_call.call_metadata
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_cancels_a_voice_call_the_coordinator_relaunched(run_test, monkeypatch):
+    """A full (call_and_eval) rerun: a call the coordinator relaunched runs as
+    `...-{rerun_id}-r2`, and children are ABANDON, so the cancel activity is
+    the only thing that stops it. Stop must cancel every attempt of a
+    relaunched call, and only the base id of a call launched once."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from simulate.temporal.activities.rerun import cancel_rerun_calls
+    from simulate.temporal.constants import RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+    from simulate.temporal.types.rerun import CancelRerunCallsInput
+    from simulate.temporal.workflows import rerun_coordinator_workflow as rcw
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    run = _run(
+        run_test,
+        TestExecution.ExecutionStatus.EVALUATING,
+        picked_up_by_executor=True,
+        execution_metadata={"active_rerun_workflow_id": "rerun-coord-w1"},
+    )
+    relaunched = _call(run, status=CallExecution.CallStatus.ONGOING)
+    once = _call(run, status=CallExecution.CallStatus.ONGOING)
+    prefix = RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX
+
+    # The coordinator's own state after it launched both calls and relaunched one.
+    coordinator = rcw.RerunCoordinatorWorkflow()
+    coordinator._all_call_ids = [str(relaunched.id), str(once.id)]
+    coordinator._launch_counts = {str(relaunched.id): 2, str(once.id): 1}
+    child_ids = coordinator._child_workflow_ids_to_cancel(SimpleNamespace(rerun_id="r1"))
+
+    handles = {}
+
+    def get_handle(workflow_id):
+        handles[workflow_id] = AsyncMock()
+        return handles[workflow_id]
+
+    fake_client = AsyncMock()
+    fake_client.get_workflow_handle = get_handle
+    with (
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id="rerun-coord-w1", attempt=1),
+        ),
+        patch(
+            "tfc.temporal.common.client.get_client",
+            new=AsyncMock(return_value=fake_client),
+        ),
+        patch("simulate.services.harness_usage.finalize_native_run_cost"),
+    ):
+        # The Stop path's input: call ids plus the coordinator's attempt ids.
+        asyncio.run(
+            cancel_rerun_calls(
+                CancelRerunCallsInput(
+                    test_execution_id=str(run.id),
+                    call_execution_ids=[str(relaunched.id), str(once.id)],
+                    rerun_id="r1",
+                    reason="Rerun cancelled by user",
+                    child_workflow_ids=child_ids,
+                )
+            )
+        )
+
+    cancelled = sorted(w for w, h in handles.items() if h.cancel.await_count)
+    assert cancelled == sorted(
+        [
+            f"{prefix}-{relaunched.id}-r1",
+            f"{prefix}-{relaunched.id}-r1-r2",
+            f"{prefix}-{once.id}-r1",
+        ]
+    )

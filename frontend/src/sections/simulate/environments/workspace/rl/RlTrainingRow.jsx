@@ -1,5 +1,12 @@
 import PropTypes from "prop-types";
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
@@ -8,7 +15,7 @@ import { TextLink } from "./RlTrainingGuide";
 import useOpenRlSetup from "./useOpenRlSetup";
 
 // The locked-version card's line into RL training.
-export default function RlTrainingRow({ envId }) {
+export default function RlTrainingRow({ envId, disabledReason = null }) {
   const access = useRlAccess(envId);
   const lock = access.data?.locked ? access.data.lock : null;
   // null from an older backend that doesn't say: treated as available.
@@ -90,14 +97,23 @@ export default function RlTrainingRow({ envId }) {
       )}
       {/* rl-access only refuses trainer sessions; the drawer still explains locking and the hosted way. */}
       {!access.isPending && (
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={openRlSetup}
-          sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
-        >
-          {RL_ROW_COPY.open}
-        </Button>
+        <Tooltip arrow title={disabledReason || ""}>
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={Boolean(disabledReason)}
+              onClick={openRlSetup}
+              sx={{
+                color: "text.primary",
+                borderColor: "divider",
+                flexShrink: 0,
+              }}
+            >
+              {RL_ROW_COPY.open}
+            </Button>
+          </span>
+        </Tooltip>
       )}
     </Stack>
   );
@@ -105,4 +121,5 @@ export default function RlTrainingRow({ envId }) {
 
 RlTrainingRow.propTypes = {
   envId: PropTypes.string.isRequired,
+  disabledReason: PropTypes.string,
 };
