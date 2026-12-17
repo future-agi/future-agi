@@ -1,6 +1,6 @@
 // Round 5: Recent decisions is stacked cards below 640 px, and the Candidates
 // note shows no raw request id (it is behind Copy reference).
-import React, { forwardRef } from "react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 
@@ -40,11 +40,10 @@ vi.mock("../../context/useGatewayContext", () => ({
 vi.mock("../../components/useCardLayout", () => ({
   default: () => cards.on,
 }));
-vi.mock("ag-grid-react", () => ({
-  AgGridReact: forwardRef(function MockGrid() {
-    return <div data-testid="ag-grid" />;
-  }),
-}));
+vi.mock("ag-grid-react", async () => {
+  const { mockAgGrid } = await import("./agGridTableMock");
+  return { AgGridReact: mockAgGrid(null) };
+});
 
 const open = () => {
   api.get.mockImplementation(

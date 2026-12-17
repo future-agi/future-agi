@@ -1,7 +1,7 @@
 // Auto routing page polish: decisions newest first by instant, times that
 // name their zone, a grid that keeps Time in view when narrow, and own-model
 // price lines that say what the gateway did.
-import React, { forwardRef } from "react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -57,12 +57,10 @@ vi.mock("src/hooks/use-responsive", () => ({
   useResponsive: (query, key) =>
     query === "down" ? Boolean(below[key]) : false,
 }));
-vi.mock("ag-grid-react", () => ({
-  AgGridReact: forwardRef(function MockGrid(props, _ref) {
-    grid.props = props;
-    return <div data-testid="ag-grid" />;
-  }),
-}));
+vi.mock("ag-grid-react", async () => {
+  const { mockAgGrid } = await import("./agGridTableMock");
+  return { AgGridReact: mockAgGrid(grid) };
+});
 
 const URL = "/dashboard/gateway/models/auto";
 

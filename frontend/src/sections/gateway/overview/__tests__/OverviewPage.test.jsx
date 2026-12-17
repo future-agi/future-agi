@@ -284,7 +284,7 @@ describe("first request and independent recovery", () => {
         panel.getByRole("button", { name: "Copy endpoint" }),
       ).toBeEnabled();
       expect(
-        panel.getByRole("link", { name: "Create a key" }),
+        panel.getByRole("button", { name: "Create a key" }),
       ).toBeInTheDocument();
       const alert = screen.getByText(message).closest('[role="alert"]');
       await userEvent.click(
@@ -547,9 +547,9 @@ describe("AI Gateway overview", () => {
   ])("opens Analytics from the %s figure", async (label, href) => {
     renderPage();
     const kpis = within(screen.getByTestId("overview-kpis"));
-    const link = kpis.getByText(label).closest("a");
-    expect(link).toHaveAttribute("href", href);
-    await userEvent.click(link);
+    const figure = kpis.getByText(label).closest('[role="button"]');
+    expect(figure).not.toBeNull();
+    await userEvent.click(figure);
     expect(window.location.pathname).toBe(href);
     window.history.pushState({}, "", "/");
   });
@@ -687,15 +687,21 @@ describe("AI Gateway overview", () => {
     expect(endpoint.queryByText("Gateway URL not configured")).toBeNull();
   });
 
-  it("offers a quickstart for a model the org really has, with a key placeholder and a Create key link", async () => {
+  it("offers a quickstart for a model the org really has, with a key placeholder and a Create a key button", async () => {
     const user = userEvent.setup();
     renderPage();
     const endpoint = within(screen.getByTestId("overview-endpoint"));
     expect(endpoint.getByText(/"model": "openai\/gpt-4o"/)).toBeInTheDocument();
     expect(endpoint.getByText(/\$AGENTCC_API_KEY/)).toBeInTheDocument();
+    // One way to create a key: the snippet's button, not a second link.
     expect(
-      endpoint.getByRole("link", { name: "Create a key" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/keys?create=1");
+      endpoint.getByRole("button", { name: "Create a key" }),
+    ).toBeInTheDocument();
+    expect(endpoint.queryByRole("link", { name: "Create a key" })).toBeNull();
+    expect(endpoint.getByRole("link", { name: "Manage keys" })).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/keys",
+    );
     await user.click(endpoint.getByRole("tab", { name: "Python" }));
     expect(
       endpoint.getByText(/base_url="https:\/\/gateway\.example\.test\/v1"/),

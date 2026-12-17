@@ -115,7 +115,10 @@ beforeEach(() => {
 });
 
 const ownOption = async (id) => {
-  const input = await screen.findByLabelText("Candidate models");
+  // The open listbox is labelled by the field's label too: the combobox.
+  const input = await screen.findByRole("combobox", {
+    name: "Candidate models",
+  });
   await waitFor(() => expect(input).toBeEnabled());
   if (!screen.queryByRole("listbox")) await userEvent.click(input);
   const listbox = await screen.findByRole("listbox");
