@@ -10,9 +10,11 @@ POD_IP comes first (ALLOWED_HOSTS references $(POD_IP)), then the
 secret-backed variables (the Redis URLs reference $(REDIS_PASSWORD)), then
 every plain variable, sorted. Plain values merge in
 this order, later wins: the chart's shared values, config.extraEnv, the
-component's own values, the component's extraEnv. A secret-backed variable
-named in an extraEnv map is left out, so the user's value is the only one;
-a user's REDIS_PASSWORD keeps its place at the top, before the URLs.
+component's own values, the component's extraEnv. AGENTCC_ADMIN_TOKEN and
+AGENTCC_ADMIN_TOKEN_PREVIOUS must come from the app Secret (validate.yaml
+refuses them in extraEnv). For other secret-backed variables named in
+extraEnv, only the user's value is emitted; a user's REDIS_PASSWORD keeps
+its place at the top, before the URLs.
 NO_STARTUP_DB_MUTATIONS is "true" everywhere except the bootstrap job.
 "direct" true (the bootstrap job): Django connects to PostgreSQL directly,
 never through postgres.pooler or a read replica.
@@ -68,7 +70,9 @@ dig needs a plain map: .Values itself is chartutil.Values, so start from .Values
 {{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
-{{- range $name := keys $v.secrets.extra | sortAlpha -}}
+{{- /* Both admin tokens come from the app Secret only, as the gateway reads them. */ -}}
+{{- $extra := omit $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS" "AGENTCC_ADMIN_TOKEN" -}}
+{{- range $name := keys $extra | sortAlpha -}}
 {{- $secretEnv = append $secretEnv (dict "name" $name "secret" $chartSecret "key" $name) -}}
 {{- end -}}
 {{- /* The pod's IP, before ALLOWED_HOSTS: Kubernetes expands $(POD_IP) only
@@ -112,8 +116,8 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- /* ALLOWED_HOSTS: an explicit list (plus the names the probes and the
 in-cluster callers use, and the pod's IP, the Host of load balancers that
 health-check pods directly: an AWS ALB with target-type ip, GKE), an explicit
-"*", or, when empty, localhost + in-cluster service names + the API host (never
-wildcard "*" by default). */ -}}
+"*", or, when empty, those names plus the API host: never "*" by default, even
+while the API is only port-forwarded. */ -}}
 {{- $allowedHosts := $v.config.allowedHosts | toString -}}
 {{- if ne $allowedHosts "*" -}}
 {{- /* [$(POD_IP)]: on an IPv6 pod Django matches the bracketed address. */ -}}
@@ -206,12 +210,19 @@ wildcard "*" by default). */ -}}
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty derives the UI's origin (public URL or default local UI origin)
-plus extraCsrfOrigins rather than allowing all origins (security-hardening / security-hardening). */ -}}
+origin); empty allows the UI's origin and extraCsrfOrigins, never every origin
+by default. The UI's origin is its public URL, else the port-forwarded
+localhost:3000: http, plus https when the frontend serves TLS (an HTTPS-only
+frontend is forwarded from its https port, see NOTES.txt). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
 {{- if not $cors -}}
-{{- $defaultAppOrigin := include "futureagi.urlOrigin" ($appUrl | default "http://localhost:3000") -}}
-{{- $origins := list $defaultAppOrigin -}}
+{{- $origins := list -}}
+{{- if $appUrl -}}
+{{- $origins = append $origins (include "futureagi.urlOrigin" $appUrl) -}}
+{{- else -}}
+{{- $origins = append $origins "http://localhost:3000" -}}
+{{- if $v.frontend.tls.enabled }}{{ $origins = append $origins "https://localhost:3000" }}{{ end -}}
+{{- end -}}
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}
@@ -444,6 +455,30 @@ redis.external.tls. */}}
 {{- $tls := and (eq .Values.redis.mode "external") .Values.redis.external.tls -}}
 {{- if eq $mode "true" -}}true
 {{- else if and (eq $mode "auto") (not $tls) -}}true
+{{- end -}}
+{{- end -}}
+
+{{/* An existing app Secret is external to the render. Put the empty default
+last in envFrom, before Kubernetes resolves its optional explicit key. */}}
+{{- define "futureagi.env.adminEnvFrom" -}}
+{{- $sources := .sources | default list -}}
+{{- if .root.Values.secrets.existingSecret -}}
+{{- $name := printf "%s-admin-env-defaults" (include "futureagi.fullname" .root) -}}
+{{- $sources = append $sources (dict "configMapRef" (dict "name" $name)) -}}
+{{- end -}}
+{{- with $sources -}}
+envFrom:
+  {{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.env.previousAdminToken" -}}
+{{- $key := "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- if or .Values.secrets.existingSecret (hasKey .Values.secrets.extra $key) -}}
+{{ include "futureagi.secretEnv" (dict "name" $key "key" $key "secret" (include "futureagi.appSecretName" .) "optional" .Values.secrets.existingSecret) }}
+{{- else -}}
+- name: {{ $key }}
+  value: ""
 {{- end -}}
 {{- end -}}
 

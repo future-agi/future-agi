@@ -72,6 +72,8 @@ spec:
           env:
             {{- include "futureagi.env.python" (dict "root" . "component" $component "direct" true) | trim | nindent 12 }}
           {{- with .Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}

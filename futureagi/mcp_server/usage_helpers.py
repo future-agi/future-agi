@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import uuid
 
 import structlog
@@ -479,6 +480,9 @@ def _without_secrets(text: str) -> str:
     return _redact(text)
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def _file_summary(item: object) -> object:
     """A file argument reduced to its path, size and sha256.
 
@@ -500,6 +504,11 @@ def _file_summary(item: object) -> object:
         data = content.encode("utf-8", "surrogatepass")
         summary["size_bytes"] = len(data)
         summary["sha256"] = hashlib.sha256(data).hexdigest()
+    elif content is None:
+        # A file sent by reference carries only its hash; keep a well-formed one.
+        digest = item.get("sha256")
+        if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest):
+            summary["sha256"] = digest
     return summary
 
 

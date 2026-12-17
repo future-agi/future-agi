@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import sys
 import time
 from collections.abc import Iterable
@@ -401,6 +402,50 @@ def apply_file(
     return len(statements)
 
 
+_DB_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def ensure_database(args, *, replicated: bool, cluster: str | None) -> int:
+    """CREATE DATABASE IF NOT EXISTS for the target database.
+
+    Uses a bootstrap connection with no ``database=`` (the server-side
+    ``default`` database always exists): a client bound to a missing database
+    fails its first command with UNKNOWN_DATABASE (81), so a fresh stack whose
+    v2 database is not ``default`` could never apply its schema.
+    Returns 0 on success or skip, 1 on an invalid identifier.
+    """
+    db = args.ch_database
+    if not _DB_NAME_RE.match(db or ""):
+        log.error("invalid_database_name", database=db)
+        return 1
+    if db == "default":
+        return 0  # always exists; also avoids needing a CREATE grant
+    bootstrap = clickhouse_connect.get_client(
+        host=args.ch_host,
+        port=args.ch_http_port,
+        username=args.ch_user,
+        password=args.ch_password,
+        send_receive_timeout=120,
+    )
+    # Replicated: the database must exist on every replica before the
+    # versions table's ON CLUSTER DDL fans out.
+    on_cluster = f" ON CLUSTER '{cluster or 'default'}'" if replicated else ""
+    try:
+        bootstrap.command(f"CREATE DATABASE IF NOT EXISTS `{db}`{on_cluster}")
+        log.info("database_ensured", database=db, replicated=replicated)
+    except Exception as exc:  # noqa: BLE001 - best effort, the bound client fails loudly
+        # e.g. no CREATE DATABASE grant on a pre-provisioned database. The
+        # real connection below fails loudly if it is genuinely missing.
+        log.warning(
+            "database_ensure_failed",
+            database=db,
+            error_type=type(exc).__name__,
+        )
+    finally:
+        bootstrap.close()
+    return 0
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Main
 # ──────────────────────────────────────────────────────────────────────────────
@@ -421,6 +466,14 @@ def main(argv: list[str] | None = None) -> int:
     except SchemaTopologyError as exc:
         log.error("invalid_schema_topology", error=str(exc))
         return 1
+
+    rc = ensure_database(
+        args,
+        replicated=topology.replicated,
+        cluster=str(topology.cluster) if topology.cluster else None,
+    )
+    if rc:
+        return rc
 
     log.info(
         "connect",

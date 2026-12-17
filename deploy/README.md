@@ -43,20 +43,37 @@ installed credential. New supplied values are saved with Compose-safe quoting
 (including dollar signs, quotes and trailing backslashes). Update
 missing entries explicitly with the existing values; do not regenerate the file.
 
+Run the production Compose commands below from the checkout with Python 3.
+The helper reads `--env-file` and gives the backend and gateway only its admin
+token entries through private, per-command env files. Use literal token values,
+not references to other variables; single quotes protect literal dollar signs.
+Fresh setup does not import the optional `AGENTCC_ADMIN_TOKEN_PREVIOUS`.
+To end an overlap, remove or empty that entry in the file and rerun the
+production `up` command for both services.
+If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
+repository-root `.env`, move it into `deploy/.env.production` before you
+upgrade: the helper's backend env file overrides the root `.env` and sets the
+previous token empty.
+The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
+only its owner can open (mode `600`, as setup writes it). It names the setting
+or the file and stops before Compose runs; the production overlay also stops
+`backend` and `agentcc-gateway` without the token. For a file other users can
+open, run `chmod 600 deploy/.env.production` as its owner.
+
 Manual flow (only after the same prerequisite; do not copy over an existing file):
 
 ```bash
-cp deploy/.env.production.example deploy/.env.production
+install -m 600 deploy/.env.production.example deploy/.env.production
 # fill in REQUIRED values; use the installed credentials for retained data
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml config --quiet
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml pull
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
-Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
+Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, the `config --quiet` command above names it and exits before any service starts.
 
 ## Prerequisites
 
@@ -95,7 +112,7 @@ depends on that is not running yet); it never brings up the application.
 
 ```bash
 cd <repo root>
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 # 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
@@ -226,7 +243,7 @@ writable mount that survives `--rm`.
 # 65532): a root-owned directory is not writable from inside the container.
 sudo install -d -o 65532 -g 65532 -m 0750 /var/lib/futureagi/backfill
 
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   run --rm \
   -v /var/lib/futureagi/backfill:/backfill \
@@ -436,10 +453,10 @@ for a repair run. These are extraction budgets, not tenant/activation settings.
 ## 3. Boot
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   pull
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   up -d --no-build --wait --wait-timeout 1200
 ```
@@ -447,7 +464,8 @@ docker compose --env-file deploy/.env.production \
 Verify:
 
 ```bash
-docker compose ps
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml ps
 curl -fsS http://localhost:3000/ > /dev/null && echo "frontend ok"
 curl -fsS http://localhost:8000/health/ > /dev/null && echo "backend ok"
 ```
@@ -496,8 +514,8 @@ not update a single-file bind mount. Put a full chain in `tls.crt` and the
 matching key in `tls.key`; protect the private key, but keep it readable by
 the user each image reads it as: the gateway runs as uid and gid 65532
 (`chown 65532:65532 certs/gateway/tls.key; chmod 0400 certs/gateway/tls.key`),
-and the frontend's nginx master reads its key as root before it starts the
-workers. Both images expect a key readable by its owner and at most also by
+and the frontend's nginx runs as uid 101 (`nginx`), so its key must be
+readable by that uid (`chown 101:101 certs/dashboard/tls.key; chmod 0400 certs/dashboard/tls.key`). Both images expect a key readable by its owner and at most also by
 its group (`0400` or `0600`, or `0440` from a Kubernetes Secret mounted with
 an `fsGroup`); a key that its group can write or anyone else can read or write
 still loads, but the image logs a warning naming the file and its mode (never
@@ -533,14 +551,14 @@ services:
       AGENTCC_TLS_RELOAD_INTERVAL: 30s
   frontend:
     ports:
-      - "443:443"
+      - "443:8443"
     volumes:
       - ./certs/dashboard:/run/futureagi-tls:ro
     environment:
       FRONTEND_HTTP_ENABLED: "true"
-      FRONTEND_HTTP_PORT: "80"
+      FRONTEND_HTTP_PORT: "8080"
       FRONTEND_TLS_ENABLED: "true"
-      FRONTEND_TLS_PORT: "443"
+      FRONTEND_TLS_PORT: "8443"
       FRONTEND_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
       FRONTEND_TLS_KEY_FILE: /run/futureagi-tls/tls.key
       FRONTEND_TLS_RELOAD_INTERVAL: "30"
@@ -560,9 +578,16 @@ services:
   worker-simulation-runner: *gateway-urls
 ```
 
-Run `docker compose -f docker-compose.distributed.yml -f docker-compose.native-tls.yml up -d`
-from the repository root. The existing Compose ports still publish HTTP; to
-remove them later, use a dedicated override that replaces the `ports` list
+From the checkout root, add the TLS override after the production overlay:
+
+```bash
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  -f docker-compose.native-tls.yml up -d --no-build --wait --wait-timeout 1200
+```
+
+The existing Compose ports still publish HTTP; to remove them later, use a
+dedicated override that replaces the `ports` list
 (`!override` requires Docker Compose v2.24.4 or newer), set the two
 `*_HTTP_ENABLED` variables to `false`, and add `AGENTCC_INTERNAL_URL` and
 `AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
@@ -590,9 +615,8 @@ native HTTPS:
 
 | Path | Written by | Mount |
 |---|---|---|
-| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives | tmpfs |
+| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives; nginx: `nginx.pid` | tmpfs |
 | `/var/cache/nginx` | nginx temporary files | tmpfs |
-| `/run` | `nginx.pid` | tmpfs |
 | `/usr/share/nginx/html/config.js` | the entrypoint, on every start: the browser settings (`VITE_*`) | a writable bind mount of that one file; a mount over `/usr/share/nginx/html` would hide the app |
 
 ```yaml
@@ -603,14 +627,14 @@ services:
     tmpfs:
       - /tmp
       - /var/cache/nginx
-      - /run
     volumes:
       - ./frontend-runtime/config.js:/usr/share/nginx/html/config.js
 ```
 
-Create the file before the first start (`mkdir -p frontend-runtime && touch
-frontend-runtime/config.js`): for a missing source Docker creates a directory
-instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
+Create the file before the first start, writable by the image's user, uid 101
+(`mkdir -p frontend-runtime && touch frontend-runtime/config.js && sudo chown
+101:101 frontend-runtime/config.js`): for a missing source Docker creates a
+directory instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
 settings above. Without a writable `/tmp` the container exits with
 `[entrypoint] cannot write /tmp/futureagi-nginx/listen.conf`. Without a
 writable `config.js` it still starts, but logs `[entrypoint] warning: cannot
@@ -656,16 +680,24 @@ server {
 
 ### Postgres
 
-```bash
-# nightly cron
-0 2 * * * docker compose exec -T postgres \
-  pg_dump -U futureagi futureagi | gzip > /backups/pg-$(date +\%F).sql.gz
+For a nightly backup, replace `/opt/futureagi` with the absolute path to the
+production checkout and `/backups` with an existing directory writable by the
+backup user. Add this line to that user's crontab:
+
+```cron
+0 2 * * * cd /opt/futureagi && /bin/bash deploy/backup-postgres.sh /backups
 ```
 
-Restore:
+The script publishes `pg-YYYY-MM-DD.sql.gz` only after both `pg_dump` and
+`gzip` succeed.
+
+Restore from the checkout root:
 
 ```bash
-gunzip < pg-2026-05-07.sql.gz | docker compose exec -T postgres psql -U futureagi futureagi
+gunzip < /backups/pg-2026-05-07.sql.gz | \
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -T postgres psql -U futureagi futureagi
 ```
 
 ### ClickHouse
@@ -674,7 +706,9 @@ Holds traces, evals, analytics — also irreplaceable. Use `clickhouse-backup` (
 
 ```bash
 # Per-table dump (simple, blocks reads briefly)
-docker compose exec -T clickhouse clickhouse-client \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -T clickhouse clickhouse-client \
   --query "BACKUP DATABASE default TO File('/var/lib/clickhouse/backups/$(date +%F)')"
 ```
 
@@ -696,13 +730,15 @@ The overlay's bootstrap jobs only check the schema, so a release's
 initialization jobs have to run on the **new** images before those images
 start. The jobs take their images from the pins in `deploy/.env.production`,
 so the order is: check out the release, pin it, pull, initialize, start.
+Check out the target release's updater, Compose helper and production overlay
+together before initialization or apply; copying the overlay alone is not sufficient.
 
 If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 (`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
 refuses to start the production overlay without it.
 
 ```bash
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 git fetch --tags && git checkout vX.Y.Z
@@ -745,6 +781,10 @@ use the staged, verified images. `apply` then starts the stack with the same
 `--env-file`, compose files and `up -d --no-build --wait` as above, with the
 file authoritative over shell exports. Check out the release tag first:
 bin/update refuses to start new images with another release's compose files.
+The job commands it prints run through the helper, which takes only an env
+file at mode `600`. Set that mode before `apply --stage`: bin/update records
+the file's mode when it writes the pins, so leave it unchanged until `apply`
+has finished.
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -782,7 +822,7 @@ data (a rollback to an older release does), their volumes, which nothing mounts 
 (the prefix is your Compose project name):
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --remove-orphans
 docker volume rm futureagi_rabbitmq-data
 # Only on installs that ran v1.41.1 or earlier:
@@ -858,7 +898,7 @@ endpoint (default `http://host.docker.internal:8787`).
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
-an update, and pass `--ignore-buildable` to `docker compose ... pull` when the
+an update, and pass `--ignore-buildable` to the Compose `pull` command when the
 overlay is active so Compose does not try to pull the local tag). Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
