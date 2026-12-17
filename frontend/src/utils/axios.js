@@ -1460,6 +1460,18 @@ export const endpoints = {
         apiPath("/model-hub/experiments/{experiment_id}/add-eval/", {
           experiment_id: experimentId,
         }),
+      summaryEvaluators: (experimentId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/summary-evaluators/",
+          {
+            experiment_id: experimentId,
+          },
+        ),
+      summaryScores: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/summary-scores/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
       getSummary: (experimentId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/stats/", {
           experiment_id: experimentId,
@@ -1524,6 +1536,37 @@ export const endpoints = {
             { experiment_id: experimentId },
           ),
       },
+    },
+    datasetRows: {
+      // GET N7 runs across experiments for one row
+      runs: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // POST R6 add experiment results to a dataset (the target dataset's
+      // id, or `new`: datasets/new/rows/from-results/ is its own route)
+      fromResults: (targetDatasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/from-results/", {
+          dataset_id: targetDatasetId,
+        }),
+    },
+    datasetRuns: {
+      // GET R1 runs on a dataset (leaderboard, pickers)
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/runs/", {
+          dataset_id: datasetId,
+        }),
+      // PUT · DELETE R2 pinned dataset baseline
+      baseline: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/baseline/", {
+          dataset_id: datasetId,
+        }),
+      // GET R3 results grid (+ summary on page 0)
+      results: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/", {
+          dataset_id: datasetId,
+        }),
     },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
