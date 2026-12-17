@@ -112,6 +112,7 @@ const splitFromKey = (item) => {
 };
 
 const LiveMap = lazy(() => import("./LiveMap"));
+const MapCard = lazy(() => import("./MapCard"));
 const LiveSplit = lazy(() => import("./LiveSplit"));
 const row = {
   direction: "row",
@@ -1212,6 +1213,22 @@ function ReadyDashboard({
           voice={counted.many === "calls"}
         />
       )}
+      {/* The map's Explore card; on View › Map it leaves, as every full
+          view does. */}
+      {!lensSorting && !map && fields(config) && !basic && (
+        <Suspense fallback={null}>
+          <MapCard
+            projectId={projectId}
+            lens={lensId}
+            lensName={lens?.name}
+            end={new Date(tileEnd).toISOString()}
+            canWrite={canWrite}
+            onOpenFull={() => chooseView("map")}
+            onOpenTopic={(t) => open(t)}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      )}
     </Stack>
   );
   // Split view: every topic's values of the Split by property as dots, or
@@ -1267,7 +1284,8 @@ function ReadyDashboard({
             lens={mapDid ? "did" : lensId}
             slots={mapSlots}
             canWrite={canWrite}
-            onSettings={canWrite ? onSettings : undefined}
+            // "Group settings" opens the settings at Group by options.
+            onSettings={canWrite ? () => onSettings("groupings") : undefined}
             onOpen={(t) => open(t)}
             onReview={(id) => setReview(id || true)}
             onExample={(t, id) => open(t, null, id)}
@@ -1488,10 +1506,13 @@ function ReadyDashboard({
                 caption={measureCaption}
               />
             )}
-          {/* Split by on the pictures and the map, where a split draws on
-              the outcome bars, and on Who is hit hardest, which then checks
-              only that attribute; the other Explore views don't read it. */}
-          {(!diagnostic || view === "hurt") && (
+          {/* Split by on the pictures, where a split draws on the outcome
+              bars, and on Who is hit hardest, which then checks only that
+              attribute. The map leaves it out, as the design's map toolbar
+              does (its Colour by splits the dots); a Split by set elsewhere
+              still turns the map back into bars. The other Explore views
+              don't read it. */}
+          {(grid || view === "hurt") && (
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}

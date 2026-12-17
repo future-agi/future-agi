@@ -853,6 +853,22 @@ describe("the toolbar's menus", () => {
       await screen.findByRole("button", { name: /^Split by/ }),
     ).toBeVisible();
   });
+
+  it("leaves Split by off the map's toolbar", async () => {
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "View: Map" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
 });
 
 describe("a scope with no sessions", () => {
