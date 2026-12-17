@@ -635,6 +635,11 @@ class _Spans:
         self.asked.append((project_id, filters))
         return self.spans
 
+    def ids_by_project(self, project_id, **filters):
+        # The id-only read run_evaluation makes: same filters, ids only.
+        self.asked.append((project_id, filters))
+        return [str(span.id) for span in self.spans]
+
 
 def test_r4_1_rerun_right_after_create_saves_the_result(
     lagging_replica,  # noqa: F811

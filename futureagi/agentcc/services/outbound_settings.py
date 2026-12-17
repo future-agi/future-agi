@@ -112,6 +112,35 @@ SENSITIVE_KEYS = frozenset(
 ENCRYPTED_SENTINEL = "__encrypted__"
 
 
+def _is_plaintext_text(value):
+    return isinstance(value, str) and value.strip() not in ("", ENCRYPTED_SENTINEL)
+
+
+def is_plaintext_guardrail_secret(key, value):
+    """Whether a guardrail field holds a credential stored in plain text.
+
+    The one rule for which guardrail fields are encrypted on save, masked on
+    read and moved out of stored rows: a credential-named field (a
+    SENSITIVE_KEYS name, or any secret-shaped name such as provider_api_key or
+    Authorization) holding a non-empty string, or a list of strings, other
+    than the placeholder. Numbers, booleans and mappings are never credentials
+    themselves (a mapping is walked instead), so check names and settings
+    such as ``max_secrets`` are never masked, whatever they are called.
+    """
+    # Imported here: org_config_secrets imports this module.
+    from agentcc.services.org_config_secrets import _is_guardrail_secret_key
+
+    if not _is_guardrail_secret_key(key):
+        return False
+    if isinstance(value, list):
+        return (
+            bool(value)
+            and all(isinstance(item, str) for item in value)
+            and any(_is_plaintext_text(item) for item in value)
+        )
+    return _is_plaintext_text(value)
+
+
 def _has_unsafe_characters(value):
     return any(char.isspace() or ord(char) < 32 or char == "\\" for char in value)
 
