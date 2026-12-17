@@ -156,7 +156,7 @@ export function useStartPoolOAuth() {
       const res = await axios.post(
         apiPath("/agentcc/account-pools/oauth/start/").replace(/\/$/, ""),
         payload,
-        POOL_REQUEST_CONFIG,
+        { ...POOL_REQUEST_CONFIG, withCredentials: true },
       );
       return res?.data ?? res;
     },
@@ -280,12 +280,16 @@ export default function useAccountPoolsState() {
   }, [fetchAccounts]);
 
   const startOAuth = useCallback(async ({ provider, label, scope = "personal", redirectUri }) => {
-    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), {
-      provider,
-      label,
-      scope,
-      redirect_uri: redirectUri || `${window.location.origin}/dashboard/gateway/accounts`,
-    });
+    const { data } = await axios.post(
+      apiPath("/agentcc/account-pools/oauth/start/"),
+      {
+        provider,
+        label,
+        scope,
+        redirect_uri: redirectUri || `${window.location.origin}/dashboard/gateway/accounts`,
+      },
+      { withCredentials: true },
+    );
     return data;
   }, []);
 
