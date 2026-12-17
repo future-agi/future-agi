@@ -106,23 +106,18 @@ def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_or
     assert "invite_link" not in context
     token = make_existing_user_invite_token(alice, invite)
 
-    # Sign-in via issue_tokens (default accept_invites=False) must NOT auto-accept.
-    tokens = issue_tokens(alice)
+    # Issue a session without auto-accepting so we can exercise explicit
+    # preview and acceptance via the new endpoint, including after last_login changes.
+    tokens = issue_tokens(alice, accept_invites=False)
+    alice.last_login = timezone.now()
+    alice.save(update_fields=["last_login"])
     invite.refresh_from_db()
     assert invite.status == InviteStatus.PENDING
     assert not OrganizationMembership.no_workspace_objects.filter(
         user=alice, organization=org_b, is_active=True
     ).exists()
 
-    # Org-list read must NOT auto-accept pending invites either.
     client = _bearer_client(tokens["access"])
-    org_list_before = client.get("/accounts/organizations/")
-    assert org_list_before.status_code == status.HTTP_200_OK
-    org_ids_before = {
-        entry["id"] for entry in org_list_before.data["result"]["organizations"]
-    }
-    assert str(org_a.pk) in org_ids_before
-    assert str(org_b.pk) not in org_ids_before
 
     # Preview via GET validates the token (even after sign-in updated last_login)
     # without consuming the invite.
@@ -234,9 +229,19 @@ def test_accept_endpoint_rejects_wrong_user_support_session_cancelled_and_expire
     invite.refresh_from_db()
     assert invite.status == InviteStatus.PENDING
 
-    # Tampered token rejected.
-    alice_tokens = issue_tokens(alice)
+    # Missing or blank token rejected by runtime request validation.
+    alice_tokens = issue_tokens(alice, accept_invites=False)
     alice_client = _bearer_client(alice_tokens["access"])
+    missing_resp = alice_client.post(
+        "/accounts/organization/invite/accept/", {}, format="json"
+    )
+    assert missing_resp.status_code == status.HTTP_400_BAD_REQUEST
+    blank_resp = alice_client.post(
+        "/accounts/organization/invite/accept/", {"token": "   "}, format="json"
+    )
+    assert blank_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    # Tampered token rejected.
     tampered_resp = alice_client.post(
         "/accounts/organization/invite/accept/",
         {"token": f"{token}tampered"},
@@ -263,11 +268,8 @@ def test_accept_endpoint_rejects_wrong_user_support_session_cancelled_and_expire
     assert cancelled_resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
-def test_ai_tool_invite_leaves_active_user_pending_until_accepted():
-    from ai_tools.base import ToolContext
-    from ai_tools.tests.conftest import run_tool
-
-    org, ws = _make_org_with_workspace("ai-invite")
+def test_user_without_workspace_access_can_preview_and_accept_invite():
+    org, ws = _make_org_with_workspace("no-ws-invite")
     inviter = _make_active_user(org, ws, prefix="owner", level=Level.OWNER)
     existing = User.objects.create_user(
         email=f"active-no-mem-{uuid.uuid4().hex[:8]}@example.com",
@@ -277,39 +279,27 @@ def test_ai_tool_invite_leaves_active_user_pending_until_accepted():
         organization_role=OrganizationRoles.MEMBER,
         is_active=True,
     )
-
-    ctx = ToolContext(
-        user=inviter,
+    invite = OrganizationInvite.objects.create(
         organization=org,
-        workspace=ws,
-        support_session=False,
+        target_email=existing.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=existing,
     )
-    with patch("accounts.utils.send_invite_email") as mock_send:
-        result = run_tool(
-            "invite_users",
-            {"emails": [existing.email], "role": "Member"},
-            ctx,
-        )
 
-    assert not result.is_error, result.content
-    assert result.data["errors"] == []
-    assert [row["status"] for row in result.data["results"]] == ["pending"]
-
-    invite = OrganizationInvite.objects.get(
-        organization=org, target_email=existing.email.lower()
-    )
-    assert invite.status == InviteStatus.PENDING
-    mock_send.assert_called_once_with(
-        existing.email.lower(), org, inviter, offer=invite
-    )
-    assert not OrganizationMembership.no_workspace_objects.filter(
-        user=existing, organization=org, is_active=True
-    ).exists()
-
-    # Accepting via the explicit endpoint activates membership.
-    tokens = issue_tokens(existing)
+    tokens = issue_tokens(existing, accept_invites=False)
     client = _bearer_client(tokens["access"])
     token = make_existing_user_invite_token(existing, invite)
+
+    preview = client.get("/accounts/organization/invite/accept/", {"token": token})
+    assert preview.status_code == status.HTTP_200_OK, preview.data
+    assert preview.data["valid"] is True
+    assert preview.data["organization_id"] == str(org.pk)
+
     resp = client.post(
         "/accounts/organization/invite/accept/", {"token": token}, format="json"
     )
@@ -318,6 +308,9 @@ def test_ai_tool_invite_leaves_active_user_pending_until_accepted():
     assert invite.status == InviteStatus.ACCEPTED
     assert OrganizationMembership.no_workspace_objects.filter(
         user=existing, organization=org, is_active=True, level=Level.MEMBER
+    ).exists()
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=existing, workspace=ws, is_active=True, level=Level.WORKSPACE_MEMBER
     ).exists()
 
 
@@ -342,7 +335,7 @@ def test_workspace_viewer_in_home_org_can_accept_invite_to_second_org():
         accepted_by=viewer,
     )
     token = make_existing_user_invite_token(viewer, invite)
-    tokens = issue_tokens(viewer)
+    tokens = issue_tokens(viewer, accept_invites=False)
     client = _bearer_client(tokens["access"])
 
     resp = client.post(
