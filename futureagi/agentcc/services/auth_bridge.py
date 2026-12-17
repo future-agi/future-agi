@@ -654,8 +654,8 @@ def _push_rotated_key(client, api_key) -> bool:
     # gateway missing the change, never an error that loses the new secret.
     try:
         client.import_keys([gateway_key_payload(api_key)])
-    except Exception as exc:
-        logger.warning(
+    except Exception as exc:  # noqa: BLE001 - call into the gateway after the commit: logged, reported as gateway_failed
+        logger.exception(
             "gateway_unreachable_on_secret_rotation",
             key_id=api_key.gateway_key_id,
             error_class=type(exc).__name__,
@@ -720,8 +720,8 @@ def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
         )
     try:
         client = get_gateway_client()
-    except Exception as exc:
-        logger.warning(
+    except Exception as exc:  # noqa: BLE001 - gateway client after the commit: logged, reported as gateway_failed
+        logger.exception(
             "gateway_client_unavailable_on_secret_rotation",
             key_id=locked.gateway_key_id,
             error_class=type(exc).__name__,
