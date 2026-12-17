@@ -1078,6 +1078,45 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
         if ref not in secret_keys and (pool_holders or ref[0] in rendered_secrets):
             failed.append(f"{name}: no Secret holds GATEWAY_POOL_MASTER_KEY {ref}")
 
+    # Django (backend, workers, bootstrap/migration Jobs) and fi-collector must
+    # share FI_API_SECRET_PEPPER and FI_API_SECRET_PEPPERS_RETIRED from the
+    # same Secret so local/production installs never hash under a key the
+    # collector lacks.
+    for pepper_var in ("FI_API_SECRET_PEPPER", "FI_API_SECRET_PEPPERS_RETIRED"):
+        pepper_refs = {}
+        expected_targets = []
+        for doc in workloads:
+            comp = component(doc)
+            for container in containers(doc):
+                vals = env_values(container)
+                is_target = comp == "fi-collector" or "DJANGO_SETTINGS_MODULE" in vals
+                if not is_target:
+                    continue
+                target_id = (
+                    f"{doc['kind']} {doc['metadata']['name']}/{container['name']}"
+                )
+                expected_targets.append(target_id)
+                found_ref = None
+                for entry in container.get("env", []):
+                    if entry["name"] == pepper_var:
+                        ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
+                        found_ref = (ref.get("name"), ref.get("key"))
+                if not found_ref or not all(found_ref):
+                    failed.append(f"{name}: {target_id} is missing {pepper_var}")
+                else:
+                    pepper_refs[target_id] = found_ref
+        distinct_refs = set(pepper_refs.values())
+        if expected_targets and len(distinct_refs) != 1:
+            failed.append(
+                f"{name}: Python workloads and fi-collector disagree on {pepper_var}: {pepper_refs}"
+            )
+        pepper_holders = {ref for ref in secret_keys if ref[1] == pepper_var}
+        for ref in distinct_refs:
+            if ref not in secret_keys and (
+                pepper_holders or ref[0] in rendered_secrets
+            ):
+                failed.append(f"{name}: no Secret holds {pepper_var} {ref}")
+
     # The Secret comes back with `helm rollback`.
     for secret in (d for d in docs if d["kind"] == "Secret"):
         hook = secret["metadata"].get("annotations", {}).get("helm.sh/hook", "")
@@ -1702,6 +1741,8 @@ def check_gitops(docs: list[dict]) -> list[str]:
                 if entry["name"] not in (
                     "AGENTCC_WEBHOOK_SECRET",
                     "GATEWAY_POOL_MASTER_KEY",
+                    "FI_API_SECRET_PEPPER",
+                    "FI_API_SECRET_PEPPERS_RETIRED",
                 ):
                     continue
                 ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
@@ -1714,15 +1755,25 @@ def check_gitops(docs: list[dict]) -> list[str]:
                         f"{entry['name']} from {ref}, not secrets.existingSecret"
                     )
                 if (
-                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    entry["name"]
+                    in (
+                        "GATEWAY_POOL_MASTER_KEY",
+                        "FI_API_SECRET_PEPPER",
+                        "FI_API_SECRET_PEPPERS_RETIRED",
+                    )
                     and ref.get("optional") is not True
                 ):
                     failed.append(
                         f"gitops: {doc['kind']} {doc['metadata']['name']} must mark "
-                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
+                        f"{entry['name']} optional: true when using secrets.existingSecret"
                     )
     for secret in (d for d in docs if d["kind"] == "Secret"):
-        for key in ("AGENTCC_WEBHOOK_SECRET", "GATEWAY_POOL_MASTER_KEY"):
+        for key in (
+            "AGENTCC_WEBHOOK_SECRET",
+            "GATEWAY_POOL_MASTER_KEY",
+            "FI_API_SECRET_PEPPER",
+            "FI_API_SECRET_PEPPERS_RETIRED",
+        ):
             if key in (secret.get("data") or {}):
                 failed.append(
                     f"gitops: Secret {secret['metadata']['name']} generates {key}"
