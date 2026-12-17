@@ -1294,11 +1294,15 @@ Helm, set `agentccGateway.allowPrivateProviderURLs=true`.
 
 ## Provision the dedicated deployments engine (optional)
 
-The Omega **Deployments** product runs on Omega EE (a separate deployment, not
-in this repository) and executes user deployments only on a **dedicated
-deployment engine** host — never locally on the Omega EE host or the Future AGI
-control plane. Until a dedicated engine is configured, Omega EE refuses every
-deployment call with `deployments_unavailable` (`reason: dedicated_engine_required`).
+When Omega EE (a separate deployment, not in this repository) runs embedded in
+Future AGI (host assertions enabled), it treats itself as a hosted control plane
+and does not run project deployments on its own Docker engine. Until a dedicated
+deployment engine is configured, Deployments calls answer
+`503 deployments_unavailable`. For single-host evaluation, see the
+[self-hosting installation guide](https://docs.futureagi.com/docs/self-hosting/installation#provision-the-dedicated-deployments-engine-optional),
+which also covers the local-engine opt-in (`OMEGA_WORKSPACE_DEPLOY_ALLOW_LOCAL=1`),
+loading the serve runtime image into the engine, and admitting Deployments for
+the organization.
 
 > **Preview security boundary:** Self-hosted Deployments is a preview. Run it
 > only on a dedicated deploy-engine host you own, not shared with other
@@ -1331,10 +1335,10 @@ deployment call with `deployments_unavailable` (`reason: dedicated_engine_requir
 
 ### Permissions and troubleshooting
 
-- Workspace **owners** and **admins** see these exact configuration steps under
-  the `deployments_unavailable` state (`reason: dedicated_engine_required`);
-  non-admin workspace members see a prompt to ask a workspace owner or admin to
-  enable Deployments.
+- Workspace **owners** and **admins** see a link to this guide under the
+  `deployments_unavailable` state, and the exact steps once Omega EE includes
+  `reason: dedicated_engine_required` in that answer. Other members are asked to
+  contact a workspace owner or admin.
 - Verify from the Omega EE container/host that `DOCKER_CERT_PATH` is readable
   and `DOCKER_HOST` is reachable over TLS if `deployments_unavailable` persists
   after restarting Omega EE.
