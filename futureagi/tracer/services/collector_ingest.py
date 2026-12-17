@@ -99,7 +99,7 @@ def resolve_system_emit_credentials(
             .order_by("created_at")
             .first()
         )
-    if key is None:
+    if key is None or not key.secret_key:
         return None
     return key.api_key, key.secret_key
 
@@ -152,7 +152,7 @@ def resolve_workspace_emit_credentials(
             .order_by("created_at")
             .first()
         )
-    if key is None:
+    if key is None or not key.secret_key:
         return None
     return key.api_key, key.secret_key
 
@@ -229,6 +229,8 @@ def get_or_create_export_credentials(
             deleted=False,
             defaults={"name": f"{_EXPORT_KEY_NAME} {agent_id}", "user": None},
         )
+    if not key.secret_key:
+        return None
     return ExportCredentials(
         key.api_key, key.secret_key, key.enabled and not key.deleted
     )

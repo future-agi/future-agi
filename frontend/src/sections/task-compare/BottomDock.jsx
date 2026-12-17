@@ -73,7 +73,7 @@ export default function BottomDock({
         >
           <Button
             size="small"
-            variant={viewed ? "contained" : "text"}
+            variant="text"
             color={viewed ? "success" : "inherit"}
             onClick={onViewed}
             startIcon={
@@ -86,7 +86,12 @@ export default function BottomDock({
                 width={16}
               />
             }
-            sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 1 }}
+            sx={{
+              flexShrink: 0,
+              whiteSpace: "nowrap",
+              px: 1,
+              ...(viewed && { bgcolor: "action.selected" }),
+            }}
             aria-pressed={viewed}
           >
             {viewed ? "Viewed" : "Mark viewed"}

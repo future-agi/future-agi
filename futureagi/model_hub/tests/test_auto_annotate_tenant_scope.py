@@ -50,7 +50,7 @@ def _tenant(suffix, organization=None):
         user=user,
         workspace=workspace,
         organization_membership=membership,
-        role="Workspace Owner",
+        role="workspace_admin",
         level=Level.OWNER,
         is_active=True,
     )

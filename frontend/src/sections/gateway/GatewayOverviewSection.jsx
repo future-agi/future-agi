@@ -34,6 +34,7 @@ import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
+import { GATEWAY_MONO } from "./utils/fonts";
 
 const QUICK_LINKS = [
   {
@@ -221,7 +222,7 @@ const GatewayOverviewSection = () => {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontFamily: "monospace",
+                fontFamily: GATEWAY_MONO,
                 fontSize: 12,
                 color: "text.primary",
                 wordBreak: "break-all",

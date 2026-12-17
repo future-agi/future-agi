@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -533,7 +534,7 @@ def create_selected_harness_run(
     reproduce_chunk_index: int = 0,
     reproduce_case_ids: list[str] | None = None,
     extra_metadata: Mapping[str, Any] | None = None,
-    max_credits: int | None = None,
+    max_credits: Decimal | int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
     max_trials: int = 20,
@@ -3160,9 +3161,11 @@ def rerun_calls_in_run(
             exclude_job_id=job.id,
             lock_already_held=True,
         )
+        from simulate.services.credit_cap_migration import job_dollar_cap
 
         # An in-run rerun of chosen calls at or over the limit is refused.
-        if job.max_credits is not None and is_cloud_billing_active():
+        run_cap = job_dollar_cap(job)
+        if run_cap is not None and is_cloud_billing_active():
             if job.limit_reached_at is not None:
                 raise HostedHarnessError(
                     "run_limit_reached",
@@ -3170,7 +3173,7 @@ def rerun_calls_in_run(
                     status_code=409,
                 )
             spent_credits = _current_run_spent_credits(job)
-            if spent_credits >= job.max_credits:
+            if spent_credits >= run_cap:
                 raise HostedHarnessError(
                     "run_limit_reached",
                     "This run reached its credit limit. Raise the limit to continue.",
@@ -3331,7 +3334,7 @@ def resume_run(
     test_execution: TestExecution,
     *,
     user: Any,
-    max_credits: int | None = None,
+    max_credits: Decimal | int | None = None,
 ) -> list[uuid.UUID]:
     """Run again only the calls an interrupted Run did not finish, as a new attempt of that
     same Run on its pinned versions, and return those calls. Finished calls keep their
@@ -3354,6 +3357,7 @@ def resume_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.credit_cap_migration import job_dollar_cap
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
@@ -3470,6 +3474,9 @@ def resume_run(
                 voice=_resolve_scenario_modality(job, {}) == "voice",
             )
             job.max_credits = resolved_limit
+            # The raised limit is in $1.00 credits; mark it so the cap migrator
+            # never rescales it as a legacy $0.01 value.
+            job.credit_unit_migrated = True
             job.limit_reached_at = None
         else:
             if stopped_by == "run_limit":
@@ -3478,9 +3485,10 @@ def resume_run(
                     "Raise the limit to continue.",
                     status_code=409,
                 )
-            if job.max_credits is not None and is_cloud_billing_active():
+            run_cap = job_dollar_cap(job)
+            if run_cap is not None and is_cloud_billing_active():
                 spent_credits = _current_run_spent_credits(job)
-                if spent_credits >= job.max_credits:
+                if spent_credits >= run_cap:
                     raise HostedHarnessError(
                         "run_limit_reached",
                         "Raise the limit to continue.",
@@ -3534,6 +3542,7 @@ def resume_run(
                 "cancel_confirmed_at",
                 "cancel_confirmed_by",
                 "max_credits",
+                "credit_unit_migrated",
                 "limit_reached_at",
                 "cost_final_at",
                 "final_usd",
@@ -4718,6 +4727,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RUN_CREDIT_LIMIT_CANCEL_REASON = "credit_limit"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
 RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
@@ -5261,6 +5271,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_POLICY_NOT_ROUTED_REASON,
         RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",

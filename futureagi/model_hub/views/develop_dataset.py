@@ -301,6 +301,11 @@ from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
 )
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
+)
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
     get_explanation_summary,
@@ -2358,31 +2363,6 @@ def calculate_column_avg_score(column_id):
     return avg_score
 
 
-# Column statuses an evaluation run ends with when some or all of its cells
-# errored.
-ERRORED_EVAL_COLUMN_STATUSES = (
-    StatusType.FAILED.value,
-    StatusType.PARTIAL_COMPLETED.value,
-)
-
-
-def grid_eval_column_status(metric_status, column_status):
-    """The status the dataset grid shows for an evaluation column.
-
-    An evaluation records each row's error in its cell and finishes with the
-    metric COMPLETED, while the column ends FAILED when every cell errored and
-    PARTIAL_COMPLETED when some did. Once the metric has completed, the column
-    status says how the run went. Any other metric status (running, queued,
-    failed) is shown as it is.
-    """
-    if (
-        metric_status == StatusType.COMPLETED.value
-        and column_status in ERRORED_EVAL_COLUMN_STATUSES
-    ):
-        return column_status
-    return metric_status
-
-
 class GetDatasetTableView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -3388,17 +3368,7 @@ class GetDatasetTableView(APIView):
             ]
             if errored_eval_column_ids:
                 exact_checkpoint(before_statement=True)
-                eval_cell_counts = {
-                    counts["column_id"]: counts
-                    for counts in Cell.objects.filter(
-                        column_id__in=errored_eval_column_ids, deleted=False
-                    )
-                    .values("column_id")
-                    .annotate(
-                        total=Count("id"),
-                        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
-                    )
-                }
+                eval_cell_counts = get_errored_eval_cell_counts(errored_eval_column_ids)
 
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)
@@ -8134,6 +8104,7 @@ class GetEvalsListView(APIView):
                             dataset_id,
                             search_text=search_text,
                             user_evals=user_evals,
+                            request=request,
                         )
                     )
             else:
@@ -8476,8 +8447,38 @@ class GetEvalsListView(APIView):
                 eval_tags__overlap=validated_data.get("eval_tags")
             )
 
+        user_evals_list = list(user_evals)
+        if request is not None:
+            req_org = (
+                getattr(request, "organization", None)
+                or getattr(request.user, "organization", None)
+                or organization
+            )
+            workspace = getattr(request, "workspace", None)
+            has_global_access = bool(
+                req_org is not None
+                and hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(req_org)
+            )
+        else:
+            req_org = organization
+            workspace = None
+            has_global_access = False
+
+        visible_ids = visible_eval_template_ids(
+            [ue.template_id for ue in user_evals_list if ue.template_id],
+            getattr(req_org, "id", None),
+            workspace,
+            has_global_workspace_access=has_global_access,
+        )
+        user_evals_list = [
+            ue
+            for ue in user_evals_list
+            if ue.template_id and str(ue.template_id) in visible_ids
+        ]
+
         return build_user_eval_list_items(
-            user_evals, is_experiment_scope=is_experiment_scope
+            user_evals_list, is_experiment_scope=is_experiment_scope
         )
 
     def _custom_build_evals(self, validated_data, organization, search_text):
@@ -8936,6 +8937,8 @@ class GetEvalStructureView(APIView):
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
 
+        from model_hub.utils.eval_list import instance_description_from_config
+
         eval_data = {
             "id": str(eval.id),
             "template_id": str(template.id),
@@ -8945,6 +8948,7 @@ class GetEvalStructureView(APIView):
             "reason_column": eval.config.get("reason_column", False),
             "eval_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(eval.config),
             "required_keys": template.config.get("required_keys", []),
             "optional_keys": template.config.get("optional_keys", []),
             "variable_keys": template.config.get("variable_keys", []),
@@ -17053,6 +17057,8 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
+        from model_hub.utils.eval_list import instance_description_from_config
+
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:
@@ -17068,6 +17074,9 @@ class GetCompareEvalsListView(APIView):
                         "eval_required_keys": template.config.get("required_keys", []),
                         "eval_template_tags": template.eval_tags,
                         "description": template.description,
+                        "instance_description": instance_description_from_config(
+                            eval.config
+                        ),
                         "model": eval.config.get("config", {}).get("model", ""),
                         "column_id": column_map.get(str(eval.id), None),
                         "last_updated": eval.updated_at,
