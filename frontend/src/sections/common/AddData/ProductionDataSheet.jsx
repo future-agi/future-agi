@@ -15,7 +15,7 @@ import {
 import { LoadingButton } from "@mui/lab";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import {
   useDevelopDatasetList,
   useGetDatasetColumns,
@@ -67,7 +67,7 @@ function SheetFrame({ busy, onClose, children }) {
           onClick={() => onClose(true)}
           sx={{ color: "text.primary" }}
         >
-          <Iconify icon="mingcute:close-line" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </Stack>
       <Stack
@@ -148,7 +148,7 @@ export default function ProductionDataSheet({ initial, onClose, setDirty }) {
     queryFn: async () =>
       (
         await axios.post(
-          uncontractedApiPath("/tracer/dataset/preview_sources/"),
+          apiPath("/tracer/dataset/preview_sources/"),
           body,
         )
       ).data.result,

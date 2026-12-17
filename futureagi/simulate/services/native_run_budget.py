@@ -188,7 +188,9 @@ def resume_native_voice_run(
                 voice=True,
                 org_id=org_id,
             )
-            budget["max_credits"] = resolved_limit
+            from simulate.services.harness_usage import json_credit_value
+
+            budget["max_credits"] = json_credit_value(resolved_limit)
             budget["limit_reached_at"] = None
         else:
             if stopped_by == "run_limit":

@@ -17,6 +17,32 @@ UPDATE_SCOPE = (
 )
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["constraint"],
+    "tables": [
+        "postgres:model_hub_queueitem",
+        "postgres:model_hub_row",
+    ],
+    "mitigation": (
+        "DDL-only atomic migration, no RunPython/RunSQL or backfill. The 13 new "
+        "foreign keys into model_hub_row and model_hub_queueitem come from tables "
+        "created empty here, so each ADD CONSTRAINT validates an empty child and "
+        "never scans or rewrites the parent, but takes SHARE ROW EXCLUSIVE on it "
+        "(writes blocked, reads allowed) until commit. Nullable ADD COLUMNs on "
+        "model_hub_queueitem and model_hub_score and constant db_default columns "
+        "elsewhere are catalog-only (ACCESS EXCLUSIVE until commit, no rewrite). "
+        "Run time does not grow with table size; the risk is lock queueing behind "
+        "a long open write, so run migrate with app writers stopped or off-peak, "
+        "or with lock_timeout and retry. Score indexes are built concurrently in "
+        "0136."
+    ),
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958335015",
+    "large_volume_rehearsal": True,
+}
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"),

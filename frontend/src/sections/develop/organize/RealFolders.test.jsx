@@ -137,12 +137,14 @@ it("offers every organize action and the folder query as shipped", () => {
     "folder",
     "agents",
   ]);
-  expect(
-    datasetListQueryConfig(
-      { folderPath: "support", filters: "unsupported" },
-      true,
-    ).queryKey.at(-1),
-  ).toHaveProperty("folder_path", "support");
+  const malformedCfg = datasetListQueryConfig(
+    { folderPath: "support", filters: "unsupported" },
+    true,
+  );
+  expect(malformedCfg.queryKey[1]).toBe("query");
+  expect(malformedCfg.queryKey.at(-1)).toMatchObject({
+    filters: "unsupported",
+  });
   setLaunchOverrideForTest({
     showUnreleased: false,
     launch: true,
@@ -153,7 +155,16 @@ it("offers every organize action and the folder query as shipped", () => {
     "folder",
     "agents",
   ]);
-  expect(
-    datasetListQueryConfig({ folderPath: "support" }, true).queryKey.at(-1),
-  ).toHaveProperty("folder_path", "support");
+  const folderCfg = datasetListQueryConfig({ folderPath: "support" }, true);
+  expect(folderCfg.queryKey[1]).toBe("query");
+  expect(JSON.parse(folderCfg.queryKey.at(-1).filters)).toEqual([
+    {
+      column_id: "folder",
+      filter_config: {
+        filter_type: "folder",
+        filter_op: "starts_with",
+        filter_value: "support",
+      },
+    },
+  ]);
 });

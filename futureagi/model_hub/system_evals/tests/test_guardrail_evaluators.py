@@ -614,6 +614,7 @@ def _run_restricted_fallback(monkeypatch, settings, name, text, detect_types):
     # some code that plain exec accepts, such as names with a leading underscore.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
     code = yaml.safe_load((YAML_DIR / f"{name}.yaml").read_text())["config"]["code"]
     return functions.custom_code_eval(code, text=text, detect_types=detect_types)

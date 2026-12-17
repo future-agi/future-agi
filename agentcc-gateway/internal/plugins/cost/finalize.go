@@ -344,7 +344,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 			}
 		}
 		for _, model := range orgCandidates {
-			if cat, ok := db.GetPricing(db.PriceKey(model, a.Provider, table)); ok && cat.InputPerToken > 0 {
+			if cat, ok := db.ProviderPricing(model, a.Provider, table); ok && cat.InputPerToken > 0 {
 				input := cat.OrgPromptCost(usage.PromptTokens, opts, card.Prompt)
 				output := float64(usage.CompletionTokens) * card.Completion
 				return input + output, true, true

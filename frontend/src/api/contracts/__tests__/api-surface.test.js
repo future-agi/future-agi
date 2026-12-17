@@ -115,6 +115,9 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
+      "/accounts/step-up/passkey/",
+      "/accounts/step-up/passkey/options/",
+      "/accounts/step-up/password/",
       "/model-hub/datasets/{dataset_id}/classification/",
       "/model-hub/datasets/{dataset_id}/result-reviews/",
       "/model-hub/datasets/{dataset_id}/schema/",
@@ -132,8 +135,6 @@ describe("api surface contract", () => {
       "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
       "/model-hub/experiments/v2/{experiment_id}/run-control/",
       "/model-hub/r4/endpoints/test/",
-      "/omega-rollout/early-access/",
-      "/tracer/dataset/preview_sources/",
     ]);
     for (const contractedFolderPath of [
       "/model-hub/dataset-folders/",
