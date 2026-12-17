@@ -27,6 +27,12 @@ class UsageConfig(AppConfig):
 
         register_sandbox_job_limit_resolver()
 
+        from ee.usage.services.mcp_usage_ingest import (
+            register_mcp_usage_ingest_port_ee,
+        )
+
+        register_mcp_usage_ingest_port_ee()
+
         from ee.usage.services.managed_routing import register_managed_routing
 
         reason = register_managed_routing()
