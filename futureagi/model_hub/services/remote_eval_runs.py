@@ -1,6 +1,7 @@
 """Tenant-scoped run selection and immutable re-score children."""
 
 import copy
+from typing import Any
 
 from django.db import transaction
 from django.db.models import Q
@@ -36,6 +37,7 @@ def selected_run(org_id, workspace_id, run_id, row_ids=None, *, count_only=False
         run=run, deleted=False
     ).order_by("id")
     wanted = None
+    items: list[Any]
     if row_ids is not None:
         wanted = {str(row) for row in row_ids}
         if not wanted or len(wanted) > 1000:
@@ -60,7 +62,7 @@ def run_label(run):
 
 
 def options(org_id, workspace_id):
-    grouped = {}
+    grouped: dict[str, dict[str, Any]] = {}
     # A quick test's run and its hidden host are offered nowhere.
     offered = without_quick_tests(
         scoped_runs(org_id, workspace_id).filter(status__in=SETTLED),

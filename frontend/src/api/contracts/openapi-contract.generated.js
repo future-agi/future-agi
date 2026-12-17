@@ -19885,6 +19885,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/eval-templates/create-remote/": {
+      post: {
+        operationId: "eval_template_remote_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RemoteSave",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/eval-templates/create-v2/": {
       post: {
         operationId: "model-hub_eval-templates_create-v2_create",
@@ -19965,6 +19999,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/EvalTemplateListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/remote/jobs/{job_id}/": {
+      get: {
+        operationId: "eval_template_remote_job_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteJobResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/remote/test/": {
+      post: {
+        operationId: "eval_template_remote_test",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RemoteTest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteTestResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -20256,6 +20356,127 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/JudgeAgreementResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/remote/": {
+      get: {
+        operationId: "eval_template_remote_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          row_ids: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40000,
+            },
+          },
+          for: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["score-run", "score-run-calls", "test"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "eval_template_remote_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RemoteSave",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RemoteDetailResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/eval-templates/{template_id}/remote/score-run/": {
+      post: {
+        operationId: "eval_template_remote_score_run",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RemoteScoreRun",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/RemoteScoreRunResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -123463,6 +123684,159 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RemoteDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RemoteDetail",
+        },
+      },
+    },
+    RemoteJobResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RemoteJob",
+        },
+      },
+    },
+    RemoteSave: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote: {
+          $ref: "#/definitions/RemoteDefinition",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        rotate_secret: {
+          title: "Rotate secret",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    RemoteScoreRun: {
+      required: ["run_id"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        row_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 1000,
+        },
+      },
+    },
+    RemoteScoreRunResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RemoteJobQueued",
+        },
+      },
+    },
+    RemoteTest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote: {
+          $ref: "#/definitions/RemoteDefinition",
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        rotate_secret: {
+          title: "Rotate secret",
+          type: "boolean",
+          default: false,
+        },
+        template_id: {
+          title: "Template id",
+          type: "string",
+          format: "uuid",
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        inputs: {
+          title: "Inputs",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          default: "",
+        },
+      },
+    },
+    RemoteTestResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RemoteTestResult",
+        },
+      },
+    },
     RenewGroupingFeature: {
       required: ["lease_token", "action"],
       type: "object",
@@ -156714,14 +157088,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "remote"],
           },
         },
         eval_type_not: {
           type: "array",
           items: {
             type: "string",
-            enum: ["llm", "code", "agent"],
+            enum: ["llm", "code", "agent", "remote"],
           },
         },
         output_type: {
@@ -179679,6 +180053,263 @@ export const OPENAPI_CONTRACT = Object.freeze({
         already_drafted: {
           title: "Already drafted",
           type: "boolean",
+        },
+      },
+    },
+    RemoteDetail: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "eval_type",
+        "pass_threshold",
+        "remote",
+        "version",
+        "host",
+        "signing",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        eval_type: {
+          title: "Eval type",
+          type: "string",
+          minLength: 1,
+        },
+        pass_threshold: {
+          title: "Pass threshold",
+          type: "number",
+          "x-nullable": true,
+        },
+        remote: {
+          $ref: "#/definitions/RemotePublicDefinition",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        host: {
+          title: "Host",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        signing: {
+          $ref: "#/definitions/RemoteSigning",
+        },
+        signing_secret: {
+          title: "Signing secret",
+          description:
+            "Shown once, when a signed scorer is created or its secret rotated.",
+          type: "string",
+          minLength: 1,
+        },
+        score_run_options: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        score_run_calls: {
+          $ref: "#/definitions/RemoteScoreRunCalls",
+        },
+        test_rows: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    RemoteJob: {
+      required: [
+        "job_id",
+        "status",
+        "sent",
+        "total",
+        "failed",
+        "result",
+        "error",
+      ],
+      type: "object",
+      properties: {
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["queued", "calling", "scoring", "done", "failed"],
+        },
+        sent: {
+          title: "Sent",
+          type: "integer",
+          minimum: 0,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        result: {
+          title: "Result",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+      },
+    },
+    RemoteDefinition: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        auth: {
+          $ref: "#/definitions/RemoteAuth",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+          default: {},
+        },
+        output: {
+          $ref: "#/definitions/RemoteOutput",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          default: 15000,
+          maximum: 30000,
+          minimum: 5000,
+        },
+        retries: {
+          title: "Retries",
+          type: "integer",
+          default: 0,
+          maximum: 3,
+          minimum: 0,
+        },
+        retry_on: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["429", "5xx", "timeout"],
+          },
+          default: [],
+        },
+        calls_at_a_time: {
+          title: "Calls at a time",
+          type: "integer",
+          default: 1,
+          maximum: 8,
+          minimum: 1,
+        },
+        send: {
+          title: "Send",
+          type: "string",
+          enum: ["row", "trace"],
+          default: "row",
+        },
+      },
+    },
+    RemoteJobQueued: {
+      required: ["job_id", "status"],
+      type: "object",
+      properties: {
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    RemoteTestResult: {
+      required: ["request", "tries"],
+      type: "object",
+      properties: {
+        request: {
+          title: "Request",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        tries: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        verdict: {
+          title: "Verdict",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        response: {
+          title: "Response",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
         },
       },
     },
@@ -215511,6 +216142,173 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RemotePublicDefinition: {
+      required: [
+        "url",
+        "auth",
+        "mapping",
+        "output",
+        "timeout_ms",
+        "retries",
+        "retry_on",
+        "calls_at_a_time",
+        "send",
+      ],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          minLength: 1,
+        },
+        auth: {
+          $ref: "#/definitions/RemotePublicAuth",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+        },
+        retries: {
+          title: "Retries",
+          type: "integer",
+        },
+        retry_on: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        calls_at_a_time: {
+          title: "Calls at a time",
+          type: "integer",
+        },
+        send: {
+          title: "Send",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    RemoteScoreRunCalls: {
+      required: ["calls", "cells"],
+      type: "object",
+      properties: {
+        calls: {
+          title: "Calls",
+          type: "integer",
+          minimum: 0,
+        },
+        cells: {
+          title: "Cells",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    RemoteSigning: {
+      required: ["previous_valid_until"],
+      type: "object",
+      properties: {
+        previous_valid_until: {
+          title: "Previous valid until",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    RemoteAuth: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["none", "hmac", "bearer", "oauth", "header"],
+          default: "hmac",
+        },
+        token: {
+          title: "Token",
+          type: "string",
+          maxLength: 8192,
+          minLength: 16,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+          pattern: "^[A-Za-z0-9-]+$",
+          maxLength: 100,
+          minLength: 1,
+        },
+        oauth: {
+          title: "Oauth",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+      default: {
+        kind: "hmac",
+      },
+    },
+    RemoteOutput: {
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["score", "pass_fail", "choice"],
+          default: "score",
+        },
+        score_field: {
+          title: "Score field",
+          type: "string",
+          default: "score",
+          maxLength: 200,
+          minLength: 1,
+        },
+        reason_field: {
+          title: "Reason field",
+          type: "string",
+          default: "reason",
+          maxLength: 200,
+        },
+        choices: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          maxItems: 100,
+        },
+      },
+      default: {
+        type: "score",
+        score_field: "score",
+        reason_field: "reason",
+      },
+    },
     RlReleaseRef: {
       required: ["name", "digest"],
       type: "object",
@@ -230571,6 +231369,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reason: {
           title: "Reason",
           type: "string",
+        },
+      },
+    },
+    RemotePublicAuth: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        header_name: {
+          title: "Header name",
+          type: "string",
+          minLength: 1,
+        },
+        token_last4: {
+          title: "Token last4",
+          type: "string",
+          minLength: 1,
+        },
+        client_secret_set: {
+          title: "Client secret set",
+          type: "boolean",
+        },
+        previous_valid_until: {
+          title: "Previous valid until",
+          type: "string",
+          minLength: 1,
+        },
+        oauth: {
+          title: "Oauth",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
         },
       },
     },

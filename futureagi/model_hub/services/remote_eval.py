@@ -8,6 +8,7 @@ import json
 import math
 import secrets
 import time
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from rest_framework.exceptions import ValidationError
@@ -362,7 +363,10 @@ def call_scorer(
     encoded = json.dumps(body, separators=(",", ":"), allow_nan=False).encode()
     if len(encoded) > MAX_BODY:
         raise ValidationError("The scorer request exceeds 1 MiB.")
-    view = {"request": {"url": remote["url"], "body": body, "headers": {}}, "tries": []}
+    view: dict[str, Any] = {
+        "request": {"url": remote["url"], "body": body, "headers": {}},
+        "tries": [],
+    }
     attempts = 1 + (remote.get("retries", 0) if retry else 0)
     for attempt in range(attempts):
         started = time.monotonic()
@@ -499,7 +503,7 @@ def call_scorer(
                 None,
             )
             wait = (
-                min(MAX_RETRY_WAIT, max(0, int(retry_after)))
+                min(MAX_RETRY_WAIT, max(0, int(str(retry_after))))
                 if str(retry_after).isdigit()
                 else min(MAX_RETRY_WAIT, 2**attempt)
             )

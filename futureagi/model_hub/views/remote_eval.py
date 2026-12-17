@@ -147,6 +147,7 @@ def save_definition(template, remote, credentials, request):
         user=request.user,
         organization=template.organization,
         workspace=template.workspace,
+        make_default=True,
     )
     template.config["remote_version_id"] = str(version.id)
     template.config["remote_version"] = f"V{version.version_number}"

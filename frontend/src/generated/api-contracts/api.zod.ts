@@ -26588,6 +26588,211 @@ export const ModelHubEvalTemplatesCreateCompositeCreateResponse = zod.object({
 });
 
 /**
+ * Create a remote scorer: an HTTPS service that scores one row. A signed scorer's secret is returned once.
+ */
+export const evalTemplateRemoteCreateBodyNameMax = 255;
+
+export const evalTemplateRemoteCreateBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteCreateBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteCreateBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteCreateBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthHeaderNameRegExp =
+  new RegExp("^[A-Za-z0-9-]+$");
+export const evalTemplateRemoteCreateBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteCreateBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteCreateBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteCreateBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteCreateBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteCreateBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteCreateBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteCreateBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteCreateBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteCreateBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteCreateBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteCreateBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteCreateBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteCreateBodyPassThresholdMin = 0;
+export const evalTemplateRemoteCreateBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteCreateBodyRotateSecretDefault = false;
+
+export const EvalTemplateRemoteCreateBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteCreateBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteCreateBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteCreateBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteCreateBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteCreateBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteCreateBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteCreateBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteCreateBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteCreateBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteCreateBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteCreateBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteCreateBodyRemoteOutputReasonFieldMax)
+            .default(
+              evalTemplateRemoteCreateBodyRemoteOutputReasonFieldDefault,
+            ),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteCreateBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteCreateBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteCreateBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteCreateBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteCreateBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteCreateBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteCreateBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteCreateBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteCreateBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteCreateBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteCreateBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteCreateBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteCreateBodyPassThresholdMin)
+    .max(evalTemplateRemoteCreateBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteCreateBodyRotateSecretDefault),
+});
+
+export const evalTemplateRemoteCreateResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteCreateResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteCreateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteCreateResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteCreateResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
  * Create a single eval template with the revamped schema.
 Supports the new scoring fields (pass_threshold, choice_scores, output_type_normalized).
  * @summary POST /model-hub/eval-templates/create-v2/
@@ -26758,8 +26963,12 @@ export const ModelHubEvalTemplatesListCreateBody = zod.object({
     .default(modelHubEvalTemplatesListCreateBodyOwnerFilterDefault),
   filters: zod
     .object({
-      eval_type: zod.array(zod.enum(["llm", "code", "agent"])).optional(),
-      eval_type_not: zod.array(zod.enum(["llm", "code", "agent"])).optional(),
+      eval_type: zod
+        .array(zod.enum(["llm", "code", "agent", "remote"]))
+        .optional(),
+      eval_type_not: zod
+        .array(zod.enum(["llm", "code", "agent", "remote"]))
+        .optional(),
       output_type: zod
         .array(zod.enum(["pass_fail", "percentage", "deterministic"]))
         .optional(),
@@ -26822,6 +27031,203 @@ export const ModelHubEvalTemplatesListCreateResponse = zod.object({
     total: zod.number(),
     page: zod.number(),
     page_size: zod.number(),
+  }),
+});
+
+/**
+ * Progress of a remote scoring job; when done, the child run and each row's verdict.
+ */
+export const EvalTemplateRemoteJobReadParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const evalTemplateRemoteJobReadResponseResultSentMin = 0;
+
+export const evalTemplateRemoteJobReadResponseResultTotalMin = 0;
+
+export const evalTemplateRemoteJobReadResponseResultFailedMin = 0;
+
+export const EvalTemplateRemoteJobReadResponse = zod.object({
+  result: zod.object({
+    job_id: zod.guid(),
+    status: zod.enum(["queued", "calling", "scoring", "done", "failed"]),
+    sent: zod.number().min(evalTemplateRemoteJobReadResponseResultSentMin),
+    total: zod.number().min(evalTemplateRemoteJobReadResponseResultTotalMin),
+    failed: zod.number().min(evalTemplateRemoteJobReadResponseResultFailedMin),
+    result: zod.record(zod.string(), zod.string()),
+    error: zod.string(),
+  }),
+});
+
+/**
+ * Call a saved or unsaved remote scorer once, on typed inputs or one dataset row, and show the redacted request, answer and verdict.
+ */
+export const evalTemplateRemoteTestBodyNameMax = 255;
+
+export const evalTemplateRemoteTestBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteTestBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteTestBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteTestBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteTestBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteTestBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteTestBodyRemoteAuthHeaderNameRegExp = new RegExp(
+  "^[A-Za-z0-9-]+$",
+);
+export const evalTemplateRemoteTestBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteTestBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteTestBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteTestBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteTestBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteTestBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteTestBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteTestBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteTestBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteTestBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteTestBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteTestBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteTestBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteTestBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteTestBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteTestBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteTestBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteTestBodyPassThresholdMin = 0;
+export const evalTemplateRemoteTestBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteTestBodyRotateSecretDefault = false;
+export const evalTemplateRemoteTestBodyInputsDefault = {};
+export const evalTemplateRemoteTestBodyMappingMaxOne = 200;
+
+export const evalTemplateRemoteTestBodyOutputDefault = ``;
+
+export const EvalTemplateRemoteTestBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteTestBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteTestBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteTestBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteTestBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteTestBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteTestBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteTestBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteTestBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteTestBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteTestBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteTestBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteTestBodyRemoteOutputReasonFieldMax)
+            .default(evalTemplateRemoteTestBodyRemoteOutputReasonFieldDefault),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteTestBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteTestBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteTestBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteTestBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteTestBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteTestBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteTestBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteTestBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteTestBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteTestBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteTestBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteTestBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteTestBodyPassThresholdMin)
+    .max(evalTemplateRemoteTestBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteTestBodyRotateSecretDefault),
+  template_id: zod.guid().optional(),
+  dataset_id: zod.guid().optional(),
+  row_id: zod.guid().optional(),
+  inputs: zod
+    .record(zod.string(), zod.string())
+    .default(evalTemplateRemoteTestBodyInputsDefault),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().min(1).max(evalTemplateRemoteTestBodyMappingMaxOne),
+    )
+    .optional(),
+  output: zod.looseObject({}).default(evalTemplateRemoteTestBodyOutputDefault),
+});
+
+export const EvalTemplateRemoteTestResponse = zod.object({
+  result: zod.object({
+    request: zod.record(zod.string(), zod.string()),
+    tries: zod.array(zod.record(zod.string(), zod.string())),
+    verdict: zod.record(zod.string(), zod.string()).optional(),
+    response: zod.record(zod.string(), zod.string()).optional(),
   }),
 });
 
@@ -27320,6 +27726,315 @@ export const ModelHubEvalTemplatesJudgeAgreementListResponse = zod.object({
       ),
     }),
   }),
+});
+
+/**
+ * A remote scorer's definition without credentials; ?for= adds the runs it can score, a run's call count, or rows to test on.
+ */
+export const EvalTemplateRemoteReadParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteReadQueryRowIdsMax = 40000;
+
+export const EvalTemplateRemoteReadQueryParams = zod.object({
+  run_id: zod.guid().optional(),
+  row_ids: zod
+    .string()
+    .min(1)
+    .max(evalTemplateRemoteReadQueryRowIdsMax)
+    .optional()
+    .describe("Comma-separated row ids of the run (score-run-calls only)."),
+  for: zod
+    .enum(["score-run", "score-run-calls", "test"])
+    .optional()
+    .describe(
+      "score-run: settled runs that can be scored; score-run-calls: the calls a run (or row_ids of it) would make; test: rows to test on.",
+    ),
+});
+
+export const evalTemplateRemoteReadResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteReadResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteReadResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteReadResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteReadResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
+ * Edit a remote scorer or rotate its signing secret. A changed destination or identity needs its credential typed again.
+ */
+export const EvalTemplateRemoteUpdateParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteUpdateBodyNameMax = 255;
+
+export const evalTemplateRemoteUpdateBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteUpdateBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteUpdateBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteUpdateBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameRegExp =
+  new RegExp("^[A-Za-z0-9-]+$");
+export const evalTemplateRemoteUpdateBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteUpdateBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteUpdateBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteUpdateBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteUpdateBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteUpdateBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteUpdateBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteUpdateBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteUpdateBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteUpdateBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteUpdateBodyPassThresholdMin = 0;
+export const evalTemplateRemoteUpdateBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteUpdateBodyRotateSecretDefault = false;
+
+export const EvalTemplateRemoteUpdateBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteUpdateBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteUpdateBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteUpdateBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteUpdateBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteUpdateBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteUpdateBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteUpdateBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteUpdateBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteUpdateBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldMax)
+            .default(
+              evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldDefault,
+            ),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteUpdateBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteUpdateBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteUpdateBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteUpdateBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteUpdateBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteUpdateBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteUpdateBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteUpdateBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteUpdateBodyPassThresholdMin)
+    .max(evalTemplateRemoteUpdateBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteUpdateBodyRotateSecretDefault),
+});
+
+export const evalTemplateRemoteUpdateResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteUpdateResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteUpdateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteUpdateResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteUpdateResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
+ * Queue a background job that scores a settled run's rows (all, or row_ids) with the remote scorer into a new child run. The source run is never modified.
+ */
+export const EvalTemplateRemoteScoreRunParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteScoreRunBodyRowIdsMax = 1000;
+
+export const EvalTemplateRemoteScoreRunBody = zod.object({
+  run_id: zod.guid(),
+  row_ids: zod
+    .array(zod.guid())
+    .max(evalTemplateRemoteScoreRunBodyRowIdsMax)
+    .optional(),
 });
 
 /**

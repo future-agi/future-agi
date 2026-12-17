@@ -66,7 +66,7 @@ class RemoteTestSerializer(RemoteSaveSerializer):
     mapping = serializers.DictField(
         child=serializers.CharField(max_length=200), required=False
     )
-    output = serializers.JSONField(required=False, default="")
+    output = serializers.JSONField(required=False)
 
 
 class RemoteScoreRunSerializer(serializers.Serializer):
