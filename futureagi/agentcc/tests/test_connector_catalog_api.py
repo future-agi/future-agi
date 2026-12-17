@@ -281,6 +281,128 @@ def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
 
 
 @pytest.mark.unit
+def test_connector_catalog_server_cards_carry_trusted_annotations(
+    tmp_path, monkeypatch
+):
+    """The bundle builder previews approvals from each card's trust flag.
+
+    The gateway trusts a tool's readOnlyHint only on a server whose org config
+    entry sets trusted_annotations, so the card must say which servers do,
+    read the way the config push sends it.
+    """
+    app_ids = [
+        "trusted-docs",
+        "unreviewed-docs",
+        "untrusted-docs",
+        "camel-docs",
+        "listed-docs",
+        "both-docs",
+    ]
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.17",
+                "sha256": "abc789",
+                "sourceCommit": "feedface",
+                "apps": [
+                    {
+                        "id": app_id,
+                        "name": app_id,
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "Docs MCP",
+                    }
+                    for app_id in app_ids
+                ],
+                "providers": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-trust")
+
+    def _server(app_id, **extra):
+        return {
+            "enabled": True,
+            "catalog_ref": f"{app_id}/official@1.0.0",
+            "credential_mode": "none",
+            **extra,
+        }
+
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                "trusted-docs": _server("trusted-docs", trusted_annotations=True),
+                "unreviewed-docs": _server("unreviewed-docs"),
+                "untrusted-docs": _server("untrusted-docs", trusted_annotations=False),
+                "camel-docs": _server("camel-docs", trustedAnnotations=True),
+                "listed-docs": _server(
+                    "listed-docs", trusted_annotations=["readOnlyHint"]
+                ),
+                "both-docs": _server(
+                    "both-docs", trusted_annotations=False, trustedAnnotations=True
+                ),
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _FakeGatewayClient:
+        def mcp_status(self, org_id=None):
+            return {
+                "enabled": True,
+                "servers": [
+                    {"server_id": app_id, "healthy": True, "tool_count": 1}
+                    for app_id in app_ids
+                ],
+            }
+
+    expected = {
+        "trusted-docs": True,
+        "unreviewed-docs": False,
+        "untrusted-docs": False,
+        "camel-docs": True,
+        "listed-docs": False,
+        "both-docs": False,
+    }
+    with (
+        patch(
+            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            return_value=_FakeQS(),
+        ),
+        patch(
+            "agentcc.views.connector_catalog.get_gateway_client",
+            return_value=_FakeGatewayClient(),
+        ),
+    ):
+        req = _make_request("/agentcc/connectors/catalog/", org=org)
+        resp = ConnectorCatalogListView.as_view()(req)
+        assert resp.status_code == 200
+        by_id = {item["id"]: item for item in resp.data["results"]}
+        for app_id, trusted in expected.items():
+            card = by_id[app_id]["servers"][0]
+            assert card["server_id"] == app_id
+            assert card["trusted_annotations"] is trusted, app_id
+
+        detail_req = _make_request("/agentcc/connectors/catalog/trusted-docs/", org=org)
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            detail_req, app_id="trusted-docs"
+        )
+        assert detail_resp.status_code == 200
+        detail_card = detail_resp.data["result"]["servers"][0]
+        assert detail_card["trusted_annotations"] is True
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("app_id", "app_name", "tenant_label"),
     [
@@ -609,3 +731,89 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
         part.get("kind") == "host_selector" and part.get("label") == tenant_label
         for part in parts
     )
+
+
+@pytest.mark.unit
+def test_connector_catalog_idle_server_without_error_stays_connected(
+    tmp_path, monkeypatch
+):
+    """healthy=false with no last_error is not an outage.
+
+    The gateway serves that row for a server it has not connected yet and for
+    every per_user server until a member uses it.
+    """
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.16",
+                "sha256": "abc789",
+                "sourceCommit": "feedface",
+                "apps": [
+                    {
+                        "id": "github",
+                        "name": "GitHub",
+                        "category": "developer-tools",
+                        "tier": "official",
+                        "description": "Code hosting",
+                    }
+                ],
+                "providers": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-idle")
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                "github": {
+                    "enabled": True,
+                    "catalog_ref": "github/official@1.0.0",
+                    "credential_mode": "per_user",
+                }
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _FakeGatewayClient:
+        def mcp_status(self, org_id=None):
+            return {
+                "enabled": True,
+                "servers": [
+                    {
+                        "server_id": "github",
+                        "era": "auto",
+                        "transport": "http",
+                        "healthy": False,
+                        "tool_count": 0,
+                    }
+                ],
+            }
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            return_value=_FakeQS(),
+        ),
+        patch(
+            "agentcc.views.connector_catalog.get_gateway_client",
+            return_value=_FakeGatewayClient(),
+        ),
+    ):
+        req = _make_request("/agentcc/connectors/catalog/?connected=true", org=org)
+        resp = ConnectorCatalogListView.as_view()(req)
+        assert [item["id"] for item in resp.data["results"]] == ["github"]
+        card = resp.data["results"][0]["servers"][0]
+        assert card["connected"] is True
+        assert card["reachable"] is None
+        assert card["status"] == "configured"

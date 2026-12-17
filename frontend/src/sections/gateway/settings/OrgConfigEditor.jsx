@@ -54,7 +54,11 @@ import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import A2AConfigTab from "./A2AConfigTab";
 import AuditConfigTab from "./AuditConfigTab";
-import { notEnforcedReason, sectionEnforcement } from "./sectionEnforcement";
+import {
+  gatewayCacheEnabled as gatewayCacheOn,
+  notEnforcedReason,
+  sectionEnforcement,
+} from "./sectionEnforcement";
 import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 
@@ -696,7 +700,9 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
-                gatewayCacheEnabled={gatewayCacheEnabled}
+                gatewayCacheEnabled={
+                  gatewayCacheEnabled ?? gatewayCacheOn(gatewayConfigQuery)
+                }
               />
             </Stack>
           )}

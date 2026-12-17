@@ -14,6 +14,7 @@ from agentcc.models.account_pool import AgentccAccountPoolRecord
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.models.harness_image_world import HarnessImageWorldInspection
 from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from tracer.models.derived_metric import MetricProjectRefresh
 from tracer.models.feed_alert import ErrorFeedAlertRule
 from tracer.models.monitor import UserAlertMonitor
 
@@ -22,6 +23,7 @@ CASES = [
     (AgentVersionSetup, "origin", "build"),
     (HostedHarnessJob, "cancel_confirmed_by", ""),
     (UserAlertMonitor, "alert_when", "point"),
+    (MetricProjectRefresh, "paused_reason", ""),
     (HostedHarnessScenario, "surface_kind", ""),
 ]
 
@@ -74,3 +76,29 @@ def test_non_text_column_keeps_a_database_default_equal_to_its_default(
     default, nullable = _column(model._meta.db_table, field.column)
     assert nullable == "NO"
     assert default == reported
+
+
+@pytest.mark.django_db
+def test_instant_eval_row_excerpt_unavailable_keeps_a_database_default():
+    """tracer 0158 adds InstantEvalRow.excerpt_unavailable; a previous build's
+    rows are written without it and read as available."""
+    from django.db.migrations.loader import MigrationLoader
+
+    from tracer.models.instant_eval import InstantEvalRow
+
+    field = InstantEvalRow._meta.get_field("excerpt_unavailable")
+    assert (field.default, field.db_default) == (False, False)
+    default, nullable = _column(InstantEvalRow._meta.db_table, field.column)
+    assert nullable == "NO"
+    # PostgreSQL reports a boolean literal default as false, unquoted.
+    assert default == "false"
+    migration = MigrationLoader(connection).graph.nodes[
+        ("tracer", "0158_instantevalrow_excerpt_unavailable")
+    ]
+    assert migration.dependencies == [("tracer", "0157_errorfeedalertrule_db_defaults")]
+    (operation,) = migration.operations
+    assert (operation.model_name, operation.name) == (
+        "instantevalrow",
+        "excerpt_unavailable",
+    )
+    assert (operation.field.default, operation.field.db_default) == (False, False)

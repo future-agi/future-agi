@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.16.0, sha256 `069e9fdb157cc150fa32eb7319e4cd980cdd365d3dfe61fc380195480c349c5d`, built from commit `62f88c3c43fb6e04428c0588dcd331887d489a87`.
+This generation is bundle version 2026.12.17.0, sha256 `17879175f10dbc63a2f9e2020aff77ccdec1bd24fb4de3a89a0cf9257e53e112`, built from commit `1248f928e82bc7ffa0e5cb87560860dfb6ca1971`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -505,7 +505,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/eight-by-eight` | `eight-by-eight/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/elabnext` | `elabnext/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/elastic-cloud` | `elastic-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/elasticsearch` | `elasticsearch/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/elasticsearch` | `elasticsearch/futureagi-rest@2.0.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/elation-health` | `elation-health/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/elevio` | `elevio/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/eligible-api` | `eligible-api/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -613,7 +613,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/gerrit-code-review` | `gerrit-code-review/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/getresponse` | `getresponse/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/getty-images` | `getty-images/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/ghost-cms` | `ghost-cms/futureagi-rest@2.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/ghost-cms` | `ghost-cms/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/ghost-inspector` | `ghost-inspector/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gitea` | `gitea/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gitpod` | `gitpod/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -849,7 +849,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/mercado-pago` | `mercado-pago/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/merge-dev` | `merge-dev/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mergify` | `mergify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/metabase` | `metabase/futureagi-rest@2.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/metabase` | `metabase/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/metaplane` | `metaplane/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/metricool` | `metricool/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/metronome` | `metronome/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1379,7 +1379,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/wistia` | `wistia/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/withings` | `withings/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/wiz` | `wiz/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/woocommerce` | `woocommerce/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker` | `woodpecker/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/woodpecker-ci` | `woodpecker-ci/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/workato` | `workato/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

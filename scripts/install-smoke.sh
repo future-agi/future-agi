@@ -108,11 +108,11 @@ smoke_services_run_tag() {
 
 # [timeout seconds]: restarts the app container's gateway the way a crash
 # would, and returns once supervisord runs a new gateway process (default
-# timeout 60 s). `supervisorctl restart gateway` cannot do it: supervisord runs
-# as root but without CAP_KILL (docker-compose.yml drops every capability the
-# app does not need), so it may not signal the gateway, which runs as appuser
-# ("unknown problem killing gateway"). appuser sends the SIGTERM instead, and
-# the gateway's autorestart=true starts it again.
+# timeout 60 s). `supervisorctl restart gateway` cannot do it from a default
+# `docker compose exec` (which runs as user 0 without CAP_KILL), and uid 0
+# without CAP_KILL may not signal the gateway, which runs as uid 10001. Send
+# the SIGTERM as uid 10001 instead so the gateway's autorestart=true starts it
+# again.
 smoke_restart_gateway() {
   local timeout=${1:-60} old new deadline
   local -a ctl=(supervisorctl -c /etc/futureagi/supervisord.conf)
@@ -121,8 +121,8 @@ smoke_restart_gateway() {
     echo "gateway is not running (supervisorctl pid gateway: ${old:-no answer})" >&2
     return 1
   fi
-  if ! docker compose exec -T -u appuser app sh -c 'kill -TERM "$1"' sh "$old"; then
-    echo "could not send SIGTERM to the gateway (pid $old) as appuser" >&2
+  if ! docker compose exec -T -u 10001 app sh -c 'kill -TERM "$1"' sh "$old"; then
+    echo "could not send SIGTERM to the gateway (pid $old) as uid 10001" >&2
     return 1
   fi
   deadline=$((SECONDS + timeout))
