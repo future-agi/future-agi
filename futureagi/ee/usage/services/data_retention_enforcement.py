@@ -8,7 +8,7 @@ batches.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -30,6 +30,10 @@ logger = structlog.get_logger(__name__)
 
 _EVAL_BATCH_SIZE = 2000
 _RECORDING_BATCH_SIZE = 500
+_ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_HOSTED_HARNESS_RECORDING_PREFIX = "alk-harness"
+_CALL_RECORDING_PREFIX = "call-recordings"
+_ENCODED_SEPARATORS = ("%2f", "%5c", "%2e")
 
 
 def _positive_int(value: Any) -> int | None:
@@ -126,6 +130,125 @@ def purge_expired_eval_results(
     return summary
 
 
+def _is_safe_object_key(key: str) -> bool:
+    if not isinstance(key, str) or not key or key != key.strip():
+        return False
+    if "?" in key or "\\" in key:
+        return False
+    lowered = key.lower()
+    if any(code in lowered for code in _ENCODED_SEPARATORS):
+        return False
+    parts = key.split("/")
+    return not any(part in ("", ".", "..") for part in parts)
+
+
+def _clean_id_segment(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text or "/" in text or "\\" in text or text in (".", ".."):
+        return None
+    return text
+
+
+def _recorded_alk_artifact_keys(
+    call_metadata: Mapping[str, Any] | None,
+) -> set[str]:
+    if not isinstance(call_metadata, Mapping):
+        return set()
+    artifacts = call_metadata.get("alk_recording_artifacts")
+    if not isinstance(artifacts, Mapping):
+        return set()
+    prefix = f"{_ALK_RECORDING_PREFIX}/"
+    keys: set[str] = set()
+    for entry in artifacts.values():
+        if not isinstance(entry, Mapping):
+            continue
+        artifact_key = entry.get("object_key")
+        if (
+            isinstance(artifact_key, str)
+            and artifact_key.startswith(prefix)
+            and _is_safe_object_key(artifact_key)
+        ):
+            keys.add(artifact_key)
+    return keys
+
+
+def _extract_call_context(
+    call: Any = None,
+    *,
+    org_id: str | None = None,
+    call_id: str | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> tuple[str | None, str | None, Mapping[str, Any] | None]:
+    resolved_org = _clean_id_segment(org_id)
+    resolved_call = _clean_id_segment(call_id)
+    resolved_meta = call_metadata if isinstance(call_metadata, Mapping) else None
+    if call is not None:
+        if resolved_org is None:
+            resolved_org = _clean_id_segment(getattr(call, "organization_id", None))
+        if resolved_call is None:
+            parent_id = getattr(call, "call_execution_id", None)
+            raw_id = parent_id if parent_id is not None else getattr(call, "id", None)
+            resolved_call = _clean_id_segment(raw_id)
+        if resolved_meta is None:
+            meta = getattr(call, "call_metadata", None)
+            if not isinstance(meta, Mapping):
+                parent = getattr(call, "call_execution", None)
+                parent_meta = (
+                    getattr(parent, "call_metadata", None)
+                    if parent is not None
+                    else None
+                )
+                if isinstance(parent_meta, Mapping):
+                    meta = parent_meta
+            if isinstance(meta, Mapping):
+                resolved_meta = meta
+    return resolved_org, resolved_call, resolved_meta
+
+
+def is_owned_recording_object_key(
+    object_key: str,
+    *,
+    org_id: str | None = None,
+    call_id: str | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
+    call: Any = None,
+) -> bool:
+    """Return True only when ``object_key`` belongs to a platform-written recording for this call/org."""
+    if not _is_safe_object_key(object_key):
+        return False
+    resolved_org, resolved_call, resolved_meta = _extract_call_context(
+        call,
+        org_id=org_id,
+        call_id=call_id,
+        call_metadata=call_metadata,
+    )
+    if resolved_org and resolved_call:
+        if object_key.startswith(
+            f"{_ALK_RECORDING_PREFIX}/{resolved_org}/{resolved_call}/"
+        ):
+            return True
+        if object_key.startswith(
+            f"{_CALL_RECORDING_PREFIX}/{resolved_org}/{resolved_call}/"
+        ):
+            return True
+        parts = object_key.split("/")
+        if (
+            len(parts) == 5
+            and parts[0] == _CALL_RECORDING_PREFIX
+            and parts[1] == resolved_org
+            and parts[3] == resolved_call
+        ):
+            return True
+    if resolved_org and object_key.startswith(
+        f"{_HOSTED_HARNESS_RECORDING_PREFIX}/{resolved_org}/"
+    ):
+        if len(object_key.split("/")) >= 4:
+            return True
+    return object_key in _recorded_alk_artifact_keys(resolved_meta)
+
+
 def storage_target_from_recording_url(
     url: str, *, upload_bucket: str | None = None
 ) -> tuple[str, str] | None:
@@ -145,9 +268,11 @@ def storage_target_from_recording_url(
     if scheme in {"s3", "gs"}:
         if parsed.username is not None or parsed.password is not None:
             return None
+        if parsed.query or parsed.fragment:
+            return None
         bucket = parsed.netloc
         key = parsed.path.lstrip("/")
-        if bucket == upload_bucket and key:
+        if bucket == upload_bucket and _is_safe_object_key(key):
             return bucket, key
         return None
 
@@ -155,17 +280,39 @@ def storage_target_from_recording_url(
         from tfc.utils.storage_client import extract_object_key
 
         key = extract_object_key(cleaned, upload_bucket)
-        if key:
+        if key and _is_safe_object_key(key):
             return upload_bucket, key
     return None
 
 
-def delete_managed_recording_object(url: str) -> None:
-    """Delete a managed storage object backing ``url`` when it lives in our bucket."""
-    target = storage_target_from_recording_url(url)
+def delete_managed_recording_object(
+    url: str,
+    *,
+    org_id: str | None = None,
+    call_id: str | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
+    call: Any = None,
+    upload_bucket: str | None = None,
+) -> bool:
+    """Delete a managed storage object backing ``url`` only if owned by this call/org."""
+    target = storage_target_from_recording_url(url, upload_bucket=upload_bucket)
     if target is None:
-        return
+        return False
     bucket, key = target
+    if not is_owned_recording_object_key(
+        key,
+        org_id=org_id,
+        call_id=call_id,
+        call_metadata=call_metadata,
+        call=call,
+    ):
+        logger.warning(
+            "recording_retention_object_delete_refused_unowned_key",
+            bucket=bucket,
+            object_key=key,
+            org_id=org_id,
+        )
+        return False
     try:
         from minio.error import S3Error
     except ImportError:
@@ -181,13 +328,15 @@ def delete_managed_recording_object(url: str) -> None:
             and isinstance(exc, S3Error)
             and exc.code in {"NoSuchKey", "NoSuchBucket"}
         ):
-            return
+            return False
         logger.warning(
             "recording_retention_object_delete_failed",
             bucket=bucket,
             object_key=key,
             error=str(exc),
         )
+        return False
+    return True
 
 
 def _has_recording_url_q() -> Q:
@@ -200,7 +349,7 @@ def purge_expired_simulation_recordings(
     *,
     now: datetime | None = None,
     batch_size: int = _RECORDING_BATCH_SIZE,
-    delete_object_fn: Callable[[str], Any] | None = None,
+    delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, int]]:
     """Delete stored audio and scrub expired simulation recording URLs per org policy."""
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
@@ -233,7 +382,7 @@ def purge_expired_simulation_recordings(
             batch = list(call_qs[:batch_size])
             if not batch:
                 break
-            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn)
+            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn, org_id=org_id)
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             call_ids = [row.id for row in batch]
@@ -252,7 +401,7 @@ def purge_expired_simulation_recordings(
             batch = list(snapshot_qs[:batch_size])
             if not batch:
                 break
-            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn)
+            res = scrub_expired_recording_urls(batch, delete_object_fn=delete_fn, org_id=org_id)
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
             if len(batch) < batch_size:
@@ -269,7 +418,7 @@ def purge_expired_simulation_recordings(
 def enforce_org_data_retention(
     *,
     now: datetime | None = None,
-    delete_object_fn: Callable[[str], Any] | None = None,
+    delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, dict[str, int]]]:
     """Run org-policy retention enforcement for eval results and simulation recordings."""
     current_time = now or timezone.now()

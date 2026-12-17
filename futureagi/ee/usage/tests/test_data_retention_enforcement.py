@@ -229,3 +229,163 @@ def test_retention_schedules_registered_and_activity_callable():
     with patch.object(dre, "enforce_org_data_retention", return_value=expected):
         out = data_retention_sched.enforce_org_data_retention_activity._original_func()
     assert out == expected
+
+
+def test_delete_managed_recording_object_refuses_foreign_and_unowned_bucket_keys():
+    bucket = "fi-uploads"
+    storage_client = MagicMock()
+
+    with (
+        patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", bucket),
+        patch("tfc.utils.storage_client.get_storage_client", return_value=storage_client),
+    ):
+        # Foreign non-recording bucket key (e.g. another org dataset asset)
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/datasets/org-b-0000/rows/abc/photo.png",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
+        # Another org ALK recording prefix
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/alk-sim/recordings/org-b-0000/call-b/combined/abc.wav",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
+        # Another org hosted-harness recording prefix
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/alk-harness/org-b-0000/job-b/deadbeef",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
+        # Different call in the same org without artifact metadata match
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/alk-sim/recordings/org-a/other-call/combined/abc.wav",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
+        # Path traversal attempt under s3://
+        assert (
+            dre.delete_managed_recording_object(
+                f"s3://{bucket}/alk-sim/recordings/org-a/call-1/../../../datasets/org-b-0000/rows/abc/photo.png",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is False
+        )
+        # Missing ownership context fails closed
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/alk-sim/recordings/org-a/call-1/combined/abc.wav",
+            )
+            is False
+        )
+        storage_client.remove_object.assert_not_called()
+
+        # Genuine owned ALK org/call prefix IS deleted
+        owned_alk_key = "alk-sim/recordings/org-a/call-1/combined/sha256hex.wav"
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/{owned_alk_key}",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is True
+        )
+        # Genuine owned hosted-harness org prefix IS deleted
+        owned_harness_key = "alk-harness/org-a/job-9/sha256hex"
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/{owned_harness_key}",
+                org_id="org-a",
+                call_id="call-1",
+            )
+            is True
+        )
+        # Genuine legacy ALK artifact recorded in server-owned alk_recording_artifacts IS deleted
+        legacy_alk_key = "alk-sim/recordings/call-1/stereo/legacysha.wav"
+        assert (
+            dre.delete_managed_recording_object(
+                f"https://storage.googleapis.com/{bucket}/{legacy_alk_key}",
+                org_id="org-a",
+                call_id="call-1",
+                call_metadata={
+                    "alk_recording_artifacts": {
+                        "stereo": {"object_key": legacy_alk_key}
+                    }
+                },
+            )
+            is True
+        )
+
+    assert [c.args for c in storage_client.remove_object.call_args_list] == [
+        (bucket, owned_alk_key),
+        (bucket, owned_harness_key),
+        (bucket, legacy_alk_key),
+    ]
+
+
+def test_scrub_expired_recording_urls_enforces_cross_org_key_ownership():
+    bucket = "fi-uploads"
+    storage_client = MagicMock()
+
+    class _FakeCall:
+        def __init__(self, row_id, rec, stereo="", metadata=None):
+            self.id = row_id
+            self.recording_url = rec
+            self.stereo_recording_url = stereo
+            self.call_metadata = metadata or {}
+            self.saved_fields = []
+
+        def save(self, update_fields=None):
+            self.saved_fields.append(tuple(update_fields or ()))
+
+    owned_key = "alk-sim/recordings/org-a/call-owned/combined/abc.wav"
+    artifact_key = "alk-sim/recordings/call-owned/stereo/def.wav"
+    foreign_row = _FakeCall(
+        "call-attacker",
+        f"https://storage.googleapis.com/{bucket}/datasets/org-b-0000/rows/abc/photo.png",
+        f"https://storage.googleapis.com/{bucket}/alk-sim/recordings/org-b-0000/call-b/combined/x.wav",
+    )
+    owned_row = _FakeCall(
+        "call-owned",
+        f"https://storage.googleapis.com/{bucket}/{owned_key}",
+        f"https://storage.googleapis.com/{bucket}/{artifact_key}",
+        metadata={
+            "alk_recording_artifacts": {
+                "stereo": {"object_key": artifact_key},
+            }
+        },
+    )
+
+    with (
+        patch("tfc.settings.settings.UPLOAD_BUCKET_NAME", bucket),
+        patch("tfc.utils.storage_client.get_storage_client", return_value=storage_client),
+    ):
+        res = dre.scrub_expired_recording_urls(
+            [foreign_row, owned_row],
+            delete_object_fn=dre.delete_managed_recording_object,
+            org_id="org-a",
+        )
+
+    # Both expired rows have their URL columns cleared, but ONLY owned recording objects are deleted.
+    assert res == {"scrubbed_rows": 2, "deleted_objects": 2}
+    assert foreign_row.recording_url == ""
+    assert foreign_row.stereo_recording_url == ""
+    assert owned_row.recording_url == ""
+    assert owned_row.stereo_recording_url == ""
+    assert [c.args for c in storage_client.remove_object.call_args_list] == [
+        (bucket, owned_key),
+        (bucket, artifact_key),
+    ]
