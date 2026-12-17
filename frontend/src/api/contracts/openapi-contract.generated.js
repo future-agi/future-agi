@@ -6467,6 +6467,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{id}/mcp-served-tools/": {
+      get: {
+        operationId: "agentcc_gateways_mcp_served_tools",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          vs: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 256,
+            },
+          },
+          key_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 256,
+            },
+          },
+          server_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 256,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMCPServedToolsResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/mcp-status/": {
       get: {
         operationId: "agentcc_gateways_mcp_status",
@@ -7454,6 +7508,136 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/AgentccErrorResponse",
           },
           404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/approvals/": {
+      get: {
+        operationId: "agentcc_mcp_approvals_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["pending", "approved", "denied", "expired", "used"],
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 4096,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 1000,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccMCPApprovalListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/approvals/{approval_id}/decision/": {
+      post: {
+        operationId: "agentcc_mcp_approvals_decision_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccMCPApprovalDecisionRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccMCPApprovalResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp/probe/": {
+      post: {
+        operationId: "agentcc_mcp_probe_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentccMCPProbeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentccMCPProbeResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          502: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
@@ -81091,6 +81275,116 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentccMCPApprovalDecisionRequest: {
+      required: ["decision"],
+      type: "object",
+      properties: {
+        decision: {
+          title: "Decision",
+          type: "string",
+          enum: ["approve", "deny"],
+        },
+        args_hash: {
+          title: "Args hash",
+          description:
+            "SHA-256 of the arguments the reviewer was shown, as the approval row's args_hash. Required to approve.",
+          type: "string",
+          pattern: "^[0-9a-fA-F]{64}$",
+          minLength: 1,
+        },
+      },
+    },
+    AgentccMCPApprovalListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentccMCPApproval",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          description:
+            "Pass as cursor for the next page. Empty or absent when there is no next page.",
+          type: "string",
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentccMCPApprovalResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentccMCPApproval",
+        },
+      },
+    },
+    AgentccMCPProbeRequest: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["http", "sse"],
+        },
+        auth: {
+          $ref: "#/definitions/AgentccMCPProbeAuth",
+        },
+        credential_id: {
+          title: "Credential id",
+          description:
+            "Not accepted: stored credentials are not available here. Send the credential inline as auth.",
+          type: "string",
+          "x-nullable": true,
+        },
+        catalog_ref: {
+          title: "Catalog ref",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        part_values: {
+          title: "Part values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 253,
+            minLength: 1,
+          },
+        },
+      },
+    },
+    AgentccMCPProbeResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AgentccMCPProbeResult",
+        },
+      },
+    },
     AgentccOrgConfig: {
       type: "object",
       properties: {
@@ -97948,6 +98242,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "object",
             "x-json-value": true,
             description: "Any valid JSON value.",
+          },
+        },
+      },
+    },
+    GatewayMCPServedToolsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayMCPServedTool",
           },
         },
       },
@@ -144157,6 +144467,182 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentccMCPApproval: {
+      required: [
+        "approval_id",
+        "org_id",
+        "virtual_server_id",
+        "tool",
+        "args_hash",
+        "principal",
+        "status",
+        "requested_at",
+        "expires_at",
+        "requested_by",
+        "decided_by_name",
+      ],
+      type: "object",
+      properties: {
+        approval_id: {
+          title: "Approval id",
+          type: "string",
+          minLength: 1,
+        },
+        org_id: {
+          title: "Org id",
+          type: "string",
+          minLength: 1,
+        },
+        virtual_server_id: {
+          title: "Virtual server id",
+          type: "string",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+          minLength: 1,
+        },
+        args_hash: {
+          title: "Args hash",
+          type: "string",
+        },
+        agent_run_id: {
+          title: "Agent run id",
+          type: "string",
+        },
+        principal: {
+          $ref: "#/definitions/AgentccMCPApprovalPrincipal",
+        },
+        end_user: {
+          title: "End user",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["pending", "approved", "denied", "expired", "used"],
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_by: {
+          title: "Decided by",
+          type: "string",
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        requested_by: {
+          $ref: "#/definitions/AgentccMCPApprovalRequester",
+        },
+        decided_by_name: {
+          title: "Decided by name",
+          description:
+            "Name of the active organization member named in decided_by; null when there is no decision or the decider is not a current member.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentccMCPProbeAuth: {
+      required: ["type", "value"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["bearer", "api_key"],
+        },
+        header: {
+          title: "Header",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        parts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentccMCPProbeAuthPart",
+          },
+        },
+        in: {
+          title: "In",
+          description: "query sends an api_key as the query parameter name.",
+          type: "string",
+          enum: ["query"],
+        },
+      },
+    },
+    AgentccMCPProbeResult: {
+      required: ["ok", "latency_ms", "error"],
+      type: "object",
+      properties: {
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        era: {
+          title: "Era",
+          type: "string",
+        },
+        server_info: {
+          $ref: "#/definitions/AgentccMCPProbeServerInfo",
+        },
+        tool_count: {
+          title: "Tool count",
+          type: "integer",
+          minimum: 0,
+        },
+        tools_hash: {
+          title: "Tools hash",
+          type: "string",
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentccMCPProbeTool",
+          },
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+          minimum: 0,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     AgentccRequestLogMetadataValues: {
       required: ["provider", "model", "application", "service", "tags"],
       type: "object",
@@ -156445,6 +156931,77 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_count: {
           title: "Model count",
           type: "integer",
+        },
+      },
+    },
+    GatewayMCPServedTool: {
+      required: ["name", "server_id", "upstream_name", "quarantined"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+          minLength: 1,
+        },
+        upstream_name: {
+          title: "Upstream name",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          type: "string",
+        },
+        quarantined: {
+          title: "Quarantined",
+          type: "boolean",
+        },
+        identity: {
+          $ref: "#/definitions/GatewayMCPServedToolIdentity",
+        },
+        annotations: {
+          title: "Annotations",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        price: {
+          $ref: "#/definitions/GatewayMCPServedToolPrice",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        input_schema: {
+          title: "Input schema",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        version: {
+          title: "Version",
+          type: "string",
+        },
+        deprecated: {
+          title: "Deprecated",
+          type: "boolean",
+        },
+        deprecation_message: {
+          title: "Deprecation message",
+          type: "string",
+        },
+        replaced_by: {
+          title: "Replaced by",
+          type: "string",
         },
       },
     },
@@ -194129,6 +194686,134 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentccMCPApprovalPrincipal: {
+      required: ["kind"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        key_id: {
+          title: "Key id",
+          type: "string",
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+        },
+        client_id: {
+          title: "Client id",
+          type: "string",
+        },
+      },
+    },
+    AgentccMCPApprovalRequester: {
+      type: "object",
+      properties: {
+        key_name: {
+          title: "Key name",
+          description:
+            "Name of the organization's API key named in principal.key_id.",
+          type: "string",
+          minLength: 1,
+        },
+        key_owner: {
+          title: "Key owner",
+          description: "Owner recorded on that API key.",
+          type: "string",
+          minLength: 1,
+        },
+        user_name: {
+          title: "User name",
+          description:
+            "Name of the active organization member named in principal.user_id.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    AgentccMCPProbeAuthPart: {
+      required: ["in", "name", "value"],
+      type: "object",
+      properties: {
+        in: {
+          title: "In",
+          type: "string",
+          maxLength: 32,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 256,
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+      },
+    },
+    AgentccMCPProbeServerInfo: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+        },
+      },
+    },
+    AgentccMCPProbeTool: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        read_only_hint: {
+          title: "Read only hint",
+          type: "boolean",
+        },
+        destructive_hint: {
+          title: "Destructive hint",
+          type: "boolean",
+        },
+        idempotent_hint: {
+          title: "Idempotent hint",
+          type: "boolean",
+        },
+        open_world_hint: {
+          title: "Open world hint",
+          type: "boolean",
+        },
+        revision: {
+          title: "Revision",
+          type: "string",
+        },
+      },
+    },
     AlertOption: {
       required: ["value", "label"],
       type: "object",
@@ -200212,6 +200897,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/GatewayConfiguredProvider",
           },
+        },
+      },
+    },
+    GatewayMCPServedToolIdentity: {
+      required: ["platform", "toolkit_slug", "toolkit_name"],
+      type: "object",
+      properties: {
+        platform: {
+          title: "Platform",
+          type: "string",
+          minLength: 1,
+        },
+        toolkit_slug: {
+          title: "Toolkit slug",
+          type: "string",
+        },
+        toolkit_name: {
+          title: "Toolkit name",
+          type: "string",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+        },
+      },
+    },
+    GatewayMCPServedToolPrice: {
+      required: ["sku", "usd_per_unit_billed", "markup_percent"],
+      type: "object",
+      properties: {
+        sku: {
+          title: "Sku",
+          type: "string",
+          minLength: 1,
+        },
+        usd_per_unit_billed: {
+          title: "Usd per unit billed",
+          type: "number",
+        },
+        markup_percent: {
+          title: "Markup percent",
+          type: "number",
         },
       },
     },
