@@ -3,8 +3,8 @@
 // guard for builds generated with the server switch explicitly off.
 // These helpers build text only, never send a request.
 import {
-  apiPath,
   getContractedApiMethods,
+  uncontractedApiPath,
 } from "src/api/contracts/api-surface";
 import {
   fiGetRequest,
@@ -28,7 +28,7 @@ export function rowReadRequest(datasetId, rowId) {
   if (!getContractedApiMethods(ROW_READ_TEMPLATE).includes("get")) return null;
   return {
     method: "GET",
-    path: apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/", {
+    path: uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/", {
       dataset_id: datasetId,
       row_id: rowId,
     }),
