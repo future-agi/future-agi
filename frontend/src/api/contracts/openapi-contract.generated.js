@@ -27348,6 +27348,142 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/r4/connect/machines/": {
+      get: {
+        operationId: "runners_machines_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerMachinesResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/activity/": {
+      get: {
+        operationId: "runners_activity_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: 1000000,
+              default: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/control/": {
+      post: {
+        operationId: "runners_control",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RunnerControlRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RunnerActivityResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/response_schema/": {
       get: {
         operationId: "model-hub_response_schema_list",
@@ -126464,6 +126600,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunnerActivityResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunnerActivity",
+        },
+      },
+    },
+    RunnerControlRequest: {
+      required: ["action"],
+      type: "object",
+      properties: {
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["stop", "resume"],
+        },
+      },
+    },
+    RunnerMachinesResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunnerMachinePage",
+        },
+      },
+    },
     SAMLErrorResponse: {
       required: ["status"],
       type: "object",
@@ -183526,6 +183699,137 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunnerActivity: {
+      required: [
+        "run_id",
+        "run_label",
+        "state",
+        "machine",
+        "cooperative",
+        "total",
+        "done",
+        "left",
+        "running",
+        "failed",
+        "slots",
+        "sha",
+        "slot_rows",
+        "lines",
+        "count",
+        "limit",
+        "offset",
+        "has_more",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        run_label: {
+          title: "Run label",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        machine: {
+          $ref: "#/definitions/RunnerMachine",
+        },
+        cooperative: {
+          title: "Cooperative",
+          type: "boolean",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        left: {
+          title: "Left",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        slots: {
+          title: "Slots",
+          type: "integer",
+        },
+        sha: {
+          title: "Sha",
+          type: "string",
+        },
+        slot_rows: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerLine",
+          },
+        },
+        lines: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerLine",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
+    RunnerMachinePage: {
+      required: ["results", "count", "limit", "offset", "has_more"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunnerMachine",
+          },
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
+        offset: {
+          title: "Offset",
+          type: "integer",
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
     SAMLIDPUploadDetailResult: {
       required: [
         "is_enabled",
@@ -217628,6 +217932,122 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    RunnerLine: {
+      required: [
+        "row_id",
+        "row_label",
+        "trial",
+        "at",
+        "code_sha",
+        "status",
+        "passed",
+        "stopped",
+        "duration_ms",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_label: {
+          title: "Row label",
+          type: "string",
+          minLength: 1,
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        code_sha: {
+          title: "Code sha",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        passed: {
+          title: "Passed",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        stopped: {
+          title: "Stopped",
+          type: "boolean",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    RunnerMachine: {
+      required: [
+        "id",
+        "name",
+        "status",
+        "last_seen_at",
+        "owner",
+        "you",
+        "may_use",
+        "agents",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["online", "stale", "offline"],
+        },
+        last_seen_at: {
+          title: "Last seen at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        owner: {
+          $ref: "#/definitions/RunnerOwner",
+        },
+        you: {
+          title: "You",
+          type: "boolean",
+        },
+        may_use: {
+          title: "May use",
+          type: "boolean",
+        },
+        agents: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
     SAML: {
       type: "object",
       properties: {
@@ -231343,6 +231763,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
           minimum: 1,
+        },
+      },
+    },
+    RunnerOwner: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },

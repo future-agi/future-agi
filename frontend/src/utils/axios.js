@@ -1533,6 +1533,14 @@ export const endpoints = {
           dataset_id: datasetId,
         }),
     },
+    // Served runner routes only (src/api/develop/r4.js).
+    r4: {
+      connectMachines: apiPath("/model-hub/r4/connect/machines/"),
+      runActivity: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
+      runControl: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),

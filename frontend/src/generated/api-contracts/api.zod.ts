@@ -34693,6 +34693,203 @@ export const ModelHubPromptSpanMetricsListResponse = zod.object({
   }),
 });
 
+export const runnersMachinesListQueryLimitDefault = 50;
+export const runnersMachinesListQueryLimitMax = 100;
+
+export const runnersMachinesListQueryOffsetDefault = 0;
+export const runnersMachinesListQueryOffsetMin = 0;
+export const runnersMachinesListQueryOffsetMax = 1000000;
+
+export const RunnersMachinesListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(runnersMachinesListQueryLimitMax)
+    .default(runnersMachinesListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(runnersMachinesListQueryOffsetMin)
+    .max(runnersMachinesListQueryOffsetMax)
+    .default(runnersMachinesListQueryOffsetDefault),
+});
+
+export const RunnersMachinesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    results: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        status: zod.enum(["online", "stale", "offline"]),
+        last_seen_at: zod.iso.datetime({ offset: true }),
+        owner: zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+        you: zod.boolean(),
+        may_use: zod.boolean(),
+        agents: zod.array(zod.record(zod.string(), zod.string())),
+      }),
+    ),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
+export const RunnersActivityReadParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const runnersActivityReadQueryLimitDefault = 50;
+export const runnersActivityReadQueryLimitMax = 100;
+
+export const runnersActivityReadQueryOffsetDefault = 0;
+export const runnersActivityReadQueryOffsetMin = 0;
+export const runnersActivityReadQueryOffsetMax = 1000000;
+
+export const RunnersActivityReadQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(runnersActivityReadQueryLimitMax)
+    .default(runnersActivityReadQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(runnersActivityReadQueryOffsetMin)
+    .max(runnersActivityReadQueryOffsetMax)
+    .default(runnersActivityReadQueryOffsetDefault),
+});
+
+export const RunnersActivityReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    run_label: zod.string().min(1),
+    state: zod.string().min(1),
+    machine: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      status: zod.enum(["online", "stale", "offline"]),
+      last_seen_at: zod.iso.datetime({ offset: true }),
+      owner: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+      you: zod.boolean(),
+      may_use: zod.boolean(),
+      agents: zod.array(zod.record(zod.string(), zod.string())),
+    }),
+    cooperative: zod.boolean(),
+    total: zod.number(),
+    done: zod.number(),
+    left: zod.number(),
+    running: zod.number(),
+    failed: zod.number(),
+    slots: zod.number(),
+    sha: zod.string(),
+    slot_rows: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        row_label: zod.string().min(1),
+        trial: zod.number(),
+        at: zod.iso.datetime({ offset: true }),
+        code_sha: zod.string(),
+        status: zod.string().min(1),
+        passed: zod.boolean(),
+        stopped: zod.boolean(),
+        duration_ms: zod.number(),
+      }),
+    ),
+    lines: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        row_label: zod.string().min(1),
+        trial: zod.number(),
+        at: zod.iso.datetime({ offset: true }),
+        code_sha: zod.string(),
+        status: zod.string().min(1),
+        passed: zod.boolean(),
+        stopped: zod.boolean(),
+        duration_ms: zod.number(),
+      }),
+    ),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
+export const RunnersControlParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const RunnersControlBody = zod.object({
+  action: zod.enum(["stop", "resume"]),
+});
+
+export const RunnersControlResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    run_label: zod.string().min(1),
+    state: zod.string().min(1),
+    machine: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      status: zod.enum(["online", "stale", "offline"]),
+      last_seen_at: zod.iso.datetime({ offset: true }),
+      owner: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+      you: zod.boolean(),
+      may_use: zod.boolean(),
+      agents: zod.array(zod.record(zod.string(), zod.string())),
+    }),
+    cooperative: zod.boolean(),
+    total: zod.number(),
+    done: zod.number(),
+    left: zod.number(),
+    running: zod.number(),
+    failed: zod.number(),
+    slots: zod.number(),
+    sha: zod.string(),
+    slot_rows: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        row_label: zod.string().min(1),
+        trial: zod.number(),
+        at: zod.iso.datetime({ offset: true }),
+        code_sha: zod.string(),
+        status: zod.string().min(1),
+        passed: zod.boolean(),
+        stopped: zod.boolean(),
+        duration_ms: zod.number(),
+      }),
+    ),
+    lines: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        row_label: zod.string().min(1),
+        trial: zod.number(),
+        at: zod.iso.datetime({ offset: true }),
+        code_sha: zod.string(),
+        status: zod.string().min(1),
+        passed: zod.boolean(),
+        stopped: zod.boolean(),
+        duration_ms: zod.number(),
+      }),
+    ),
+    count: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
 export const ModelHubResponseSchemaListQueryParams = zod.object({
   page: zod
     .number()

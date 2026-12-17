@@ -1608,6 +1608,11 @@ import type {
   RunTestResponseApi,
   RunTestScenarioItemResponseApi,
   RunTracesV3ResponseApi,
+  RunnerActivityResponseApi,
+  RunnerControlRequestApi,
+  RunnerMachinesResponseApi,
+  RunnersActivityReadParams,
+  RunnersMachinesListParams,
   SAMLErrorResponseApi,
   SAMLIDPUploadDetailResponseApi,
   SAMLIDPUploadListResponseApi,
@@ -57874,6 +57879,256 @@ export const modelHubPromptSpanMetricsList = async (
       method: "GET",
     },
   );
+};
+
+export type runnersMachinesListResponse200 = {
+  data: RunnerMachinesResponseApi;
+  status: 200;
+};
+
+export type runnersMachinesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type runnersMachinesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type runnersMachinesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type runnersMachinesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type runnersMachinesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type runnersMachinesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type runnersMachinesListResponseSuccess =
+  runnersMachinesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type runnersMachinesListResponseError = (
+  | runnersMachinesListResponse400
+  | runnersMachinesListResponse403
+  | runnersMachinesListResponse404
+  | runnersMachinesListResponse409
+  | runnersMachinesListResponse500
+  | runnersMachinesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type runnersMachinesListResponse =
+  | runnersMachinesListResponseSuccess
+  | runnersMachinesListResponseError;
+
+export const getRunnersMachinesListUrl = (
+  params?: RunnersMachinesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/connect/machines/?${stringifiedParams}`
+    : `/model-hub/r4/connect/machines/`;
+};
+
+export const runnersMachinesList = async (
+  params?: RunnersMachinesListParams,
+  options?: RequestInit,
+): Promise<runnersMachinesListResponse> => {
+  return apiMutator<runnersMachinesListResponse>(
+    getRunnersMachinesListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type runnersActivityReadResponse200 = {
+  data: RunnerActivityResponseApi;
+  status: 200;
+};
+
+export type runnersActivityReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type runnersActivityReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type runnersActivityReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type runnersActivityReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type runnersActivityReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type runnersActivityReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type runnersActivityReadResponseSuccess =
+  runnersActivityReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type runnersActivityReadResponseError = (
+  | runnersActivityReadResponse400
+  | runnersActivityReadResponse403
+  | runnersActivityReadResponse404
+  | runnersActivityReadResponse409
+  | runnersActivityReadResponse500
+  | runnersActivityReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type runnersActivityReadResponse =
+  | runnersActivityReadResponseSuccess
+  | runnersActivityReadResponseError;
+
+export const getRunnersActivityReadUrl = (
+  runId: string,
+  params?: RunnersActivityReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/runs/${runId}/activity/?${stringifiedParams}`
+    : `/model-hub/r4/runs/${runId}/activity/`;
+};
+
+export const runnersActivityRead = async (
+  runId: string,
+  params?: RunnersActivityReadParams,
+  options?: RequestInit,
+): Promise<runnersActivityReadResponse> => {
+  return apiMutator<runnersActivityReadResponse>(
+    getRunnersActivityReadUrl(runId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type runnersControlResponse200 = {
+  data: RunnerActivityResponseApi;
+  status: 200;
+};
+
+export type runnersControlResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type runnersControlResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type runnersControlResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type runnersControlResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type runnersControlResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type runnersControlResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type runnersControlResponseSuccess = runnersControlResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type runnersControlResponseError = (
+  | runnersControlResponse400
+  | runnersControlResponse403
+  | runnersControlResponse404
+  | runnersControlResponse409
+  | runnersControlResponse500
+  | runnersControlResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type runnersControlResponse =
+  | runnersControlResponseSuccess
+  | runnersControlResponseError;
+
+export const getRunnersControlUrl = (runId: string) => {
+  return `/model-hub/r4/runs/${runId}/control/`;
+};
+
+export const runnersControl = async (
+  runId: string,
+  runnerControlRequestApi: RunnerControlRequestApi,
+  options?: RequestInit,
+): Promise<runnersControlResponse> => {
+  return apiMutator<runnersControlResponse>(getRunnersControlUrl(runId), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(runnerControlRequestApi),
+  });
 };
 
 export type modelHubResponseSchemaListResponse200 = {
