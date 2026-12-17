@@ -7,7 +7,7 @@
 # NOTE: builds Dockerfile.oss (self-contained public base). The sibling plain
 # Dockerfile pulls a private ECR base and is not usable by the OSS pipeline.
 #
-# gpu: the CUDA variant (TORCH_BACKEND=cu124, linux/amd64 only), tagged
+# gpu: the CUDA variant (TORCH_BACKEND=cu126, linux/amd64 only), tagged
 # <version>-gpu, as release-images.yml's serving-gpu job publishes it.
 name: Release serving
 
@@ -49,7 +49,7 @@ jobs:
       size-budget: report
       arches: ${{ inputs.gpu && '["amd64"]' || '["amd64","arm64"]' }}
       tag-suffix: ${{ inputs.gpu && '-gpu' || '' }}
-      build-args: ${{ inputs.gpu && 'TORCH_BACKEND=cu124' || '' }}
+      build-args: ${{ inputs.gpu && 'TORCH_BACKEND=cu126' || '' }}
       free-disk: ${{ inputs.gpu }}
       # Own cache scope, reading the release's: an ad-hoc build of another
       # branch must not replace the cache the next release reuses.

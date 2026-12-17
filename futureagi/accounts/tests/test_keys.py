@@ -19,6 +19,13 @@ SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 # unrelated system key in the same org cannot change the expected sequence.
 SEEDED_NAMES = ["alpha-key", "mike-key", "zulu-key"]
 
+# Ids of the rows created by the ``tied_keys`` fixture, in ascending order.
+TIED_KEY_IDS = [
+    uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    uuid.UUID("00000000-0000-4000-8000-000000000002"),
+    uuid.UUID("00000000-0000-4000-8000-000000000003"),
+]
+
 
 def _assert_unknown_field(response, field_name):
     assert response.status_code == status.HTTP_400_BAD_REQUEST
@@ -77,6 +84,27 @@ def seeded_keys(db, user, organization):
         )
         keys.append(key)
     return keys
+
+
+@pytest.fixture
+def tied_keys(db, user, organization):
+    """Three ``user``-type keys with fixed ids, created middle, high, low.
+
+    Neither the creation order nor its reverse is ascending by id, so a list
+    whose ties are not broken by id does not return ``TIED_KEY_IDS`` in order.
+    """
+    from accounts.models.user import OrgApiKey
+
+    for key_id in (TIED_KEY_IDS[1], TIED_KEY_IDS[2], TIED_KEY_IDS[0]):
+        OrgApiKey.objects.create(
+            id=key_id,
+            name=f"tied-{key_id.int}-key",
+            api_key=f"api-tied-{uuid.uuid4().hex[:8]}",
+            secret_key=f"secret-tied-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            type="user",
+            user=user,
+        )
 
 
 @pytest.fixture
@@ -430,20 +458,19 @@ class TestGetSecretKeysPagination:
 
     @pytest.mark.parametrize("sort_order", ["asc", "desc"])
     def test_tied_sort_values_have_stable_order_across_pages(
-        self, auth_client, seeded_keys, sort_order
+        self, auth_client, tied_keys, sort_order
     ):
         """Equal sort values use the key ID to determine the page boundary."""
-        expected_ids = sorted(str(key.id) for key in seeded_keys)
         actual_ids = []
         for page in range(2):
             response = auth_client.get(
-                f"{SECRET_KEYS_URL}?search=-key&sort_field=type"
+                f"{SECRET_KEYS_URL}?search=tied-&sort_field=type"
                 f"&sort_order={sort_order}&page_size=2&page_number={page}"
             )
             assert response.status_code == status.HTTP_200_OK
             actual_ids.extend(str(row["id"]) for row in _rows(response))
 
-        assert actual_ids == expected_ids
+        assert actual_ids == [str(key_id) for key_id in TIED_KEY_IDS]
 
     def test_empty_result_returns_zeroed_metadata(self, auth_client):
         """The short-circuit branch still reports the requested page settings."""
@@ -1170,3 +1197,150 @@ class TestSecretKeyExpiry:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+
+def _scoped_call(view, method, path, user, organization, data=None):
+    """Call ``view`` the way authentication leaves a request: with the
+    organization it resolved recorded on it, ``None`` included."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    factory = APIRequestFactory()
+    if data is None:
+        raw = getattr(factory, method)(path)
+    else:
+        raw = getattr(factory, method)(path, data, format="json")
+    raw.organization = organization
+    force_authenticate(raw, user=user)
+    return view(raw)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestKeysNeedTheRequestOrganization:
+    """Key routes act only on the organization the request was scoped to. A
+    request scoped to no organization is refused before any key is read,
+    created or changed."""
+
+    def _list(self, user, organization):
+        from accounts.views.keys import SecretKeyAPIViewSet
+
+        view = SecretKeyAPIViewSet.as_view({"get": "get_secret_keys"})
+        return _scoped_call(
+            view, "get", f"{SECRET_KEYS_URL}?search=scoped-key", user, organization
+        )
+
+    def test_list_reads_the_request_organization(self, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, organization)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "scoped-key" in str(response.data)
+
+    def test_list_without_an_organization_is_refused(self, user, organization):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, None)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert "scoped-key" not in str(response.data)
+
+    def test_organization_key_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import CanReadOrganizationKey, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+
+        response = _scoped_call(
+            GetKeysView.as_view(), "get", "/accounts/keys/", user, None
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert CanReadOrganizationKey.message in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_organization_key_handler_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from types import SimpleNamespace
+
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+        request = SimpleNamespace(organization=None, user=user, headers={})
+
+        response = GetKeysView().get(request)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_delete_without_an_organization_is_refused(
+        self, mocker, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, SecretKeyAPIViewSet
+
+        key = OrgApiKey.objects.create(
+            name="kept-key", organization=organization, type="user", user=user
+        )
+        revoke = mocker.patch("accounts.views.keys._publish_key_revocation")
+
+        response = _scoped_call(
+            SecretKeyAPIViewSet.as_view({"delete": "delete_secret_key"}),
+            "delete",
+            "/accounts/key/delete_secret_key/",
+            user,
+            None,
+            data={"key_id": str(key.id)},
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        revoke.assert_not_called()
+        key.refresh_from_db()
+        assert key.deleted is False
+
+
+@pytest.mark.django_db
+def test_get_secret_keys_clamps_oversized_page_size(auth_client, user, organization):
+    """An oversized page_size on get_secret_keys is clamped to API_MAX_PAGE_SIZE."""
+    from accounts.models.user import OrgApiKey
+    from common.utils.page_limits import API_MAX_PAGE_SIZE
+
+    total_seeded = API_MAX_PAGE_SIZE + 5
+    OrgApiKey.objects.bulk_create(
+        [
+            OrgApiKey(
+                name=f"cap-key-{i:03d}",
+                api_key=f"api-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="user",
+                user=user,
+            )
+            for i in range(total_seeded)
+        ]
+    )
+
+    response = auth_client.get(f"{SECRET_KEYS_URL}?page_size=5000")
+
+    assert response.status_code == status.HTTP_200_OK
+    metadata = _metadata(response)
+    assert metadata["page_size"] == API_MAX_PAGE_SIZE
+    assert metadata["total_rows"] == total_seeded
+    assert metadata["total_pages"] == 2
+    assert len(_rows(response)) == API_MAX_PAGE_SIZE

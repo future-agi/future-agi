@@ -1,9 +1,11 @@
 package guardrails
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -43,6 +45,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		pol := entry.policy
 		monitor := strings.EqualFold(pol.Mode, "monitor")
 		checks := make([]orgCheck, 0, len(entry.checks))
+		// The policy's checks that rewrite the request (pii-detection's mask,
+		// redact or hash), as configured, for writeKeyPolicyRewrites.
+		var rewriters []orgCheck
 		for _, c := range entry.checks {
 			if selectedCheckStage(rc, c.g) != stage {
 				continue
@@ -53,6 +58,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
 				continue
 			}
+			if !monitor && wireRewriter(c.g) {
+				rewriters = append(rewriters, c)
+			}
 			c = keyPolicyRouteCheck(rc, c)
 			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && parseAction(c.check.Action) == ActionBlock {
 				return p.refuseKeyPolicyRoute(rc, pol, c, unsupported)
@@ -60,6 +68,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if usesSelectedTextView(c.g) {
 				c.g = selectedTextCheck{Guardrail: c.g}
 			}
+			c.action = orgCheckAction(c.check, c.g)
 			checks = append(checks, c)
 		}
 		if len(checks) == 0 {
@@ -67,15 +76,30 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		ranChecks = true
 		input := selectedCheckInput(rc, stage == StagePost)
+		// An Enforce rewrite of a request passed through to the provider is
+		// written into the body sent (writeKeyPolicyRewrites). The policy's
+		// projection stays as the client sent it: it may hold text the body's
+		// chat view does not, so a later block reads the client's text.
+		writesWire := len(rewriters) > 0 && keyPolicyWritesWire(rc, stage)
+		inputFor := func(Guardrail) *CheckInput { return input }
+		failOpen := p.engine != nil && p.engine.FailOpen()
+		if cfg.FailOpen != nil {
+			failOpen = *cfg.FailOpen
+		}
 		var outcomes []*CheckResult
 		blockIdx := -1
 		sequential := strings.EqualFold(strings.TrimSpace(cfg.PipelineMode), "sequential")
 		if monitor {
 			outcomes = p.simulateKeyPolicy(ctx, checks, input, timeout, sequential)
 		} else if sequential {
-			outcomes, blockIdx = p.runOrgChecksSequential(ctx, checks, input, timeout, cfg.FailOpen)
+			outcomes, blockIdx = p.runOrgChecksSequential(ctx, checks, inputFor, timeout, failOpen)
 		} else {
-			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, input, timeout, cfg.FailOpen)
+			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, inputFor, timeout, failOpen)
+		}
+		if writesWire && blockIdx < 0 {
+			if c, err := p.writeKeyPolicyRewrites(ctx, rc, rewriters, input, timeout); err != nil {
+				return p.refuseKeyPolicyRewrite(rc, pol, c, err)
+			}
 		}
 		result := &PipelineResult{}
 		if blockIdx >= 0 {
@@ -111,9 +135,6 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
 		}
-		if i := unwrittenRemediation(rc, stage, input, checks, outcomes); i >= 0 {
-			return p.refuseUnwrittenRemediation(rc, pol, checks[i])
-		}
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
@@ -136,7 +157,7 @@ func selectedPolicyRevision(resolved *resolvedKeyPolicies) string {
 	}
 	body, err := json.Marshal(struct {
 		Policies     []*tenant.KeyGuardrailPolicy
-		FailOpen     bool
+		FailOpen     *bool
 		PipelineMode string
 		TimeoutMs    int
 	}{policies, resolved.config.FailOpen, resolved.config.PipelineMode, resolved.config.TimeoutMs})
@@ -177,6 +198,8 @@ func (p *GuardrailPlugin) addKeyPolicyMetadata(rc *models.RequestContext, result
 func metadataActionRank(action string) int {
 	switch action {
 	case "blocked":
+		return 4
+	case "redacted":
 		return 3
 	case "warned":
 		return 2
@@ -252,26 +275,26 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 	}
 	if sequential {
 		for i, c := range checks {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}
 		return outcomes
 	}
 	for i, c := range checks {
-		if mutatesInput(c.g) {
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) {
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}
 	}
 	// Read-only checks run concurrently, each on its own copy of the
-	// remediated snapshot (runOrgCheck clones before running).
+	// remediated snapshot (runOrgCheckForRule clones before running).
 	var wg sync.WaitGroup
 	for i, c := range checks {
-		if mutatesInput(c.g) {
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) {
 			continue
 		}
 		wg.Add(1)
 		go func(i int, c orgCheck) {
 			defer wg.Done()
-			outcomes[i] = p.runOrgCheck(ctx, c.g, owned, timeout, true)
+			outcomes[i] = p.runOrgCheckForRule(ctx, c, owned, timeout, true)
 		}(i, c)
 	}
 	wg.Wait()
@@ -280,26 +303,175 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
 
-// unwrittenRemediation finds an Enforce remediator that rewrote content on
-// /v1/responses, which forwards the client's own body, so it cannot apply.
-func unwrittenRemediation(rc *models.RequestContext, stage Stage, input *CheckInput, checks []orgCheck, outcomes []*CheckResult) int {
-	if stage != StagePre || !input.InspectionOnly || rc.EndpointType != "responses" {
-		return -1
-	}
-	for i, c := range checks {
-		if cr := outcomes[i]; mutatesInput(c.g) && cr != nil && cr.Err == nil && cr.InputRewritten {
-			return i
-		}
-	}
-	return -1
+// keyPolicyWritesWire says whether a key-policy rewrite of the request at
+// stage goes into the body the handler sends: the client's body is passed
+// through to the provider (rc.PassThrough with no rc.Request: /v1/responses,
+// native /v1/messages and GenAI, and the routes the handler sends from their
+// own type, such as embeddings, and native /v1/completions, whose chat
+// request (rc.Request) the provider never gets: it gets the prompt and suffix
+// it was built from), and the policy's checks read a projection of it, not
+// the request the provider gets.
+func keyPolicyWritesWire(rc *models.RequestContext, stage Stage) bool {
+	return stage == StagePre && rc.PassThrough != nil && (rc.Request == nil || rc.GuardrailInspectionOnly)
 }
 
-func (p *GuardrailPlugin) refuseUnwrittenRemediation(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck) pipeline.PluginResult {
-	check := *c.check
-	check.Action = "block" // recorded as blocked: nothing reached the provider
-	c.check = &check
-	return p.refuseKeyPolicyRoute(rc, pol, c, unsupportedRouteCheck{name: c.name, code: "input_guardrail_unsupported", stage: StagePre,
-		reason: "this route forwards the request body unchanged, so the key policy's remediation cannot apply; refused instead of sending unredacted content"})
+// wireRewriter says whether g is a check whose rewrite of the request
+// writeKeyPolicyRewrites applies to the body sent: one that rewrites the
+// messages it reads (pii-detection's mask, redact or hash), on a copy
+// committed only when it finishes (isolate).
+func wireRewriter(g Guardrail) bool {
+	return mutatesInput(g) && rewritesRequest(g)
+}
+
+// writeKeyPolicyRewrites runs an Enforce policy's checks that rewrite the
+// request (rewriters, as configured) on the request the handler passes
+// through, in the chat shape (rc.PassThrough), and writes their rewrite into
+// the body sent (ApplyChecks), as the organization's checks' rewrites are
+// written. The checks of the policy ran on its projection (input), which
+// they never change; this makes the rewrite reach the provider. Each runs on a
+// copy of the messages, committed only when it returns in time (isolate). It
+// returns the check and why when the rewrite cannot be applied: the body
+// cannot be read, a check did not finish, or the rewrite cannot be written.
+// The caller then refuses the request rather than send it unrewritten.
+func (p *GuardrailPlugin) writeKeyPolicyRewrites(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration) (orgCheck, error) {
+	req, reason := rc.PassThrough.ChatRequest(ctx)
+	if reason != "" {
+		return rewriters[0], errors.New(reason)
+	}
+	if req == nil {
+		// No body (models.PassThroughRequest): nothing to rewrite.
+		return orgCheck{}, nil
+	}
+	wire := &CheckInput{Request: req, Metadata: input.Metadata, CallerMetadataKeys: input.CallerMetadataKeys}
+	for _, c := range rewriters {
+		if _, unapplied := p.runRequestRewriter(ctx, c.g, wire, timeout, false); unapplied != "" {
+			return c, errors.New(unapplied)
+		}
+	}
+	if err := rc.PassThrough.ApplyChecks(); err != nil {
+		return rewriters[0], err
+	}
+	return p.unwrittenProjectionRewrite(ctx, rc, rewriters, input, timeout)
+}
+
+// unwrittenProjectionRewrite checks that what the rewriters change in the
+// policy's projection (input, which may read text the body's chat view does
+// not, such as a Responses MCP approval's reason) is no longer in the body
+// sent: they run again on a copy of the projection, and each run of text
+// they took out of it must be absent from the body. Otherwise the body
+// still holds content they rewrite and the request is refused. Without a
+// projection or a body to read, the body's chat view is all there is.
+func (p *GuardrailPlugin) unwrittenProjectionRewrite(ctx context.Context, rc *models.RequestContext, rewriters []orgCheck, input *CheckInput, timeout time.Duration) (orgCheck, error) {
+	withBody, ok := rc.PassThrough.(interface{ Body() []byte })
+	if !ok || input.Request == nil {
+		return orgCheck{}, nil
+	}
+	owned, err := cloneCheckInput(&CheckInput{Request: input.Request})
+	if err != nil || owned.Request == nil {
+		return rewriters[0], errors.New("the request's projection cannot be copied to confirm the rewrite")
+	}
+	before := append([]models.Message(nil), owned.Request.Messages...)
+	sent := withBody.Body()
+	for _, c := range rewriters {
+		if _, unapplied := p.runRequestRewriter(ctx, c.g, owned, timeout, false); unapplied != "" {
+			return c, errors.New(unapplied)
+		}
+		for i, m := range owned.Request.Messages {
+			if i >= len(before) {
+				break
+			}
+			if removedTextRemains(sent, messageTexts(before[i]), messageTexts(m)) {
+				return c, errors.New("part of the request this check rewrites is not read from the body the gateway passes through, so the rewrite cannot be written")
+			}
+		}
+		before = append(before[:0], owned.Request.Messages...)
+	}
+	return orgCheck{}, nil
+}
+
+// messageTexts is the texts of m a rewrite can change: its content's text
+// and each tool call's arguments.
+func messageTexts(m models.Message) []string {
+	var texts []string
+	if text, ok := ContentText(m.Content); ok {
+		texts = append(texts, text)
+	}
+	for _, call := range m.ToolCalls {
+		texts = append(texts, call.Function.Arguments)
+	}
+	return texts
+}
+
+// removedTextRemains says whether a run of words a rewrite took out of a text
+// (before, against after) is still in body, as written or JSON-escaped. Runs
+// shorter than five bytes are not looked for: they are too common to tell.
+func removedTextRemains(body []byte, before, after []string) bool {
+	for k := range before {
+		if k >= len(after) || before[k] == after[k] {
+			continue
+		}
+		kept := map[string]bool{}
+		for _, w := range strings.Fields(after[k]) {
+			kept[w] = true
+		}
+		var run []string
+		check := func() bool {
+			phrase := strings.Join(run, " ")
+			run = run[:0]
+			if len(phrase) < 5 {
+				return false
+			}
+			if bytes.Contains(body, []byte(phrase)) {
+				return true
+			}
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			if enc.Encode(phrase) == nil {
+				escaped := bytes.TrimSuffix(bytes.TrimSpace(buf.Bytes()), []byte(`"`))
+				escaped = bytes.TrimPrefix(escaped, []byte(`"`))
+				return bytes.Contains(body, escaped)
+			}
+			return false
+		}
+		for _, w := range strings.Fields(before[k]) {
+			if !kept[w] {
+				run = append(run, w)
+				continue
+			}
+			if check() {
+				return true
+			}
+		}
+		if check() {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseKeyPolicyRewrite refuses a request whose Enforce key-policy rewrite
+// (check c of pol) cannot be written into the body passed through to the
+// provider (err says why, never with request content): 403
+// remediation_unavailable, before the provider is called, rather than send
+// the client's body unrewritten.
+func (p *GuardrailPlugin) refuseKeyPolicyRewrite(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, err error) pipeline.PluginResult {
+	message := "remediation_unavailable: it rewrites the request, and the gateway cannot write the rewrite into the request it passes through to the provider: " + err.Error()
+	threshold := 0.0
+	if c.check != nil {
+		threshold = c.check.ConfidenceThreshold
+	}
+	result := &PipelineResult{Blocked: true}
+	result.Triggered = append(result.Triggered, TriggeredGuardrail{
+		Name: c.name, Score: 1, Threshold: threshold, Action: ActionBlock, Message: message,
+		PolicyID: pol.ID, PolicyName: pol.Name, PolicyScope: "key", Mode: "enforce", Outcome: "blocked",
+	})
+	storeGuardrailResults(rc, result)
+	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
+	rc.Metadata["guardrail_name"] = c.name
+	rc.Metadata["guardrail_action"] = "blocked"
+	return pipeline.ResultError(models.ErrGuardrailBlocked("remediation_unavailable", message))
 }
 
 // getKeyPolicyGuardrail resolves a key-policy check from that policy's own
@@ -338,7 +510,7 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if rc.Request != nil && !rc.GuardrailInspectionOnly {
+		if rc != nil && rc.Request != nil && !rc.GuardrailInspectionOnly {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
@@ -354,26 +526,35 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
-	action := parseAction(c.check.Action)
+	configuredAction := parseAction(c.check.Action)
+	action := configuredAction
 	if cr.FailureAdmitted {
 		action = ActionLog
 	} else if !monitor && remediatorFailureBlocks(c.g, cr) {
 		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
+	// On a pass-through route an Enforce rewrite reaches the provider
+	// (writeKeyPolicyRewrites), or the request is refused.
+	writesWire := wireRewriter(c.g) && keyPolicyWritesWire(rc, selectedCheckStage(rc, c.g))
+	if !monitor && writesWire && cr.InputRewritten && action != ActionBlock {
+		message, outcome = cr.Message, "redacted"
+	}
+	forwardedUnchanged := (rc.Request == nil || rc.GuardrailInspectionOnly) && !writesWire
 	wouldAction := ""
 	if monitor {
-		wouldAction = actionString(parseAction(c.check.Action))
+		wouldAction = actionString(configuredAction)
 		action = ActionLog
+		remediates := willMutateInput(c.g, configuredAction)
 		switch {
 		case cr.Err != nil:
 			outcome = "logged"
 		case wouldAction == "block":
 			outcome = "would_block"
-		case mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly):
+		case remediates && cr.InputRewritten && forwardedUnchanged:
 			// Even enforced, the gateway forwards the client's own body here.
 			outcome = "logged"
-		case mutatesInput(c.g) && cr.InputRewritten:
+		case remediates && cr.InputRewritten:
 			outcome = "would_redact"
 		case wouldAction == "warn":
 			outcome = "would_warn"
@@ -382,7 +563,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 		}
 		// A monitor check runs on a snapshot, so no client body was changed.
 		message = cr.Message
-		if outcome == "logged" && mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) {
+		if outcome == "logged" && remediates && cr.InputRewritten && forwardedUnchanged {
 			message += passThroughNote
 		}
 	}

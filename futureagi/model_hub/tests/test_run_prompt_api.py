@@ -43,7 +43,6 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 
-
 API_KEYS_URL = "/model-hub/api-keys/"
 
 
@@ -87,9 +86,14 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
+    client.set_workspace(workspace)
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
     return client
 
 
@@ -4168,35 +4172,49 @@ class TestColumnValuesAPIViewOrgIsolation:
             created_by=other_user,
         )
 
-        other_client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        other_client = WorkspaceAwareAPIClient()
         other_client.force_authenticate(user=other_user)
-        set_workspace_context(workspace=other_workspace, organization=other_org)
+        other_client.set_workspace(other_workspace)
 
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = other_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = other_client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            other_client.stop_workspace_injection()
         # Should be 404 (not found) instead of returning data
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_same_org_access_allowed(
-        self, auth_client, dataset, input_column, row, cell
+        self, user, workspace, dataset, input_column, row, cell
     ):
         """Users from the same org should access their datasets."""
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = auth_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
         assert response.status_code == status.HTTP_200_OK
 
 

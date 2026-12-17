@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from accounts.models import Organization
@@ -24,6 +26,7 @@ class HostedHarnessJob(BaseModel):
     class State(models.TextChoices):
         RECEIVED = "received", "Received"
         QUEUED = "queued", "Queued"
+        WAITING_FOR_CAPACITY = "waiting_for_capacity", "Waiting for capacity"
         ADMITTED = "admitted", "Admitted"
         PROVISIONING = "provisioning", "Provisioning"
         RUNNING = "running", "Running"
@@ -212,7 +215,18 @@ class HostedHarnessJob(BaseModel):
         max_digits=10, decimal_places=4, default=0, db_default=0
     )
     # Per-run credit limit at list rates; null means no limit.
-    max_credits = models.PositiveIntegerField(null=True, blank=True)
+    max_credits = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    credit_unit_migrated = models.BooleanField(
+        default=True,
+        db_default=False,
+        help_text="True once max_credits is stored in $1.00 dollar-credit units (OME-1975).",
+    )
     # First time the usage gate refused a call for this run's credit limit;
     # cleared when the limit is raised and the run continues.
     limit_reached_at = models.DateTimeField(null=True, blank=True)
@@ -314,6 +328,20 @@ class HostedHarnessAttempt(BaseModel):
     terminal_stage = models.CharField(max_length=16, null=True, blank=True)
     terminal_reason = models.CharField(max_length=32, null=True, blank=True)
     terminal_failure = models.JSONField(null=True, blank=True)
+    failure_attribution = models.CharField(
+        max_length=24,
+        choices=[
+            ("outside_scope", "Outside scope"),
+            ("user_actionable", "User actionable"),
+            ("platform_internal", "Platform internal"),
+        ],
+        null=True,
+        blank=True,
+    )
+    failure_signature = models.CharField(
+        max_length=16, null=True, blank=True, db_index=True
+    )
+    incident_ref = models.CharField(max_length=12, null=True, blank=True, unique=True)
     terminal_event_received = models.BooleanField(default=False)
     manifest_acked = models.BooleanField(default=False)
     provider_ref = models.CharField(max_length=255, null=True, blank=True)
@@ -644,12 +672,20 @@ class HostedHarnessSecret(BaseModel):
             )
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.encrypted_value and not self.encrypted_value.startswith("enc::"):
-            self.encrypted_value = encrypt_token(self.encrypted_value)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("encrypted_value",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(
+            self, ("encrypted_value",), super().save, args, kwargs
+        )
 
     def get_value(self) -> str:
         from agentcc.services.credential_manager import decrypt_token

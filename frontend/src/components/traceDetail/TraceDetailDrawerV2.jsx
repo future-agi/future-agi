@@ -15,7 +15,6 @@ import {
   Button,
   Chip,
   Collapse,
-  Drawer,
   Menu,
   MenuItem,
   Portal,
@@ -24,7 +23,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
@@ -1295,10 +1294,6 @@ const TraceDetailDrawerV2 = ({
     activeDrawerTab === "__new_imagine__" ||
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
-  const covered = useDrawerCovered(open);
-  const annotateCovered = useDrawerCovered(Boolean(annotateDrawerOpen), {
-    overlay: true,
-  });
 
   return (
     // A persistent drawer renders in place, not in a portal. Opened from
@@ -1306,12 +1301,11 @@ const TraceDetailDrawerV2 = ({
     // drawer's panel and be hidden with it when the drawer stack covers it.
     // A modal host can instead keep it inside its own focus/ARIA boundary.
     <Portal disablePortal={disablePortal}>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={open}
         onClose={onClose}
         variant="persistent"
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             width: isFullscreen || isPhone
@@ -1322,7 +1316,6 @@ const TraceDetailDrawerV2 = ({
             position: "fixed",
             right: `${falconOffsetPx}px`,
             borderRadius: 0,
-            bgcolor: "background.paper",
             display: "flex",
             flexDirection: "column",
             borderLeft: isFullscreen ? "none" : "1px solid",
@@ -1650,10 +1643,19 @@ const TraceDetailDrawerV2 = ({
         >
           {isError ? (
             <Box sx={{ p: 3, width: "100%" }}>
+              {(() => {
+                const statusCode = error?.statusCode;
+                const isRetryableError =
+                  !accessDenied &&
+                  statusCode !== 400 &&
+                  statusCode !== 401 &&
+                  statusCode !== 403 &&
+                  statusCode !== 404;
+                return (
               <Alert
                 severity="error"
                 action={
-                  !accessDenied && (
+                  isRetryableError && (
                     <Button
                       color="inherit"
                       size="small"
@@ -1666,16 +1668,18 @@ const TraceDetailDrawerV2 = ({
                 }
               >
                 <AlertTitle>Unable to load trace</AlertTitle>
-                {error?.statusCode === 401
+                {statusCode === 401
                   ? "Sign in again to view this trace."
-                  : error?.statusCode === 403
+                  : statusCode === 403
                     ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                    : error?.statusCode === 404
+                    : statusCode === 404
                       ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                      : error?.statusCode === 503
+                      : statusCode === 503
                         ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
                         : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
               </Alert>
+                );
+              })()}
             </Box>
           ) : isImagineActive ? (
             <ImagineTab
@@ -2009,18 +2013,16 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Annotate Drawer — new sidebar UI */}
-        <Drawer
-          anchor="right"
+        <SideDrawer
+          size="sm"
+          overlay
           open={Boolean(annotateDrawerOpen)}
           onClose={() => setAnnotateDrawerOpen(null)}
           variant="temporary"
-          sx={coveredDrawerSx(annotateCovered)}
           PaperProps={{
             sx: {
-              width: 480,
               height: "100vh",
               borderRadius: 0,
-              bgcolor: "background.paper",
             },
           }}
           ModalProps={{
@@ -2057,7 +2059,7 @@ const TraceDetailDrawerV2 = ({
             }}
             showHeader
           />
-        </Drawer>
+        </SideDrawer>
 
         {/* Add Label Drawer — opens from AnnotationSidebarContent "+ Add Label" */}
         <AddLabelDrawer
@@ -2132,7 +2134,7 @@ const TraceDetailDrawerV2 = ({
             </Button>
           }
         />
-      </Drawer>
+      </SideDrawer>
     </Portal>
   );
 };

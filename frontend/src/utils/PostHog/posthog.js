@@ -19,6 +19,13 @@ import {
 } from "src/utils/saml-telemetry-urls";
 import { withoutDocumentAddresses } from "src/utils/replay-link-events";
 import {
+  isEmbedFramePath,
+  LOCAL_SERVER_ORIGIN,
+  REDACTED_LOCAL_SERVER,
+  SHARE_TOKEN_RULE,
+} from "src/sections/omega/embed/telemetry/guard";
+import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
+import {
   analyticsUrl,
   MAX_DEPTH,
   nestedUrl,
@@ -78,9 +85,9 @@ const literalText = (text) => [...text].map(literalCharacter).join("");
 // there ends at the backslash.
 const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
 
-// The user id segment is kept; every other parameter segment of these pages
-// holds the one-time code.
-const KEPT_PATH_PARAMS = new Set([":uuid"]);
+// Every parameter segment of these pages (encoded user id and one-time code)
+// is replaced so multi-segment verification and invitation paths are
+// normalized consistently with analytics-url.js.
 const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
 // A shared link's code reads [shared-link]; the other pages' codes read
 // [one-time-code].
@@ -88,12 +95,10 @@ const codePlaceholder = (pattern) =>
   pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
 
 // One expression per page. Each separator and segment is captured, so the
-// replacement writes the link back with only its code segments replaced.
+// replacement writes the link back with every parameter segment replaced.
 const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   const segments = pattern.split("/").filter(Boolean);
-  const isCode = segments.map(
-    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
-  );
+  const isCode = segments.map((segment) => segment.startsWith(":"));
   const source = segments
     .map((segment) => {
       const value = segment.startsWith(":")
@@ -361,14 +366,33 @@ const redactPageParams = (text) => {
 // Stands in for a value that contains itself, which no event sent as JSON has.
 const CIRCULAR_PLACEHOLDER = "[circular]";
 
+// The Omega values the replacements above do not know, from the Omega
+// telemetry guard (sections/omega/embed/telemetry/guard.js): a public
+// receipt's share token (a Console remix link,
+// /dashboard/console/remix/<token>, and a sign-in returnTo= holding it) and
+// the address of a server on this computer (a local Studio or Console). The
+// Studio connect link's connect= and t= values are already one-time secret
+// parameters (analytics-url.js).
+const redactOmegaLinks = (text) =>
+  text
+    .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
+    .replace(LOCAL_SERVER_ORIGIN, (origin) =>
+      typeof window !== "undefined" &&
+      origin.toLowerCase() === window.location.origin.toLowerCase()
+        ? origin
+        : REDACTED_LOCAL_SERVER,
+    );
+
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
 const redactText = (text) =>
-  redactPageParams(
-    TOKEN_PAGE_LINKS.reduce(
-      (current, { link, replace }) => current.replace(link, replace),
-      text,
-    ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER),
+  redactOmegaLinks(
+    redactPageParams(
+      TOKEN_PAGE_LINKS.reduce(
+        (current, { link, replace }) => current.replace(link, replace),
+        text,
+      ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER),
+    ),
   );
 
 // Walks arrays and plain objects at any depth. `ancestors` holds the
@@ -439,14 +463,37 @@ export const keepSharedTokensOutOfStoredValues = () => {
   }
 };
 
+// The page an event was captured on, from its own properties.
+const eventPathname = (event) => {
+  const properties = event?.properties || {};
+  if (typeof properties.$pathname === "string") return properties.$pathname;
+  if (typeof properties.$current_url === "string") {
+    try {
+      return new URL(properties.$current_url).pathname;
+    } catch {
+      return "";
+    }
+  }
+  return typeof window === "undefined" ? "" : window.location.pathname;
+};
+
+// Pages that frame an Omega surface (Studio, the Console) are never
+// autocaptured: clicks, rage and dead clicks and copies there are dropped.
+const isFramePageAutocapture = (event) =>
+  POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
+  isEmbedFramePath(eventPathname(event));
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
+  if (isFramePageAutocapture(event)) return null;
   return withoutDocumentAddresses(withoutSharedTokens(event));
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
   if (isSessionReplayBlockedPath(pathname)) return true;
+  // Pages that frame an Omega surface are never replayed.
+  if (isEmbedFramePath(pathname)) return true;
   if (typeof href === "string" && href.length > 0) {
     if (
       typeof window !== "undefined" &&
@@ -473,8 +520,8 @@ export const syncPostHogReplay = (pathname) => {
 
   // Start and stop need not line up with the recorder script loading or with
   // pushState, so the masking in session_recording below is what keeps
-  // authentication pages out of replay. A URL blocklist only takes effect
-  // when it is set in the PostHog project's replay settings.
+  // replay-blocked pages and credential fields out of replay. A URL blocklist
+  // only takes effect when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -510,15 +557,20 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
+        // Never record network request/response bodies (e.g. one-time keys or
+        // provider credentials) in session replay.
+        recordBody: false,
         // maskReplayInput decides per input value as it is recorded: passwords
-        // everywhere and all values on pages replay must not show
-        // (authentication and shared pages) are masked; other values are
-        // recorded as before.
+        // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
+        // all values on replay-blocked pages (authentication, shared, and other
+        // mandatory blocked routes) are masked; other values are recorded as
+        // before.
         maskInputOptions: REPLAY_MASK_INPUT_TYPES,
         maskInputFn: maskReplayInput,
-        // Text inside authentication page roots, and inside toasts raised on
-        // pages replay must not show, is masked. This is the SDK default
-        // class, so a project-level text mask selector still applies.
+        // Text inside replay-masked roots (authentication pages, credential
+        // inputs, and toasts raised on pages replay must not show) is masked.
+        // This is the SDK default class, so a project-level text mask selector
+        // still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
         blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a

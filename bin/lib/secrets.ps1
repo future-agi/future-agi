@@ -62,11 +62,13 @@ function Get-ClickHouseRunningPassword {
 # A fresh install (no volumes of this project) gets its own secrets instead
 # of the defaults published in the compose files. An existing install keeps
 # every value it has: Postgres stores its password in its volume, and a new
-# SECRET_KEY or gateway key would sign everyone out. Three keys hold no state
+# SECRET_KEY or gateway key would sign everyone out. Four keys hold no state
 # and are filled on any install: without INTEGRATION_ENCRYPTION_KEY every
 # process starts with a random key of its own, the standalone install's Redis
 # keeps nothing across restarts (the distributed stack's Redis takes none),
-# and the gateway and the app read AGENTCC_WEBHOOK_SECRET afresh on every start.
+# and the gateway and the app read AGENTCC_WEBHOOK_SECRET, code-executor
+# and the app read CODE_EXECUTOR_API_TOKEN, and the collector reads
+# FI_COLLECTOR_ADMIN_TOKEN, afresh on every start.
 function Write-Secrets {
   param([bool]$Fresh, [bool]$Distributed, [string]$ProjectName)
   if ($Fresh) {
@@ -121,6 +123,14 @@ function Write-Secrets {
   if (Test-SecretUnset 'AGENTCC_WEBHOOK_SECRET') {
     Set-EnvValue 'AGENTCC_WEBHOOK_SECRET' (New-HexSecret 32)
     Ok "Generated AGENTCC_WEBHOOK_SECRET"
+  }
+  if (Test-SecretUnset 'CODE_EXECUTOR_API_TOKEN') {
+    Set-EnvValue 'CODE_EXECUTOR_API_TOKEN' (New-HexSecret 32)
+    Ok "Generated CODE_EXECUTOR_API_TOKEN"
+  }
+  if (Test-SecretUnset 'FI_COLLECTOR_ADMIN_TOKEN') {
+    Set-EnvValue 'FI_COLLECTOR_ADMIN_TOKEN' (New-HexSecret 32)
+    Ok "Generated FI_COLLECTOR_ADMIN_TOKEN"
   }
   if (-not $Distributed -and (Test-SecretUnset 'REDIS_PASSWORD')) {
     Set-EnvValue 'REDIS_PASSWORD' (New-HexSecret 32)

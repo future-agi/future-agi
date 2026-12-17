@@ -7,10 +7,18 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.choices import (
+    GraphVersionStatus,
+    NodeType,
+    PortDirection,
+)
 from agent_playground.models.graph import Graph
+from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.graph_version import GraphVersion
-from model_hub.models.develop_dataset import Cell, Dataset, Row
+from agent_playground.models.node import Node
+from agent_playground.models.port import Port
+from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
 # =============================================================================
 # Dataset retrieve
@@ -495,6 +503,85 @@ class TestDatasetUpdateCell:
 
 
 # =============================================================================
+# Dataset columns named after ports a graph may not describe
+# =============================================================================
+
+
+@pytest.mark.unit
+class TestDatasetReferenceScope:
+    """A column named after a port that mirrors a graph the graph may not use
+    is not shown."""
+
+    @pytest.fixture
+    def scoped_cells(
+        self,
+        graph_version,
+        dataset,
+        dynamic_node,
+        other_org_active_graph_version,
+        store_reference,
+    ):
+        """An exposed input on the graph's own node and one on a subgraph node
+        whose link may not be used, each with a column and a cell."""
+        hidden = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Hidden Link",
+            config={},
+        )
+        hidden.save(skip_validation=True)
+        hidden = store_reference(hidden, other_org_active_graph_version)
+        row = Row.no_workspace_objects.create(dataset=dataset, order=1)
+        cells = {}
+        for node, name in ((dynamic_node, "own_input"), (hidden, "other_question")):
+            Port.no_workspace_objects.create(
+                node=node,
+                key="custom",
+                display_name=name,
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+            column = Column.no_workspace_objects.create(
+                name=name, data_type="text", dataset=dataset, source="run_prompt"
+            )
+            cells[name] = Cell.no_workspace_objects.create(
+                dataset=dataset, column=column, row=row, value=f"{name} value"
+            )
+        return cells
+
+    def test_retrieve_leaves_out_mirrored_columns(
+        self, authenticated_client, graph, graph_dataset, scoped_cells
+    ):
+        url = reverse("graph-dataset-detail", kwargs={"graph_id": graph.id})
+
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert [c["name"] for c in result["columns"]] == ["own_input"]
+        [row] = result["rows"]
+        assert [c["value"] for c in row["cells"]] == ["own_input value"]
+        assert "other_question" not in response.content.decode()
+
+    def test_update_cell_leaves_out_mirrored_column_name(
+        self, authenticated_client, graph, graph_dataset, scoped_cells
+    ):
+        names = {}
+        for name, cell in scoped_cells.items():
+            url = reverse(
+                "graph-dataset-cell-update",
+                kwargs={"graph_id": graph.id, "cell_id": cell.id},
+            )
+            response = authenticated_client.put(
+                url, data={"value": "updated"}, format="json"
+            )
+            assert response.status_code == status.HTTP_200_OK
+            names[name] = response.data["result"]["column_name"]
+
+        assert names == {"own_input": "own_input", "other_question": None}
+
+
+# =============================================================================
 # Dataset execute
 # =============================================================================
 
@@ -586,6 +673,124 @@ class TestDatasetExecute:
             response = authenticated_client.post(url, data={}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_unusable_link_answers_with_the_fixed_message_only(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        other_org_active_graph_version,
+        hold_unusable_link,
+    ):
+        """No run starts while the active version holds a link that may not
+        be used, at any depth. The answer is the fixed message only, and the
+        same whether the linked version belongs to another organization or
+        it or its graph is gone."""
+        url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+        start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+        cases = ("other-org", "nested-other-org", "deleted-version", "deleted-graph")
+        bodies = {}
+
+        with patch(start_path) as start:
+            for case in cases:
+                links = Node.no_workspace_objects.filter(
+                    graph_version=active_graph_version
+                )
+                links.update(deleted=True)
+                hold_unusable_link(active_graph_version, case)
+                response = authenticated_client.post(url, data={}, format="json")
+                assert response.status_code == status.HTTP_400_BAD_REQUEST
+                bodies[case] = response.json()
+
+        body = bodies["other-org"]
+        assert body["message"] == REFERENCE_NOT_FOUND_MESSAGE
+        assert body["result"] == REFERENCE_NOT_FOUND_MESSAGE
+        assert all(other == body for other in bodies.values())
+        text = str(bodies)
+        assert other_org_active_graph_version.graph.name not in text
+        assert str(other_org_active_graph_version.id) not in text
+        start.assert_not_called()
+        runs = GraphExecution.all_objects.filter(graph_version=active_graph_version)
+        assert not runs.exists()
+
+    def test_usable_links_still_start_a_run(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        active_referenced_graph_version,
+        store_reference,
+    ):
+        """A version whose links may all be used still starts its run."""
+        node = Node(
+            graph_version=active_graph_version, type=NodeType.SUBGRAPH, name="Linked"
+        )
+        node.save(skip_validation=True)
+        store_reference(node, active_referenced_graph_version)
+        start_path = "tfc.temporal.agent_playground.client.start_workflow_sync"
+
+        with patch(start_path) as start:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        [execution_id] = response.data["result"]["execution_ids"]
+        start.assert_called_once()
+        run = GraphExecution.no_workspace_objects.get(id=execution_id)
+        assert run.graph_version_id == active_graph_version.id
+
+    @pytest.mark.parametrize("in_flight", [False, True])
+    def test_execute_maps_dispatch_deletion_consistently(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+        monkeypatch,
+        in_flight,
+    ):
+        """404 consistently when the graph is deleted before or during Temporal dispatch."""
+        from django.db import transaction
+
+        from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
+        from tfc.temporal.agent_playground import client as execution_client
+
+        running = set()
+        create_execution = execution_client._create_graph_execution
+
+        def delete_graph():
+            with transaction.atomic():
+                cascade_soft_delete_graph(graph)
+
+        def admit(**kwargs):
+            execution_id = create_execution(**kwargs)
+            if not in_flight:
+                delete_graph()
+            return execution_id
+
+        def start(*, workflow_input, **kwargs):
+            if in_flight:
+                delete_graph()
+            running.add(workflow_input.graph_execution_id)
+
+        def cancel(execution_id):
+            running.discard(execution_id)
+            return True
+
+        monkeypatch.setattr(execution_client, "_create_graph_execution", admit)
+        monkeypatch.setattr(execution_client, "start_workflow_sync", start)
+        monkeypatch.setattr(execution_client, "cancel_graph_execution", cancel)
+        monkeypatch.setattr(
+            "agent_playground.utils.cascade_delete.cancel_graph_execution", cancel
+        )
+
+        url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+        response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not running
 
     def test_bad_request_empty_row_ids_does_not_dispatch(
         self,

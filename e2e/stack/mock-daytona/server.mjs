@@ -22,6 +22,10 @@ const SCAN = {
     name: 'support_agent',
     subfolder: '',
     entry: 'main.py',
+    entry_options: [
+      { path: 'main.py', reason: 'picked' },
+      { path: 'server.py', reason: 'start_command' },
+    ],
     framework: { name: 'langgraph', version: null, label: null },
     confidence: 'high',
     evidence: ['main.py'],
@@ -72,6 +76,36 @@ const uploads = new Map();
 // pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
 // parity check relies on.
 const bundleSandboxes = new Set();
+// A reading sandbox's model material (agent_reading_sandbox.py SIMULATOR_SECRETS_PATH): the
+// platform's model endpoint and the run's token. Kept in memory for the reading session's
+// one model call below, never journaled or served.
+const SIMULATOR_FILE = '/run/futureagi/simulator-secrets.json';
+const modelGrants = new Map();
+// Each reading sandbox's model call, by sandbox: its labels, the kind of key it was handed,
+// the HTTP status and the start of the reply (GET /model-calls, loopback only).
+const modelCalls = [];
+// The backend as the compose network reaches it; the material names the public base URL.
+const PLATFORM_URL = process.env.PLATFORM_URL || '';
+const MODEL_PROBE = 'e2e reading sandbox model probe';
+
+// One Anthropic Messages call on the run's token, as the reading harness makes. Never throws.
+async function callModel(grant) {
+  const result = { status: null, reply: '' };
+  try {
+    const endpoint = new URL(grant.url).pathname.replace(/\/$/, '');
+    const response = await fetch(`${PLATFORM_URL}${endpoint}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${grant.token}`, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: grant.model, max_tokens: 16, messages: [{ role: 'user', content: MODEL_PROBE }] }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    result.status = response.status;
+    result.reply = (await response.text()).slice(0, 400);
+  } catch (error) {
+    result.error = error?.name || 'error';
+  }
+  return result;
+}
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -179,16 +213,38 @@ function benchmarkOutput(action) {
   });
 }
 
+function lookupFile(sandboxId, path) {
+  const files = sandboxes.get(sandboxId)?.files;
+  const kept = uploads.get(`${sandboxId}:${path}`);
+  return files?.get(path)
+    ?? (kept === undefined ? undefined : Buffer.from(kept))
+    ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+}
+
+function unquoteShellWord(word) {
+  if (!word.startsWith("'")) return word;
+  return word.slice(1, -1).replace(/'"'"'/g, "'");
+}
+
+function cappedFileHeadResponse(sandboxId, command) {
+  if (typeof command !== 'string' || !command.includes('echo futureagi-path-absent; exit 1;;')) return null;
+  const match = command.match(/head -c (\d+) ('(?:[^']|'"'"')*'|[^\s>]+) >"\$t"/);
+  if (!match) return null;
+  const cutLimit = Number(match[1]);
+  const path = unquoteShellWord(match[2]);
+  const content = lookupFile(sandboxId, path);
+  if (content === undefined) return { exitCode: 1, result: 'futureagi-path-absent\n' };
+  const cut = content.subarray(0, cutLimit);
+  return { exitCode: 0, result: `${cut.length}\n${cut.toString('base64')}\n` };
+}
+
 // Bytes, not strings: the benchmark fixture output is a binary archive.
 function multipart(sandboxId, paths) {
-  const files = sandboxes.get(sandboxId)?.files;
   const boundary = `e2e-${randomUUID()}`;
   const parts = [];
   for (const path of paths) {
     // The benchmark fixture's own files, then a kept command id, then the reading files.
-    const kept = uploads.get(`${sandboxId}:${path}`);
-    const content = files?.get(path) ?? (kept === undefined ? undefined : Buffer.from(kept))
-      ?? (Object.hasOwn(FILES, path) ? Buffer.from(JSON.stringify(FILES[path])) : undefined);
+    const content = lookupFile(sandboxId, path);
     const type = content === undefined ? 'error' : 'file';
     const mime = content === undefined ? 'application/json' : 'application/octet-stream';
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${type}"; filename="${path}"\r\n`
@@ -208,6 +264,14 @@ const server = http.createServer(async (req, res) => {
   // Published only on loopback by docker-compose.e2e.yml.
   if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
+  if (path === '/model-calls' && req.method === 'GET') return reply(res, 200, { modelCalls });
+  // The same call again on a reading sandbox's token, e.g. after its run ended.
+  if (path === '/model-calls/replay' && req.method === 'POST') {
+    const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
+    const grant = modelGrants.get(sandboxId);
+    if (!grant) return reply(res, 404, { message: 'no model call for that sandbox' });
+    return reply(res, 200, await callModel(grant));
+  }
 
   if (path === '/api/sandbox' && req.method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
@@ -258,6 +322,17 @@ const server = http.createServer(async (req, res) => {
         record(body);
         const cmdId = randomUUID();
         const isReading = sessionId === READING_SESSION;
+        // The reading harness reaches its model on the run's token; make one such call
+        // before the command reports done, while the run (and so the token) is live.
+        const grant = isReading && PLATFORM_URL ? modelGrants.get(sandboxId) : undefined;
+        if (grant && !grant.called) {
+          grant.called = true;
+          modelCalls.push({
+            sandboxId, labels: box?.labels ?? {},
+            keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
+            ...(await callModel(grant)),
+          });
+        }
         sessions.get(key).push(
           isReading
             ? { id: cmdId, command: body.command, exitCode: 0 }
@@ -303,6 +378,15 @@ const server = http.createServer(async (req, res) => {
           if (index !== undefined && value === COMMAND_ID_FILE) {
             uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
           }
+          if (index !== undefined && value === SIMULATOR_FILE) {
+            try {
+              const material = JSON.parse(await form.get(`files[${index}].file`).text());
+              modelGrants.set(sandboxId, {
+                url: String(material.AGENTCC_BASE_URL ?? ''), token: String(material.AGENTCC_API_KEY ?? ''),
+                model: String(material.ALK_HARNESS_MODEL ?? ''),
+              });
+            } catch { /* not the model material */ }
+          }
           if (index !== undefined && value === '/work/job.json') {
             try {
               if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
@@ -317,6 +401,8 @@ const server = http.createServer(async (req, res) => {
     if (route === '/process/execute' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)).toString());
       record(body);
+      const fileHead = cappedFileHeadResponse(sandboxId, body.command);
+      if (fileHead !== null) return reply(res, 200, fileHead);
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {

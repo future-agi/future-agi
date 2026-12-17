@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { backdateToExistingCustomer } from '../../lib/existing-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { test as signInTest, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { test as signInTest, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { UserInfo } from '../../lib/provisioning';
 import { seedAgentTypeLists, type SimulateListRow } from '../../lib/simulate-seed';
 import { exactPath } from '../../lib/url';
@@ -20,12 +20,12 @@ const SIMULATE = '/dashboard/simulate';
 
 // The Simulate menu of an org created before the cutoff, in order
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const SIMULATE_MENU = ['Environment', 'Epochs', 'Scenarios', 'Run Simulation'];
+const SIMULATE_MENU = ['Environments', 'Epochs', 'RL training', 'Scenarios', 'Run Simulation'];
 
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
   { item: 'Scenarios', path: `${SIMULATE}/scenarios`, title: 'Scenarios', list: '/simulate/scenarios/', key: 'scenario' },
-  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Tests | Dashboard', list: '/simulate/run-tests/', key: 'run' },
+  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Simulation | Future AGI', list: '/simulate/run-tests/', key: 'run' },
 ] as const;
 
 async function checkAgentTypeFilters(
@@ -125,7 +125,7 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
                       + 'only the chat row for agent_type=text, and both when agent_type is absent',
                     'the finished voice executions have 14 and 15 connected calls, each with 14 completions and one failing call',
                     'the analysis read for the eligible execution reports no analysis yet'],
-    browserChecks: ['the Simulate menu is exactly Environment, Epochs, Scenarios, Run Simulation',
+    browserChecks: ['the Simulate menu is exactly Environment, Epochs, RL training, Scenarios, Run Simulation',
                     'each of those two items opens its page by URL and title, never /404',
                     'on both lists Voice shows only the voice name, Chat only the chat name, and All agent types both names',
                     'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly '
@@ -153,7 +153,7 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
 
   const menu = page.locator('nav a[href^="/dashboard/simulate/"]');
   await test.step('ui: the Simulate menu lists every Simulate page', async () => {
-    await menu.filter({ hasText: 'Environment' }).click({ timeout: UI_READY });
+    await menu.filter({ hasText: 'Environments' }).click({ timeout: UI_READY });
     await expect(menu).toHaveText(SIMULATE_MENU, { timeout: UI_READY });
   }, { timeout: UI_READY });
 

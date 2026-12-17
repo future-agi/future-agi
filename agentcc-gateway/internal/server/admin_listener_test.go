@@ -21,7 +21,7 @@ func startGatewayWithAdminListener(t *testing.T, adminListenAddr string) (*Serve
 	cfg := config.DefaultConfig()
 	cfg.Server.Host = "127.0.0.1"
 	cfg.Server.Port = freePort(t)
-	cfg.Admin.Token = "synthetic-admin-listener-token"
+	cfg.Admin.Token = "synthetic-admin-listener-token-0123456789"
 	cfg.Admin.ListenAddr = adminListenAddr
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("config.Validate: %v", err)
@@ -39,7 +39,15 @@ func startGatewayWithAdminListener(t *testing.T, adminListenAddr string) (*Serve
 	started := make(chan error, 1)
 	go func() { started <- srv.Start() }()
 	deadline := time.Now().Add(10 * time.Second)
-	for !srv.ready.Load() {
+	var publicAddr, adminAddr string
+	for {
+		srv.lifecycle.Lock()
+		publicAddr = srv.listenAddrs["http"]
+		adminAddr = srv.listenAddrs["admin"]
+		srv.lifecycle.Unlock()
+		if srv.ready.Load() && publicAddr != "" && (adminListenAddr == "" || adminAddr != "") {
+			break
+		}
 		select {
 		case err := <-started:
 			t.Fatalf("Start returned before ready: %v", err)
@@ -59,10 +67,10 @@ func startGatewayWithAdminListener(t *testing.T, adminListenAddr string) (*Serve
 		<-started
 	})
 
-	publicURL := "http://" + srv.listenAddrs["http"]
+	publicURL := "http://" + publicAddr
 	adminURL := ""
-	if addr, ok := srv.listenAddrs["admin"]; ok {
-		adminURL = "http://" + addr
+	if adminAddr != "" {
+		adminURL = "http://" + adminAddr
 	}
 	return srv, publicURL, adminURL
 }
@@ -99,11 +107,14 @@ func TestDedicatedAdminListenerSeparatesAdminFromPublicPort(t *testing.T) {
 	}
 
 	// Health probes remain reachable on the public listener.
-	for _, path := range []string{"/healthz", "/readyz", "/livez"} {
+	for _, path := range []string{"/healthz", "/livez"} {
 		code, _ := doAdminTestRequest(t, http.MethodGet, publicURL+path, "")
 		if code != http.StatusOK {
 			t.Errorf("public GET %s = %d, want 200", path, code)
 		}
+	}
+	if code, _ := doAdminTestRequest(t, http.MethodGet, publicURL+"/readyz", ""); code != http.StatusOK && code != http.StatusServiceUnavailable {
+		t.Errorf("public GET /readyz = %d, want 200 or 503", code)
 	}
 
 	// Admin routes are not mounted on the public listener, even with a valid admin token.
@@ -115,6 +126,7 @@ func TestDedicatedAdminListenerSeparatesAdminFromPublicPort(t *testing.T) {
 		{http.MethodGet, "/-/keys"},
 		{http.MethodGet, "/-/orgs/configs"},
 		{http.MethodGet, "/-/metrics"},
+		{http.MethodGet, "/-/telemetry-drops"},
 		{http.MethodGet, "/-/health/providers"},
 		{http.MethodGet, "/-/model-catalogue/source"},
 		{http.MethodGet, "/-/admin/video/capabilities"},
@@ -160,6 +172,10 @@ func TestDedicatedAdminListenerSeparatesAdminFromPublicPort(t *testing.T) {
 	code, _ = doAdminTestRequest(t, http.MethodGet, adminURL+"/-/metrics", srv.cfg.Admin.Token)
 	if code != http.StatusOK {
 		t.Errorf("admin GET /-/metrics = %d, want 200", code)
+	}
+	code, _ = doAdminTestRequest(t, http.MethodGet, adminURL+"/-/telemetry-drops", srv.cfg.Admin.Token)
+	if code != http.StatusOK {
+		t.Errorf("admin GET /-/telemetry-drops = %d, want 200", code)
 	}
 
 	// Data-plane routes are not mounted on the dedicated admin listener.

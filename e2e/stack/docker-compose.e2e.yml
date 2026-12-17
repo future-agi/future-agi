@@ -1,6 +1,19 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  # The E2E stack pulls docker-compose.distributed.yml's Docker Hub images
+  # through Google's Docker Hub mirror (mirror.gcr.io: same tags and digests,
+  # no registry login). These stanzas and the mirror.gcr.io image: lines below
+  # only change the registry; docker-compose.distributed.yml keeps Docker Hub.
+  property-catalog-clickhouse-bootstrap:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
+  property-catalog-kafka-volume-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
+  property-catalog-runtime-volume-init:
+    image: mirror.gcr.io/library/alpine:3.21
+  property-catalog-topic-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
   postgres:
+    image: mirror.gcr.io/library/postgres:16
     # Preserves docker-compose.distributed.yml's CDC/connection settings and
     # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
     # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
@@ -10,17 +23,49 @@ services:
       -c max_wal_senders=25
       -c max_replication_slots=25
       -c max_connections=300
+      -c shared_buffers=256MB
+      -c maintenance_work_mem=128MB
+      -c work_mem=16MB
       -c fsync=off
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  redis:
+    image: mirror.gcr.io/library/redis:7-alpine
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   clickhouse:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
       - ./e2e/stack/clickhouse-metric-log.xml:/etc/clickhouse-server/config.d/e2e-metric-log.xml:ro
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  property-catalog-kafka:
+    image: mirror.gcr.io/apache/kafka:4.1.0
+    healthcheck:
+      start_interval: 1s
   temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
+    # Distributed does not publish Temporal on the host; the E2E suite connects
+    # to TEMPORAL_PORT directly for workflow/schedule assertions.
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
     environment:
@@ -28,8 +73,23 @@ services:
       SQL_MAX_IDLE_CONNS: "2"
       SQL_VIS_MAX_CONNS: "2"
       SQL_VIS_MAX_IDLE_CONNS: "1"
+    healthcheck:
+      interval: 5s
+      start_interval: 1s
+  peerdb-catalog:
+    image: mirror.gcr.io/library/postgres:16-alpine
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+  peerdb-minio:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     healthcheck:
       test:
         [
@@ -43,6 +103,8 @@ services:
           "--address",
           "peerdb-temporal:7233",
         ]
+      interval: 5s
+      start_interval: 1s
   backend:
     # Here the executor is on link-public instead of the base file's executor
     # network; !override keeps each caller's membership exact (managed-mock
@@ -60,7 +122,7 @@ services:
       interval: 2s
       timeout: 10s
       start_period: 600s
-      start_interval: 2s
+      start_interval: 1s
       retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
@@ -80,13 +142,20 @@ services:
       FI_HOST_UPDATE_STATUS_SLOT: "0123456789abcdef0123456789abcdef"
       REQUESTS_CA_BUNDLE: /run/google-fixture-tls/ca.pem
       BASE_URL: http://localhost:8100
+      # DATA-E2E-007 serves the UI on app.localhost, a non-local origin for AG Grid;
+      # trust it so sign-in keeps its refresh cookie (accounts/middleware/refresh_cookie.py).
+      EXTRA_CSRF_ORIGINS: http://app.localhost:${FRONTEND_PORT:-3100}
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       # Request logs reach Django over this shared secret; without it the
       # webhook rejects every batch the gateway sends.
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      # The admin flows sign staff in with a password only.
+      ADMIN_ENABLED: "true"
+      ADMIN_REQUIRE_2FA: "false"
       # Saved tags (041) are off by default; the saved-tags-collector flow needs them.
       FI_SAVED_TAGS_ENABLED: "true"
       E2E_SKILLS_FIXTURES: "1"
@@ -112,6 +181,14 @@ services:
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      HOSTED_SANDBOX_PROVIDER: daytona
+      DAYTONA_API_URL: http://mock-daytona:8080/api
+      DAYTONA_API_KEY: e2e-mock
+      DAYTONA_TARGET: e2e
+      DAYTONA_USE_DEPRECATED_POLLING: "true"
+      ALK_DAYTONA_SNAPSHOT: e2e-mock
+      AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
@@ -129,8 +206,8 @@ services:
       FAST_STARTUP: "true"
       GRANIAN_RELOAD: "false"
       ENABLE_GRPC: "false"
-      GRANIAN_WORKERS: "2"
-      GRANIAN_THREADS: "2"
+      GRANIAN_WORKERS: ${E2E_GRANIAN_WORKERS:-2}
+      GRANIAN_THREADS: ${E2E_GRANIAN_THREADS:-2}
       CH_POOL_SIZE: "16"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
@@ -163,9 +240,22 @@ services:
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
+      TEMPORAL_WORKER_RELOAD: "false"
+    # Stagger Temporal workers behind backend readiness so Granian does not
+    # compete with 4 cold Django worker imports on 4-vCPU runners.
     depends_on:
+      backend:
+        condition: service_healthy
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 1s
+      retries: 3
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
@@ -208,13 +298,18 @@ services:
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       # Metric calculation and snapshot activities run on exact_aggregation.
       METRICS_ENABLED: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   worker-trace-ingestion:
     networks: !override [default, link-public]
     environment:
@@ -230,6 +325,9 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      # Readings, scans and the scenario writer run on this queue; their sandbox reaches
+      # models through the platform's endpoint, so it needs the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
   worker-reading:
     extends:
       file: ./docker-compose.distributed.yml
@@ -243,10 +341,16 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      # The reading sandbox's model endpoint is under the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # The run token's one model: one the e2e gateway serves (gateway.e2e.yaml, on mock-llm).
+      ALK_HARNESS_MODEL: gpt-4o
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
@@ -258,12 +362,21 @@ services:
       DAYTONA_USE_DEPRECATED_POLLING: "true"
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
+      backend:
+        condition: service_healthy
       mock-daytona:
         condition: service_started
+    healthcheck: *worker-health
   mock-daytona:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
+    environment:
+      # A reading session makes one model call on its run's token, at the backend as the
+      # compose network reaches it (the token's material names the public base URL).
+      PLATFORM_URL: http://backend
     volumes:
       - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
     ports:
@@ -277,11 +390,16 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      TEMPORAL_WORKER_RELOAD: "false"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
+      backend:
+        condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+    healthcheck: *worker-health
   sql-workbench-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
     entrypoint: ["python", "/app/backend/bootstrap_sql.py"]
@@ -323,6 +441,7 @@ services:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
   agentcc-gateway:
     environment:
+      AGENTCC_ADMIN_LISTEN_ADDR: ""
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:
@@ -334,7 +453,7 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -342,15 +461,16 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Compose resolves paths in an override file against the project
       # directory (the first -f file's dir = repo root), not this file's dir.
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/mock-slack/server.mjs:/srv/server.mjs:ro
@@ -364,6 +484,7 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
       FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
       FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
@@ -400,7 +521,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -424,7 +545,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -468,6 +589,13 @@ services:
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
 
 networks:
   link-public:

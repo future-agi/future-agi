@@ -1,3 +1,7 @@
+import {
+  GENERIC_PROVIDER_LOGO,
+  localProviderLogo,
+} from "src/utils/localProviderLogo";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Box, Typography, useTheme } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -15,14 +19,15 @@ import { ShowComponent } from "src/components/show";
 import APIKeyReadOnlyView from "src/components/custom-model-dropdown/APIKeyReadOnlyView";
 import Actions from "./Actions";
 import { LOGO_WITH_BLACK_BACKGROUND } from "src/components/custom-model-dropdown/common";
+import ProviderConfigurationNotice from "src/components/custom-model-dropdown/ProviderConfigurationNotice";
 import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
 
-// Providers without a hosted logo (e.g. TypeSafe) show their initial
-// instead of a broken image.
-const ProviderLogo = ({ data }) =>
-  data?.logoUrl ? (
+// Only bundled provider artwork is eligible; unknown identities show an initial.
+const ProviderLogo = ({ data }) => {
+  const logo = localProviderLogo(data);
+  return logo !== GENERIC_PROVIDER_LOGO ? (
     <Image
-      src={data.logoUrl}
+      src={logo}
       alt={data?.display_name}
       width={25}
       height={25}
@@ -50,23 +55,52 @@ const ProviderLogo = ({ data }) =>
       {(data?.display_name || data?.provider || "?").charAt(0).toUpperCase()}
     </Box>
   );
+};
 
 ProviderLogo.propTypes = {
   data: PropTypes.object,
 };
 
+const extractApiKeySaveError = (error) => {
+  const payload = error?.response?.data;
+  if (typeof payload === "string" && payload.trim()) {
+    return payload.trim();
+  }
+  const candidate =
+    payload?.result ?? payload?.message ?? payload?.error ?? payload?.detail;
+  if (typeof candidate === "string" && candidate.trim()) {
+    return candidate.trim();
+  }
+  if (typeof candidate?.message === "string" && candidate.message.trim()) {
+    return candidate.message.trim();
+  }
+  if (typeof error?.message === "string" && error.message.trim()) {
+    return error.message.trim();
+  }
+  return "Failed to validate API key. Please check your key and try again.";
+};
+
 const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const theme = useTheme();
+  // The server's sentence when it marks the stored key as not valid: shown
+  // under the provider's name instead of the saved check.
+  const configurationError = data?.configurationError;
   const hasClearedOnceRef = useRef(false);
   const focusTimeoutRef = useRef(null);
   const queryClient = useQueryClient();
   const [openModal, setOpenModal] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState(
+    data?.verification_status || null,
+  );
+  const isNotVerified =
+    (verificationStatus ?? data?.verification_status) === "not_verified";
   const [editMode, setEditMode] = useState(false);
   const {
     control,
     reset,
     watch,
     clearErrors,
+    setError,
     handleSubmit,
     setValue,
     formState: { isDirty },
@@ -124,35 +158,69 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
     hasClearedOnceRef.current = false;
   }, [data, reset]);
 
+  const handleSaveError = (error) => {
+    const message = extractApiKeySaveError(error);
+    setError("key", { type: "server", message });
+    enqueueSnackbar(message, { variant: "error" });
+  };
+
   const { mutate: createApiKey, isPending } = useMutation({
     mutationFn: (d) => axios.post(endpoints.develop.apiKey.create, d),
-    onSuccess: () => {
-      enqueueSnackbar("API Key created successfully", { variant: "success" });
+    onSuccess: (res) => {
+      const nextStatus =
+        res?.data?.result?.verification_status ??
+        res?.data?.verification_status ??
+        null;
+      if (nextStatus) {
+        setVerificationStatus(nextStatus);
+      }
+      enqueueSnackbar(
+        nextStatus === "not_verified"
+          ? "API Key saved (Not verified)"
+          : "API Key created successfully",
+        { variant: nextStatus === "not_verified" ? "warning" : "success" },
+      );
 
       queryClient.invalidateQueries({
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       setEditMode(false);
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
     },
+    onError: handleSaveError,
   });
 
   const { mutate: updateApiKey, isPending: isUpdatingApiKey } = useMutation({
     mutationFn: (d) => axios.post(endpoints.develop.apiKey.update, d),
-    onSuccess: () => {
-      enqueueSnackbar("API Key updated successfully", { variant: "success" });
+    onSuccess: (res) => {
+      const nextStatus =
+        res?.data?.result?.verification_status ??
+        res?.data?.verification_status ??
+        null;
+      if (nextStatus) {
+        setVerificationStatus(nextStatus);
+      }
+      enqueueSnackbar(
+        nextStatus === "not_verified"
+          ? "API Key updated (Not verified)"
+          : "API Key updated successfully",
+        { variant: nextStatus === "not_verified" ? "warning" : "success" },
+      );
       queryClient.invalidateQueries({
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
+      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
       setEditMode(false);
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
     },
+    onError: handleSaveError,
   });
   const handleFormSubmit = async (formData) => {
     // trackEvent(Events.saveApiClicked, {
@@ -325,19 +393,32 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                 {data?.display_name}
               </Typography>
             </Box>
-            <ShowComponent condition={data?.hasKey}>
-              <Icon
-                icon="gg-check-o"
-                width={16}
-                height={16}
-                style={{
-                  color: theme.palette.status.success.fg,
-                  marginRight: "2px",
-                  marginLeft: "0px",
-                }}
-              />
+            <ShowComponent condition={data?.hasKey && !configurationError}>
+              {isNotVerified ? (
+                <Typography
+                  variant="caption"
+                  color="warning.main"
+                  data-testid="key-not-verified-badge"
+                >
+                  Not verified
+                </Typography>
+              ) : (
+                <Icon
+                  icon="gg-check-o"
+                  width={16}
+                  height={16}
+                  data-testid="key-verified-check"
+                  style={{
+                    color: theme.palette.status.success.fg,
+                    marginRight: "2px",
+                    marginLeft: "0px",
+                  }}
+                />
+              )}
             </ShowComponent>
           </Box>
+
+          <ProviderConfigurationNotice message={configurationError} />
 
           <APIKeyReadOnlyView
             isJsonKey={true}
@@ -381,19 +462,34 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                   {data?.display_name}
                 </Typography>
               </Box>
-              <ShowComponent condition={data?.maskedKey && !editMode}>
-                <Icon
-                  icon="gg-check-o"
-                  width={16}
-                  height={16}
-                  style={{
-                    color: theme.palette.status.success.fg,
-                    marginRight: "2px",
-                    marginLeft: "0px",
-                  }}
-                />
+              <ShowComponent
+                condition={data?.maskedKey && !editMode && !configurationError}
+              >
+                {isNotVerified ? (
+                  <Typography
+                    variant="caption"
+                    color="warning.main"
+                    data-testid="key-not-verified-badge"
+                  >
+                    Not verified
+                  </Typography>
+                ) : (
+                  <Icon
+                    icon="gg-check-o"
+                    width={16}
+                    height={16}
+                    data-testid="key-verified-check"
+                    style={{
+                      color: theme.palette.status.success.fg,
+                      marginRight: "2px",
+                      marginLeft: "0px",
+                    }}
+                  />
+                )}
               </ShowComponent>
             </Box>
+
+            <ProviderConfigurationNotice message={configurationError} />
 
             <Box sx={inputRowStyles}>
               <Box sx={{ flexGrow: 1 }}>

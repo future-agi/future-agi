@@ -218,7 +218,7 @@ class State:
 
 
 class Operation:
-    def __init__(self,node):
+    def __init__(self, node, *, build=None):
         self.node=node
         options=keywords(node)
         kind=type(self).__name__
@@ -228,6 +228,7 @@ class Operation:
             'RemoveField': ('model_name', 'name'),
             'AddConstraint': ('model_name', 'constraint'),
             'RemoveConstraint': ('model_name', 'name'),
+            'SeparateDatabaseAndState': ('database_operations', 'state_operations'),
         }.get(kind, ())
         for key, value in zip(positional, node.args):
             assert key not in options
@@ -235,6 +236,15 @@ class Operation:
         for key in ('name','model_name','old_name','new_name'):
             if key in options: setattr(self,key,ast.literal_eval(options[key]))
         if 'field' in options: self.field=field(options['field'])
+        if kind=='SeparateDatabaseAndState':
+            assert build is not None
+            for attr in ('database_operations', 'state_operations'):
+                raw = options.get(attr)
+                if raw is None or (isinstance(raw, ast.Constant) and raw.value is None):
+                    setattr(self, attr, [])
+                else:
+                    assert isinstance(raw, (ast.List, ast.Tuple))
+                    setattr(self, attr, [build(child) for child in operation_nodes(raw.elts)])
         if kind=='RunPython':
             code = node.args[0] if node.args else options['code']
             self.code = type(self).noop if ast.unparse(code)=='migrations.RunPython.noop' else object()
@@ -249,16 +259,20 @@ class Operation:
         elif kind=='RenameField':
             fields=state.models[(app,self.model_name)].fields
             fields[self.new_name]=fields.pop(self.old_name)
+        elif kind=='SeparateDatabaseAndState':
+            for child in self.state_operations:
+                child.state_forwards(app,state)
         else:
             # All remaining operations in these COMPLETE plans affect catalog
             # indexes/constraints or carry declarations; no state table rename.
-            assert kind in ('RunPython','RunSQL','AddIndex','AddIndexConcurrently','RemoveIndex','AddConstraint',
-                'RemoveConstraint')
+            assert kind in ('AlterModelOptions','AlterModelManagers','RunPython','RunSQL','AddIndex',
+                'AddIndexConcurrently','RemoveIndex','AddConstraint','RemoveConstraint')
 
 
 def operation_types():
-    kinds=('CreateModel','AddField','AlterField','RemoveField','RenameField','AddIndex',
-        'RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL','SeparateDatabaseAndState')
+    kinds=('CreateModel','AlterModelOptions','AlterModelManagers','AddField','AlterField','RemoveField',
+        'RenameField','AddIndex','RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL',
+        'SeparateDatabaseAndState')
     result={kind:type(kind,(Operation,),{'__module__':'django.db.migrations.operations.fixtures'}) for kind in kinds}
     result['AddIndexConcurrently']=type('AddIndexConcurrently',(result['AddIndex'],),
         {'__module__':'django.contrib.postgres.operations'})
@@ -392,21 +406,22 @@ def pending_plan(identities,env):
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Migration')
         values={n.targets[0].id:n.value for n in cls.body if isinstance(n,ast.Assign)}
         dependencies=[ast.literal_eval(n) for n in values['dependencies'].elts if isinstance(n,ast.Tuple)]
-        operations=[]
-        for node in operation_nodes(values['operations'].elts):
+        def build(node, *, module_body=tree.body):
             if isinstance(node.func,ast.Name):
                 # The SQL migration imports this standard Django operation by
                 # name. Do not accept arbitrary custom operations as AddIndex.
                 assert node.func.id=='AddIndexConcurrently'
                 assert any(isinstance(item,ast.ImportFrom) and item.module=='django.contrib.postgres.operations'
                     and any(alias.name=='AddIndexConcurrently' and alias.asname is None for alias in item.names)
-                    for item in tree.body)
+                    for item in module_body)
                 kind=node.func.id
             else:
                 assert isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name)
                 assert node.func.value.id=='migrations'
                 kind=node.func.attr
-            operations.append(getattr(env['migrations'],kind)(node))
+            return getattr(env['migrations'],kind)(node, build=build)
+
+        operations=[build(node) for node in operation_nodes(values['operations'].elts)]
         declaration=next((ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and
             any(isinstance(t,ast.Name) and t.id=='UPDATE_SAFETY' for t in n.targets)),None)
         migrations[(app,name)]=SimpleNamespace(app_label=app,name=name,operations=operations,dependencies=dependencies,declaration=declaration)
@@ -799,3 +814,27 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
         # which now correctly has no physical-table scope at all.
         op.field.options['max_length']=ast.dump(ast.Constant(51))
         self.assertEqual(env['touched'](op,migration,state),{('postgres','public.usage_apicalltype')})
+
+    def test_separate_database_and_state_scopes_only_database_operations(self):
+        state = baseline_state(REVISIONS[1])
+        env = scope_environment(state)
+        migration = pending_plan([('accounts', '0041_alter_user_email')], env)[0]
+        op = migration.operations[0]
+        self.assertEqual(type(op).__name__, 'SeparateDatabaseAndState')
+        self.assertEqual(op.database_operations, [])
+        self.assertEqual(len(op.state_operations), 1)
+        self.assertEqual(env['touched'](op, migration, state), set())
+        before_email = state.models[('accounts', 'user')].fields['email']
+        op.state_forwards('accounts', state)
+        self.assertIs(state.models[('accounts', 'user')].fields['email'], op.state_operations[0].field)
+        self.assertIsNot(state.models[('accounts', 'user')].fields['email'], before_email)
+
+        # Negative control: non-empty database_operations retains full inbound scope.
+        usage_migration = pending_plan([('usage', '0030_add_jev_evaluator_call_type')], env)[0]
+        db_op = copy.copy(op)
+        db_op.database_operations = list(usage_migration.operations)
+        db_op.state_operations = []
+        self.assertIn(
+            ('postgres', 'public.usage_apicalllog'),
+            env['touched'](db_op, usage_migration, state),
+        )

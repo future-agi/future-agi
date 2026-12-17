@@ -4,7 +4,11 @@ import { htmlTreeAsString } from "@sentry/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
+import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
+import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 import * as linkEvents from "../replay-link-events";
+import * as sentryPrivacy from "../sentry-privacy";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -21,7 +25,11 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...embedGuard,
+    ...embedGuards,
+    guardSentryTransport,
     ...linkEvents,
+    ...sentryPrivacy,
     ...hooks,
     Sentry: {
       init(value) {
@@ -32,6 +40,7 @@ function sentryOptions(hooks = {}) {
         ...value,
       }),
       spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
+      makeFetchTransport: (value) => value,
     },
     React: { useEffect() {} },
     useLocation() {},
@@ -390,8 +399,11 @@ describe("addresses the document preview does not record", () => {
     const count = linkEvents.closedPreviewCount();
     expect(linkEvents.notePreviewedDocument(dataUrl)).toBeUndefined();
     expect(linkEvents.closedPreviewCount()).toBe(count);
-    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+    expect(linkEvents.withoutDocumentAddresses({ description: dataUrl })).toEqual({
       description: dataUrl,
+    });
+    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+      description: marker,
     });
   });
 
@@ -576,18 +588,19 @@ describe("core click breadcrumbs inside a replay block", () => {
     expect(breadcrumb.message).not.toContain("aria-label");
   });
 
-  it("keeps a click outside any block as it is", () => {
+  it("keeps a click outside any block except element titles", () => {
     const button = document.createElement("button");
+    button.setAttribute("type", "button");
     button.setAttribute("title", "Download file");
     document.body.append(button);
     const message = htmlTreeAsString(button);
     const breadcrumb = { category: "ui.click", message };
-    expect(
-      sentryOptions().beforeBreadcrumb(breadcrumb, {
-        event: { target: button },
-      }),
-    ).toEqual(breadcrumb);
     expect(message).toContain('[title="Download file"]');
+    const result = sentryOptions().beforeBreadcrumb(breadcrumb, {
+      event: { target: button },
+    });
+    expect(result.message).not.toContain("Download file");
+    expect(result.message).toContain('button[type="button"]');
   });
 });
 

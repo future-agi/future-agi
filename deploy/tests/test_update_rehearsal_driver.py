@@ -157,7 +157,10 @@ class RehearsalDriverTests(unittest.TestCase):
 
     def test_every_container_operation_payload_compiles_without_executing_on_host(self):
         for name in ('S3_OPERATION','TEMPORAL_OPERATION','SPOOL_OPERATION','REFERENCE_SEED','REDIS_OPERATION',
-                     'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY'):
+                     'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY',
+                     'MODEL_HUB_ROW_REFERENCE_PREPARE','MODEL_HUB_ROW_REFERENCE_CHUNK','MODEL_HUB_ROW_REFERENCE_VERIFY',
+                     'MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE','MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK','MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY',
+                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
     def test_call_snapshot_dispatches_at_registered_scale(self):
@@ -295,6 +298,125 @@ class RehearsalDriverTests(unittest.TestCase):
                 with self.subTest(revision=revision,table=entry['table']):
                     driver.seed_reference_table(copy.deepcopy(entry),rehearsal.REFERENCE_ROWS)
 
+
+    def test_model_hub_reference_dispatches_and_rejects_mismatches(self):
+        registry = rehearsal.load_high_volume_registry()
+        tables = ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        entries = [next(r for r in registry if r['database'] == 'postgres' and r.get('table') == t) for t in tables]
+        score, queueitem, row = entries
+        self.assertLess(registry.index(score), registry.index(queueitem))
+        self.assertLess(registry.index(queueitem), registry.index(row))
+
+        driver = object.__new__(shipping.ShippingRehearsal)
+        order = mock.Mock()
+        driver.seed_model_hub_row_reference = order.row
+        driver.seed_model_hub_queueitem_reference = order.queueitem
+        driver.seed_model_hub_score_reference = order.score
+        driver.seed_reference_table(score, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.score(100000)])
+        order.reset_mock()
+        driver.seed_reference_table(queueitem, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.queueitem(100000)])
+        order.reset_mock()
+        driver.seed_reference_table(row, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000)])
+        for entry, mismatch in (
+            (row, dict(row, database='clickhouse', app_label=None, model=None)),
+            (queueitem, dict(queueitem, model='Row')),
+            (score, dict(score, table='model_hub_row')),
+        ):
+            with self.subTest(table=entry['table']), self.assertRaisesRegex(
+                rehearsal.ManualRelease, 'high_volume_reference_unavailable'
+            ):
+                driver.seed_reference_table(mismatch, 100000)
+
+    def test_model_hub_fixtures_never_write_an_already_measured_table(self):
+        registry = rehearsal.load_high_volume_registry()
+        entries = tuple(
+            next(r for r in registry if r['database'] == 'postgres' and r.get('table') == t)
+            for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        )
+        writes = {
+            'seed_model_hub_row_reference': {'model_hub_row'},
+            'seed_model_hub_queueitem_reference': {'model_hub_queueitem'},
+            'seed_model_hub_score_reference': {'model_hub_score'},
+        }
+        for subset in (entries, entries[:2], (entries[0], entries[2]), (entries[1], entries[2])):
+            driver = object.__new__(shipping.ShippingRehearsal)
+            measured, seeded = [], set()
+            def make_seed(name):
+                def seed(rows):
+                    if name in seeded:
+                        return
+                    seeded.add(name)
+                    touched = writes[name] & set(measured)
+                    if touched:
+                        raise AssertionError(name + ' wrote measured ' + ','.join(sorted(touched)))
+                return seed
+            for name in writes:
+                setattr(driver, name, make_seed(name))
+            def measure(entry):
+                measured.append(entry['table'])
+                return dict(engine='postgres', table='public.' + entry['table'], rows=100000, bytes=1)
+            rehearsal.seed_reference_tables(subset, driver.seed_reference_table, measure)
+            self.assertEqual(measured, [r['table'] for r in subset])
+
+    def test_model_hub_plans_and_programs_are_self_consistent(self):
+        for rows in (100000, 100007):
+            row_plan = shipping.model_hub_row_reference_plan(rows)
+            qi_plan = shipping.model_hub_queueitem_reference_plan(rows)
+            sc_plan = shipping.model_hub_score_reference_plan(rows)
+            for plan in (row_plan, qi_plan, sc_plan):
+                self.assertEqual(sum(plan.values()), rows)
+                self.assertTrue(all(v > 0 for v in plan.values()))
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
+        for name in ('ROW', 'QUEUEITEM', 'SCORE'):
+            verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(model_hub_reference._MODEL_HUB_REFERENCE_COMMON):]
+            self.assertIn('with transaction.atomic():\n    read_only()', verify)
+            self.assertLess(verify.index('read_only()'), verify.index('instances('))
+            for token in ('write_chunk(', 'bulk_create', 'bulk_update', '.save(', '.create(', '.update(', '.delete('):
+                self.assertNotIn(token, verify)
+
+    def test_model_hub_seeders_run_prepare_chunks_verify_and_idempotent_reverify(self):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.corpus = {}
+        driver.witnesses = SimpleNamespace(
+            namespaces={'source': {'namespace': 'ns-mh', 'headers': {'X-Organization-Id': 'org', 'X-Workspace-Id': 'ws'}}}
+        )
+        calls = []
+        plans = {
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY: shipping.model_hub_row_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY: shipping.model_hub_queueitem_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_SCORE_REFERENCE_VERIFY: shipping.model_hub_score_reference_plan,
+        }
+        def fake_app_python(program, arguments):
+            calls.append((program, dict(arguments)))
+            if program in plans:
+                start, stop = arguments['start'], arguments['stop']
+                plan_fn = plans[program]
+                hi = plan_fn(stop)
+                lo = plan_fn(start)
+                return {'cohorts': {k: hi[k] - lo.get(k, 0) for k in hi if hi[k] - lo.get(k, 0) > 0}}
+            if 'start' not in arguments:
+                return {'ready': True}
+            return {'skipped': False}
+        driver.app_python = fake_app_python
+        driver.reference_registry = tuple(
+            next(r for r in rehearsal.load_high_volume_registry() if r['database'] == 'postgres' and r.get('table') == t)
+            for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        )
+        for entry in driver.reference_registry:
+            driver.seed_reference_table(copy.deepcopy(entry), 100002)
+        ops = driver.corpus['reference_seed_operations']
+        self.assertEqual([op['table'] for op in ops], ['model_hub_row', 'model_hub_score', 'model_hub_queueitem'])
+        self.assertTrue(all(op['chunks'] == 41 for op in ops))
+        calls.clear()
+        driver.seed_model_hub_row_reference(100002)
+        self.assertEqual(len(calls), 41)
+        self.assertTrue(all(prog == shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY for prog, _ in calls))
+        self.assertEqual(driver.verify_model_hub_queueitem_reference(), shipping.model_hub_queueitem_reference_plan(100002))
+        self.assertEqual(driver.verify_model_hub_score_reference(), shipping.model_hub_score_reference_plan(100002))
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
@@ -302,6 +424,9 @@ class RehearsalDriverTests(unittest.TestCase):
         reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
                   | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
                   | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
+                  | shipping.MODEL_HUB_ROW_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_SCORE_REFERENCE_MODELS.keys()
                   | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution'),('simulate','CallExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
                      or (r.get('app_label'),r.get('model')) not in reviewed]
@@ -338,6 +463,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_test_execution_reference as execution_reference
         self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:
@@ -801,9 +928,12 @@ class Wave4cDriverRegressionTests(unittest.TestCase):
         driver = object.__new__(shipping.ShippingRehearsal)
         driver.installation = SimpleNamespace(containers=lambda: [dict(id='ch-id', service='clickhouse')],
             env={'CH_PASSWORD': 'not-a-real-secret', 'CH_USERNAME': 'fixture-user'})
-        driver._docker = mock.Mock(return_value='{"id":"span"}\n')
-        self.assertEqual(driver.clickhouse('SELECT 1', params={'trace': 'controlled-id'}), [{'id': 'span'}])
-        self.assertEqual(driver._docker.call_args.args,
+        driver.installation.docker_run = mock.Mock(
+            return_value=SimpleNamespace(stdout='{"id":"span"}\n', returncode=0)
+        )
+        rows = driver.clickhouse('SELECT 1', params={'trace': 'controlled-id'})
+        self.assertEqual(rows, [{'id': 'span'}])
+        self.assertEqual(driver.installation.docker_run.call_args.args,
             ('exec', 'ch-id', 'clickhouse-client', '--user', 'fixture-user', '--password',
              'not-a-real-secret', '--query', 'SELECT 1', '--param_trace=controlled-id'))
 
@@ -954,6 +1084,66 @@ class SourceSnapshotMilestoneTests(unittest.TestCase):
                 self.assertTrue(result['cleanup_verified'])
                 self.assertEqual(result['executed_stages'],list(milestone.STAGES[:milestone.STAGES.index(failed_stage)]))
                 self.assertFalse((out/'proof-row.json').exists())
+
+    def test_bounded_witness_read_reports_only_command_status(self):
+        from deploy.update.install import Installation
+        from scripts import update_rehearsal_milestone as milestone
+
+        trace, span = '1' * 32, '2' * 16
+        sentinel = 'private-final-stderr-line'
+        stderr = f'permission denied\n{trace} {span} {sentinel}\n'
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 23, '', stderr))
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temporary:
+            root = Path(temporary)
+            out = root / 'reports'
+            driver = milestone.SnapshotMilestone(
+                root, context='colima-fagi-update', boot_timeout=4200
+            )
+            driver.output = out
+            driver.root.mkdir()
+            (driver.root / '.env').write_text('COMPOSE_PROJECT_NAME=unit\n')
+            driver.installation = Installation(
+                driver.root, environ={}, runner=runner, compose=['docker', 'compose']
+            )
+            driver.installation.containers = mock.Mock(
+                return_value=[dict(service='clickhouse', id='unit-clickhouse')]
+            )
+            driver.assemble = mock.Mock()
+            driver.install_and_boot = mock.Mock()
+            driver.cleanup = mock.Mock()
+            driver.seed = lambda: shipping.ProductWitnesses(driver)._span_row(
+                dict(trace_id=trace, span_id=span)
+            )
+            env = {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}
+            factory = mock.patch.object(
+                milestone, 'SnapshotMilestone', return_value=driver
+            )
+            observer = 'deploy.update.docker_host.bounded_installation'
+            with factory, mock.patch.object(milestone.sys, 'platform', 'linux'), \
+                    mock.patch.dict(os.environ, env), mock.patch(observer) as reads:
+                reads.return_value.containers.return_value = []
+                code = rehearsal.qualify([
+                    '--through', 'source_snapshot', '--out', str(out),
+                ])
+            self.assertEqual(code, 2)
+            argv = runner.call_args.args[0]
+            self.assertIn('--param_trace=' + trace, argv)
+            self.assertIn('--param_span=' + span, argv)
+            for filename in ('failure.json', 'milestone.json', 'diagnostics.json'):
+                raw = (out / filename).read_text()
+                for value in (sentinel, trace, span, 'permission denied'):
+                    self.assertNotIn(value, raw)
+                report = json.loads(raw)
+                if filename == 'diagnostics.json':
+                    self.assertEqual(report['product_operations'], [dict(
+                        operation='clickhouse_read', exit_code=23,
+                        stderr_class='permission_denied',
+                    )])
+                else:
+                    failure = report['failure']
+                    self.assertEqual(failure['stage'], 'seed_and_enumerate')
+                    self.assertEqual(failure['exception_type'], 'InstallError')
+                    self.assertNotIn('detail', failure)
 
     def test_sigterm_finalizes_failed_stage_and_reaps_real_supervised_child(self):
         import signal
@@ -1227,6 +1417,11 @@ class SourceSnapshotOperationTests(unittest.TestCase):
         def operation(source,arg):
             if source==shipping.SPOOL_OPERATION: return []
             if source==shipping.S3_OPERATION:
+                path = arg['bucket'] + '/' + arg['key']
+                self.assertEqual(
+                    shipping.ShippingRehearsal._redact(driver, path),
+                    '[REDACTED]/[REDACTED]',
+                )
                 return {'identity':arg['bucket']+'/'+arg['key'],
                         'payload_sha256':rehearsal.sha(base64.b64decode(arg['body']))}
             self.assertEqual(source,shipping.TEMPORAL_OPERATION)
@@ -1612,7 +1807,7 @@ else: raise SystemExit(91)
             self.assertEqual(result.returncode,0,result.stderr)
         upload=next(s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact@'))
         self.assertEqual(upload['if'],'always()')
-        self.assertIn('/*.json',upload['with']['path'])
+        self.assertIn('/target-success-decision.json', upload['with']['path'])
         self.assertNotIn('workspace',upload['with']['path'])
 
 
@@ -1952,10 +2147,10 @@ class RestoreMilestoneTests(unittest.TestCase):
             doc=json.loads((Path(temporary)/'interruption-summary.json').read_bytes())
             self.assertEqual(doc['boundaries'],[]); self.assertEqual(doc['unrun'],list(m.INTERRUPTION_BOUNDARIES))
 
-    def test_every_workflow_upload_file_excludes_generated_fixture_credentials(self):
-        import glob
-        from scripts import update_rehearsal_milestone as m
+    def test_milestone_uploads_retain_reports_and_keep_witnesses_private(self):
         from deploy.tests.test_update_release_static import load
+        from scripts import update_rehearsal_milestone as m
+
         workflow=load(rehearsal.ROOT/'.github/workflows/update-rehearsal-milestones.yml')
         secrets={key:'generated-'+key.lower()+'-fixture-value' for key in
                  ('SECRET_KEY','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD')}
@@ -2039,37 +2234,48 @@ class RestoreMilestoneTests(unittest.TestCase):
             self.assertNotIn('source_model',json.dumps(integrity_doc))
             self.assertNotIn('target_model',json.dumps(integrity_doc))
 
-            for job_name in output_names:
-                upload=next(step for step in workflow['jobs'][job_name]['steps']
-                            if step.get('uses','').startswith('actions/upload-artifact@'))
-                path_lines=[line.strip() for line in upload['with']['path'].splitlines() if line.strip()]
-                includes=[line for line in path_lines if not line.startswith('!')]
-                excludes=[line[1:] for line in path_lines if line.startswith('!')]
-                self.assertIn('**/recovery.json',excludes)
-                self.assertIn('**/snapshot-recovery.json',excludes)
-                self.assertNotIn('members.jsonl',upload['with']['path'])
-                resolve=lambda pattern: pattern.replace('${{ github.run_id }}','42').replace(
-                    '${{ github.run_attempt }}','1').replace('~',str(root),1).replace(
-                    'interruption-*','interruption-backup_sealed')
-                for pattern in includes:
-                    resolved=resolve(pattern)
-                    parent,filename=resolved.rsplit('/',1)
-                    directory=Path(parent); directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-                    if filename=='*.json':
-                        sample='evidence.json' if directory.name!='authority' else 'proof.json'
-                    elif filename=='snapshot-*.members.jsonl':
-                        sample='snapshot-clickhouse-data.members.jsonl'
-                    else:
-                        continue
-                    path=directory/sample
-                    if not path.exists(): path.write_bytes(canonical_json({'safe':True}))
-                uploaded=set()
-                for pattern in includes:
-                    uploaded.update(Path(path) for path in glob.glob(resolve(pattern),recursive=True) if Path(path).is_file())
-                excluded=set()
-                for pattern in excludes:
-                    excluded.update(Path(path) for path in glob.glob(resolve(pattern),recursive=True) if Path(path).is_file())
-                for path in uploaded-excluded:
+            for job_name, output_name in output_names.items():
+                output = root / output_name
+                plan = root / (output_name.removesuffix('-42-1') + '-plan-42-1')
+                plan.mkdir()
+                required = {
+                    plan / 'job-plan.json', plan / 'milestone.json',
+                    output / 'milestone.json', output / 'failure.json',
+                    output / 'diagnostics.json',
+                }
+                directories = [output, plan]
+                if job_name == 'interruption-restore':
+                    nested = output / 'interruption-backup_sealed'
+                    directories.append(nested)
+                    required.add(nested / 'diagnostics.json')
+                for path in required:
+                    path.write_bytes(canonical_json({'safe': True}))
+                private = {
+                    directory / name
+                    for directory in directories
+                    for name in (
+                        'witness-inventory.private.json', 'restored-oracle.private.json',
+                        'target-witnesses.private.json', 'target-only.private.json',
+                    )
+                }
+                witness = canonical_json({'identity': 'store-name/key-name'})
+                for path in private:
+                    path.write_bytes(witness)
+
+                upload = next(
+                    step for step in workflow['jobs'][job_name]['steps']
+                    if step.get('uses', '').startswith('actions/upload-artifact@')
+                )
+                uploaded = set()
+                for pattern in upload['with']['path'].strip().splitlines():
+                    self.assertTrue(pattern.startswith('~/'), pattern)
+                    self.assertRegex(Path(pattern).name, r'^[\w.-]+\.json$')
+                    relative = pattern[2:].replace('${{ github.run_id }}', '42')
+                    relative = relative.replace('${{ github.run_attempt }}', '1')
+                    uploaded.update(root.glob(relative))
+                self.assertFalse(required - uploaded, (job_name, required - uploaded))
+                self.assertFalse(private & uploaded, (job_name, private & uploaded))
+                for path in uploaded:
                     with self.subTest(job=job_name,path=path.relative_to(root)):
                         raw=path.read_bytes()
                         for value in secrets.values(): self.assertNotIn(value.encode(),raw)
@@ -2155,8 +2361,6 @@ class RestoreMilestoneTests(unittest.TestCase):
                     self.assertNotIn('secrets.',command)
                 upload=next(s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact@'))
                 self.assertEqual(upload['if'],'always()'); self.assertNotIn('workspace',upload['with']['path'])
-                self.assertIn('!**/recovery.json',upload['with']['path'])
-                self.assertIn('!**/snapshot-recovery.json',upload['with']['path'])
                 if name=='interruption_restore':
-                    self.assertIn('/interruption-*/*.json',upload['with']['path'])
+                    self.assertIn('/interruption-summary.json', upload['with']['path'])
                     self.assertIn('timeout --signal=TERM --kill-after=180s 354m',''.join(commands))

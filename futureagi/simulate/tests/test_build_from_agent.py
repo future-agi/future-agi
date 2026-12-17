@@ -20,6 +20,7 @@ from simulate.models import (
 )
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
+from simulate.services import harness_agent_versions
 from simulate.services.agent_connect import found_check
 from simulate.services.agent_versions import (
     connected_payload,
@@ -494,6 +495,215 @@ def test_a_creation_can_pin_a_specific_ready_version(
     assert not_ready.status_code == status.HTTP_409_CONFLICT, not_ready.content
     assert not_ready.json()["error"] == "version_not_ready"
     assert HostedHarnessJob.no_workspace_objects.count() == 1
+
+    held = _job(
+        _post(
+            client,
+            workspace,
+            {
+                **_creation(agent, agent_version_id=str(third.id)),
+                "hold_until_checked": True,
+            },
+        )
+    )
+    assert held.agent_version_id == third.id
+    assert held.state == HostedHarnessJob.State.RECEIVED
+    assert gates.start.call_count == 1
+
+
+def _reading(job, version, name="Checkout read"):
+    metadata = {
+        **job.payload["metadata"],
+        "design_review": {"status": "reading", "agent_version_id": str(version.id)},
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        name=name,
+        state=HostedHarnessJob.State.RECEIVED,
+        current_stage="understanding_agent",
+        payload={**job.payload, "metadata": metadata},
+    )
+
+
+def test_a_version_another_environment_is_still_reading_is_not_built(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production)
+    started = gates.start.call_count
+
+    refused = _post(
+        client, workspace, _creation(agent, agent_version_id=str(production.id))
+    )
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert (
+        'is still being read for the environment "Checkout read"' in (body["message"])
+    )
+    assert "nothing was built" in body["message"]
+    assert body["check_step"] == "reading"
+    assert body["reading_environment"] == {
+        "id": str(first.id),
+        "name": "Checkout read",
+    }
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert gates.start.call_count == started
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert preflight["ok"] is False
+    assert version_check["status"] == "in_progress"
+    assert (
+        'still being read for the environment "Checkout read"'
+        in (version_check["message"])
+    )
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["preflight_status"] == "passed"
+    assert detail["reading_environment"] == {
+        "id": str(first.id),
+        "name": "Checkout read",
+    }
+
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        state=HostedHarnessJob.State.QUEUED, current_stage="queued"
+    )
+
+    built = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(production.id)))
+    )
+    assert built.agent_version_id == production.id
+    assert (
+        auth_client.get(
+            f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+        ).json()["reading_environment"]
+        is None
+    )
+
+
+def test_a_reading_environment_does_not_refuse_its_own_bind(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    from simulate.services.harness_agent_versions import _require_ready
+
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production)
+    runtime = _side_row(production.id)
+
+    _require_ready(runtime, job_id=first.id)
+    with pytest.raises(HostedHarnessError) as refused:
+        _require_ready(runtime)
+    assert refused.value.code == "version_not_ready"
+
+
+def test_a_reading_in_another_workspace_refuses_without_naming_it(
+    client,
+    auth_client,
+    workspace,
+    other_workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production, name="Other team read")
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        workspace=other_workspace
+    )
+    assert workspace.is_default and not other_workspace.is_default
+    assert production.workspace_id == workspace.id
+    assert _side_row(production.id).workspace_id == workspace.id
+    started = gates.start.call_count
+    hidden = {"id": None, "name": None}
+
+    refused = _post(
+        client, workspace, _creation(agent, agent_version_id=str(production.id))
+    )
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert (
+        "is still being read for another environment in your organization, so"
+        " nothing was built" in body["message"]
+    )
+    assert "Other team read" not in body["message"]
+    assert body["reading_environment"] == hidden
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert gates.start.call_count == started
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert preflight["ok"] is False
+    assert version_check["status"] == "in_progress"
+    assert (
+        "is still being read for another environment in your organization. Wait"
+        in version_check["message"]
+    )
+    assert "Other team read" not in version_check["message"]
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["reading_environment"] == hidden
+    listed = auth_client.get(f"/simulate/agent-definitions/{agent.id}/versions/").json()
+    row = next(one for one in listed["results"] if one["id"] == str(production.id))
+    assert row["reading_environment"] == hidden
+
+
+def test_a_reading_in_another_organization_neither_refuses_nor_shows(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production, name="Elsewhere read")
+    elsewhere = Organization.objects.create(name="Elsewhere")
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        organization=elsewhere, workspace=None
+    )
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["reading_environment"] is None
+    listed = auth_client.get(f"/simulate/agent-definitions/{agent.id}/versions/").json()
+    assert str(production.id) in {row["id"] for row in listed["results"]}
+    assert all(row["reading_environment"] is None for row in listed["results"])
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert version_check["status"] == "ok"
+    assert "Elsewhere read" not in version_check["message"]
+
+    built = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(production.id)))
+    )
+    assert built.agent_version_id == production.id
 
 
 def test_an_agent_without_a_version_cannot_be_built_from(
@@ -2584,12 +2794,25 @@ def test_the_bind_never_builds_an_unstored_production_admission_let_through(
         user, workspace, settings, agent_block, values
     )
 
-    # Admission resolves no version; the bind still refuses the unstored one.
-    with patch(
-        "simulate.services.harness_provider._connected_build_runtime",
-        return_value=None,
+    # Admission resolves no version and refuses nothing; the bind still refuses
+    # the unstored one.
+    with (
+        patch(
+            "simulate.services.harness_provider._connected_build_runtime",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider._unstored_agent_refusal",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_agent_versions._bind_connected_version",
+            wraps=harness_agent_versions._bind_connected_version,
+        ) as bind,
     ):
         built = _post(client, workspace, request)
+
+    bind.assert_called_once()
 
     assert built.status_code == status.HTTP_409_CONFLICT, built.content
     assert built.json()["error"] == "version_not_buildable"
@@ -2674,6 +2897,9 @@ def test_a_vapi_build_naming_a_reused_agents_unstored_version_binds_it_as_before
     AgentVersion.no_workspace_objects.filter(id=first.id).update(
         status=AgentVersion.StatusChoices.ACTIVE
     )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=first).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
     assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version=draft
     ).exists()
@@ -2743,6 +2969,9 @@ def test_an_auto_livekit_build_naming_a_reused_repository_agents_draft_builds_no
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=connected.version.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     draft = connected.definition.create_version(
         description="Greet callers.", commit_message="v2", status="draft"
     )

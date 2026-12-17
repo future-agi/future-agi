@@ -8,7 +8,7 @@ import {
   Tab,
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import axios, { endpoints } from "src/utils/axios";
 import SvgColor from "src/components/svg-color";
@@ -184,7 +184,8 @@ const DatasetOptimizationTrialDetail = ({
 
   // Get trial name from API response
   const trialName = trialData?.trialName || trialData?.trial_name;
-  const optimizationName = trialData?.optimizationName;
+  const optimizationName =
+    trialData?.optimization_name ?? trialData?.optimizationName;
   const scorePercentageChange =
     trialData?.scorePercentageChange || trialData?.score_percentage_change;
   const basePrompt = trialData?.basePrompt || trialData?.base_prompt;

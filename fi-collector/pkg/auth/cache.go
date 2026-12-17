@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,9 +14,28 @@ func CacheKey(apiKey, secretKey string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// keyFingerprintLen is the number of hex characters KeyFingerprint keeps.
+const keyFingerprintLen = 12
+
+// KeyFingerprint is a short, non-reversible name for an API key that log
+// lines may carry: the first 12 hex characters of sha256(apiKey). Only the API
+// key is hashed, never the secret, so one key has one fingerprint whatever
+// secret is sent with it. An empty key has no fingerprint (""). An operator
+// finds the key with
+// left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>'.
+func KeyFingerprint(apiKey string) string {
+	if apiKey == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(apiKey))
+	return hex.EncodeToString(h[:])[:keyFingerprintLen]
+}
+
 type cacheEntry struct {
-	result    *ResolveResult
-	fetchedAt time.Time
+	result            *ResolveResult
+	apiKeyID          string
+	fetchedAt         time.Time
+	lastRevokeCheckMs atomic.Int64
 }
 
 func (e *cacheEntry) isFresh(ttl time.Duration) bool {
@@ -30,13 +50,16 @@ func (e *cacheEntry) isWarm(warmTTL time.Duration) bool {
 // — they always hit PG (deduplicated by singleflight). This prevents
 // unbounded memory growth from scanners sending random keys.
 type cache struct {
-	m                sync.Map
-	ttl              time.Duration
-	warmTTL          time.Duration
-	generations      [64]keyGeneration
-	projectGenMu     sync.Mutex
-	orgProjectGen    map[string]uint64
-	globalProjectGen uint64
+	m                 sync.Map
+	ttl               time.Duration
+	warmTTL           time.Duration
+	generations       [64]keyGeneration
+	apiKeyGenerations [64]keyGeneration
+	apiKeyIndexMu     sync.Mutex
+	apiKeyKeys        map[string]map[string]struct{}
+	projectGenMu      sync.Mutex
+	orgProjectGen     map[string]uint64
+	globalProjectGen  uint64
 }
 
 type projectEpoch struct {
@@ -66,7 +89,9 @@ func (c *cache) get(key string) (*cacheEntry, string) {
 		return e, "warm"
 	}
 	// An expired observation must not evict a concurrent fresh replacement.
-	c.m.CompareAndDelete(key, e)
+	if c.m.CompareAndDelete(key, e) {
+		c.removeAPIKeyIndex(e.apiKeyID, key)
+	}
 	return nil, "miss"
 }
 
@@ -88,10 +113,43 @@ func (c *cache) peek(key string) (*cacheEntry, string) {
 }
 
 func (c *cache) putPositive(key string, result *ResolveResult) {
-	c.m.Store(key, &cacheEntry{
+	c.putPositiveWithAPIKeyID(key, "", result)
+}
+
+func (c *cache) putPositiveWithAPIKeyID(key, apiKeyID string, result *ResolveResult) {
+	now := time.Now()
+	e := &cacheEntry{
 		result:    result,
-		fetchedAt: time.Now(),
-	})
+		apiKeyID:  apiKeyID,
+		fetchedAt: now,
+	}
+	e.lastRevokeCheckMs.Store(now.UnixMilli())
+	c.m.Store(key, e)
+	if apiKeyID != "" {
+		c.apiKeyIndexMu.Lock()
+		if c.apiKeyKeys == nil {
+			c.apiKeyKeys = make(map[string]map[string]struct{})
+		}
+		if c.apiKeyKeys[apiKeyID] == nil {
+			c.apiKeyKeys[apiKeyID] = make(map[string]struct{})
+		}
+		c.apiKeyKeys[apiKeyID][key] = struct{}{}
+		c.apiKeyIndexMu.Unlock()
+	}
+}
+
+func (c *cache) removeAPIKeyIndex(apiKeyID, ck string) {
+	if c == nil || apiKeyID == "" {
+		return
+	}
+	c.apiKeyIndexMu.Lock()
+	if set := c.apiKeyKeys[apiKeyID]; set != nil {
+		delete(set, ck)
+		if len(set) == 0 {
+			delete(c.apiKeyKeys, apiKeyID)
+		}
+	}
+	c.apiKeyIndexMu.Unlock()
 }
 
 func (c *cache) addProjects(key string, projects map[string]string) {

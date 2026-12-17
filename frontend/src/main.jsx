@@ -9,15 +9,12 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import "./utils/apexchartsCompat";
 
 // Self-hosted Inter font — loads from bundle, no external request to Google Fonts
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
-// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
-import "quill/dist/quill.snow.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
@@ -30,6 +27,16 @@ import {
   SENTRY_DSN,
 } from "./config-global";
 import * as Sentry from "@sentry/react";
+import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
+import {
+  redactEmbedSecrets,
+  scrubEmbedSecrets,
+} from "./sections/omega/embed/telemetry/guard";
+import {
+  sentryBeforeBreadcrumb,
+  sentryScrubEvent,
+  sentryShouldTraceRequest,
+} from "./sections/omega/embed/telemetry/sdk-guards";
 import {
   noteSentryReplayPath,
   samlUrlPrivacyIntegration,
@@ -48,7 +55,12 @@ import {
   scrubBlockedUiBreadcrumb,
   withoutDocumentAddresses,
 } from "./utils/replay-link-events";
+import {
+  resolveSentryRelease,
+  scrubSentryUserPii,
+} from "./utils/sentry-privacy";
 import logger from "./utils/logger";
+import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog, syncPostHogReplay } from "./utils/PostHog";
 // Google Ads, Reddit and X (Twitter) pixels are disabled. Google Analytics
@@ -124,11 +136,13 @@ const SENTRY_IGNORE_ERRORS = [
 
 Sentry.init({
   dsn: SENTRY_DSN,
+  transport: (options) =>
+    guardSentryTransport(Sentry.makeFetchTransport(options)),
   // Do not attach IP/user PII automatically; user context is set explicitly
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
   environment: CURRENT_ENVIRONMENT || "development",
-  release: import.meta.env.VITE_APP_VERSION || undefined,
+  release: resolveSentryRelease(),
   integrations: [
     // Router-aware tracing names page loads by route pattern
     // (/dashboard/observe/:id) instead of the raw URL, so each page
@@ -139,13 +153,19 @@ Sentry.init({
       useNavigationType,
       createRoutesFromChildren,
       matchRoutes,
+      enableInp: false,
+      beforeStartSpan: (options) => ({
+        ...options,
+        name: redactEmbedSecrets(options.name),
+      }),
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
+      // Nor requests to a local Studio/Console server on loopback.
       shouldCreateSpanForRequest: (url) =>
         !/(?:googleadservices|googletagmanager|google-analytics|doubleclick|googlesyndication|redditstatic|reddit\.com|ads-twitter|t\.co|analytics\.twitter)\.com/i.test(
           url,
-        ),
+        ) && sentryShouldTraceRequest(url),
     }),
     samlUrlPrivacyIntegration(),
     insightsUrlPrivacyIntegration(),
@@ -161,22 +181,31 @@ Sentry.init({
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
   tracePropagationTargets: [HOST_API],
-  // Each hook runs the SAML projection first, then the Insights one. A click
-  // or key breadcrumb then loses what an element inside a replay block shows
-  // (scrubBlockedUiBreadcrumb). Events, transactions and spans then lose the
+  // Each hook runs the SAML projection first, then Insights, then the replay
+  // and previewed-document scrubbers, then the embed scrubber. A click or key
+  // breadcrumb loses what an element inside a replay block shows
+  // (scrubBlockedUiBreadcrumb). Events, transactions and spans lose the
   // address of a previewed document (withoutDocumentAddresses); breadcrumbs
   // lose it inside the events that send them.
   beforeBreadcrumb: (breadcrumb, hint) =>
-    scrubBlockedUiBreadcrumb(
-      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
-      hint,
+    sentryBeforeBreadcrumb(
+      scrubBlockedUiBreadcrumb(
+        scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+        hint,
+      ),
     ),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
   beforeSendSpan: (span) =>
-    withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    scrubEmbedSecrets(
+      withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    ),
   beforeSendTransaction: (event) =>
-    withoutDocumentAddresses(
-      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
+      ),
     ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
@@ -202,8 +231,12 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return withoutDocumentAddresses(
-      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    return scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
+      ),
     );
   },
 });
@@ -295,7 +328,7 @@ function ReplayRoute() {
     // Remember token-bearing routes even if Replay loads after this commit.
     noteSentryReplayPath(pathname);
     syncPostHogReplay(pathname);
-    // Sentry Replay records nothing on Insights and sign-in pages.
+    // Sentry Replay records nothing on Insights, sign-in and Omega frame pages.
     applyReplayRouteRule(pathname);
   }, [pathname]);
   return null;
@@ -345,10 +378,19 @@ const root = ReactDOM.createRoot(document.getElementById("root"));
 
 bootstrapSamlSession();
 
+// With VITE_OMEGA_CONSOLE unset, the Omega products show only where this
+// origin's Omega gateway answers (sections/omega/shell/gatewayProbe.js). Ask it
+// once as the app boots; the first render does not wait. A set switch ("1",
+// "0", "false") asks nothing.
+settleOmegaConsoleSwitch();
+
 root.render(
   <HelmetProvider>
     <AfterFirstPaint />
-    <BrowserRouter>
+    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+        state (useUrlState) writes window.location and compares it with the
+        router's searchParams; both change in the same render. */}
+    <BrowserRouter useTransitions={false}>
       <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>

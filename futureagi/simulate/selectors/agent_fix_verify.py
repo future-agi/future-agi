@@ -88,7 +88,7 @@ def verify_mode_runs(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
 
 def usd_to_credits(amount: Decimal) -> float:
     """Convert a USD Decimal amount to platform credits (100 credits per USD)."""
-    return round(float(amount) * 100, 2)
+    return round(float(amount), 2)
 
 
 def verify_chain(fix_run: AgentFixRun) -> list[AgentFixRun]:

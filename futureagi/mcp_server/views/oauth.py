@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
-from mcp_server.constants import TOOL_GROUPS
+from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
@@ -113,9 +113,16 @@ def _redirect_uri_is_usable(client, redirect_uri):
 
 
 def _consent_redirect(redirect_uri, **params):
-    # The validated callback has no fragment. Append to its query verbatim so
-    # repeated keys, empty values and the client's encoding are preserved.
-    separator = "&" if "?" in redirect_uri else "?"
+    # The validated callback has no fragment and no reserved OAuth query names.
+    # Append to its query verbatim so repeated client keys, empty values, and
+    # the client's encoding are preserved while each response parameter appears
+    # once.
+    if "?" not in redirect_uri:
+        separator = "?"
+    elif redirect_uri.endswith(("?", "&")):
+        separator = ""
+    else:
+        separator = "&"
     return Response(
         {
             "status": True,
@@ -201,16 +208,7 @@ class MCPOAuthAuthorizeView(APIView):
         )
 
         # Build available tool groups with checked status
-        available_groups = []
-        for slug, meta in TOOL_GROUPS.items():
-            available_groups.append(
-                {
-                    "slug": slug,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "checked": slug in requested_groups if requested_groups else True,
-                }
-            )
+        available_groups = build_oauth_consent_groups(requested_groups)
 
         return Response(
             {
@@ -287,6 +285,9 @@ class MCPOAuthConsentView(APIView):
             organization,
             workspace.id if workspace else None,
         )
+        # By design, MCP OAuth consent requires a resolved workspace; an org
+        # admin with no accessible/resolved workspace receives 403 here rather
+        # than issuing a workspace-less grant.
         if not workspace_ok or resolved_workspace is None:
             return Response(
                 {"status": False, "error": "Access denied to this workspace"},
@@ -630,7 +631,7 @@ class MCPOAuthTokenView(APIView):
                 error_description="Code expired",
             )
 
-        if redirect_uri and auth_code.redirect_uri != redirect_uri:
+        if not redirect_uri or auth_code.redirect_uri != redirect_uri:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
@@ -1019,6 +1020,16 @@ class MCPOAuthTokenView(APIView):
             api_key_id=active_api_key_id,
             db_backed=True,
         )
+        new_refresh_token = generate_refresh_token(
+            user_id=user_id,
+            org_id=org_id,
+            client_id=client_id,
+            scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
+            connection_id=connection.pk,
+            connection_generation=active_generation,
+            api_key_id=active_api_key_id,
+        )
 
         with transaction.atomic():
             locked = (
@@ -1092,6 +1103,7 @@ class MCPOAuthTokenView(APIView):
             ).update(
                 oauth_token_encrypted=access_token,
                 oauth_token_expires_at=expires_at,
+                oauth_refresh_token_encrypted=new_refresh_token,
                 updated_at=timezone.now(),
             )
             if not updated:
@@ -1120,6 +1132,7 @@ class MCPOAuthTokenView(APIView):
         return Response(
             {
                 "access_token": access_token,
+                "refresh_token": new_refresh_token,
                 "token_type": "Bearer",
                 "expires_in": 3600,
                 "scope": ",".join(scope),

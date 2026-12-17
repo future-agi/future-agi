@@ -2,22 +2,14 @@ import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
-import {
-  Button,
-  Field,
-  Head,
-  Ic,
-  LinkBtn,
-  RHFField,
-  Tile,
-} from "src/sections/auth/signal/parts";
+import { Field, Head, Ic, LinkBtn, Tile } from "src/sections/auth/signal/parts";
 import axios, { endpoints } from "src/utils/axios";
+import logger from "src/utils/logger";
 
 const PasswordSentLogin = ({
   email,
+  emailLabel = "Email address",
   setRegisterSuccess,
-  errorMsg,
-  isSubmitting,
 }) => {
   const { mutate: handleResendPassword, isPending: isResending } = useMutation({
     mutationFn: (email) =>
@@ -31,14 +23,15 @@ const PasswordSentLogin = ({
       enqueueSnackbar({
         variant: "success",
         message:
-          "Your password has been sent to your registered email address.",
+          "A link to set your password has been sent to your registered email address.",
         autoHideDuration: 3000,
       });
     },
     onError: (err) => {
+      logger.error("Resending the set-password link failed", err);
       enqueueSnackbar({
         variant: "error",
-        message: `"Error resending password:"${err}`,
+        message: "Could not resend the link. Please try again.",
         autoHideDuration: 3000,
       });
     },
@@ -47,23 +40,14 @@ const PasswordSentLogin = ({
   return (
     <>
       <Tile>{Ic.mail(20)}</Tile>
-      <Head title="We sent you a password" sub="Check your email." />
-      <Field label="Email address" value={email} readOnly />
-      <RHFField
-        name="password"
-        label="Password"
-        placeholder="Enter password"
-        autoComplete="current-password"
-        autoFocus
-        eye
-        error={errorMsg ? "Please recheck the password." : undefined}
+      <Head
+        title="Set your password"
+        sub="Open the link we sent to your email to set your password."
       />
-      <Button type="submit" busy={isSubmitting} busyLabel="Continuing">
-        Continue
-      </Button>
+      <Field label={emailLabel} value={email} readOnly />
       <div className="sg-row">
         <span className="sg-muted">
-          Didn&apos;t receive your password?{" "}
+          Didn&apos;t receive the link?{" "}
           <LinkBtn
             disabled={isResending}
             onClick={() => !isResending && handleResendPassword(email)}
@@ -84,7 +68,6 @@ export default PasswordSentLogin;
 
 PasswordSentLogin.propTypes = {
   email: PropTypes.string.isRequired,
+  emailLabel: PropTypes.string,
   setRegisterSuccess: PropTypes.func,
-  errorMsg: PropTypes.string,
-  isSubmitting: PropTypes.bool,
 };

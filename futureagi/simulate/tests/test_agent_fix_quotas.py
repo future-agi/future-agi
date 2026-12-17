@@ -168,6 +168,7 @@ def test_epoch_org_limits_respects_oss_self_hosted_and_cloud_fallback(
         "epoch_max_running": -1,
         "epoch_max_queued": 0,
         "epoch_monthly_runs": None,
+        "epoch_monthly_spend_usd": None,
         "epoch_monthly_spend_credits": 1500,
         "epoch_start_rate_per_hour": True,  # bool must not pass as int
     }
@@ -407,9 +408,9 @@ def test_launch_options_returns_quotas_and_peek_blocks_without_consuming_rate(
             "max_queued": 5,
             "monthly_runs_used": 1,
             "monthly_runs_limit": 3,
-            "monthly_spend_credits": 250.0,
+            "monthly_spend_credits": 2.5,
             "monthly_spend_limit_credits": 1500,
-            "remaining_spend_credits": 1250.0,
+            "remaining_spend_credits": 1497.5,
         }
 
 
@@ -498,7 +499,7 @@ def test_retry_and_continue_quotas_and_spend_rules(
 ):
     # Exhaust monthly runs & hourly start rate; retry must still work when spend fits.
     settings.AGENT_FIX_MONTHLY_RUNS_PER_ORG = 1
-    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 1000
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 10
     settings.AGENT_FIX_START_RATE_PER_HOUR = 1
     assert (
         harness_usage.check_epoch_start_rate(
@@ -514,16 +515,16 @@ def test_retry_and_continue_quotas_and_spend_rules(
         budget_usd=6.0,
         spent_usd=Decimal("2.0000"),
     )
-    # Retries project full budget_usd ($6 = 600 cr), NOT budget - prior_spend ($4):
-    # 200 cr spent + 600 cr projected = 800 cr > 700 cr cap -> 402!
-    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 700
+    # Retries project full budget_usd ($6 = 6 cr), NOT budget - prior_spend ($4):
+    # $2 spent (2 cr) + $6 projected (6 cr) = 8 cr > 7 cr cap -> 402!
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 7
     with pytest.raises(HostedHarnessError) as exc:
         retry_fix_run(failed, user=user)
     assert exc.value.code == "fix_org_spend_cap_exceeded"
     assert exc.value.status_code == 402
 
-    # Raise cap to 1000 cr -> 200 + 600 = 800 <= 1000 -> retry succeeds even with monthly runs & rate exhausted.
-    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 1000
+    # Raise cap to 10 cr ($10) -> 2 + 6 = 8 <= 10 -> retry succeeds even with monthly runs & rate exhausted.
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 10
     retried = retry_fix_run(failed, user=user)
     assert retried.retried_from_id == failed.id
     close_fix_run(retried.id, AgentFixRun.State.STOPPED)
@@ -538,19 +539,19 @@ def test_retry_and_continue_quotas_and_spend_rules(
     # Total closed spend now: $2 + $4 = $6 (600 cr). Remaining = 400 cr ($4).
     # Continue to 1100 credits total -> delta 700 cr -> 600 + 700 = 1300 > 1000 -> 402!
     with pytest.raises(HostedHarnessError) as exc:
-        continue_fix_run(oob, budget_credits=1100, user=user)
+        continue_fix_run(oob, budget_credits=11, user=user)
     assert exc.value.code == "fix_org_spend_cap_exceeded"
     assert exc.value.status_code == 402
 
     # Continue to 700 credits total -> delta 300 cr -> fits 1000 cap, but start rate exhausted -> 429!
     with pytest.raises(HostedHarnessError) as exc:
-        continue_fix_run(oob, budget_credits=700, user=user)
+        continue_fix_run(oob, budget_credits=7, user=user)
     assert exc.value.code == "fix_start_rate_limited"
     assert exc.value.status_code == 429
 
     # Raise start rate -> in-place continuation succeeds on the same row.
     settings.AGENT_FIX_START_RATE_PER_HOUR = 5
-    cont = continue_fix_run(oob, budget_credits=700, user=user)
+    cont = continue_fix_run(oob, budget_credits=7, user=user)
     assert cont.id == oob.id
     assert cont.state == AgentFixRun.State.QUEUED
 
@@ -790,8 +791,8 @@ def test_launch_options_unlimited_spend_returns_null_remaining_and_zero_remainin
     assert resp_unlimited.json()["quotas"]["remaining_spend_credits"] is None
     assert resp_unlimited.json()["blocked"] is None
 
-    # Now cap spend at 200 credits and spend $2.00 -> remaining is 0 -> blocked at preflight.
-    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 200
+    # Now cap spend at 2 credits ($2.00 @ 1 credit = $1, OME-1975) and spend $2.00 -> remaining is 0 -> blocked at preflight.
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 2
     _fix_run(source_run, state=AgentFixRun.State.READY, spent_usd=Decimal("2.0000"))
     resp_exhausted = auth_client.get(
         f"{BASE}/launch-options/",
@@ -865,3 +866,38 @@ def test_submit_outside_attempt_enforces_quotas_and_rate_limit(
         assert third.status_code == 429
         assert third.json()["error"] == "fix_start_rate_limited"
         assert int(third.headers["Retry-After"]) >= 1
+
+
+def test_agent_fix_no_budget_and_requested_budget_cap_refuse_at_same_dollar_amount(
+    user, source_run, settings
+):
+    """Both no-budget and requested-budget cap paths MUST use $1/credit (OME-1975)."""
+    from simulate.selectors.agent_fix import org_epoch_admission_blocker
+
+    settings.AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = 5  # $5.00 cap
+    settings.AGENT_FIX_MONTHLY_RUNS_PER_ORG = 100
+    settings.AGENT_FIX_START_RATE_PER_HOUR = 100
+    _fix_run(
+        source_run,
+        state=AgentFixRun.State.STOPPED,
+        budget_usd=5.0,
+        spent_usd=Decimal("5.0000"),
+    )
+    # No-budget path ($5 spent >= 5 credits) -> refused
+    err_no_budget = org_epoch_admission_blocker(
+        source_run.organization_id, requested_budget_usd=None, check_rate=False
+    )
+    assert (
+        err_no_budget is not None and err_no_budget.code == "fix_org_spend_cap_exceeded"
+    )
+
+    # Requested-budget path ($5 spent + $0.50 requested > 5 credits) -> refused at same $5 cap
+    err_with_budget = org_epoch_admission_blocker(
+        source_run.organization_id,
+        requested_budget_usd=Decimal("0.50"),
+        check_rate=False,
+    )
+    assert (
+        err_with_budget is not None
+        and err_with_budget.code == "fix_org_spend_cap_exceeded"
+    )

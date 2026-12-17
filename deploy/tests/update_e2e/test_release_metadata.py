@@ -273,8 +273,14 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                 self.assertEqual(acceptance.main(['--mode', 'upgrade', '--out', str(out)]), 1)
             finally:
                 os.umask(old_umask)
-            self.assertEqual(json.loads((out/'failure.json').read_bytes())['reason'],
-                             'release metadata HTTP request failed (status 403)')
+            self.assertEqual(
+                json.loads((out / 'failure.json').read_bytes()),
+                {
+                    'status': 'failed',
+                    'code': 'acceptance_failed',
+                    'error_type': 'RuntimeError',
+                },
+            )
             self.assertNotIn(TOKEN, stdout.getvalue()+stderr.getvalue())
             self.assert_no_token_files(out)
 
@@ -293,7 +299,14 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
             finally:
                 os.umask(old_umask)
             self.assert_no_token_files(out)
-            self.assertIn('[REDACTED]', json.loads((out/'failure.json').read_bytes())['reason'])
+            self.assertEqual(
+                json.loads((out / 'failure.json').read_bytes()),
+                {
+                    'status': 'failed',
+                    'code': 'acceptance_failed',
+                    'error_type': 'ManifestError',
+                },
+            )
 
     def test_scoped_token_never_appears_in_plan_output(self):
         for mode in ('upgrade', 'a-b-c'):

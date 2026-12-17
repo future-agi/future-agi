@@ -16,7 +16,9 @@ With it unset a sandbox may still fall back to the internal key; one test pins t
 
 The in-attempt chat, the agent reading and the reviewed scenario writer already
 copied only named AgentCC and ALK values from the shared material; their sweeps are
-regression guards for that.
+regression guards for that. The agent reading and the scenario writer get no harness
+key at all: their model calls go through the platform's endpoint on a token of their
+run's own (test_reading_model_credentials).
 
 Platform telephony goes only to a launch whose steps may place a call. Validation
 launches are driven in their reading-only variant (``certify_only`` with
@@ -83,6 +85,10 @@ SENTINELS = {
     # Never in any sandbox, on any deployment.
     "FI_API_KEY": "sentinel-fi-api-key",
     "FI_SECRET_KEY": "sentinel-fi-secret-key",
+    "HARNESS_OBSERVABILITY_API_KEY": "sentinel-harness-obs-api-key",
+    "HARNESS_OBSERVABILITY_SECRET_KEY": "sentinel-harness-obs-secret-key",
+    "HARNESS_PLATFORM_API_KEY": "sentinel-harness-platform-api-key",
+    "HARNESS_PLATFORM_SECRET_KEY": "sentinel-harness-platform-secret-key",
     "INTERNAL_API_SECRET": "sentinel-internal-api-secret",
     # Never in a sandbox on a hosted deployment; see NEVER_HOSTED.
     "AGENTCC_INTERNAL_API_KEY": "sentinel-agentcc-internal-api-key",
@@ -98,7 +104,15 @@ SENTINELS = {
     "AGENTCC_HARNESS_API_KEY": "sentinel-agentcc-harness-api-key",
 }
 # Never in any sandbox, on any deployment.
-NEVER = ("FI_API_KEY", "FI_SECRET_KEY", "INTERNAL_API_SECRET")
+NEVER = (
+    "FI_API_KEY",
+    "FI_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_PLATFORM_API_KEY",
+    "HARNESS_PLATFORM_SECRET_KEY",
+    "INTERNAL_API_SECRET",
+)
 # Never in a sandbox on a hosted deployment (CLOUD_DEPLOYMENT set). With it unset a
 # sandbox may still fall back to the internal key; see
 # test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key.
@@ -523,21 +537,19 @@ def test_a_hosted_sandbox_never_gets_the_internal_gateway_key(monkeypatch):
 
 
 @pytest.mark.parametrize("deployment", [""], ids=_deployment_id)
-def test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key(
+def test_a_self_hosted_sandbox_refuses_to_fall_back_to_the_internal_key(
     settings, monkeypatch, deployment
 ):
-    # INTERIM: with CLOUD_DEPLOYMENT unset and no harness key, a sandbox still gets
-    # the internal key as its gateway key. The fallback is removed together with
-    # per-attempt gateway keys; this test then flips to a refusal, as on a hosted
-    # deployment.
+    # Even when CLOUD_DEPLOYMENT is unset, a sandbox must never receive
+    # AGENTCC_INTERNAL_API_KEY; without AGENTCC_HARNESS_API_KEY it refuses.
     settings.CLOUD_DEPLOYMENT = deployment
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as refused:
+        _platform_simulator_material()
 
-    internal = SENTINELS["AGENTCC_INTERNAL_API_KEY"]
-    assert values["AGENTCC_API_KEY"] == internal
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == internal
+    assert refused.value.code == "agentcc_not_configured"
+    assert SENTINELS["AGENTCC_INTERNAL_API_KEY"] not in str(refused.value)
 
 
 @pytest.mark.parametrize("kind", sorted(_AGENTS))
@@ -1042,7 +1054,10 @@ def test_a_chat_sandbox_of_its_own_gets_no_telephony(
 
 
 @pytest.mark.django_db
-def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
+def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(
+    monkeypatch, settings
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed))
     monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: client)
@@ -1054,16 +1069,22 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
         args=agent_reading_sandbox.READ_ARGS,
         labels={},
         collect=lambda run: run,
+        organization_id=str(uuid.uuid4()),
     )
 
     assert run.exit_code == 0
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 @pytest.mark.django_db
-def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
+def test_the_reviewed_scenario_writer_gets_no_telephony(
+    monkeypatch, settings, organization
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
 
@@ -1082,6 +1103,7 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     monkeypatch.setattr(hosted_harness_gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="owner-1",
+        organization_id=organization.id,
         payload={
             "runtime": {"cpu_units": 2, "memory_mb": 2048},
             "agent": _AGENTS["phone"],
@@ -1093,3 +1115,5 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))

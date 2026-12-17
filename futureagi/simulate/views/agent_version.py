@@ -7,7 +7,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from model_hub.selectors.error_localizer import (
+    list_error_localizer_tasks_for_call_executions,
+)
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.models.agent_version import AgentVersionRestoreError
 from simulate.serializers.requests.agent_definition import (
     stored_livekit_url,
     validate_livekit_url_value,
@@ -53,6 +57,8 @@ from simulate.utils.eval_summary import (
     _get_eval_config_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
+from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -65,6 +71,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     agent_is_source,
     observability_is_on,
@@ -160,10 +167,7 @@ class AgentVersionListView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return _error_response(
-                f"Failed to retrieve agent versions: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.LIST_VERSIONS, e)
 
 
 class CreateAgentVersionView(APIView):
@@ -320,11 +324,15 @@ class CreateAgentVersionView(APIView):
             return _error_response(
                 error.message, status.HTTP_400_BAD_REQUEST, code=error.code
             )
-        except Exception as e:
+        except ObservabilityProjectError:
+            # The switch logs the reason itself; the client gets fixed text.
             return _error_response(
-                f"Failed to create agent version: {str(e)}",
+                "Failed to create agent version: "
+                "observability project could not be created",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+        except Exception as e:
+            return unexpected_error_response(AgentOperation.CREATE_VERSION, e)
 
 
 class AgentVersionDetailView(APIView):
@@ -368,10 +376,7 @@ class AgentVersionDetailView(APIView):
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return _error_response(
-                f"Failed to retrieve agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.GET_VERSION, e)
 
 
 class ActivateAgentVersionView(APIView):
@@ -423,10 +428,7 @@ class ActivateAgentVersionView(APIView):
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return _error_response(
-                f"Failed to activate agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
 class RestoreAgentVersionView(APIView):
@@ -485,13 +487,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
-        except ValueError as e:
+        except AgentVersionRestoreError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            return _error_response(
-                f"Failed to restore agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.RESTORE_VERSION, e)
 
 
 class AgentVersionEvalSummaryView(APIView):
@@ -571,9 +570,16 @@ class AgentVersionCallExecutionView(APIView):
                 deleted=False,
             )
 
-            call_executions = CallExecution.objects.filter(
-                agent_version=version, status="completed", eval_outputs__isnull=False
-            ).exclude(eval_outputs={})
+            call_executions = (
+                CallExecution.objects.filter(
+                    agent_version=version,
+                    status="completed",
+                    eval_outputs__isnull=False,
+                )
+                .exclude(eval_outputs={})
+                .select_related("scenario", "test_execution")
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             paginator = ExtendedPageNumberPagination()
             # The call-log grid sends page_size, as it does to the trace lists;
@@ -583,10 +589,16 @@ class AgentVersionCallExecutionView(APIView):
             result_page = paginator.paginate_queryset(call_executions, request)
             # Whether each row's run keeps recordings, asked for the page at
             # once rather than once per row.
+            context = recordings_kept_context(result_page or [])
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context(result_page or []),
+                context=context,
             )
 
             return paginator.get_paginated_response(serializer.data)

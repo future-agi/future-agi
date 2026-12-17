@@ -130,7 +130,19 @@ class MemoryClient:
                 " ".join(cdc._key(clauses.get("PRIMARY", clauses["ORDER"]))),
                 ddl,
             )
-            cols = {n: (" ".join(t), k, " ".join(e)) for n, (t, k, e) in parsed.items()}
+
+            def _fmt(tokens):
+                return " ".join(
+                    f"`{token}`"
+                    if "." in token
+                    and len(token) > 1
+                    and not token.startswith("'")
+                    and not token.replace(".", "", 1).isdigit()
+                    else token
+                    for token in tokens
+                )
+
+            cols = {n: (_fmt(t), k, _fmt(e)) for n, (t, k, e) in parsed.items()}
         self.tables[name], self.columns[name] = row, cols
         self.data[name] = False
 
@@ -225,6 +237,14 @@ def test_default_manifest_final_fields_and_order():
     assert "attributes_extra String DEFAULT '{}' CODEC(ZSTD(3))" in definitions["spans"]
     assert columns["max_tokens"][0] == ("Nullable", "(", "Int32", ")")
     assert columns["_peerdb_is_deleted"] == (("UInt8",), "ALIAS", ("is_deleted",))
+    assert columns["environment"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
+    assert columns["release"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
     assert f"'{DATABASE}.trace_dict'" in definitions["spans"]
     assert set(indexes) >= {
         "idx_trace_name",
@@ -232,6 +252,8 @@ def test_default_manifest_final_fields_and_order():
         "idx_attrs_num_values",
         "idx_attrs_str_ngram",
         "auto_minmax_index_created_at",
+        "idx_environment",
+        "idx_release",
     }
     assert "storage_policy" in clauses["SETTINGS"]
     for name in (
@@ -309,6 +331,40 @@ def test_each_existing_object_is_inspect_only(name):
     before = copy.deepcopy(client.tables[name])
     assert native.inspect_native(client, database=DATABASE) == ()
     assert client.tables[name] == before and not client.writes
+
+
+def test_retained_pre_039_spans_with_028_defaults_is_inspect_only():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults:
+    # nothing on the native path ALTERs it, so the upgrade Job must accept it.
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    client.data["spans"] = True
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert not client.writes
+
+
+@pytest.mark.parametrize(
+    "column,shape",
+    [
+        ("environment", ("LowCardinality(String)", "DEFAULT", "'prod'")),
+        ("environment", ("String", "DEFAULT", "'default'")),
+        ("environment", ("LowCardinality(String)", "MATERIALIZED", "'default'")),
+        ("release", ("LowCardinality(String)", "DEFAULT", "'default'")),
+        ("release", ("LowCardinality(String)", "", "")),
+    ],
+)
+def test_other_environment_release_shapes_still_fail_inspection(column, shape):
+    client = MemoryClient(complete=True)
+    client.columns["spans"][column] = shape
+    with pytest.raises(native.NativeBootstrapError):
+        native.bootstrap_native(client, database=DATABASE)
+    assert not client.writes
 
 
 @pytest.mark.parametrize(
@@ -849,3 +905,26 @@ def test_current_fact_opt_in_adds_only_packaged_immutable_tables():
 def test_current_fact_bootstrap_option_requires_explicit_boolean(value):
     with pytest.raises(native.NativeBootstrapError):
         native.native_definitions(DATABASE, include_current_lists=value)
+
+
+def test_native_table_contract_errors_preserve_column_names_without_defaults():
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["latency_ms"] = (
+        "Int32",
+        "DEFAULT",
+        "'secret-default-value'",
+    )
+    with pytest.raises(native.NativeBootstrapError) as caught:
+        native.bootstrap_native(client, database=DATABASE)
+    message = str(caught.value)
+    assert "spans: incompatible native table contract" in message
+    assert "spans.latency_ms" in message
+    assert "secret-default-value" not in message
+
+    client2 = MemoryClient(complete=True)
+    client2.columns["spans"]["extra_unexpected_col"] = ("String", "", "")
+    with pytest.raises(native.NativeBootstrapError) as caught2:
+        native.bootstrap_native(client2, database=DATABASE)
+    message2 = str(caught2.value)
+    assert "spans: incompatible native table contract" in message2
+    assert "extra_unexpected_col" in message2

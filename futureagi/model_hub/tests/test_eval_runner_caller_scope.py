@@ -144,3 +144,104 @@ class TestEvaluationRunnerCallerTenantScope:
             organization_id=caller_org_id,
             workspace_id=caller_ws_id,
         )
+
+    def test_agent_evaluator_explicit_none_caller_does_not_adopt_config_tenant(self):
+        stored_org_id = uuid.uuid4()
+        stored_ws_id = uuid.uuid4()
+        template = _make_template(
+            eval_type_id="AgentEvaluator",
+            org_id=uuid.uuid4(),
+            ws_id=uuid.uuid4(),
+        )
+
+        runner = EvaluationRunner(
+            user_eval_metric_id=None,
+            is_only_eval=True,
+            format_output=True,
+            organization_id=None,
+            workspace_id=None,
+        )
+        runner.eval_template = template
+        runner.user_eval_metric = None
+        runner._get_effective_eval_config = lambda: template.config
+        runner._get_api_key = MagicMock(return_value="test-key")
+
+        config = runner._prepare_eval_config(
+            {
+                "organization_id": str(stored_org_id),
+                "workspace_id": str(stored_ws_id),
+            },
+            model="gpt-4o-mini",
+        )
+
+        assert config["organization_id"] is None
+        assert config["workspace_id"] is None
+
+    def test_custom_prompt_evaluator_explicit_none_caller_does_not_adopt_config_tenant(
+        self,
+    ):
+        stored_org_id = uuid.uuid4()
+        stored_ws_id = uuid.uuid4()
+        template = _make_template(
+            eval_type_id="CustomPromptEvaluator",
+            org_id=uuid.uuid4(),
+            ws_id=uuid.uuid4(),
+        )
+
+        runner = EvaluationRunner(
+            user_eval_metric_id=None,
+            is_only_eval=True,
+            format_output=True,
+            organization_id=None,
+            workspace_id=None,
+        )
+        runner.eval_template = template
+        runner.user_eval_metric = None
+        runner._get_effective_eval_config = lambda: template.config
+        runner._get_api_key = MagicMock(return_value="caller-api-key")
+
+        runner._prepare_eval_config(
+            {
+                "organization_id": str(stored_org_id),
+                "workspace_id": str(stored_ws_id),
+            },
+            model="gpt-4o-mini",
+        )
+
+        runner._get_api_key.assert_called_once_with(
+            "gpt-4o-mini",
+            organization_id=None,
+            workspace_id=None,
+        )
+
+    def test_uninitialized_runner_falls_back_to_config_tenant_not_template(self):
+        caller_org_id = uuid.uuid4()
+        caller_ws_id = uuid.uuid4()
+        template = _make_template(
+            eval_type_id="CustomPromptEvaluator",
+            org_id=uuid.uuid4(),
+            ws_id=uuid.uuid4(),
+        )
+
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner.user_eval_metric = None
+        runner.user_eval_metric_id = None
+        runner.eval_template = template
+        runner.futureagi_eval = False
+        runner._get_effective_eval_config = lambda: template.config
+        runner._get_api_key = MagicMock(return_value="caller-api-key")
+
+        config = runner._prepare_eval_config(
+            {
+                "organization_id": str(caller_org_id),
+                "workspace_id": str(caller_ws_id),
+            },
+            model="gpt-4o-mini",
+        )
+
+        assert config["api_key"] == "caller-api-key"
+        runner._get_api_key.assert_called_once_with(
+            "gpt-4o-mini",
+            organization_id=str(caller_org_id),
+            workspace_id=str(caller_ws_id),
+        )

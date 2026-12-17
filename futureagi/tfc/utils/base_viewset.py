@@ -7,6 +7,8 @@ from django.db.models import Model, QuerySet
 from tfc.middleware.workspace_context import no_workspace_access_bound
 
 M = TypeVar("M", bound=Model)
+_UNSET = object()
+_MISSING = object()
 
 #: Request attribute that authentication sets on every request it binds a scope
 #: to. True means the request resolved no organization, or the caller is below
@@ -188,15 +190,100 @@ def reads_no_workspace_rows(request: Any) -> bool:
     return not _reads_every_workspace(request)
 
 
-def no_workspace_q(request: Any) -> models.Q:
+def _same_request_organization(request: Any, organization: Any) -> bool:
+    """Require an explicit target and request org with matching non-null primary keys."""
+    if request is None or organization is None:
+        return False
+    request_org = getattr(request, "organization", None)
+    if request_org is None:
+        return False
+    req_org_id = getattr(request_org, "pk", None)
+    target_org_id = getattr(organization, "pk", None)
+    return (
+        req_org_id is not None
+        and target_org_id is not None
+        and req_org_id == target_org_id
+    )
+
+
+def reads_every_workspace_of(request: Any, organization: Any) -> bool:
+    """Role predicate for global workspace access on an explicitly matched request org.
+
+    Requires ``request.organization`` and ``organization`` to share a non-null primary
+    key, an authenticated ``request.user``, and callable ``has_global_workspace_access``.
+    Does not select rows and does not override a selected workspace.
+    """
+    if not _same_request_organization(request, organization):
+        return False
+    user = getattr(request, "user", None)
+    if user is None or getattr(user, "is_authenticated", False) is not True:
+        return False
+    has_global_workspace_access = getattr(user, "has_global_workspace_access", None)
+    if not callable(has_global_workspace_access):
+        return False
+    return bool(has_global_workspace_access(request.organization))
+
+
+def workspace_read_allowed(request: Any, organization: Any) -> bool:
+    """Gates eligibility to enter a tenant read; not an ownership filter and not an
+    authorization check — the resolved-workspace grant is enforced by request
+    authentication.
+
+    Requires an authenticated caller, matching explicit request and target
+    organizations, and a resolved ``request.workspace`` attribute. When
+    ``request.workspace`` is explicitly ``None``, delegates once to
+    :func:`reads_every_workspace_of`. When a workspace is resolved, requires a
+    non-null workspace primary key and matching ``workspace.organization_id`` without
+    consulting user-side workspace attributes or global-role checks.
+    """
+    if not _same_request_organization(request, organization):
+        return False
+    user = getattr(request, "user", None)
+    if user is None or getattr(user, "is_authenticated", False) is not True:
+        return False
+    workspace = getattr(request, "workspace", _MISSING)
+    if workspace is _MISSING:
+        return False
+    if workspace is None:
+        return reads_every_workspace_of(request, organization)
+    ws_id = getattr(workspace, "pk", None)
+    ws_org_id = getattr(workspace, "organization_id", None)
+    req_org_id = getattr(request.organization, "pk", None)
+    return (
+        ws_id is not None
+        and ws_org_id is not None
+        and req_org_id is not None
+        and ws_org_id == req_org_id
+    )
+
+
+def no_workspace_q(
+    request: Any,
+    *,
+    organization: Any = _UNSET,
+    organization_lookup: str = "organization",
+) -> models.Q:
     """Workspace filter for a request-bound read that resolved no workspace.
 
-    ``Q()`` (every workspace of the organization) for an organization Admin or
-    Owner; a filter that matches no row when :func:`reads_no_workspace_rows`
-    holds for a signed-in caller, for a marked request, or inside a marked
-    request's context (:func:`withholds_workspace_rows`). A request object with
-    no signed-in user, as internal jobs build one, keeps ``Q()``.
+    When ``organization`` is supplied, enforces the strict explicit-organization
+    contract: requires ``request.workspace`` to be explicitly ``None`` and
+    :func:`workspace_read_allowed` to succeed, returning
+    ``Q(**{organization_lookup: organization})`` on success and ``Q(pk__in=[])``
+    otherwise.
+
+    When ``organization`` is omitted (legacy callers), returns ``Q()`` (every
+    workspace of the organization) for an organization Admin or Owner, or
+    :func:`no_rows_q` when :func:`reads_no_workspace_rows` or
+    :func:`withholds_workspace_rows` holds.
     """
+    if organization is not _UNSET:
+        if (
+            request is None
+            or getattr(request, "workspace", _MISSING) is not None
+            or not workspace_read_allowed(request, organization)
+        ):
+            return models.Q(pk__in=[])
+        return models.Q(**{organization_lookup: organization})
     if withholds_workspace_rows(request):
         return no_rows_q()
     user = getattr(request, "user", None)
@@ -207,8 +294,35 @@ def no_workspace_q(request: Any) -> models.Q:
     return models.Q()
 
 
-def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]:
-    """Use the request organization, then active membership; neither means no rows."""
+def limit_to_readable_workspace(
+    queryset: QuerySet[M],
+    request: Any,
+    *,
+    organization: Any,
+    organization_lookup: str = "organization",
+) -> QuerySet[M]:
+    """Gates eligibility; not an ownership filter and not an authorization check — the
+    resolved-workspace grant is enforced by request authentication.
+
+    Denies with ``queryset.none()`` when :func:`workspace_read_allowed` is false.
+    Otherwise narrows ``queryset`` with ``Q(**{organization_lookup: organization})``
+    without rebuilding from a default manager, evaluating the queryset, or performing
+    a second role decision. For a resolved workspace, callers must already have
+    constrained ``queryset`` to that workspace through the row's owner.
+    """
+    if not workspace_read_allowed(request, organization):
+        return queryset.none()
+    return queryset.filter(**{organization_lookup: organization})
+
+
+def for_request_organization(
+    queryset: QuerySet[M], request: Any, field: str = "organization"
+) -> QuerySet[M]:
+    """Use the request organization, then active membership; neither means no rows.
+
+    ``field`` is the lookup from the queryset's model to its organization
+    (``"project__organization"`` for a model that belongs to a project).
+    """
     organization = getattr(request, "organization", None)
     if organization is None:
         user = getattr(request, "user", None)
@@ -219,7 +333,18 @@ def for_request_organization(queryset: QuerySet[M], request: Any) -> QuerySet[M]
         organization = get_user_organization(user)
     if organization is None:
         return queryset.none()
-    return queryset.filter(organization=organization)
+    return queryset.filter(**{field: organization})
+
+
+def _for_request_tenant(queryset: QuerySet[M], model, request: Any) -> QuerySet[M]:
+    """The mixins' organization filter: the model's own ``organization``, or
+    the lookup it opts in to with ``tenant_organization_field``."""
+    if hasattr(model, "organization"):
+        return for_request_organization(queryset, request)
+    field = getattr(model, "tenant_organization_field", None)
+    if isinstance(field, str) and field:
+        return for_request_organization(queryset, request, field=field)
+    return queryset
 
 
 class BaseModelViewSetMixin:
@@ -293,8 +418,7 @@ class BaseModelViewSetMixin:
                 else:
                     queryset = queryset.filter(**{workspace_lookup: workspace})
 
-        if hasattr(model, "organization"):
-            queryset = for_request_organization(queryset, request)
+        queryset = _for_request_tenant(queryset, model, request)
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -375,7 +499,4 @@ class BaseModelViewSetMixinWithUserOrg(BaseModelViewSetMixin):
         # Apply soft delete filter
         queryset = queryset.filter(deleted=False)
 
-        if hasattr(model, "organization"):
-            queryset = for_request_organization(queryset, request)
-
-        return queryset
+        return _for_request_tenant(queryset, model, request)

@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -23,6 +23,10 @@ import {
   fixIsActive,
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
+import {
+  creditLimitInputValue,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import {
   inlineRunError,
@@ -181,11 +185,13 @@ export default function RunDialog({
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
   // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  // A run's saved limit can arrive as decimal text ("100.00"); it reads as 100.
+  const initialLimit = parseCredits(initialMaxCredits);
   const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
-    initialMaxCredits != null ? String(initialMaxCredits) : "",
+    creditLimitInputValue(initialLimit),
   );
   const [maxCreditsTouched, setMaxCreditsTouched] = useState(
-    () => initialMaxCredits != null,
+    () => initialLimit != null,
   );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
@@ -310,24 +316,25 @@ export default function RunDialog({
     keepPrevious: true,
   });
   const planCost = plan.data?.cost ?? null;
+  const planMaxAllowed = parseCredits(planCost?.max_allowed);
   useEffect(() => {
     if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
       return;
     }
-    if (planCost.max_allowed != null) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+    if (planMaxAllowed != null) {
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [maxCreditsTouched, planCost]);
+  }, [maxCreditsTouched, planCost, planMaxAllowed]);
   useEffect(() => {
     if (
-      initialMaxCredits != null &&
-      planCost?.max_allowed != null &&
-      initialMaxCredits > planCost.max_allowed &&
-      maxCreditsInput === String(initialMaxCredits)
+      initialLimit != null &&
+      planMaxAllowed != null &&
+      initialLimit > planMaxAllowed &&
+      maxCreditsInput === creditLimitInputValue(initialLimit)
     ) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
+  }, [initialLimit, planMaxAllowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -357,7 +364,11 @@ export default function RunDialog({
     scenarioPick.pending ||
     readiness.isPlaceholderData ||
     plan.isPlaceholderData;
-  const selection = selectionSettled ? readiness.data?.selection : null;
+  const selection = selectionSettled
+    ? env?.composition
+      ? plan.data?.selection
+      : readiness.data?.selection
+    : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],
@@ -449,7 +460,7 @@ export default function RunDialog({
       : 0;
   if (!blocked && pickedCount)
     blocked = runsProblem(
-      Math.max(0, pickedCount - dropped),
+      selection?.running ?? Math.max(0, pickedCount - dropped),
       effectiveTrials,
       maxRuns,
     );
@@ -463,11 +474,26 @@ export default function RunDialog({
     blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const RUNNER_PREREQ_CODES = new Set([
+    "public_base_url_missing",
+    "public_base_url_invalid",
+    "sandbox_sdk_missing",
+    "sandbox_provider_not_configured",
+    "simulator_model_not_configured",
+  ]);
+  const runnerWarnings = (plan.data?.warnings || []).filter((entry) =>
+    RUNNER_PREREQ_CODES.has(entry?.code),
+  );
+  const runnerDocsPath = runnerWarnings.find(
+    (entry) => entry?.details?.docs_path,
+  )?.details?.docs_path;
   if (!blocked && plan.data && !plan.data.runnable) {
     blocked =
-      plan.data.blocked_code === "all_cases_blocked"
-        ? COPY.allHeld
-        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+      runnerWarnings.length > 0
+        ? runnerWarnings.map((entry) => entry.message).join(" ")
+        : plan.data.blocked_code === "all_cases_blocked"
+          ? COPY.allHeld
+          : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   const hasNextStep = Boolean(
@@ -580,7 +606,7 @@ export default function RunDialog({
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const submitted = [
       picks,
-      runIds,
+      env?.composition ? plan.data?.scenario_keys ?? runIds : runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
@@ -888,7 +914,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!versioned && heldNotes}
+        {!authored && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}
@@ -999,6 +1025,20 @@ export default function RunDialog({
         {blocked && (
           <Typography sx={STOP_SX} data-testid="run-blocked">
             {blocked}
+            {runnerDocsPath && (
+              <>
+                {" "}
+                <Link
+                  href={`https://docs.futureagi.com${runnerDocsPath}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                  data-testid="run-blocked-docs-link"
+                >
+                  Setup documentation
+                </Link>
+              </>
+            )}
           </Typography>
         )}
         {unknownPicks && (
@@ -1215,7 +1255,7 @@ RunDialog.propTypes = {
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
-  initialMaxCredits: PropTypes.number,
+  initialMaxCredits: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   initialPersonaId: PropTypes.string,
   initialPersonaName: PropTypes.string,
   onClose: PropTypes.func,

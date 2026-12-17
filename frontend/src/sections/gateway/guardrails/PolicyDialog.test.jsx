@@ -29,6 +29,14 @@ const { create, update, keys, snackbar } = vi.hoisted(() => ({
       keyPrefix: "sk-agentcc-4...",
       status: "active",
     },
+    {
+      id: "dashboard-four",
+      name: "Expired key",
+      keyPrefix: "sk-exp",
+      status: "active",
+      created_at: "2025-02-14T10:00:00Z",
+      expires_at: "2025-03-01T00:00:00Z",
+    },
   ],
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
@@ -112,9 +120,50 @@ describe("PolicyDialog", () => {
     expect(create.mock.calls[0][0].checks[0]).not.toHaveProperty("stage");
   });
 
+  it("offers Redact only on checks that can redact, and saves it", async () => {
+    create.mockResolvedValue({ gateway_synced: true });
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Name" }),
+      "Secret redaction",
+    );
+    await userEvent.click(screen.getByRole("combobox", { name: "API keys" }));
+    await userEvent.click(screen.getByText(/Staging \(sk-test…\)/));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Prompt Injection" }),
+    );
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Prompt Injection action" }),
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Warn", "Log"]);
+    await userEvent.click(screen.getByRole("option", { name: "Block" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Secret Detection" }),
+    );
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Secret Detection action" }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Redact" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          checks: expect.arrayContaining([
+            expect.objectContaining({
+              name: "secret-detection",
+              action: "redact",
+            }),
+          ]),
+        }),
+      ),
+    );
+  });
+
   const monitorNote = "Monitor mode only logs, so content is not redacted.";
   const enforceNote =
-    "Content is not redacted on pass-through routes, which forward the request unchanged.";
+    "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
   const modeNote = () => screen.getByTestId("pii-remediation-mode-note");
 
   it("says in an enabled PII Detection row, with its Remediation select, that Monitor mode does not redact", async () => {
@@ -211,7 +260,7 @@ describe("PolicyDialog", () => {
   });
 
   const maskRefusal =
-    "PII Detection: choose Block, Warn or Log as its action to save this policy.";
+    "PII Detection: choose Block, Redact, Warn or Log as its action to save this policy.";
 
   it("refuses Save policy while an untouched check keeps Mask, then saves once a supported action is chosen", async () => {
     update.mockResolvedValue({ gateway_synced: true });
@@ -401,5 +450,18 @@ describe("PolicyDialog", () => {
         variant: "warning",
       }),
     );
+  });
+
+  it("treats past-expiry keys as expired with their creation timestamp and disables selecting them", async () => {
+    render(<PolicyDialog open onClose={vi.fn()} gatewayId="gateway" />);
+    await userEvent.click(screen.getByRole("combobox", { name: "API keys" }));
+    const expiredOption = screen
+      .getByText(/Expired key \(sk-exp…\) · expired · created 2025-02-14/)
+      .closest("li");
+    expect(expiredOption).toHaveAttribute("aria-disabled", "true");
+    // Route enforceability disclosure is visible in the dialog
+    expect(
+      screen.getByTestId("policy-route-enforceability-note"),
+    ).toHaveTextContent(/Not enforceable on plain pass-through content routes/i);
   });
 });

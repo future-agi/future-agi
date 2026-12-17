@@ -13,12 +13,26 @@ from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    CodeEvalUserScriptError,
+    MediaNotAccessibleError,
+)
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
+from evaluations.usage_step import (
+    UsageStep,
+    activity_workflow_run,
+    error_localizer_step,
+    step_event_id,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -61,15 +75,26 @@ PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 # reply, so it is never recorded or logged; the log names the error class.
 EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
 
+try:
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+except ImportError:
+    ManagedGatewayRequiredError = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
-_SETUP_ERRORS = (
+_SETUP_ERRORS: tuple[type[BaseException], ...] = (
     EvalConfigError,
     CodeEvalSetupError,
     UnavailableModelError,
     MissingProviderKeyError,
     ProviderKeyRejectedError,
     ServingUnavailableError,
+    MediaNotAccessibleError,
+    *(
+        (ManagedGatewayRequiredError,)
+        if ManagedGatewayRequiredError is not None
+        else ()
+    ),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
@@ -107,6 +132,8 @@ def failed_evaluation_reason(error: BaseException) -> str:
     jev_message = jev_error_message(error)
     if jev_message is not None:
         return jev_message
+    if isinstance(error, CodeEvalUserScriptError):
+        return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
     if isinstance(error, ProviderRequestRefusalError):
@@ -144,17 +171,21 @@ def _canonical_playground_output(
     return payload
 
 
-def run_eval_func(
-    config,
-    mappings,
+def _prepare_eval_template_for_call(
     template,
     org,
-    model=ModelChoices.TURING_LARGE.value,
-    *args,
-    **kwargs,
+    *,
+    use_working_copy: bool = False,
+    resolved_version=None,
+    resolve_when_off: bool = False,
+    tracking_path: str = "views.utils.evals.run_eval_func",
 ):
-    use_working_copy = bool(kwargs.get("use_working_copy", False))
-    if use_working_copy and kwargs.get("resolved_version") is not None:
+    """The template an evaluator builds from, the version it tracks, and whether
+    building from saved versions is on. With the switch on, the template is read as
+    of its version: a version passed in (checked to be this template's), else the
+    one resolved here. ``resolve_when_off`` resolves the version for tracking even
+    with the switch off, as grading does."""
+    if use_working_copy and resolved_version is not None:
         raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
 
     from evaluations.engine import instance as eval_instance_module
@@ -170,26 +201,189 @@ def run_eval_func(
 
     build_from_version = build_from_version_enabled()
     tracked_version = None
-    if not use_working_copy:
-        passed_version = kwargs.get("resolved_version")
-        if passed_version is not None and (
-            not build_from_version or not getattr(passed_version, "deleted", False)
+    if not use_working_copy and (build_from_version or resolve_when_off):
+        if resolved_version is not None and (
+            not build_from_version or not getattr(resolved_version, "deleted", False)
         ):
             if build_from_version:
                 validate_pinned_version_template(
-                    passed_version, getattr(template, "pk", None)
+                    resolved_version, getattr(template, "pk", None)
                 )
-            tracked_version = passed_version
-        elif not is_template_version_copy(template):
-            tracked_version = resolve_version_for_tracking(
-                lambda: eval_instance_module.resolve_version(
-                    template, organization=org
-                ),
-                path="views.utils.evals.run_eval_func",
-                template_id=str(getattr(template, "id", "")),
-            )
+            tracked_version = resolved_version
+        else:
+            if resolved_version is not None and build_from_version:
+                validate_pinned_version_template(
+                    resolved_version, getattr(template, "pk", None)
+                )
+            if not is_template_version_copy(template):
+                tracked_version = resolve_version_for_tracking(
+                    lambda: eval_instance_module.resolve_version(
+                        template, organization=org
+                    ),
+                    path=tracking_path,
+                    template_id=str(getattr(template, "id", "")),
+                )
         if build_from_version and not is_template_version_copy(template):
             template = template_as_of_version(template, tracked_version)
+
+    return template, tracked_version, build_from_version
+
+
+def _build_eval_setup(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
+    actor_user_id=None,
+):
+    call_type = config.get("call_type", None)
+    safe_config = (
+        without_call_context_urls(config) if isinstance(config, dict) else config
+    )
+    protect = False
+    is_only_eval = True
+    if call_type:
+        if call_type == "protect":
+            protect = True
+            is_only_eval = False
+
+    # The evaluator set-up writes its settings into the dict it is given.
+    data_config = (
+        copy.deepcopy(safe_config.get("config"))
+        if isinstance(safe_config, dict)
+        else {}
+    )
+    if not isinstance(data_config, dict):
+        data_config = {}
+    eval_id = eval_id or template.config.get("eval_type_id")
+
+    # Code evals: if the template is explicitly a code eval AND has code,
+    # ensure eval_id is set to CustomCodeEval (guards against frontend saving
+    # the wrong eval_type_id). Don't override for other eval types even if
+    # they happen to have a stale "code" key in their config.
+    if (
+        template.config.get("code")
+        and template.config.get("eval_type_id") == "CustomCodeEval"
+        and eval_id != "CustomCodeEval"
+    ):
+        eval_id = "CustomCodeEval"
+
+    # get eval class from eval_id (use provided eval_id if available, otherwise from template)
+    from evaluations.engine.registry import get_eval_class
+
+    eval_class = globals().get(eval_id)
+    if not eval_class:
+        try:
+            eval_class = get_eval_class(eval_id)
+        except (ImportError, KeyError, LookupError, ValueError):
+            logger.debug("eval_class registry lookup skipped for %s", eval_id)
+    futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
+    runner = EvaluationRunner(
+        eval_id,
+        is_only_eval=is_only_eval,
+        format_output=True,
+        futureagi_eval=futureagi_eval,
+        source=source,
+        source_id=str(template.id),
+        protect=protect,
+        organization_id=org.id,
+        workspace_id=workspace.id if workspace else None,
+        use_working_copy=use_working_copy,
+        actor_user_id=actor_user_id,
+    )
+    # Ground-truth and feedback examples join the evaluator's message. A caller
+    # that measured that message before sending passes ``with_examples=False``,
+    # so what it measured is what is sent.
+    runner.examples_from_feedback = with_examples
+    # Read by the evaluator's set-up below, so set first. The caller passes the
+    # version only when building from saved versions is enabled; otherwise the
+    # legacy branch overlays its snapshot.
+    runner._resolved_version = resolved_version
+    runner.eval_template = template
+    if "mapping" in data_config:
+        data_config.pop("mapping")
+
+    eval_instance = runner._create_eval_instance(
+        config=data_config,
+        eval_class=eval_class,
+        model=model,
+        kb_id=kb_id,
+        runtime_config=safe_config,
+    )
+    return runner, eval_instance, eval_id, futureagi_eval
+
+
+def build_eval_instance(
+    config,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *,
+    eval_id=None,
+    workspace=None,
+    kb_id=None,
+    source="eval_playground",
+    with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
+    actor_user_id=None,
+):
+    """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=resolved_version,
+        resolve_when_off=False,
+        tracking_path="views.utils.evals.build_eval_instance",
+    )
+    _, eval_instance, _, _ = _build_eval_setup(
+        config,
+        template,
+        org,
+        model=model,
+        eval_id=eval_id,
+        workspace=workspace,
+        kb_id=kb_id,
+        source=source,
+        with_examples=with_examples,
+        use_working_copy=use_working_copy,
+        resolved_version=tracked_version if build_from_version else None,
+        actor_user_id=actor_user_id,
+    )
+    return eval_instance
+
+
+def run_eval_func(
+    config,
+    mappings,
+    template,
+    org,
+    model=ModelChoices.TURING_LARGE.value,
+    *args,
+    # The step this run evaluates, when the caller knows it (a composite's
+    # child on a cell or an Observe entry): its usage events are keyed to it,
+    # so a step a worker runs again is billed once.
+    usage_step: UsageStep | None = None,
+    **kwargs,
+):
+    use_working_copy = bool(kwargs.get("use_working_copy", False))
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=kwargs.get("resolved_version"),
+        resolve_when_off=True,
+        tracking_path="views.utils.evals.run_eval_func",
+    )
 
     api_call_log_row = None
     try:
@@ -224,13 +418,13 @@ def run_eval_func(
                     "Use LLM-as-a-Judge or Code evaluations instead."
                 )
 
-        # call_type = config["mapping"].get("call_type",None) ## doubt
-        call_type = config.get("call_type", None)
         workspace = kwargs.get("workspace", None)
         input_data_types = kwargs.get("input_data_types", {})
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -240,12 +434,12 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
-        protect = False
-        is_only_eval = True
-        if call_type:
-            if call_type == "protect":
-                protect = True
-                is_only_eval = False
+        # Agent evaluator Data Injection handling; eval tasks pass False while
+        # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off (see
+        # EvalRequest.agent_context_evidence). Other evaluators ignore it.
+        agent_context_evidence = kwargs.get("agent_context_evidence", True)
+        source = kwargs.get("source", "eval_playground")
+        with_examples = kwargs.get("with_examples", True)
 
         # Clean any call_context carried inside config/params before evaluator
         # setup, usage logging, or code-eval kwargs injection without mutating
@@ -254,86 +448,22 @@ def run_eval_func(
             without_call_context_urls(config) if isinstance(config, dict) else config
         )
 
-        # Run the evaluation and get the result
-        # The evaluator set-up writes its settings into the dict it is given.
-        data_config = (
-            copy.deepcopy(safe_config.get("config"))
-            if isinstance(safe_config, dict)
-            else {}
-        )
-        if not isinstance(data_config, dict):
-            data_config = {}
-        eval_id = kwargs.get("eval_id", None) or template.config.get("eval_type_id")
-
-        # Code evals: if the template is explicitly a code eval AND has code,
-        # ensure eval_id is set to CustomCodeEval (guards against frontend saving
-        # the wrong eval_type_id). Don't override for other eval types even if
-        # they happen to have a stale "code" key in their config.
-        if (
-            template.config.get("code")
-            and template.config.get("eval_type_id") == "CustomCodeEval"
-            and eval_id != "CustomCodeEval"
-        ):
-            eval_id = "CustomCodeEval"
-
-        # get eval class from eval_id (use provided eval_id if available, otherwise from template)
-        from evaluations.engine.registry import get_eval_class
-
-        eval_class = globals().get(eval_id)
-        if not eval_class:
-            try:
-                eval_class = get_eval_class(eval_id)
-            except Exception:
-                pass
-        futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
-        source = kwargs.get("source", "eval_playground")
-        runner = EvaluationRunner(
-            eval_id,
-            is_only_eval=is_only_eval,
-            format_output=True,
-            futureagi_eval=futureagi_eval,
-            source=source,
-            source_id=str(template.id),
-            protect=protect,
-            organization_id=org.id,
-            workspace_id=workspace.id if workspace else None,
-            use_working_copy=use_working_copy,
-        )
-        # Ground-truth and feedback examples join the evaluator's message. A caller
-        # that measured that message before sending passes ``with_examples=False``,
-        # so what it measured is what is sent.
-        with_examples = kwargs.get("with_examples", True)
-        runner.examples_from_feedback = with_examples
-
-        source_config = {
-            "reference_id": str(template.id),
-            "is_futureagi_eval": futureagi_eval,
-        }
-        if input_data_types:
-            source_config.update({"input_data_types": input_data_types})
-        source_config.update({"mappings": mappings, "source": "eval_playground"})
-        # api_call_log_row = log_and_deduct_cost_for_api_request(organization=org,api_call_type=APICallTypeChoices.DATASET_EVALUATION.value, config=source_config, source='eval_playground',source_id=template.id, workspace=workspace)
-
-        # if not api_call_log_row:
-        #     raise ValueError("API call not allowed : Error validating the api call.")
-
-        # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
-        #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
-
-        # Only attach the resolved version to the runner when building from saved
-        # versions is enabled; otherwise the legacy branch overlays its snapshot.
-        runner._resolved_version = tracked_version if build_from_version else None
-        runner.eval_template = template
-        if "mapping" in data_config:
-            data_config.pop("mapping")
-
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
+        runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
+            config,
+            template,
+            org,
             model=model,
+            eval_id=kwargs.get("eval_id", None),
+            workspace=workspace,
             kb_id=kb_id,
-            runtime_config=safe_config,
+            source=source,
+            actor_user_id=kwargs.get("actor_user_id"),
+            with_examples=with_examples,
+            use_working_copy=use_working_copy,
+            resolved_version=tracked_version if build_from_version else None,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
             # Set on the instance, not passed in the run's keywords, which reach the
@@ -556,17 +686,23 @@ def run_eval_func(
         partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
         validate_eval_configuration(eval_id, eval_instance)
 
+        if not agent_context_evidence and hasattr(eval_instance, "context_evidence"):
+            # Set on this new instance only, as run_eval does.
+            eval_instance.context_evidence = False
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
+        # An empty or unreadable result raises MissingEvalResult here, before
+        # anything is formatted as a pass or any usage is emitted.
+        raw_result = extract_raw_result(eval_result, template)
         response = {
-            "data": eval_result.eval_results[0].get("data"),
-            "failure": eval_result.eval_results[0].get("failure"),
-            "reason": eval_result.eval_results[0].get("reason"),
-            "runtime": eval_result.eval_results[0].get("runtime"),
-            "model": eval_result.eval_results[0].get("model"),
-            "metrics": eval_result.eval_results[0].get("metrics"),
-            "metadata": eval_result.eval_results[0].get("metadata"),
+            "data": raw_result["data"],
+            "failure": raw_result["failure"],
+            "reason": raw_result["reason"],
+            "runtime": raw_result["runtime"],
+            "model": raw_result["model"],
+            "metrics": raw_result["metrics"],
+            "metadata": raw_result["metadata"],
             "start_time": start_time,
             "end_time": end_time,
             "duration": end_time - start_time,
@@ -653,17 +789,18 @@ def run_eval_func(
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
+            actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Fallback cost for comparison logging and composite eval billing.
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = ""
+            _pricing_source = eval_cost.get("pricing_source", "")
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -675,10 +812,13 @@ def run_eval_func(
                     or ModelChoices.TURING_LARGE.value
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
-                _pricing_source = _fallback.get("pricing_source", "")
+                _fallback_cost = _fallback.get("total_cost") or 0
+                if not _pricing_source:
+                    _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
 
             is_composite_source = source in {
                 "composite_eval",
@@ -720,27 +860,34 @@ def run_eval_func(
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                step_id = step_event_id(usage_step)
                 billed = _emit_jev_usage_billed(
                     eval_instance,
                     org_id=str(org.id),
-                    run_id=str(api_call_log_row.log_id),
+                    run_id=step_id or str(api_call_log_row.log_id),
                 )
                 if billed is None:
                     billed = credits
+                    event_props = {
+                        "source": source,
+                        "source_id": str(template.id),
+                        **cost_properties,
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if cost_unknown:
+                        event_props.setdefault("pricing_source", "unknown")
                     emit(
                         UsageEvent(
+                            **usage_event_id_kwargs(step_id),
                             org_id=str(org.id),
                             event_type=_get_billing_event_type(
                                 api_call_type, model, evaluator=eval_instance
                             ),
                             amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
             if on_billed is not None:
@@ -775,6 +922,11 @@ def run_eval_func(
                 mapping=mappings,
                 eval_explanation=response.get("reason"),
                 eval_config=config,
+                # Keyed to this run's step, so a retry that makes the task
+                # again is billed for its localization once.
+                usage_event_id=step_event_id(
+                    error_localizer_step(usage_step, "playground")
+                ),
             )
 
         return output
@@ -783,6 +935,10 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
+        if isinstance(e, MissingEvalResult):
+            # No result: record the error and reverse the reservation, so
+            # nothing is charged for an evaluation that produced no verdict.
+            record_eval_call_error(api_call_log_row, e)
         try:
             if api_call_log_row:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -821,6 +977,13 @@ def run_eval_func(
         ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
+            )
+        elif isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
             )
         else:
             logger.error(
@@ -939,6 +1102,9 @@ def process_eval_for_single_row(
         if cred_org_id is not None:
             create_eval_kwargs["organization_id"] = cred_org_id
             create_eval_kwargs["workspace_id"] = cred_workspace_id
+        actor_id = getattr(user, "id", None)
+        if actor_id is not None:
+            create_eval_kwargs["actor_user_id"] = actor_id
         eval_instance = runner._create_eval_instance(**create_eval_kwargs)
 
         required_field, mapping = process_mapping(
@@ -1075,14 +1241,39 @@ def process_eval_for_single_row(
             api_call_log_row.save()
         except Exception:
             pass
-        logger.error(
-            "evaluation_row_run_failed",
-            error_type=type(e).__name__,
-            exception_traceback=sanitized_exception_traceback(e),
-        )
+        if isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_row_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
+            )
+        else:
+            logger.error(
+                "evaluation_row_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
+
+
+def _eval_func_task_step(log_id, template_id, model) -> UsageStep | None:
+    """The step a run_eval_func_task runs, as its usage events are keyed: the
+    log it evaluates for, the task's workflow run, and the template with its
+    model. A retry of the task is billed once, a new task again. None without
+    a log id or outside an activity: the run then gets fresh event ids."""
+    if not log_id:
+        return None
+    run = activity_workflow_run()
+    if run is None:
+        return None
+    return {
+        "evaluated": ("eval_func_task", str(log_id)),
+        "run": run,
+        "evaluator": (str(template_id), model),
+    }
 
 
 def _logged_playground_call_id(log_id, org) -> str | None:
@@ -1150,7 +1341,9 @@ def run_eval_func_task(
         if workspace_id:
             from accounts.models.workspace import Workspace
 
-            workspace = Workspace.objects.filter(id=workspace_id).first()
+            workspace = Workspace.objects.filter(
+                id=workspace_id, organization=org
+            ).first()
 
         # The call the logged run was checked against, so the new log names
         # it too and feedback on it is checked the same way. Read before the
@@ -1173,6 +1366,7 @@ def run_eval_func_task(
             kb_id=kb_id,
             workspace=workspace,
             input_data_types=input_data_types,
+            usage_step=_eval_func_task_step(log_id, template_id, model),
             playground_call_id=playground_call_id,
         )
 
@@ -1180,6 +1374,13 @@ def run_eval_func_task(
     except EvaluationDenied as denial:
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
+    except CodeEvalUserScriptError as e:
+        logger.warning(
+            "feedback_evaluation_user_code_failed",
+            error_type=type(e).__name__,
+            fault_category=e.fault_category,
+            language=e.language,
+        )
     except Exception as e:
         if log_lookup_failed:
             raise

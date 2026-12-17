@@ -1,0 +1,743 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.aha.io/api",
+    "sha256": "2e3c86fd6be13c81584ecd7af4f018c9284524c1ffcb7314b1d2495f34a35079"
+  },
+  "tools": [
+    {
+      "name": "list_aha_features",
+      "title": "List Aha! aha features",
+      "description": "Retrieve a paginated list of aha features from Aha!.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/releases/{release_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release reference ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_feature",
+      "title": "Get Aha! aha feature",
+      "description": "Fetch full details for one Aha! aha feature by aha_feature_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/releases/{release_id}/features/{aha_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release reference ID"
+          },
+          "aha_feature_id": {
+            "type": "string",
+            "description": "Aha! aha feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "release_id",
+          "aha_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_feature",
+      "title": "Create Aha! aha feature",
+      "description": "Create a new aha feature record in Aha!.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/releases/{release_id}/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release reference ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "workflow_status": {
+            "type": "string",
+            "description": "Status label"
+          },
+          "description": {
+            "type": "string",
+            "description": "Feature spec HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "release_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aha_feature",
+      "title": "Update Aha! aha feature",
+      "description": "Update fields on an existing Aha! aha feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/releases/{release_id}/features/{aha_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release reference ID"
+          },
+          "aha_feature_id": {
+            "type": "string",
+            "description": "Aha! aha feature identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feature name"
+          },
+          "workflow_status": {
+            "type": "string",
+            "description": "Status label"
+          },
+          "description": {
+            "type": "string",
+            "description": "Feature spec HTML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "release_id",
+          "aha_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aha_feature",
+      "title": "Delete Aha! aha feature",
+      "description": "Permanently delete a aha feature from Aha!.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/releases/{release_id}/features/{aha_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release reference ID"
+          },
+          "aha_feature_id": {
+            "type": "string",
+            "description": "Aha! aha feature identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "release_id",
+          "aha_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_ideas",
+      "title": "List Aha! aha ideas",
+      "description": "Retrieve a paginated list of aha ideas from Aha!.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha ideas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_idea",
+      "title": "Get Aha! aha idea",
+      "description": "Fetch full details for one Aha! aha idea by aha_idea_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/ideas/{aha_idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "aha_idea_id": {
+            "type": "string",
+            "description": "Aha! aha idea identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "aha_idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_idea",
+      "title": "Create Aha! aha idea",
+      "description": "Create a new aha idea record in Aha!.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/products/{product_id}/ideas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Idea title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Customer idea body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "name",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aha_idea",
+      "title": "Update Aha! aha idea",
+      "description": "Update fields on an existing Aha! aha idea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/products/{product_id}/ideas/{aha_idea_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "aha_idea_id": {
+            "type": "string",
+            "description": "Aha! aha idea identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Idea title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Customer idea body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "aha_idea_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_releases",
+      "title": "List Aha! aha releases",
+      "description": "Retrieve a paginated list of aha releases from Aha!.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_release",
+      "title": "Get Aha! aha release",
+      "description": "Fetch full details for one Aha! aha release by aha_release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/releases/{aha_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "aha_release_id": {
+            "type": "string",
+            "description": "Aha! aha release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "aha_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_release",
+      "title": "Create Aha! aha release",
+      "description": "Create a new aha release record in Aha!.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/products/{product_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release title"
+          },
+          "release_date": {
+            "type": "string",
+            "description": "Target date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "name",
+          "release_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aha_release",
+      "title": "Update Aha! aha release",
+      "description": "Update fields on an existing Aha! aha release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/products/{product_id}/releases/{aha_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "aha_release_id": {
+            "type": "string",
+            "description": "Aha! aha release identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release title"
+          },
+          "release_date": {
+            "type": "string",
+            "description": "Target date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "aha_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aha_initiatives",
+      "title": "List Aha! aha initiatives",
+      "description": "Retrieve a paginated list of aha initiatives from Aha!.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/initiatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aha initiatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aha_initiative",
+      "title": "Get Aha! aha initiative",
+      "description": "Fetch full details for one Aha! aha initiative by aha_initiative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/products/{product_id}/initiatives/{aha_initiative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "aha_initiative_id": {
+            "type": "string",
+            "description": "Aha! aha initiative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "aha_initiative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aha_initiative",
+      "title": "Create Aha! aha initiative",
+      "description": "Create a new aha initiative record in Aha!.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/products/{product_id}/initiatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Strategic initiative name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "product_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_aha_idea",
+      "title": "Promote Aha! idea to feature",
+      "description": "Convert a high-voted customer idea into a scheduled release feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ideas/{idea_id}/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Idea reference ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Target release ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "idea_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "vote_aha_idea",
+      "title": "Record Aha! idea proxy vote",
+      "description": "Add a customer account proxy vote to an Aha! Ideas portal entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/ideas/{idea_id}/endorsements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idea_id": {
+            "type": "string",
+            "description": "Idea ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.aha.io",
+        "required": [
+          "idea_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

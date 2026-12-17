@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
@@ -856,7 +855,10 @@ class LivekitService(VoiceServiceBlueprint):
         return NormalizedTranscriptData(messages=messages, token_usage=token_usage)
 
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
         """Extract LiveKit egress recording, split into 4 tracks, persist to S3.
 
@@ -873,12 +875,15 @@ class LivekitService(VoiceServiceBlueprint):
         """
         from livekit.protocol.egress import EgressStatus
 
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.recording import (
             delete_egress_recording,
             poll_egress_completion,
             stream_egress_to_s3,
         )
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
 
         result = RecordingUrls()
         call_id_str = str(call_execution_id)
@@ -891,6 +896,18 @@ class LivekitService(VoiceServiceBlueprint):
             if call.provider_call_data
             else {}
         )
+        if (
+            expected_provider_call_id is not None
+            and isinstance(provider_data, dict)
+            and provider_data.get("room_name")
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "livekit_recordings_skipped_for_other_call", call_id=call_id_str
+            )
+            return result
         egress_id = provider_data.get("egress_id")
 
         if not egress_id:
@@ -1062,8 +1079,8 @@ class LivekitService(VoiceServiceBlueprint):
         pricing rates.  LLM rates come from litellm; STT/TTS/storage rates
         are configured in ``simulate.services.livekit.pricing.RATES``.
         """
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.pricing import calculate_call_costs
+        from simulate.models.test_execution import CallExecution
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         provider_data = (
@@ -1090,6 +1107,29 @@ class LivekitService(VoiceServiceBlueprint):
             storage=float(costs["storage"]),
             usage_snapshot=usage,
         )
+
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored LiveKit payload of ``expected_provider_call_id``."""
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        provider_data = (call.provider_call_data or {}).get(PROVIDER_KEY)
+        if not isinstance(provider_data, dict) or (
+            provider_data.get("room_name")
+            and not provider_payload_matches_call_id(
+                PROVIDER_KEY, provider_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "livekit_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        return await self.extract_costs(call_execution_id)
 
     async def fetch_and_store_call_data(
         self,

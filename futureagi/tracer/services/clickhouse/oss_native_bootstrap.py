@@ -97,6 +97,20 @@ _EXTRAS = (
     ("022_attr_value_bloom_indexes.sql", 2, 1, "INDEX", "idx_attrs_num_values"),
     ("023_attr_value_ngram_index.sql", 1, 0, "INDEX", "idx_attrs_str_ngram"),
     ("024_spans_created_at_index.sql", 1, 0, "INDEX", "auto_minmax_index_created_at"),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        2,
+        "INDEX",
+        "idx_environment",
+    ),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        3,
+        "INDEX",
+        "idx_release",
+    ),
 )
 
 
@@ -416,9 +430,9 @@ def _inspect(client, database, definitions):
             _identity(row[-1], name, "DICTIONARY", database)
             try:
                 core._check_dependent(name, row, ddl)
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native dictionary"
+                    f"{name}: incompatible native dictionary ({exc})"
                 ) from None
         else:
             _identity(row[-1], name, "TABLE", database)
@@ -426,9 +440,9 @@ def _inspect(client, database, definitions):
                 core._check_table(
                     name, row, columns[name], {}, ddl, database=database, native=True
                 )
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native table contract"
+                    f"{name}: incompatible native table contract ({exc})"
                 ) from None
     # Do not start partial initialization over retained rows (including tombstones).
     # A missing additive table alone is not a partial layout.
@@ -495,7 +509,10 @@ def _inspect(client, database, definitions):
                     f"{name}: incompatible inferred aggregate header"
                 )
             if name in tables:
-                core._check_view_columns(name, columns[name], header)
+                try:
+                    core._check_view_columns(name, columns[name], header)
+                except core.BootstrapError as exc:
+                    raise NativeBootstrapError(str(exc)) from None
     return missing
 
 

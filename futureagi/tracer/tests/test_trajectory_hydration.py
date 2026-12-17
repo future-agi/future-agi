@@ -1315,7 +1315,7 @@ def test_disabled_mode_sql_has_zero_trajectory_columns(settings, monkeypatch):
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read",
-        lambda q, _p: captured_rca_sql.append(("cluster_rca_spans", q)) or [],
+        lambda q, _p, **_kw: captured_rca_sql.append(("cluster_rca_spans", q)) or [],
     )
     cluster_rca_spans.list_spans_in_traces(PROJECT_ID, [TRACE_ID])
     cluster_rca_spans.search_spans_in_traces(PROJECT_ID, [TRACE_ID], "needle")

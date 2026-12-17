@@ -69,11 +69,10 @@ func scheduledCurrentKey(ctx context.Context) (*auth.APIKey, *models.APIError) {
 
 // Check the logical request, the destination provider and the model actually
 // sent, before anything is sent, against the submitting key as it is now. The
-// sent model must be granted itself, or be the logical model with its provider
-// prefix stripped, or be the upstream name that a routing, conditional or
-// failover-target model_override (or a fallback candidate's resolution)
-// recorded in rc.Flags.UpstreamOverride before dispatch for a logical model the
-// key grants. Nothing is inferred from FallbackUsed.
+// sent model must be granted itself (including any routing, conditional or
+// failover model_override), or be the logical model (or a granted fallback's
+// logical model) with its matching provider prefix stripped. Nothing is
+// inferred from FallbackUsed.
 func scheduledScopeRefusal(ctx context.Context, rc *models.RequestContext) *models.APIError {
 	k, refusal := scheduledCurrentKey(ctx)
 	if refusal != nil {
@@ -88,11 +87,18 @@ func scheduledScopeRefusal(ctx context.Context, rc *models.RequestContext) *mode
 	sent := rc.Request.Model
 	// Routing also strips a provider prefix before sending the very same
 	// model upstream; that is not a different model.
-	prefix, bare, qualified := strings.Cut(rc.Model, "/")
-	sameTarget := qualified && strings.EqualFold(prefix, rc.Provider) && bare == sent
-	o := rc.Flags.UpstreamOverride
-	overridden := o.Upstream != "" && o.Upstream == sent && k.CanAccessModel(o.Logical)
-	if sameTarget || overridden || k.CanAccessModel(sent) {
+	if isProviderPrefixedModel(rc.Model, rc.Provider, sent) {
+		return nil
+	}
+	if o := rc.Flags.UpstreamOverride; o.Logical != "" && o.Upstream == sent {
+		if !k.CanAccessModel(o.Logical) {
+			return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+		}
+		if isProviderPrefixedModel(o.Logical, rc.Provider, sent) {
+			return nil
+		}
+	}
+	if k.CanAccessModel(sent) {
 		return nil
 	}
 	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
@@ -497,6 +503,14 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		if marked := toolRefusal.Load(); marked != nil {
 			return nil, &scheduledToolRefusalError{refusal: marked}
 		}
+		// Preserve a local metadata refusal for the scheduler's permanent-error
+		// handling. A provider's identically coded response is not this refusal.
+		if !dispatched.Load() {
+			var refusal models.ErrorResponse
+			if json.Unmarshal(w.Body.Bytes(), &refusal) == nil && refusal.Error.Code == "metadata_required" {
+				return nil, &models.APIError{Status: w.Code, Type: refusal.Error.Type, Code: refusal.Error.Code, Message: refusal.Error.Message, Param: refusal.Error.Param}
+			}
+		}
 	}
 	switch w.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -507,6 +521,15 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		}
 		return nil, errors.New("invalid scheduled response")
 	default:
+		if us := w.Header().Get("x-agentcc-upstream-status"); us == "401" || us == "403" {
+			return nil, scheduledRefusal(w)
+		}
+		if w.Code == http.StatusBadGateway {
+			var errBody models.ErrorResponse
+			if json.Unmarshal(w.Body.Bytes(), &errBody) == nil && (errBody.Error.Code == "provider_auth_failed" || errBody.Error.Code == "provider_401" || errBody.Error.Code == "provider_403") {
+				return nil, scheduled.ErrRefusedByPolicy
+			}
+		}
 		// Never copy a provider's free-form error into the job or scheduler log.
 		return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
 	}

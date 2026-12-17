@@ -21,7 +21,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, TypedDict
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import structlog
 from django.db import transaction
@@ -55,6 +55,7 @@ from simulate.services.harness_versioning.versions import (
     actors_enabled,
     default_pair,
     lock_environment,
+    pair_default_since,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -701,6 +702,34 @@ def _ready_plan(
     )
 
 
+_ADD_SCENARIOS_CAP = 50
+
+
+def _add_scenarios_needed(tasks: list[Task], seed: str) -> int | None:
+    """Smallest number of train-eligible scenarios to add so the real planner yields
+    at least ``MIN_TEST_TASKS`` test tasks, capped at ``_ADD_SCENARIOS_CAP``."""
+    assigned = _assigned(tasks)
+    chosen = _chosen(tasks, assigned)
+    placeholders: list[Task] = []
+    for k in range(1, _ADD_SCENARIOS_CAP + 1):
+        placeholders.append(
+            Task(
+                uuid5(NAMESPACE_URL, f"rl-add-scenarios-placeholder:{k}"),
+                f"__placeholder_{k}",
+                "",
+            )
+        )
+        plan = plan_splits(tasks + placeholders, assigned, seed)
+        if chosen:
+            splits = {**plan.splits, **chosen}
+            test_count = list(splits.values()).count(TaskSplit.TEST)
+        else:
+            test_count = plan.test
+        if test_count >= MIN_TEST_TASKS:
+            return k
+    return None
+
+
 def _plan_lock(
     job: HostedHarnessJob, pair: DefaultPair | None
 ) -> tuple[SplitPlan, ReadyLine | None]:
@@ -781,7 +810,11 @@ def _plan_lock(
             f" with this agent, and a test split needs at least {MIN_TEST_TASKS}, so it"
             " can't be locked.",
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
+            },
         )
     if plan.test < MIN_TEST_TASKS:
         raise HostedHarnessError(
@@ -799,8 +832,10 @@ def _plan_lock(
             details={
                 "train": plan.train,
                 "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
                 "runnable": len(tasks),
                 "unservable": left_out,
+                "add_scenarios": _add_scenarios_needed(tasks, str(job.id)),
             },
         )
     if plan.train == 0:
@@ -852,6 +887,7 @@ def lock_version(
             # The pair the caller saw, which the checks above proved is the default.
             environment_version_id=environment_version_id,
             suite_version_id=suite_version_id,
+            agent_version_id=locked.agent_version_id,
             label=_next_label(locked, now),
             locked_at=now,
             locked_by=user if getattr(user, "is_authenticated", False) else None,
@@ -1182,6 +1218,40 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         )
         preview["comparable_with_ready"] = line.comparable
     return preview
+
+
+class LockDrift(TypedDict):
+    """Whether a lock's environment has moved on since it was locked."""
+
+    stale: bool
+    changed_at: str | None
+
+
+def lock_drift(
+    lock: HarnessLockedVersion,
+    environment: HostedHarnessJob,
+    current: DefaultPair | None,
+) -> LockDrift:
+    """Stale when ``current``, the environment's default_pair (the environment and suite
+    versions a lock freezes), is no longer the pair ``lock`` froze: a new scenario version
+    or a new environment version. A rename or any other edit that leaves the pair alone is
+    not a change, and neither is an environment with no default pair to compare. The caller
+    reads ``current`` once for every lock of the environment.
+
+    ``changed_at`` is when the current pair became the default, as the environment's pair
+    log records it, else the environment's last content change (an environment started
+    from a prebuilt one keeps no pair log); null when neither is after the lock. The pair
+    log re-stamps a pair when its default agent changes, so ``changed_at`` then reads the
+    agent change rather than the version move; ``stale`` is unaffected."""
+    if current is None or (
+        current.environment.id == lock.environment_version_id
+        and current.suite.id == lock.suite_version_id
+    ):
+        return LockDrift(stale=False, changed_at=None)
+    changed = pair_default_since(environment, current) or environment.content_updated_at
+    if changed is None or changed <= lock.locked_at:
+        return LockDrift(stale=True, changed_at=None)
+    return LockDrift(stale=True, changed_at=changed.isoformat())
 
 
 class SplitBoardTask(TypedDict):

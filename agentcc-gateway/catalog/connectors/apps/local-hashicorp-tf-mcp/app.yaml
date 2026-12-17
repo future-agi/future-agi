@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-hashicorp-tf-mcp"
+version: "1.0.0"
+name: "HashiCorp Terraform Stdio MCP"
+description: "Official HashiCorp stdio MCP server for Terraform Registry providers, modules, and HCL docs."
+vendor:
+  name: "HashiCorp"
+  domains:
+    - "hashicorp.com"
+    - "github.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "terraform"
+  - "mcp"
+tags:
+  - "terraform"
+  - "hcl"
+  - "providers"
+  - "stdio"
+docsUrl: "https://github.com/hashicorp/terraform-mcp-server"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/hashicorp/terraform-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

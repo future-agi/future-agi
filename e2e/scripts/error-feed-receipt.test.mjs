@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { errorFeedLegSpecs, errorFeedSpecWeight, errorFeedSpecWeights, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
-import { legManifest, reconcile, wholeManifest } from './error-feed-receipt.mjs';
+import { legManifest, reconcile, sanitizedFailure, wholeManifest } from './error-feed-receipt.mjs';
 
 const manifest = { 'one.spec.ts': ['CASE'] };
 const pass = { status: 'passed', retry: 0, duration: 17, attachments: ['private'] };
@@ -193,4 +193,66 @@ test('a leg checks its own slice, and every leg checks the whole manifest', () =
   assert.equal(wholeManifest({ 'a.spec.ts': [] }, ['a.spec.ts']), false);
   assert.equal(wholeManifest({ 'a.spec.ts': 'A' }, ['a.spec.ts']), false);
   assert.equal(wholeManifest({}, []), false);
+});
+
+test('failed cases record only sanitized spec location and allowlisted matcher without free text', () => {
+  const failed = {
+    status: 'failed',
+    retry: 0,
+    duration: 42,
+    attachments: ['private-attachment'],
+    error: {
+      location: {
+        file: '/home/runner/work/future-agi/future-agi/e2e/flows/error-feed/membership-revisions.spec.ts',
+        line: 51,
+        column: 5,
+      },
+      message: 'Error: expect(received).toBe(expected)\nExpected: 8\nReceived: "private-actor-value"',
+    },
+  };
+  const receipt = reconcile(manifest, ['one.spec.ts'], report(), report(failed));
+  assert.equal(receipt.parity, false);
+  assert.deepEqual(receipt.cases, [{
+    id: 'CASE',
+    listed: 1,
+    status: 'failed',
+    duration_ms: 42,
+    failure: {
+      file: 'flows/error-feed/membership-revisions.spec.ts',
+      line: 51,
+      column: 5,
+      matcher: 'toBe',
+    },
+  }]);
+  const serialized = JSON.stringify(receipt);
+  assert.equal(serialized.includes('private-actor-value'), false);
+  assert.equal(serialized.includes('private-attachment'), false);
+  assert.equal(serialized.includes('/home/runner'), false);
+
+  // Timed-out cases capture a closed timeout tag without copying message text.
+  const timedOut = {
+    status: 'timedOut',
+    retry: 0,
+    duration: 1440000,
+    errors: [{ message: 'Test timeout of 1440000ms exceeded. actor=sensitive@example.com' }],
+  };
+  const timeoutReceipt = reconcile(manifest, ['one.spec.ts'], report(), report(timedOut));
+  assert.deepEqual(timeoutReceipt.cases[0].failure, { matcher: 'testTimeout' });
+  assert.equal(JSON.stringify(timeoutReceipt).includes('sensitive@example.com'), false);
+
+  // Passing cases never emit failure metadata, and unsafe paths or unknown matchers are dropped.
+  const passingWithError = { ...pass, error: failed.error };
+  assert.deepEqual(reconcile(manifest, ['one.spec.ts'], report(), report(passingWithError)), {
+    parity: true,
+    cases: [{ id: 'CASE', listed: 1, status: 'passed', duration_ms: 17 }],
+  });
+  assert.equal(sanitizedFailure({
+    error: {
+      location: { file: '/etc/passwd', line: 0, column: -1 },
+      message: 'expect(x).toLeakCustomValue("secret")',
+    },
+  }), null);
+  assert.equal(sanitizedFailure({
+    error: { location: { file: 'e2e/flows/error-feed/../../secret.ts' } },
+  }), null);
 });

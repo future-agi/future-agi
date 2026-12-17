@@ -3,7 +3,11 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
+import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
+import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 import * as linkEvents from "../replay-link-events";
+import * as sentryPrivacy from "../sentry-privacy";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -23,12 +27,18 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...embedGuard,
+    ...embedGuards,
+    guardSentryTransport,
     ...linkEvents,
+    ...sentryPrivacy,
     ...hooks,
     Sentry: {
       init(value) {
         options = value;
       },
+      browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      makeFetchTransport: (value) => value,
       reactRouterV6BrowserTracingIntegration: (value) => ({
         name: "Tracing",
         ...value,
@@ -130,7 +140,7 @@ describe("Sentry callback URL configuration", () => {
       request: {
         url: "https://app.invalid/skills?search=",
         headers: {
-          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]",
+          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/auth-secret-redacted",
         },
       },
     });
@@ -149,7 +159,7 @@ describe("Sentry callback URL configuration", () => {
         data: { "http.query": "?search=Jane" },
       }),
     ).toEqual({
-      description: "GET https://api.invalid/tracer/shared/[redacted]/",
+      description: "GET https://api.invalid/tracer/shared/auth-secret-redacted/",
       data: { "http.query": "?search=" },
     });
   });
@@ -163,7 +173,7 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.interaction.click",
-      data: { transaction: "/shared/[redacted]" },
+      data: { transaction: "/shared/auth-secret-redacted" },
     });
     expect(
       options.beforeSendSpan({
@@ -172,7 +182,9 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.webvital.lcp",
-      attributes: { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
+      attributes: {
+        transaction: "/auth/jwt/verify/[redacted]/auth-secret-redacted",
+      },
     });
     expect(
       options.beforeSendSpan({
@@ -206,14 +218,16 @@ describe("Sentry callback URL configuration", () => {
         },
       ],
     });
-    expect(transaction.spans[0].data.transaction).toBe("/shared/[redacted]");
+    expect(transaction.spans[0].data.transaction).toBe(
+      "/shared/auth-secret-redacted",
+    );
   });
 
   it.each([
-    ["/shared/example", "/shared/[redacted]"],
+    ["/shared/example", "/shared/auth-secret-redacted"],
     [
       "/auth/jwt/invitation/accept/id/example",
-      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+      "/auth/jwt/invitation/accept/[redacted]/auth-secret-redacted",
     ],
   ])(
     "leaves the page code out of a slow import's extra.path %s",

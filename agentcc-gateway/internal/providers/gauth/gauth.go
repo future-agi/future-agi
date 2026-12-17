@@ -1,6 +1,7 @@
 package gauth
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -183,7 +184,7 @@ func (t *TokenProvider) Token() (token string) {
 // access token. Token holds the same lock and applies the same failure backoff
 // as the service-account JWT path.
 func (t *TokenProvider) metadataToken(now time.Time) string {
-	req, err := http.NewRequest(http.MethodGet, t.metadataURL, nil) //nolint:noctx
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, t.metadataURL, nil)
 	if err != nil {
 		slog.Warn("gauth: invalid metadata token request")
 		return ""

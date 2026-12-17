@@ -14,7 +14,8 @@ import { isMandatoryReplayBlockedPath } from "./sessionReplayPolicy";
 // does not rewrite other strings or DOM content; normal diagnostics and the
 // Replay text/media masking are unchanged. The same fields, and URLs in
 // error text, also leave out each page's own one-time names, one-time path
-// codes, a user name and password, and search text (scrubProtocolUrl below).
+// codes, a user name and password, and search text (scrubProtocolUrl below),
+// and drop the Skills library's file-text search (FILE_SEARCH_KEY).
 const FILTERED = "[Filtered protocol URL]";
 const REDACTED_SEGMENT = "[redacted]";
 const TOKEN_PATH_TWO_SEG =
@@ -23,6 +24,7 @@ const TOKEN_PATH_SHARED = /^(\/shared)\/([^/]+)(?=\/|$)/i;
 const CAPABILITY_KEYS = new Set([
   "saml_code",
   "oauth_code",
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -35,6 +37,12 @@ const CAPABILITY_KEYS = new Set([
   "onboarding_token",
   "onboarding_gcp_token",
 ]);
+// The library's file-text search (useSkillsList contentSearch). The user types
+// it and it can quote private file content, so like a capability parameter it
+// is dropped on every path.
+const FILE_SEARCH_KEY = "content_search";
+const isFileSearchKey = (name) =>
+  typeof name === "string" && name.toLowerCase() === FILE_SEARCH_KEY;
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 // Query names that sign a storage link: every X-Amz-* and X-Goog-* name (S3
 // and GCS signed URLs), and the names below (the older S3 and GCS form,
@@ -69,8 +77,11 @@ const URL_FIELDS = [
   "previous",
   "referrer",
   "referer",
-  // The header in an event's request.headers.
+  // The headers in an event's request.headers or response.headers.
   "Referer",
+  "location",
+  "Location",
+  "http.response.header.location",
   "http.url",
   "url.full",
   "http.target",
@@ -86,7 +97,7 @@ const URL_FIELDS = [
   "lcp.url",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
 const escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (names) => names.map(escapeText).join("|");
 const ONE_TIME_NAMES = alternatives([
@@ -111,9 +122,18 @@ const decodeOnce = (value) =>
   value.replace(/%[0-9a-f]{2}/gi, (escape) =>
     String.fromCharCode(parseInt(escape.slice(1), 16)),
   );
-const hasMarker = (text) => MARKER.test(text) || ONE_TIME_MARKER.test(text);
+const FILE_SEARCH_MARKER = /[?#&]content_search=/i;
+const hasMarker = (text) =>
+  MARKER.test(text) ||
+  ONE_TIME_MARKER.test(text) ||
+  FILE_SEARCH_MARKER.test(text);
 const hasCapabilityMarker = (value) =>
   hasMarker(value) || (value.includes("%") && hasMarker(decodeOnce(value)));
+// A file-text search, as written or one decoding level deep.
+const hasFileSearchMarker = (value) =>
+  typeof value === "string" &&
+  (FILE_SEARCH_MARKER.test(value) ||
+    (value.includes("%") && FILE_SEARCH_MARKER.test(decodeOnce(value))));
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
@@ -226,6 +246,39 @@ const hasTokenPathMarker = (value) => {
   return false;
 };
 
+const isFragmentSecretKey = (key, baseCheck) =>
+  baseCheck(key) || key.toLowerCase() === "k";
+
+// Removes only the secret parameters from a URL fragment (keeping non-secret
+// fragment parameters), returning { hash, changed }. When no parameters remain,
+// hash becomes "".
+function scrubFragmentParams(rawHash, isRemoved) {
+  if (!rawHash || rawHash.length <= 1) return { hash: rawHash, changed: false };
+  const body = rawHash.slice(1);
+  // Hash routes ("#/path?query") are not simple key=value parameter lists.
+  if (body.startsWith("/") || body.startsWith("!/")) {
+    const fragment = new URL(BASE + "?" + body).searchParams;
+    if (Array.from(fragment.keys()).some((key) => isFragmentSecretKey(key, isRemoved))) {
+      return { hash: "", changed: true };
+    }
+    return { hash: rawHash, changed: false };
+  }
+  if (!body.includes("=")) return { hash: rawHash, changed: false };
+  const params = new URLSearchParams(body);
+  const kept = new URLSearchParams();
+  let changed = false;
+  for (const [key, val] of params) {
+    if (isFragmentSecretKey(key, isRemoved)) {
+      changed = true;
+      continue;
+    }
+    kept.append(key, val);
+  }
+  if (!changed) return { hash: rawHash, changed: false };
+  const next = kept.toString();
+  return { hash: next ? `#${next}` : "", changed: true };
+}
+
 // Removes capability and callback parameters (the first step of
 // scrubProtocolUrl below).
 function scrubSignInUrl(value) {
@@ -261,6 +314,7 @@ function scrubSignInUrl(value) {
   const callback = isCallbackPath(pathname);
   const secretKey = (key) =>
     CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    isFileSearchKey(key) ||
     isOneTimeKey(key) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
@@ -270,15 +324,36 @@ function scrubSignInUrl(value) {
     outputPathname = redactedPathname;
     changed = true;
   }
-  for (const key of Array.from(parsed.searchParams.keys())) {
+  const kept = new URLSearchParams();
+  for (const [key, paramVal] of parsed.searchParams) {
     if (secretKey(key)) {
-      parsed.searchParams.delete(key);
       changed = true;
+      continue;
     }
+    // Unencoded nested URL carrying a storage signature parameter (e.g.
+    // ?url=https://files.example/doc?sig=...) — strip only the signature
+    // parameter from the nested URL while keeping the outer URL intact.
+    if (
+      /^https?:\/\//i.test(paramVal) &&
+      /[?#&]/.test(paramVal) &&
+      !MARKER.test(paramVal) &&
+      !hasTokenPathMarker(paramVal)
+    ) {
+      const cleanedNested = withoutPageParams(paramVal, 1);
+      if (cleanedNested !== paramVal) {
+        kept.append(key, cleanedNested);
+        changed = true;
+        continue;
+      }
+    }
+    kept.append(key, paramVal);
   }
-  const fragment = new URL(BASE + "?" + parsed.hash.slice(1)).searchParams;
-  if (Array.from(fragment.keys()).some(secretKey)) {
-    parsed.hash = "";
+  if (changed) {
+    parsed.search = kept.toString();
+  }
+  const scrubbedFragment = scrubFragmentParams(parsed.hash, secretKey);
+  if (scrubbedFragment.changed) {
+    parsed.hash = scrubbedFragment.hash;
     changed = true;
   }
   if (!changed) return marker ? FILTERED : value;
@@ -296,7 +371,7 @@ function scrubSignInUrl(value) {
 
 // Names that hold a one-time value only on the page that receives them
 // (PAGE_PARAMS in analytics-url.js), such as request_id, code and state on
-// the MCP authorization routes, access and refresh on /sos, and code and
+// the MCP authorization routes, access, refresh and code on /sos, and code and
 // state on connector callbacks and the GitHub install return. The same
 // names on other pages are kept. Sign-in callbacks keep their own path rule
 // (isCallbackPath and CALLBACK_KEYS above); `callback` adds the other names
@@ -357,9 +432,9 @@ function withoutPageParams(url, depth) {
       nested.encodedAgain ? encodeURIComponent(cleaned) : cleaned,
     );
   }
-  const fragment = new URLSearchParams(parsed.hash.slice(1));
-  if (Array.from(fragment.keys()).some(isRemoved)) {
-    parsed.hash = "";
+  const scrubbedFragment = scrubFragmentParams(parsed.hash, isRemoved);
+  if (scrubbedFragment.changed) {
+    parsed.hash = scrubbedFragment.hash;
     changed = true;
   }
   if (!changed) return url;
@@ -484,33 +559,85 @@ const TOKEN_PATTERNS = [...TOKEN_PAGE_PATTERNS, ...API_TOKEN_PATTERNS];
 const TOKEN_ROUTES = TOKEN_PATTERNS.flatMap(tokenRoutes);
 
 // A user name and password: from a scheme's "//" to the last "@" before the
-// host ends.
+// host ends. Also covers JSON-escaped "@", percent-encoded "@" after a scheme,
+// and percent-encoded URLs (once or twice) inside parameter values.
 const USER_INFO = /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>\\]*@/gi;
+const USER_INFO_JSON_AT =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>\\]*\\u0040/gi;
+const USER_INFO_PERCENT_AT =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)(?:(?!%(?:2f|3f|23))[^\s/?#"'<>\\])*%40/gi;
+const USER_INFO_ENCODED_1 =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*%3a%2f%2f)(?:(?!%(?:2f|3f|23|26))[^\s/?#&"'<>\\])*(?:%40|@)/gi;
+const USER_INFO_ENCODED_2 =
+  /(^|[^a-z0-9+.-])([a-z][a-z0-9+.-]*%253a%252f%252f)(?:(?!%25(?:2f|3f|23|26)|%(?:2f|3f|23|26))[^\s/?#&"'<>\\])*(?:%2540|%40|@)/gi;
 
-// `?search=` as written, and encoded once or twice inside another URL's
-// parameter (a sign-in returnTo). Its value ends where that level's
-// parameter ends (an & or #, as written or at that level's encoding; an &
-// inside the search text is encoded one level deeper), or at white space,
-// a double quote, an angle bracket, a backslash or a backtick.
-const SEARCH_NAME = routeText("search");
+// `?search=` and `?dataset=` as written, and encoded once or twice inside
+// another URL's parameter (a sign-in returnTo). Their value ends where that
+// level's parameter ends (an & or #, as written or at that level's encoding;
+// an & inside the value is encoded one level deeper), or at white space, a
+// double quote, an angle bracket, a backslash or a backtick.
 const SEARCH_CHARACTER = '[^&#\\s"<>\\\\\\x60]';
-const SEARCH_VALUES = [0, 1, 2].map((level) => {
-  const percent = level ? `%${"25".repeat(level - 1)}` : "";
-  const start = level ? `${percent}(?:3f|26|23)` : "[?&#]";
-  const equals = level ? `${percent}3d` : "=";
-  const end = level ? `(?!%(?:25){0,${level - 1}}(?:26|23))` : "";
-  return new RegExp(
-    `(${start}${SEARCH_NAME}${equals})(?:${end}${SEARCH_CHARACTER})*`,
-    "gi",
-  );
-});
+const emptyValuePatterns = (paramName) => {
+  const encodedName = routeText(paramName);
+  return [0, 1, 2].map((level) => {
+    const percent = level ? `%${"25".repeat(level - 1)}` : "";
+    const start = level ? `${percent}(?:3f|26|23)` : "[?&#]";
+    const equals = level ? `${percent}3d` : "=";
+    const end = level ? `(?!%(?:25){0,${level - 1}}(?:26|23))` : "";
+    return new RegExp(
+      `(${start}${encodedName}${equals})(?:${end}${SEARCH_CHARACTER})*`,
+      "gi",
+    );
+  });
+};
+const SEARCH_VALUES = emptyValuePatterns("search");
+const DATASET_VALUES = emptyValuePatterns("dataset");
+
+// Leftover `sig=` or `#k=` in `\u`-escaped or percent-encoded nested URLs
+// (e.g. `\u003fsig\u003d...`, `\u0023k\u003d...`, `%23k%3D...`).
+const UNICODE_ESCAPED_SIG =
+  /((?:\\u003f|\\u0026|%5cu003f|%5cu0026))(?:sig|signature)(?:=|\\u003d|%5cu003d)(?:(?!\\u0026|\\u0023|%5cu0026|%5cu0023)[^&#\s"'<>\\])*/gi;
+const FRAGMENT_K_LEFTOVER =
+  /(?:#|%23|%2523|\\u0023|%5cu0023)k(?:=|%3d|%253d|\\u003d|%5cu003d)(?:(?!\\u0026|%5cu0026|%(?:25)?26)[^&#\s"'<>\\])*/gi;
+
+// Decode numeric HTML character references (decimal `&#63` / `&#63;` and
+// hexadecimal `&#x3f` / `&#x3f;`), including forms without a trailing `;`,
+// for printable ASCII characters so obfuscated URL delimiters (`?`, `&`, `/`,
+// `#`, `=`, `@`, `%`) are normalized before URL/token reduction.
+const NUMERIC_HTML_ENTITY = /&#(?:x([0-9a-f]+)|(\d+));?/gi;
+
+function decodeNumericHtmlEntities(value) {
+  if (typeof value !== "string" || !value.includes("&#")) return value;
+  return value.replace(NUMERIC_HTML_ENTITY, (match, hex, dec) => {
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    if (!Number.isFinite(code) || code < 0x20 || code > 0x7e) return match;
+    return String.fromCharCode(code);
+  });
+}
+
+// A `data:` URL (including media type parameters with optional whitespace
+// such as `; charset=utf-8` or `; base64`) can carry inline user payloads in
+// span descriptions, breadcrumbs, or error text. Replace the full `data:` URL
+// with FILTERED while preserving any leading HTTP method or surrounding text.
+const DATA_URL_IN_TEXT =
+  /\bdata:(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)?(?:\s*;\s*[a-z0-9!#$&^_.+-]+(?:=[^\s,;'"`()]*)?)*\s*,[^\s"'`]*/gi;
 
 const scrubAddressParts = (text) => {
-  let result = text.replace(USER_INFO, "$1$2");
+  let result = text
+    .replace(DATA_URL_IN_TEXT, FILTERED)
+    .replace(USER_INFO, "$1$2")
+    .replace(USER_INFO_JSON_AT, "$1$2")
+    .replace(USER_INFO_PERCENT_AT, "$1$2")
+    .replace(USER_INFO_ENCODED_1, "$1$2")
+    .replace(USER_INFO_ENCODED_2, "$1$2");
   for (const { pattern, replace } of TOKEN_ROUTES) {
     result = result.replace(pattern, replace);
   }
   for (const pattern of SEARCH_VALUES) result = result.replace(pattern, "$1");
+  for (const pattern of DATASET_VALUES) result = result.replace(pattern, "$1");
+  result = result
+    .replace(UNICODE_ESCAPED_SIG, "")
+    .replace(FRAGMENT_K_LEFTOVER, "");
   return result;
 };
 
@@ -522,7 +649,11 @@ const scrubAddressParts = (text) => {
  * are not recorded. A value that is not a string is returned unchanged.
  */
 export function scrubProtocolUrl(value) {
-  const result = scrubSignInUrl(value);
+  if (typeof value !== "string") return value;
+  const normalized = value.includes("&#")
+    ? decodeNumericHtmlEntities(value)
+    : value;
+  const result = scrubSignInUrl(normalized);
   if (typeof result !== "string" || result === FILTERED) return result;
   return scrubAddressParts(scrubPageParams(result));
 }
@@ -586,6 +717,29 @@ const QUERY_FIELDS = [
   "url.fragment",
   "query_string",
 ];
+// Sentry can record a request's query apart from its URL: as text in
+// url.query, http.query or query_string, or as [key, value] pairs or a
+// dictionary in query_string or http.query_params. A query with the file-text
+// search is dropped whole rather than cleaned.
+const FILE_SEARCH_QUERY_FIELDS = [
+  "url.query",
+  "http.query",
+  "query_string",
+  "http.query_params",
+];
+
+// Text is read the way error text is, one decoding level deep, so the search
+// counts even inside another parameter's value.
+function queryHasFileSearch(query) {
+  if (typeof query === "string") return hasFileSearchMarker(`?${query}`);
+  let names = [];
+  if (Array.isArray(query)) {
+    names = query.map((entry) => entry?.[0]);
+  } else if (query && typeof query === "object") {
+    names = Object.keys(query);
+  }
+  return names.some(isFileSearchKey);
+}
 
 // The request URL fields a query field belongs with.
 const REQUEST_URLS = ["url", "http.url", "url.full"];
@@ -597,24 +751,106 @@ const requestPath = (data) => {
   return (key && replayUrlPathname(data[key])) || "/";
 };
 
+// Narrow reduction for a query/fragment attribute when whole-URL scrubbing
+// would otherwise drop the entire attribute because of an encoded nested URL.
+// Removes only the sensitive parameters/nested parts and keeps non-sensitive
+// parameters intact; falls back to FILTERED if a secret marker still survives.
+function narrowScrubQueryField(value, path) {
+  const isFragment = value.startsWith("#");
+  const hasPrefix = /^[?#]/.test(value);
+  const body = hasPrefix ? value.slice(1) : value;
+  if (!body || !body.includes("=")) return FILTERED;
+  let callback = false;
+  try {
+    callback = isCallbackPath(decodeURIComponent(path));
+  } catch {
+    callback = true;
+  }
+  const names = pageKeys(path, callback);
+  const isRemoved = (name) =>
+    names.has(name.toLowerCase()) ||
+    CAPABILITY_KEYS.has(name.toLowerCase()) ||
+    isOneTimeKey(name) ||
+    (isFragment && name.toLowerCase() === "k");
+  const params = new URLSearchParams(body);
+  const kept = new URLSearchParams();
+  for (const [name, paramVal] of params) {
+    if (isRemoved(name)) continue;
+    const lower = name.toLowerCase();
+    if (lower === "search" || lower === "dataset") {
+      kept.append(name, "");
+      continue;
+    }
+    const nested = nestedUrl(paramVal);
+    if (nested) {
+      const cleaned = scrubProtocolUrl(nested.url);
+      if (cleaned !== FILTERED) {
+        kept.append(
+          name,
+          nested.encodedAgain ? encodeURIComponent(cleaned) : cleaned,
+        );
+      }
+      continue;
+    }
+    const scrubbedVal = scrubAddressParts(paramVal);
+    if (!hasCapabilityMarker(scrubbedVal) && !hasTokenPathMarker(scrubbedVal)) {
+      kept.append(name, scrubbedVal);
+    }
+  }
+  const next = kept.toString();
+  if (hasCapabilityMarker(next) || hasTokenPathMarker(next)) return FILTERED;
+  if (!next) return "";
+  return hasPrefix ? `${value[0]}${next}` : next;
+}
+
 // A query or fragment field, cleaned as the query or fragment of `path`, so
 // that page's own names go too.
 function scrubQueryField(value, path) {
   if (typeof value !== "string" || !value) return value;
   const query = /^[?#]/.test(value) ? value : `?${value}`;
   const result = scrubProtocolUrl(path + query);
-  if (result === FILTERED) return result;
+  if (result === FILTERED) return narrowScrubQueryField(value, path);
   if (result === path + query) return value;
   const start = result.search(/[?#]/);
   const rest = start < 0 ? "" : result.slice(start);
   return query === value ? rest : rest.replace(/^\?/, "");
 }
 
+function scrubHeaders(headers) {
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) {
+    return headers;
+  }
+  const result = urlsIn(headers);
+  for (const key of Object.keys(result)) {
+    const lower = key.toLowerCase();
+    if (
+      (lower === "location" || lower === "referer" || lower === "referrer") &&
+      typeof result[key] === "string"
+    ) {
+      result[key] = scrubProtocolUrl(result[key]);
+    }
+  }
+  return result;
+}
+
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
+  // A query recorded beside a URL with the file-text search holds the same
+  // search, so it is dropped with it.
+  const fileSearchUrl = URL_FIELDS.some((key) =>
+    hasFileSearchMarker(result[key]),
+  );
   for (const key of URL_FIELDS) {
     if (key in result) result[key] = scrubProtocolUrl(result[key]);
+  }
+  for (const key of FILE_SEARCH_QUERY_FIELDS) {
+    if (key in result && (fileSearchUrl || queryHasFileSearch(result[key]))) {
+      delete result[key];
+    }
+  }
+  for (const key of Object.keys(result)) {
+    if (isFileSearchKey(key)) delete result[key];
   }
   if (QUERY_FIELDS.some((key) => key in result)) {
     const path = requestPath(data);
@@ -622,20 +858,30 @@ function urlsIn(data) {
       if (key in result) result[key] = scrubQueryField(result[key], path);
     }
   }
+  if (
+    result.headers &&
+    typeof result.headers === "object" &&
+    !Array.isArray(result.headers)
+  ) {
+    result.headers = scrubHeaders(result.headers);
+  }
   return result;
 }
 
 // An event's request: its URL fields and its headers (Referer is the page a
-// full page load came from, such as an invitation link).
+// full page load came from, Location is a redirect target).
 function requestUrls(request) {
-  const result = urlsIn(request);
-  if (!result?.headers || typeof result.headers !== "object") return result;
-  return { ...result, headers: urlsIn(result.headers) };
+  return urlsIn(request);
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
   if (!breadcrumb || typeof breadcrumb !== "object") return breadcrumb;
-  return { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  const safe = { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  // Console and network breadcrumbs can name a request URL in their message.
+  if (typeof safe.message === "string") {
+    safe.message = scrubProtocolUrl(safe.message);
+  }
+  return safe;
 }
 
 // A span's data or attributes: its URL fields, and `transaction`, where web
@@ -680,6 +926,18 @@ function extraStrings(value, depth) {
       extraStrings(item, depth + 1),
     ]),
   );
+}
+
+function scrubExceptionFrame(frame) {
+  if (!frame || typeof frame !== "object") return frame;
+  const next = { ...frame };
+  if (typeof next.filename === "string") {
+    next.filename = scrubProtocolUrl(next.filename);
+  }
+  if (typeof next.abs_path === "string") {
+    next.abs_path = scrubProtocolUrl(next.abs_path);
+  }
+  return next;
 }
 
 export function scrubSamlTelemetryEvent(event) {
@@ -743,6 +1001,14 @@ export function scrubSamlTelemetryEvent(event) {
             values: event.exception.values.map((value) => ({
               ...value,
               value: scrubProtocolUrl(value.value),
+              ...(Array.isArray(value?.stacktrace?.frames)
+                ? {
+                    stacktrace: {
+                      ...value.stacktrace,
+                      frames: value.stacktrace.frames.map(scrubExceptionFrame),
+                    },
+                  }
+                : {}),
             })),
           },
         }
@@ -808,15 +1074,20 @@ const REPLAY_URL_FIELDS = [
 const CONSOLE_STRING_LIMIT = 4096;
 // Console formatting can join URLs without whitespace. Stop at list/query
 // delimiters or a new scheme rather than parsing the list as a single URL.
+// Keep `[` and `]` inside path filenames so a bracketed filename does not
+// truncate the URL match early.
 const CONSOLE_URL =
-  /(?:https?:\/\/|\/)(?:(?!https?:\/\/)[^\s"'<>`,;|()[\]{}?#&=])*/gi;
+  /(?:https?:\/\/|\/)(?:(?!https?:\/\/)[^\s"'<>`,;|(){}?#&=])*/gi;
 
 function shouldDropConsoleString(value) {
   if (typeof value !== "string") return false;
   if (value.length > CONSOLE_STRING_LIMIT) return true;
-  if (isBlockedReplayUrl(value)) return true;
+  const normalized = value.includes("&#")
+    ? decodeNumericHtmlEntities(value)
+    : value;
+  if (isBlockedReplayUrl(normalized)) return true;
   let candidates = 0;
-  for (const [url] of value.matchAll(CONSOLE_URL)) {
+  for (const [url] of normalized.matchAll(CONSOLE_URL)) {
     if (++candidates > 20 || isBlockedReplayUrl(url)) return true;
     // Without a delimiter a second root-relative path is ambiguous.
     if (/\/(?:auth(?:\/|$)|shared\/[^/])/i.test(decodeOnce(url))) return true;

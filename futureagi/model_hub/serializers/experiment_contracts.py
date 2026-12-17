@@ -38,6 +38,28 @@ class ExperimentRerunStartResponseSerializer(serializers.Serializer):
     result = ExperimentRerunStartResultSerializer()
 
 
+class ExperimentCreateV2ResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    experiment_id = serializers.UUIDField()
+    run_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    name = serializers.CharField()
+    status = serializers.CharField()
+    dataset_id = serializers.UUIDField()
+    snapshot_dataset_id = serializers.UUIDField(required=False, allow_null=True)
+    experiment_type = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    workflow_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    message = serializers.CharField()
+
+
+class ExperimentCreateV2ResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentCreateV2ResultSerializer()
+
+
 class ExperimentLegacyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentsTableSerializer()
@@ -66,6 +88,7 @@ class ExperimentTableRowsColumnConfigSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True
     )
     source_id = serializers.CharField(required=False, allow_blank=True)
+    metadata = serializers.JSONField(required=False)
     is_agent = serializers.BooleanField(required=False)
     is_final = serializers.BooleanField(required=False)
 

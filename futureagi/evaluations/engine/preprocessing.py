@@ -22,6 +22,7 @@ from agentic_eval.core.embeddings.serving_client import (
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -46,11 +47,14 @@ def _fetch_url_bytes(url):
     if not isinstance(url, str):
         return None
     stripped = url.strip()
-    if not stripped or not stripped.startswith(("http://", "https://")):
+    if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
     try:
         response = safe_fetch(
-            stripped, method="GET", headers={"User-Agent": _BROWSER_UA}
+            stripped,
+            method="GET",
+            headers={"User-Agent": _BROWSER_UA},
+            refuse_address=storage_endpoint_address,
         )
         if response.status_code != 200:
             logger.warning(
@@ -158,7 +162,14 @@ def _resolve_fid_input(value):
     resolved = []
     for item in value:
         if isinstance(item, str):
-            resolved.append(_resolve_image_input_as_data_uri(item))
+            res = _resolve_image_input_as_data_uri(item)
+            if isinstance(res, str) and res.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved.append(res)
         else:
             resolved.append(item)
     if was_json_string:
@@ -262,9 +273,37 @@ def _preprocess_clip(inputs):
 
         # Resolve URLs to data URIs server-side (with SSRF guard + UA) so
         # the serving service decodes base64 locally instead of doing its
-        # own outbound HTTP. On any fetch failure, the URL passes through
-        # untouched and serving gets a last-resort attempt.
-        image_list = [_resolve_image_input_as_data_uri(img) for img in image_list]
+        # own outbound HTTP. Never forward an unresolved http(s):// URL to
+        # model serving — if safe_fetch refused or failed to download it,
+        # abort preprocessing rather than letting serving fetch it unguarded.
+        resolved_images = []
+        for img in image_list:
+            resolved = _resolve_image_input_as_data_uri(img)
+            if isinstance(resolved, str) and resolved.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved_images.append(resolved)
+        image_list = resolved_images
+
+        resolved_texts = []
+        for txt in text_list:
+            if isinstance(txt, str) and txt.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                resolved_txt = _resolve_image_input_as_data_uri(txt)
+                if isinstance(
+                    resolved_txt, str
+                ) and resolved_txt.strip().lower().startswith(("http://", "https://")):
+                    raise ValueError(
+                        "Refused to forward unverified external URL to model serving"
+                    )
+                resolved_texts.append(resolved_txt)
+            else:
+                resolved_texts.append(txt)
+        text_list = resolved_texts
 
         # Both image and text go through the unified CLIP model
         # (`image_text_embedding` = openai/clip-vit-base-patch32). No
@@ -423,11 +462,14 @@ def _preprocess_dead_air_detection(inputs):
         inputs["_dead_air_error"] = f"Audio loader unavailable: {e}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as e:
         logger.warning(
@@ -528,11 +570,14 @@ def _preprocess_audio_signal_metrics(inputs):
         inputs["_audio_metrics_error"] = f"Audio loader unavailable: {exc}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
         logger.warning(

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ModelMode defines the type of model (chat, embedding, etc.).
@@ -28,15 +29,16 @@ const (
 
 // ModelInfo contains all metadata for a single model.
 type ModelInfo struct {
-	ID              string          `json:"id"`
-	Provider        string          `json:"provider"`
-	Mode            ModelMode       `json:"mode"`
-	MaxInputTokens  int             `json:"max_input_tokens"`
-	MaxOutputTokens int             `json:"max_output_tokens"`
-	Pricing         PricingInfo     `json:"pricing"`
-	Capabilities    CapabilityFlags `json:"capabilities"`
-	DeprecationDate string          `json:"deprecation_date,omitempty"`
-	Regions         []string        `json:"regions,omitempty"`
+	ID                string          `json:"id"`
+	Provider          string          `json:"provider"`
+	Mode              ModelMode       `json:"mode"`
+	MaxInputTokens    int             `json:"max_input_tokens"`
+	MaxOutputTokens   int             `json:"max_output_tokens"`
+	Pricing           PricingInfo     `json:"pricing"`
+	Capabilities      CapabilityFlags `json:"capabilities"`
+	DeprecationDate   string          `json:"deprecation_date,omitempty"`
+	Regions           []string        `json:"regions,omitempty"`
+	FallbackProviders []string        `json:"fallback_providers,omitempty"`
 }
 
 // ModelDB is an immutable, thread-safe model metadata database.
@@ -51,12 +53,23 @@ type ModelDB struct {
 	priceOverridden map[string]bool
 }
 
+var (
+	cachedBundledDBOnce sync.Once
+	cachedBundledDB     *ModelDB
+)
+
 // New creates a ModelDB from bundled data merged with config overrides.
 func New(bundled map[string]*ModelInfo, overrides map[string]ModelOverride) *ModelDB {
 	// The legacy constructor also accepts an arbitrary replacement table. Do not
 	// attach bundled declarations to a different catalogue.
 	var zero priceDeclarations
-	if reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+	if bundled != nil && reflect.ValueOf(bundled).Pointer() == reflect.ValueOf(BundledModels).Pointer() {
+		if len(overrides) == 0 {
+			cachedBundledDBOnce.Do(func() {
+				cachedBundledDB = newWithZero(BundledModels, nil, bundledZero)
+			})
+			return cachedBundledDB
+		}
 		zero = bundledZero
 	}
 	return newWithZero(bundled, overrides, zero)
@@ -72,6 +85,10 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		if len(m.Regions) > 0 {
 			cpy.Regions = make([]string, len(m.Regions))
 			copy(cpy.Regions, m.Regions)
+		}
+		if len(m.FallbackProviders) > 0 {
+			cpy.FallbackProviders = make([]string, len(m.FallbackProviders))
+			copy(cpy.FallbackProviders, m.FallbackProviders)
 		}
 		models[id] = &cpy
 	}
@@ -193,10 +210,10 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if provider == "" || model == "" {
 		return model
 	}
-	if _, ok := db.Get(model); ok && !strings.Contains(model, "/") {
+	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
@@ -232,9 +249,22 @@ func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
 	return db.pricingForProvider(id, "", "")
 }
 
+// ProviderPricing returns pricing info for model served by provider (and its
+// optional price table), refusing unsourced cross-vendor fallback entries.
+func (db *ModelDB) ProviderPricing(model, provider, table string) (*PricingInfo, bool) {
+	if db == nil {
+		return nil, false
+	}
+	return db.pricingForProvider(model, provider, table)
+}
+
 func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingInfo, bool) {
-	if m, ok := db.Get(db.PriceKey(model, provider, table)); ok {
-		return &m.Pricing, true
+	key := db.PriceKey(model, provider, table)
+	if m, ok := db.Get(key); ok {
+		if db.isSourcedEntry(m, key, model, provider, table) {
+			return &m.Pricing, true
+		}
+		return nil, false
 	}
 	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
@@ -245,31 +275,38 @@ func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingIn
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
-		if m := db.models[name+"/"+dashed]; m != nil {
-			return &m.Pricing, true
+		prefixed := name + "/" + dashed
+		if m := db.models[prefixed]; m != nil {
+			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
+				return &m.Pricing, true
+			}
+			return nil, false
 		}
 	}
 	// A Bedrock inference profile prices as its regional model, never as
 	// another provider path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
-		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
 			return &m.Pricing, true
 		}
 		return nil, false
 	}
-	key := db.PriceKey(dashed, provider, table)
+	key = db.PriceKey(dashed, provider, table)
 	if m := db.models[key]; m != nil {
-		return &m.Pricing, true
+		if db.isSourcedEntry(m, key, dashed, provider, table) {
+			return &m.Pricing, true
+		}
+		return nil, false
 	}
 	// Stripping a provider from an alternate spelling must not borrow a rate
 	// from an unrelated provider.
 	prefix, bare, ok := strings.Cut(key, "/")
-	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix && db.isSourcedEntry(m, bare, dashed, provider, table) {
 		return &m.Pricing, true
 	}
 	return nil, false
@@ -573,12 +610,15 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 		}
 		if p.InputPerQuery != nil {
 			m.Pricing.InputPerQuery = *p.InputPerQuery
+			m.Pricing.inputPerQuerySet = true
 		}
 		if p.PerPage != nil {
 			m.Pricing.PerPage = *p.PerPage
+			m.Pricing.perPageSet = true
 		}
 		if p.OutputPerImage != nil {
 			m.Pricing.OutputPerImage = *p.OutputPerImage
+			m.Pricing.outputPerImageSet = true
 		}
 		if p.OutputPerSecond != nil {
 			m.Pricing.OutputPerSecond = *p.OutputPerSecond
@@ -623,4 +663,20 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 			m.Capabilities.Reasoning = *c.Reasoning
 		}
 	}
+}
+
+// WithExtra returns the bundled models plus extra, extra winning on a shared
+// ID. Neither input is modified.
+func WithExtra(bundled, extra map[string]*ModelInfo) map[string]*ModelInfo {
+	if len(extra) == 0 {
+		return bundled
+	}
+	out := make(map[string]*ModelInfo, len(bundled)+len(extra))
+	for id, m := range bundled {
+		out[id] = m
+	}
+	for id, m := range extra {
+		out[id] = m
+	}
+	return out
 }

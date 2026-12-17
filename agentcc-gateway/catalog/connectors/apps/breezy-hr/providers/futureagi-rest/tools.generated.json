@@ -1,0 +1,775 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.breezy.hr",
+    "sha256": "6bf454ee05451ca1692f000f5b22ecece6ddf0afb8f199365af1edef83ba2766"
+  },
+  "tools": [
+    {
+      "name": "list_breezy_positions",
+      "title": "List Breezy HR breezy positions",
+      "description": "Retrieve a paginated list of breezy positions from Breezy HR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum breezy positions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_breezy_position",
+      "title": "Get Breezy HR breezy position",
+      "description": "Fetch full details for one Breezy HR breezy position by breezy_position_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/positions/{breezy_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "breezy_position_id": {
+            "type": "string",
+            "description": "Breezy HR breezy position identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "breezy_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_breezy_position",
+      "title": "Create Breezy HR breezy position",
+      "description": "Create a new breezy position record in Breezy HR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{company_id}/positions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Position title"
+          },
+          "state": {
+            "type": "string",
+            "description": "published, draft, or closed"
+          },
+          "location": {
+            "type": "object",
+            "description": "City and remote flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "name",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_breezy_position",
+      "title": "Update Breezy HR breezy position",
+      "description": "Update fields on an existing Breezy HR breezy position.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/company/{company_id}/positions/{breezy_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "breezy_position_id": {
+            "type": "string",
+            "description": "Breezy HR breezy position identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Position title"
+          },
+          "state": {
+            "type": "string",
+            "description": "published, draft, or closed"
+          },
+          "location": {
+            "type": "object",
+            "description": "City and remote flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "breezy_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_breezy_position",
+      "title": "Delete Breezy HR breezy position",
+      "description": "Permanently delete a breezy position from Breezy HR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/company/{company_id}/positions/{breezy_position_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "breezy_position_id": {
+            "type": "string",
+            "description": "Breezy HR breezy position identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "breezy_position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_breezy_candidates",
+      "title": "List Breezy HR breezy candidates",
+      "description": "Retrieve a paginated list of breezy candidates from Breezy HR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum breezy candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_breezy_candidate",
+      "title": "Get Breezy HR breezy candidate",
+      "description": "Fetch full details for one Breezy HR breezy candidate by breezy_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidates/{breezy_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "breezy_candidate_id": {
+            "type": "string",
+            "description": "Breezy HR breezy candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "breezy_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_breezy_candidate",
+      "title": "Create Breezy HR breezy candidate",
+      "description": "Create a new breezy candidate record in Breezy HR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Candidate full name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "origin": {
+            "type": "string",
+            "description": "applied or sourced"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "name",
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_breezy_candidate",
+      "title": "Update Breezy HR breezy candidate",
+      "description": "Update fields on an existing Breezy HR breezy candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidates/{breezy_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "breezy_candidate_id": {
+            "type": "string",
+            "description": "Breezy HR breezy candidate identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Candidate full name"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "origin": {
+            "type": "string",
+            "description": "applied or sourced"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "breezy_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_breezy_scorecards",
+      "title": "List Breezy HR breezy scorecards",
+      "description": "Retrieve a paginated list of breezy scorecards from Breezy HR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidate/{candidate_id}/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum breezy scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_breezy_scorecard",
+      "title": "Get Breezy HR breezy scorecard",
+      "description": "Fetch full details for one Breezy HR breezy scorecard by breezy_scorecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidate/{candidate_id}/scorecards/{breezy_scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "breezy_scorecard_id": {
+            "type": "string",
+            "description": "Breezy HR breezy scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "candidate_id",
+          "breezy_scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_breezy_scorecard",
+      "title": "Create Breezy HR breezy scorecard",
+      "description": "Create a new breezy scorecard record in Breezy HR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidate/{candidate_id}/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "overall_score": {
+            "type": "string",
+            "description": "very_good, good, neutral, or poor"
+          },
+          "note": {
+            "type": "string",
+            "description": "Interviewer summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "candidate_id",
+          "overall_score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_breezy_pipelines",
+      "title": "List Breezy HR breezy pipelines",
+      "description": "Retrieve a paginated list of breezy pipelines from Breezy HR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum breezy pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_breezy_pipeline",
+      "title": "Get Breezy HR breezy pipeline",
+      "description": "Fetch full details for one Breezy HR breezy pipeline by breezy_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/pipelines/{breezy_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "breezy_pipeline_id": {
+            "type": "string",
+            "description": "Breezy HR breezy pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "breezy_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_breezy_pipelines",
+      "title": "Search Breezy HR breezy pipelines",
+      "description": "Search and filter Breezy HR breezy pipelines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/company/{company_id}/pipelines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for breezy pipelines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_breezy_stage",
+      "title": "Move Breezy candidate stage",
+      "description": "Move a candidate card to another hiring pipeline stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidate/{candidate_id}/stage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Target stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "candidate_id",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "message_breezy_candidate",
+      "title": "Message Breezy HR candidate",
+      "description": "Send a tracked recruiting email to a Breezy HR candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/company/{company_id}/position/{position_id}/candidate/{candidate_id}/conversation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company ID"
+          },
+          "position_id": {
+            "type": "string",
+            "description": "Position ID"
+          },
+          "candidate_id": {
+            "type": "string",
+            "description": "Candidate ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Email message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breezy.hr",
+        "required": [
+          "company_id",
+          "position_id",
+          "candidate_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

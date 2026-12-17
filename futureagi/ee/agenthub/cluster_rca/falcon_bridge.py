@@ -18,8 +18,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
-from collections.abc import Coroutine
-from typing import Any, Awaitable, Callable, Optional
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, cast
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -59,7 +59,7 @@ _WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
 
 def _resolve_cluster(
-    organization: Any, workspace: Any, label: str, project_id: Optional[str]
+    organization: Any, workspace: Any, label: str, project_id: str | None
 ):
     """Resolve a cluster CharField label (e.g. "C01") to (uuid, project_uuid,
     error_count) within the caller's org/workspace scope. Returns None if the
@@ -338,11 +338,11 @@ def _format_synthesis_message(synthesis: Any) -> str:
 async def run_cluster_rca(
     *,
     tool_context,
-    context_info: Optional[dict],
+    context_info: dict | None,
     user_message: str,
     send_callback: SendCallback,
     workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
-) -> Optional[dict]:
+) -> dict | None:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
     Returns an assistant-message result dict (same shape as ``AgentLoop.run``)
@@ -391,6 +391,40 @@ async def run_cluster_rca(
         if is_cluster_request:
             logger.warning("cluster_rca_bridge_no_entity_id", context=ctx)
             return await _fail("No cluster was supplied to analyse.")
+        return None
+
+    if hasattr(tool_context, "user"):
+        actor = tool_context.user
+        if (
+            actor is None
+            or not getattr(actor, "is_authenticated", True)
+            or not getattr(actor, "is_active", True)
+        ):
+            if is_cluster_request:
+                return await _fail(
+                    "Authentication is required to analyse this cluster."
+                )
+            return None
+
+    def _empty_landing_allowed() -> bool:
+        from ee.falcon_ai._compat import acts_in_organization
+
+        actor = getattr(tool_context, "user", None)
+        if actor is None:
+            return False
+        if not acts_in_organization(actor, tool_context.organization):
+            return False
+        has_global = getattr(actor, "has_global_workspace_access", None)
+        return bool(callable(has_global) and has_global(tool_context.organization))
+
+    if (
+        tool_context.workspace is None
+        and not await sync_to_async(_empty_landing_allowed, thread_sensitive=False)()
+    ):
+        if is_cluster_request:
+            return await _fail(
+                "That cluster isn't available in this workspace, so it can't be analysed."
+            )
         return None
 
     resolved = await sync_to_async(_resolve_cluster, thread_sensitive=False)(
@@ -478,10 +512,14 @@ async def run_cluster_rca(
         """Release a step whose start frame is queued until the run ends.
 
         That frame is not checked as it is sent, so the worker reads the run's
-        access itself before the step is dispatched. A refusal, or a read that
-        fails, ends the run.
+        access itself before the step is dispatched. A refusal, a read that
+        fails, or a stream that has already ended stops the run.
         """
         if stop_event.is_set():
+            return False
+        if stream_ended.is_set() or loop.is_closed() or not loop.is_running():
+            access_ended.set()
+            stop_event.set()
             return False
         if access_refused is not None:
             close_old_connections()
@@ -502,7 +540,7 @@ async def run_cluster_rca(
     trace: list[dict] = []
     pending_events: list[tuple[str, dict]] = []
     call_counter = 0
-    open_call_id: Optional[str] = None
+    open_call_id: str | None = None
 
     def on_event(event_type: str, payload: dict) -> bool | None:
         # Called from the worker thread. Record the trail here, assign call
@@ -575,6 +613,9 @@ async def run_cluster_rca(
     def workspace_allows() -> bool:
         """Fail closed on lookup errors, but only a negative check revokes access."""
         nonlocal workspace_error
+        if _access_has_ended(access_ended, access_refused):
+            workspace_error = _WORKSPACE_REFUSAL
+            return False
         if workspace_check is None:
             return True
         pending = None
@@ -606,6 +647,7 @@ async def run_cluster_rca(
                 stop_event=stop_event,
                 workspace_check=workspace_allows,
             )
+            cast(Any, agent)._falcon_tool_context = tool_context
             result = agent.run()
             # The workspace can go away during the run. A run the agent ended
             # on the workspace check, or one whose workspace is gone by now,
@@ -640,7 +682,7 @@ async def run_cluster_rca(
                 # it to write — is a diagnosis and persists as it always has.
                 try:
                     close_old_connections()
-                    stored = persist_run_result(
+                    persist_run_result(
                         cluster_uuid,
                         result,
                         error_count,
@@ -650,23 +692,15 @@ async def run_cluster_rca(
                         post_linked_issue=_allows_linked_issue_comment(tool_context),
                     )
                     # Frames kept back for the workspace check go out only
-                    # after the persist: when its locked access read stored
-                    # the result and the read after the write still found the
-                    # access in place, or, when nothing was stored for another
-                    # reason (no synthesis, or the last-resort gate), when a
-                    # fresh read finds the access still in place (see
-                    # _access_has_ended). Access that ends at any point before
-                    # the frames go out keeps them off the socket and out of
-                    # the replay buffer.
-                    ended_after_write = (
-                        access_ended is not None and access_ended.is_set()
-                    )
-                    if pending_events and (
-                        (stored and not ended_after_write)
-                        or (
-                            not stored
-                            and not _access_has_ended(access_ended, access_refused)
-                        )
+                    # after the persist when the stream is still open and a
+                    # fresh access check finds the access still in place (see
+                    # _access_has_ended). Access that ends or is refused at
+                    # any point before the flush keeps them off the socket and
+                    # out of the replay buffer.
+                    if (
+                        pending_events
+                        and not stream_ended.is_set()
+                        and not _access_has_ended(access_ended, access_refused)
                     ):
                         for event in pending_events:
                             loop.call_soon_threadsafe(events_q.put_nowait, event)

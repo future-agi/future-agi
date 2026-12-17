@@ -2,6 +2,7 @@ import json
 import os
 import uuid
 from copy import deepcopy
+from datetime import timedelta
 from typing import Any
 
 import structlog
@@ -1127,11 +1128,12 @@ def _create_default_workspace(organization, user):
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
     publish = publish and _demo_publication_table_ready()
     try:
-        organization = Organization.objects.get(id=organization_id)
+        # Only the ids are needed. Loading just that column keeps the shipped
+        # accounts.0020 reseed working on a schema from before later
+        # Organization and User columns were added.
+        organization = Organization.objects.only("id").get(id=organization_id)
 
-        # Only the user's id is needed (as the workspace creator). Loading just
-        # that column keeps the shipped accounts.0020 reseed working on a schema
-        # from before later User columns were added.
+        # The user's id is needed as the workspace creator.
         if user_id:
             user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(
@@ -4428,6 +4430,26 @@ def create_observation_spans(
         chil_3_kwargs,
         chil_4_kwargs,
     ]
+    # Align span timestamps with their recorded latency_ms so the seeded trace
+    # and its parent session reflect the actual 26.877 s duration rather than
+    # back-to-back timezone.now() stamps (~0 ms).
+    trace_end = timezone.now()
+    main_latency_ms = int(main_span_kwargs.get("latency_ms") or 0)
+    trace_start = trace_end - timedelta(milliseconds=main_latency_ms)
+    main_span_kwargs["start_time"] = trace_start
+    main_span_kwargs["end_time"] = trace_end
+    child_cursor = trace_start
+    for obs_span_kwarg in spans_to_create[1:]:
+        dur_ms = int(
+            obs_span_kwarg.get("latency_ms") or obs_span_kwarg.get("response_time") or 0
+        )
+        span_start = min(child_cursor, trace_end)
+        span_end = min(span_start + timedelta(milliseconds=max(dur_ms, 0)), trace_end)
+        obs_span_kwarg["start_time"] = span_start
+        obs_span_kwarg["end_time"] = span_end
+        if dur_ms > 0:
+            child_cursor = min(span_end, trace_end)
+
     if project.trace_type == "experiment":
         for obs_span_kwarg in spans_to_create:
             obs_span_kwarg.update({"project_version": project_version})

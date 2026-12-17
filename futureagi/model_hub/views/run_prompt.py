@@ -1,6 +1,6 @@
+import ast
 import base64
 import json
-import os
 import re
 import traceback
 import uuid
@@ -19,6 +19,7 @@ from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import viewsets
+from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -34,36 +35,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from model_hub.serializers.decision_models import (
-    DecisionModelGroupSerializer,
-    ModelListQuerySerializer,
-    ModelListResponseSerializer,
-)
-from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
-from model_hub.utils.bounded_template_render import (
-    NonSerializableContextError,
-    render_jinja_bounded,
-)
-from model_hub.utils.custom_model_credentials import (
-    API_KEY_REQUIRED,
-    DISALLOWED_CREDENTIAL_FIELDS,
-    custom_model_credential_error,
-    disallowed_credential_fields,
-    is_secret_reference,
-    plain_key_credential_error,
-)
-from model_hub.utils.prompt_sandbox import (
-    DEFAULT_MAX_JINJA_RENDER_CHARS,
-    JsonStr,
-    PromptRenderLimitError,
-    PromptSandbox,
-)
-
-logger = structlog.get_logger(__name__)
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
-
-# (available_models always available)
-from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
+from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -73,8 +45,12 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey
-from model_hub.utils.llm_providers import is_model_in_catalog
+from integrations.services.credentials import EncryptionKeyNotConfigured
+from model_hub.models.api_key import (
+    DISCOVERY_CONFIG_KEYS,
+    ApiKey,
+    mask_key,
+)
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -98,6 +74,11 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.decision_models import (
+    DecisionModelGroupSerializer,
+    ModelListQuerySerializer,
+    ModelListResponseSerializer,
+)
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
     RunPromptColumnPreviewResponseSerializer,
@@ -117,8 +98,32 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.bounded_template_render import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
+from model_hub.utils.column_concurrency import bounded_concurrency
+from model_hub.utils.credential_encryption import log_credential_write_refused
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
+from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_sandbox import (
+    DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+    render_in_sandbox,
 )
 from model_hub.utils.utils import (
     get_model_mode,
@@ -129,27 +134,29 @@ from model_hub.views.utils.utils import (
     sanitize_uuid_for_jinja,
     sanitize_uuids_in_template,
 )
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q, workspace_q
 from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
 )
-from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
-from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
+from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import (
     MediaToolUnavailable,
     convert_image_from_url_to_base64,
     detect_audio_format,
 )
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -260,10 +267,6 @@ class _DisallowedProviderKeyFields(Exception):
 
 
 # Re-export for backward compatibility - prefer importing from column_utils directly
-from model_hub.utils.column_utils import OUTPUT_FORMAT_TO_DATA_TYPE as DATA_TYPE_MAP
-from model_hub.utils.column_utils import (
-    get_column_data_type,
-)
 
 
 class ApiKeyViewSet(viewsets.ModelViewSet):
@@ -387,15 +390,98 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if credential_error:
             raise _DisallowedProviderKeyFields(credential_error)
 
-        payload["config_json"] = config_json
+        # The model-discovery keys are written by the server only.
+        payload["config_json"] = {
+            k: v for k, v in config_json.items() if k not in DISCOVERY_CONFIG_KEYS
+        }
         payload["key"] = None
         return payload
+
+    @staticmethod
+    def _mask_gateway_provider_credential(cred):
+        """Return a masked representation of a gateway BYOK credential without
+        exposing plaintext secrets."""
+        try:
+            from cryptography.fernet import InvalidToken
+
+            from integrations.services.credentials import CredentialManager
+
+            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+            if isinstance(decrypted, dict):
+                api_key = decrypted.get("api_key") or decrypted.get("key")
+                if isinstance(api_key, str) and api_key.strip():
+                    return mask_key(api_key.strip())
+                if decrypted:
+                    return mask_key(decrypted)
+        except (ImportError, InvalidToken, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "gateway_provider_credential_mask_fallback",
+                credential_id=str(getattr(cred, "id", "")),
+                error_type=type(exc).__name__,
+            )
+        return "****"
+
+    def _gateway_byok_entries(self, existing_providers):
+        """Return active BYOK gateway provider entries for the caller's scope
+        not already represented in legacy ``model_hub.ApiKey``."""
+        scope = self._key_scope()
+        if scope is None:
+            return []
+        try:
+            from agentcc.models.provider_credential import AgentccProviderCredential
+        except ImportError:
+            return []
+
+        creds = AgentccProviderCredential.no_workspace_objects.filter(
+            organization=scope["organization"],
+            deleted=False,
+            is_active=True,
+        )
+        workspace = scope["workspace"]
+        if workspace is not None:
+            creds = creds.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+
+        seen = {str(p).strip().lower() for p in existing_providers if p}
+        entries = []
+        for cred in creds.order_by("-created_at"):
+            provider_name = (cred.provider_name or "").strip()
+            provider_key = provider_name.lower()
+            if not provider_key or provider_key in seen:
+                continue
+            seen.add(provider_key)
+            entries.append(
+                {
+                    "id": str(cred.id),
+                    "provider": provider_name,
+                    "organization": (
+                        str(cred.organization_id) if cred.organization_id else None
+                    ),
+                    "masked_actual_key": self._mask_gateway_provider_credential(cred),
+                    "auth_failed_at": None,
+                    "auth_error_class": None,
+                    "source": "gateway",
+                }
+            )
+        return entries
 
     @swagger_auto_schema(
         responses={200: ApiKeyListResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        for item in legacy_items:
+            if isinstance(item, dict):
+                item.setdefault("source", "model_hub")
+        gateway_items = self._gateway_byok_entries(
+            item.get("provider") for item in legacy_items
+        )
+        combined = legacy_items + gateway_items
+
+        page = self.paginate_queryset(combined)
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response(combined)
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -411,10 +497,43 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request(refused.message)
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
         serializer = self.get_serializer(data=payload)
         if serializer.is_valid():
             validated_data = serializer.validated_data
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                from model_hub.utils.provider_key_probe import (
+                    ProviderKeyValidationError,
+                    validate_provider_api_key,
+                )
+
+                try:
+                    validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
+
+            from model_hub.utils.provider_key_probe import (
+                KEY_VERIFICATION_NOT_VERIFIED,
+                ProviderKeyValidationError,
+                validate_provider_api_key,
+            )
+
+            verification_status = KEY_VERIFICATION_NOT_VERIFIED
+            if not validated_data.get("config_json") and validated_data.get("key"):
+                try:
+                    verification_status = validate_provider_api_key(
+                        validated_data["provider"], validated_data["key"]
+                    )
+                except ProviderKeyValidationError as error:
+                    return self._gm.bad_request(str(error))
 
             # First try to get the existing key saved at exactly this scope. A
             # workspace save never touches the organization-level key (NULL
@@ -429,6 +548,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                    previous = (
+                        api_key.discovered_models
+                        if api_key is not None
+                        else ([], False)
+                    )
                     if api_key is None:
                         api_key = ApiKey(**lookup)
                     else:
@@ -443,14 +567,20 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     if api_key.workspace_id is None:
                         api_key.disable_auto_workspace_assignment = True
                     api_key.save()
+            except EncryptionKeyNotConfigured as exc:
+                return self._gm.bad_request(
+                    log_credential_write_refused(exc, endpoint="api_keys_create")
+                )
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
+            self._refresh_model_discovery(api_key, previous)
             return self._gm.success_response(
                 {
                     "id": str(api_key.id),
                     "provider": api_key.provider,
                     "masked_actual_key": api_key.masked_actual_key,
+                    "verification_status": verification_status,
                 }
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
@@ -475,11 +605,67 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # here nor by the save signals that fill an empty workspace.
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
+        previous = serializer.instance.discovered_models
+        new_provider = serializer.validated_data.get("provider")
+        if new_provider and new_provider != serializer.instance.provider:
+            # The old provider's catalog does not describe the new one.
+            previous = ([], False)
+            instance = serializer.instance
+            instance.config_json = instance.actual_json or None
         if replaces_saved_key(self.request.data):
             # A replaced key starts healthy; a metadata-only edit keeps state.
             serializer.save(**cleared_auth_state())
         else:
             serializer.save()
+        self._refresh_model_discovery(serializer.instance, previous)
+
+    @staticmethod
+    def _refresh_model_discovery(api_key, previous):
+        """List the provider's models with the saved key and store them on it.
+        A save rewrites config_json, so when the listing fails or
+        does not apply, the listing stored before the save is put back: a
+        failed discovery never clears a stored list."""
+        from model_hub.services.gateway_provider_keys import (
+            refresh_native_key_discovery,
+        )
+
+        if refresh_native_key_discovery(api_key):
+            return True
+        previous_models, previous_authoritative = previous
+        if previous_models and not api_key.discovered_models[0]:
+            try:
+                api_key.record_discovered_models(
+                    previous_models, authoritative=previous_authoritative
+                )
+            except Exception as exc:  # noqa: BLE001 - never fail the save
+                logger.warning(
+                    "native_key_model_discovery_not_restored",
+                    error_type=type(exc).__name__,
+                )
+        return False
+
+    @swagger_auto_schema(
+        responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    )
+    @action(detail=True, methods=["post"], url_path="refresh-models")
+    def refresh_models(self, request, *args, **kwargs):
+        """Refresh the models this saved native key can use from the
+        provider's model listing. Answers whether a listing was stored."""
+        instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
+        refreshed = self._refresh_model_discovery(instance, instance.discovered_models)
+        models, authoritative = instance.discovered_models
+        return self._gm.success_response(
+            {
+                "id": str(instance.id),
+                "provider": instance.provider,
+                "refreshed": refreshed,
+                "models_count": len(models),
+                "models_catalog_authoritative": authoritative,
+            }
+        )
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
@@ -489,8 +675,34 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        return Response(serializer.data)
+        validated_data = serializer.validated_data
+        from model_hub.utils.provider_key_probe import (
+            KEY_VERIFICATION_NOT_VERIFIED,
+            validate_provider_api_key,
+        )
+
+        provider = validated_data.get("provider") or instance.provider
+        verification_status = KEY_VERIFICATION_NOT_VERIFIED
+        if (
+            replaces_saved_key(request.data)
+            and not self._provider_uses_json_config(provider)
+            and not validated_data.get("config_json")
+            and validated_data.get("key")
+        ):
+            verification_status = validate_provider_api_key(
+                provider,
+                validated_data["key"],
+            )
+        try:
+            with transaction.atomic():
+                self.perform_update(serializer)
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="api_keys_update")
+            )
+        response_data = dict(serializer.data)
+        response_data["verification_status"] = verification_status
+        return Response(response_data)
 
     @swagger_auto_schema(
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
@@ -509,12 +721,22 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=False)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
@@ -522,12 +744,22 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeyResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def partial_update(self, request, *args, **kwargs):
+        from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
         try:
             return self._update_provider_key(request, partial=True)
         except _DisallowedProviderKeyFields as refused:
             return self._gm.bad_request(refused.message)
+        except ProviderKeyValidationError as error:
+            return self._gm.bad_request(str(error))
         except (json.JSONDecodeError, TypeError, ValidationError):
             return self._gm.bad_request(get_error_message("INVALID_FORMAT"))
+        except ValueError as error:
+            from model_hub.utils.provider_key_probe import ProviderKeyValidationError
+
+            if isinstance(error, ProviderKeyValidationError):
+                return self._gm.bad_request(str(error))
+            raise
 
     def destroy(self, request, *args, **kwargs):
         """
@@ -593,6 +825,7 @@ TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
 _MAX_JINJA_RENDER_CHARS = DEFAULT_MAX_JINJA_RENDER_CHARS
+_MAX_JINJA_RENDER_SECONDS = DEFAULT_RENDER_TIMEOUT_SECONDS
 _PromptSandbox = PromptSandbox
 _jinja2_env = _PromptSandbox()
 
@@ -692,32 +925,51 @@ def render_template(
             )
             rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
-                raise PromptRenderLimitError() from None
+                raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
             return rendered
         vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
+        timeout_override = (
+            _MAX_JINJA_RENDER_SECONDS
+            if _MAX_JINJA_RENDER_SECONDS != DEFAULT_RENDER_TIMEOUT_SECONDS
+            else None
+        )
         try:
             return render_jinja_bounded(
                 processed,
                 vars_dict,
                 max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
             )
         except NonSerializableContextError:
-            sandbox_env = PromptSandbox(max_render_chars=_MAX_JINJA_RENDER_CHARS)
-            remaining = _MAX_JINJA_RENDER_CHARS
-            chunks = []
-            for chunk in sandbox_env.from_string(processed).generate(**vars_dict):
-                if len(chunk) > remaining:
-                    raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
-                if chunk:
-                    remaining -= len(chunk)
-                    chunks.append(chunk)
-            return "".join(chunks)
+            return render_in_sandbox(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
 
     else:
         raise ValueError(
             f"Unknown template_format: {template_format}. "
             f"Supported: {TEMPLATE_FORMAT_FSTRING}, {TEMPLATE_FORMAT_MUSTACHE}, {TEMPLATE_FORMAT_JINJA2}"
         )
+
+
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
+
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
 
 
 def populate_placeholders(
@@ -769,9 +1021,12 @@ def populate_placeholders(
                             is_valid
                             and isinstance(parsed_json, list)
                             and template_format in ("jinja", "jinja2")
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects
@@ -1261,8 +1516,9 @@ class LitellmAPIView(CreateAPIView):
 
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=getattr(request, "organization", None)
-                or request.user.organization.id,
+                organization_id=(
+                    getattr(request, "organization", None) or request.user.organization
+                ).id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),
@@ -1359,7 +1615,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -1401,6 +1657,40 @@ class LitellmAPIView(CreateAPIView):
             )
 
         return self._gm.success_response("success")
+
+
+def _persist_run_prompt_api_call_status(api_call_log_row, status):
+    """Retry terminal status writes, then bypass model save hooks as a fallback."""
+    api_call_pk = getattr(api_call_log_row, "pk", None)
+    if api_call_pk is None:
+        api_call_pk = getattr(api_call_log_row, "id", None)
+    api_call_log_row.status = status
+    for attempt in range(2):
+        try:
+            api_call_log_row.save(update_fields=["status"])
+            return
+        except Exception:
+            logger.warning(
+                "RunPrompts_api_call_status_save_failed",
+                api_call_id=str(api_call_pk),
+                status=status,
+                attempt=attempt + 1,
+                exc_info=True,
+            )
+
+    try:
+        updated = (
+            type(api_call_log_row).objects.filter(pk=api_call_pk).update(status=status)
+        )
+        if updated != 1:
+            raise RuntimeError("API call row was not updated")
+    except Exception as error:
+        logger.exception(
+            "RunPrompts_api_call_terminal_status_failed",
+            api_call_id=str(api_call_pk),
+            status=status,
+        )
+        raise RuntimeError("Unable to persist run-prompt API call status") from error
 
 
 class RunPrompts:
@@ -1489,7 +1779,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -1592,6 +1882,10 @@ class RunPrompts:
             raise
 
     def process_row(self, row, column, edit_mode=False):
+        api_call_log_row = None
+        api_call_started = False
+        api_call_succeeded = False
+        usage_declined = False
         row_id = str(row.id)
         logger.info(
             "RunPrompts_process_row_started",
@@ -1606,8 +1900,6 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
-            usage_declined = False
-            # api_call_log_row = None
             try:
                 logger.info(
                     "RunPrompts_process_row_validating_api_call",
@@ -1667,41 +1959,7 @@ class RunPrompts:
                             error_message=error_message,
                         )
                         raise ValueError(error_message)
-                    elif (
-                        api_call_log_row.status == APICallStatusChoices.PROCESSING.value
-                    ):
-                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                        api_call_log_row.save()
-                        logger.info(
-                            "RunPrompts_process_row_api_call_status_set_success",
-                            run_prompt_id=str(self.run_prompt_id),
-                            row_id=row_id,
-                        )
-
-                # Dual-write: emit usage event for new billing system
-                try:
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    if emit is not None and UsageEvent is not None:
-                        emit(
-                            UsageEvent(
-                                org_id=str(self.run_prompt_model.organization.id),
-                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
-                                properties={
-                                    "source": "dataset_run_prompt",
-                                    "source_id": str(self.run_prompt_id),
-                                },
-                            )
-                        )
-                except Exception:
-                    pass  # Metering failure must not break the action
+                    api_call_started = True
 
                 logger.info(
                     "RunPrompts_process_row_populating_placeholders",
@@ -1806,26 +2064,6 @@ class RunPrompts:
                 value_info = {"reason": error_message}
                 status = CellStatus.ERROR.value
 
-            # if status == CellStatus.ERROR.value:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            #             api_call_log_row.save()
-            #         refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
-            #         refund_cost_for_api_call(api_call_log_row, config=refund_config)
-            #     except Exception as e:
-            #         print(f"Error refunding cost for api call: {str(e)}")
-            # else:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            #             api_call_log_row.save()
-            #             print(
-            #                 f"Updated api call status to processed: {api_call_log_row.id}"
-            #             )
-            #     except Exception as e:
-            #         print(f"Error updating api call status to processed: {str(e)}")
-
             if self.is_editing:
                 logger.info(
                     "RunPrompts_process_row_editing_mode_saving_cell",
@@ -1928,9 +2166,9 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     row_id=row_id,
                 )
-                prompt_tokens = (None,)
-                completion_tokens = (None,)
-                response_time = (None,)
+                prompt_tokens = None
+                completion_tokens = None
+                response_time = None
                 if value_info:
                     prompt_tokens = (
                         value_info.get("metadata", {})
@@ -1968,14 +2206,22 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     status=status,
                 )
+            if (
+                api_call_started
+                and api_call_log_row is not None
+                and status == CellStatus.PASS.value
+            ):
+                _persist_run_prompt_api_call_status(
+                    api_call_log_row, APICallStatusChoices.SUCCESS.value
+                )
+                api_call_succeeded = True
+
             logger.info(
                 "RunPrompts_process_row_completed",
                 run_prompt_id=str(self.run_prompt_id),
                 row_id=row_id,
                 status=status,
             )
-            # True tells the caller the usage limiter declined this row.
-            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -1985,12 +2231,63 @@ class RunPrompts:
             )
             raise
         finally:
-            logger.info(
-                "RunPrompts_process_row_cleanup",
-                run_prompt_id=str(self.run_prompt_id),
-                row_id=row_id,
+            try:
+                if (
+                    api_call_started
+                    and not api_call_succeeded
+                    and api_call_log_row is not None
+                ):
+                    _persist_run_prompt_api_call_status(
+                        api_call_log_row, APICallStatusChoices.ERROR.value
+                    )
+            finally:
+                logger.info(
+                    "RunPrompts_process_row_cleanup",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                )
+                close_old_connections()
+
+        if api_call_succeeded and api_call_log_row is not None:
+            event_key = (
+                getattr(api_call_log_row, "log_id", None)
+                or getattr(api_call_log_row, "pk", None)
+                or getattr(api_call_log_row, "id", None)
             )
-            close_old_connections()
+            usage_event_id = str(event_key or uuid.uuid4())
+
+            def emit_usage():
+                try:
+                    try:
+                        from ee.usage.schemas.events import UsageEvent
+                        from ee.usage.services.emitter import emit
+                    except ImportError:
+                        return
+
+                    emit(
+                        UsageEvent(
+                            event_id=usage_event_id,
+                            org_id=str(self.run_prompt_model.organization.id),
+                            event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
+                            properties={
+                                "source": "dataset_run_prompt",
+                                "source_id": str(self.run_prompt_id),
+                            },
+                        )
+                    )
+                except Exception:
+                    # A metering outage must not roll back or rerun a saved result.
+                    logger.exception(
+                        "RunPrompts_process_row_usage_event_failed",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                    )
+
+            # Also honor any enclosing transaction: rolled-back cells are not usage.
+            transaction.on_commit(emit_usage)
+
+        # True tells the caller the usage limiter declined this row.
+        return usage_declined
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
@@ -2087,7 +2384,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2433,8 +2730,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value
@@ -2601,23 +2898,40 @@ class RetrieveRunPromptOptionsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Get available models from LiteLLM model manager
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            organization_id = getattr(organization, "id", organization)
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
+
+            # Get available models from LiteLLM model manager (including live discovered models)
             model_manager = LiteLLMModelManager(
                 model_name="",
-                organization_id=getattr(self.request, "organization", None)
-                or self.request.user.organization.id,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status
+            # Get provider status using workspace-first, organization-second precedence
+            # across native ApiKeys and AI Gateway BYOK credentials
+            from model_hub.services.gateway_provider_keys import (
+                get_gateway_provider_names,
+            )
+
             providers = LiteLlmModelProvider.get_choices()
-            existing_keys = ApiKey.objects.filter(
-                organization=getattr(request, "organization", None)
-                or request.user.organization
-            ).values_list("provider", flat=True)
+            existing_keys = set(
+                LiteLLMModelManager.get_available_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
+                )
+            )
+            existing_keys.update(
+                get_gateway_provider_names(organization_id, workspace_id=workspace_id)
+            )
 
             # Create provider lookup dictionary directly
             provider_has_key = {
@@ -2740,13 +3054,12 @@ class DatasetRunPromptStatsView(APIView):
 
         except (ValidationError, ValueError) as e:
             error_message = get_specific_error_message(e)
+            logger.warning("invalid_run_prompt_stats_request", error=error_message)
             return self._gm.bad_request(error_message)
         except Exception as e:
             error_message = get_specific_error_message(e)
             logger.exception(f"Error in fetching run prompt data: {error_message}")
-            return self._gm.internal_server_error_response(
-                "Failed to fetch run prompt stats."
-            )
+            return self._gm.internal_server_error_response(error_message)
 
 
 class LiteLLMModelListView(APIView):
@@ -2808,21 +3121,29 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(
             CustomAIModel.objects.filter(organization=organization).values_list(
                 "provider", flat=True
             )
+        )
+
+        workspace = getattr(request, "workspace", None)
+        workspace_id = getattr(workspace, "id", None)
+
+        from model_hub.services.gateway_provider_keys import (
+            get_gateway_provider_names,
+        )
+
+        valid_providers.update(
+            get_gateway_provider_names(organization.id, workspace_id=workspace_id)
         )
 
         # Single Model Details - if requesting a specific model, skip fetching all models
@@ -2832,17 +3153,40 @@ class LiteLLMModelListView(APIView):
                 model_name=model_name,
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
-            available_models = [
-                next(
-                    (
-                        model
-                        for model in model_manager.models
-                        if model_name.lower() == model["model_name"].lower()
-                    ),
-                    None,
+            matched_model = next(
+                (
+                    model
+                    for model in model_manager.models
+                    if model_name.lower() == model["model_name"].lower()
+                ),
+                None,
+            )
+            if matched_model is None:
+                alias = model_manager.resolve_model_alias(
+                    model_name,
+                    organization_id=organization.id,
+                    workspace_id=workspace_id,
                 )
-            ]
+                if alias is not None:
+                    _, canonical_name = alias
+                    matched_model = next(
+                        (
+                            model
+                            for model in model_manager.models
+                            if canonical_name.lower() == model["model_name"].lower()
+                        ),
+                        None,
+                    )
+                    if matched_model is None:
+                        matched_model = model_manager.find_hidden_model(canonical_name)
+            if matched_model is None:
+                # A saved prompt, experiment or eval naming an id hidden from
+                # new choices (retired, or no longer listed by the provider)
+                # still opens with its model shown.
+                matched_model = model_manager.find_hidden_model(model_name)
+            available_models = [matched_model]
         else:
             # Search functionality - only fetch all models if needed
             search_query = query.get("search")
@@ -2851,15 +3195,30 @@ class LiteLLMModelListView(APIView):
                 model_name="",
                 organization_id=organization.id,
                 exclude_providers=exclude_providers,
+                workspace_id=workspace_id,
             )
 
             models_to_filter = iter(model_manager.models)
 
             if search_query:
+                search_lower = search_query.strip().lower()
+
+                def _matches_model_search(entry: dict) -> bool:
+                    name_val = str(entry.get("model_name", "") or "").lower()
+                    prov_val = str(entry.get("providers", "") or "").lower()
+                    qualified = (
+                        name_val
+                        if "/" in name_val or not prov_val
+                        else f"{prov_val}/{name_val}"
+                    )
+                    return (
+                        search_lower in name_val
+                        or search_lower in qualified
+                        or (bool(prov_val) and search_lower in prov_val)
+                    )
+
                 models_to_filter = (
-                    m
-                    for m in models_to_filter
-                    if search_query.lower() in m.get("model_name", "").lower()
+                    m for m in models_to_filter if _matches_model_search(m)
                 )
 
             if model_type:

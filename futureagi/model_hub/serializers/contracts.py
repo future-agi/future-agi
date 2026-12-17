@@ -1,6 +1,8 @@
 import json
 
 from django.conf import settings
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -1392,6 +1394,18 @@ class ConditionalColumnRequestSerializer(
     concurrency = serializers.IntegerField(required=False, default=5)
 
 
+# Hugging Face models a vector-DB column may embed with (mirrors model serving's
+# approved list so frontend and backend enforce the same allowlist).
+APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
+    {
+        "all-mpnet-base-v2",
+        "all-MiniLM-L6-v2",
+        "sentence-transformers/all-mpnet-base-v2",
+        "sentence-transformers/all-MiniLM-L6-v2",
+    }
+)
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)
@@ -1976,6 +1990,29 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     updated_at = serializers.CharField()
 
 
+class EvalTemplateChoicesInspector(FieldInspector):
+    """Swagger 2 has no union type. Avoid JSONField's object-only fallback."""
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if (
+            swagger_object_type is openapi.Schema
+            and isinstance(field.parent, EvalTemplateDetailResponseResultSerializer)
+            and field.field_name == "choices"
+        ):
+            return {
+                "title": field.label,
+                "description": "Template choices as a list, an object, or null.",
+                "x-nullable": field.allow_null,
+                "x-anyOf": [
+                    {"type": "array", "items": {}},
+                    {"type": "object", "additionalProperties": True},
+                ],
+            }
+        return NotHandled
+
+
 class EvalTemplateDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = EvalTemplateDetailResponseResultSerializer()
@@ -2220,10 +2257,12 @@ class EvalFeedbackListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     value = serializers.CharField(allow_blank=True)
     explanation = serializers.CharField(allow_blank=True)
+    feedback_improvement = serializers.CharField(allow_blank=True)
     source = serializers.CharField(allow_blank=True)
     source_id = serializers.CharField(allow_blank=True)
     action_type = serializers.CharField(allow_blank=True)
     user_name = serializers.CharField(allow_blank=True)
+    user_id = serializers.CharField(allow_blank=True)
     created_at = serializers.CharField()
     user_eval_metric_id = serializers.CharField(allow_blank=True)
     custom_eval_config_id = serializers.CharField(allow_blank=True)
@@ -3273,6 +3312,7 @@ class ComparePreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     dataset_ids = serializers.ListField(child=serializers.UUIDField())
     dataset_info = serializers.JSONField(required=False, default=dict)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -3496,6 +3536,7 @@ class DatasetUpdateColumnTypeRequestSerializer(serializers.Serializer):
 
 class DatasetRowDataRequestSerializer(StrictInputSerializer):
     filters = filter_list_field(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
     # Row navigation can express one stable scalar key plus the row UUID
     # tie-breaker. Multiple independent cell sorts do not have a bounded
     # continuation predicate and were never applied consistently here.
@@ -3577,6 +3618,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     template_id = serializers.UUIDField()
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
+    # Accepted for compatibility; the view records its own usage source.
     source = serializers.CharField(required=False, allow_blank=True)
     protect_flash = serializers.BooleanField(required=False, default=False)
 

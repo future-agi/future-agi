@@ -1,0 +1,203 @@
+# MCP on the gateway
+
+The gateway serves the Model Context Protocol at one endpoint, `/mcp`. An
+agent connects to it with a gateway API key and gets the tools of the MCP
+servers its organization has added. The gateway connects to each upstream
+server with the organization's own credential, applies the key's tool
+filters, and records every tool call.
+
+This page covers connecting an agent, which servers a key reaches, and the
+settings a self-hosted gateway needs, including the deployment gates the
+Console names.
+
+## Connect an agent
+
+Point any MCP client at the gateway's `/mcp` with a key of your
+organization, sent as `Authorization: Bearer <key>` or `x-api-key: <key>`:
+
+```json
+{
+  "mcpServers": {
+    "futureagi": {
+      "url": "https://gateway.example.com/mcp",
+      "headers": { "Authorization": "Bearer <your gateway key>" }
+    }
+  }
+}
+```
+
+- `tools/list` returns the tools of your organization's servers, each named
+  `<server>__<tool>` (for a server with id `github`, its `search_issues`
+  tool is `github__search_issues`).
+- A key's `allowed_tools` and `denied_tools` narrow what it can list and
+  call.
+- With request auth on (`auth.enabled`), every method and path under
+  `/mcp` needs a valid key. With request auth off, a request with no key
+  is served the gateway's config-file servers while `mcp.static.org_id` is
+  unset, as before; it gets 401 on a virtual server and once
+  `mcp.static.org_id` is set. A key that is sent is checked either way. A
+  session belongs to the key that opened it, and any other key gets 404
+  for it.
+- One endpoint serves clients of MCP versions 2026-07-28 and 2025-06-18.
+
+## Which servers a key reaches
+
+| Key                                                                                      | Servers it reaches on `/mcp`                                                                                                          |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| A key of an organization                                                                 | That organization's servers, and no other organization's                                                                              |
+| A key with no organization (such as a key in the gateway's config file with no `org_id`) | The servers in the gateway's config file (`mcp.servers`)                                                                              |
+| A key of the organization named by `mcp.static.org_id`                                   | Its organization's servers and the config file's servers; a server the organization saved shadows a config-file server of the same id |
+
+When `mcp.static.org_id` is set, a key with no organization reaches no
+config-file server.
+
+An organization's servers are served while MCP is on for that
+organization (`mcp.enabled` in its config, which an Owner or Admin turns
+on from the MCP tools page). A server saved with `enabled: false` is not
+connected.
+
+Two organizations can each add a server with the same id, such as
+`github`, pointing at different accounts. Each organization's keys list
+and call only their own, and each call reaches only the caller's
+organization's upstream.
+
+## Run it on your own gateway
+
+This setup is for a **self-hosted gateway operator**. The hosted profile
+requires MCP to remain off; saved organization settings cannot change that
+runtime policy.
+
+1. **Keep existing state keys.** If the deployment already has state keys,
+   retain and reuse them. For a fresh deployment with no keys, generate **one
+   current key once** in a private operator terminal:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+   This produces 64 ASCII hexadecimal characters from 32 random bytes
+   (256 bits of entropy). Use the complete output line, without its trailing
+   newline, as one raw-text key. Each key must contain at least 32 bytes of
+   input material. The gateway derives purpose-specific AES keys with HKDF
+   from those text bytes; it does not hex- or base64-decode the input or
+   require a Fernet key format. The 64-character output is valid raw input,
+   not a requirement to provide a decoded 32-byte key.
+
+2. **Store and supply the key securely.** Save it in your deployment's secure
+   secret storage and provide it to the gateway process as
+   `AGENTCC_MCP_STATE_KEYS` through your deployment's secret-injection
+   mechanism. Start fresh with one current key and persist it across gateway
+   restarts; do not generate a replacement on every startup. Do not put key
+   values in the browser, source control, logs or support tickets.
+   Alternatively, `mcp.state_keys` is a YAML list of raw-text key strings in
+   protected gateway configuration. A non-empty `AGENTCC_MCP_STATE_KEYS`
+   replaces that list: it is comma-separated, current key first, with
+   surrounding whitespace and empty entries removed.
+3. **Enable the self-hosted runtime and restart the gateway.** Set
+   `mcp.enabled: true` in the gateway runtime configuration shown below,
+   including if it was explicitly `false`, and restart the gateway with the
+   persisted keys available. Saving organization settings alone does not
+   apply this runtime change.
+4. **Enable the organization separately if needed.** Once the gateway serves
+   MCP, an Owner or Admin can use **Turn on MCP** if the organization is off.
+   That action changes the organization's saved MCP switch; it neither
+   provisions state keys nor enables a deployment whose runtime is off.
+
+**Intentional key rotation:** generate a new current key once and put it
+first in the comma-separated `AGENTCC_MCP_STATE_KEYS` list, followed by the
+existing keys needed for previously sealed state. The gateway seals new
+state with the first key and tries all listed keys when opening state.
+Retain prior keys while previously sealed state is still needed; removing
+them can make that state unreadable. Keep both persistent state and its
+securely stored keys when restarting or re-enabling MCP.
+
+```yaml
+mcp:
+  enabled: true
+  # Required with MCP on: AGENTCC_MCP_STATE_KEYS (comma-separated),
+  # or mcp.state_keys (a YAML list); current key first,
+  # each at least 32 bytes of raw-text input material.
+  static:
+    org_id: "" # an organization that also gets the servers below
+  servers:
+    search:
+      transport: "http"
+      url: "https://mcp.example.com"
+      auth:
+        type: "bearer"
+        token: "${MCP_SEARCH_TOKEN}"
+  egress:
+    private_allow:
+      - "10.0.0.0/8" # only for upstreams on your own network
+```
+
+- **Organizations' servers** come from the platform: with a control plane
+  set (`control_plane.url`), the gateway serves each organization the
+  servers in the config the platform pushes for it.
+- **Upstream addresses.** An upstream on a loopback, private, link-local or
+  cloud-metadata address is refused (`egress_refused`) unless
+  `mcp.egress.private_allow` lists it. A cloud-metadata address is refused
+  even then.
+- **Connectors runtime.** `mcp.egress.connectors_runtime` (environment
+  `AGENTCC_CONNECTORS_RUNTIME_ADDR`) is one `host:port`, the address of
+  `agentcc-connectors`. The gateway may dial it over plain http only for a
+  server added from the catalog's `futureagi-rest` provider whose URL is
+  exactly `http://<host:port>/<app>/mcp` for that app. Any other server URL,
+  another app's path, a query, a redirect, or another host name for the same
+  address is refused as private egress is. It is not a `private_allow` entry
+  and opens nothing else, so the hosted profile accepts it. Cloud-metadata
+  addresses are refused. Off unless set.
+- **Admin routes.** `GET /-/mcp/status`, `/-/mcp/tools`, `/-/mcp/resources`
+  and `/-/mcp/prompts` take the organization as `org_id` in the query, and
+  `POST /-/mcp/test` in its body; they need the admin token. Without
+  `org_id` they answer 400 `missing_org_id`, and for an organization the
+  gateway has no config for, 404 `org_not_found`. To read the config file's
+  servers this way, set `mcp.static.org_id` and name that organization.
+- **Turn it off.** With `mcp.enabled: false`, `/mcp` answers 404. When the
+  platform reports MCP off for the deployment (reason `gateway_mcp_disabled`),
+  the console shows "MCP is turned off on this gateway" on MCP tools and
+  "Connectors aren't turned on" on Connectors.
+
+## Independent deployment sub-features
+
+MCP core is independent of three deployment gates. All three default to `false`.
+They cannot be enabled by an organization config push. Enable a gate only after
+that sub-feature's own acceptance walk passes; a passing core MCP walk does not
+enable another feature.
+
+| Environment variable                 | Gateway YAML (`mcp`)     | Hidden while OFF                                                                                                                                                             |
+| ------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED` | `upstream_oauth_enabled` | Per-person and shared upstream OAuth connect, callbacks, client metadata, token retrieval and OAuth app registrations; Your accounts and OAuth registration/sign-in controls |
+| `AGENTCC_MCP_CLIENT_OAUTH_ENABLED`   | `client_oauth_enabled`   | Gateway client OAuth authorize, DCR, token, consent, revoke, JWKS and authorization-server/protected-resource metadata                                                       |
+| `AGENTCC_MCP_K2_APPS_ENABLED`        | `k2_apps_enabled`        | Google/Microsoft K2 OAuth apps and Arcade, including their catalogue entries and runtime endpoints                                                                           |
+
+The gateway reads all three. `agentcc-connectors` reads only the K2 gate, so give
+it the gateway's `AGENTCC_MCP_K2_APPS_ENABLED` value; the Helm chart passes
+`mcpFeatures.k2Apps` to it as that variable. Set the other two gates in the
+gateway's environment.
+A present empty or malformed env value is OFF. A restart is required.
+Configuration and stored credentials are retained; turning a feature OFF is not a
+credential deletion or a revocation at a vendor.
+Disabled feature APIs return `404` with `not_found`, before authentication wherever
+the route alone identifies the feature. Discovery and catalogue responses omit it.
+The Console reads runtime capabilities from `mcp-status.features` and fails closed:
+a capability the status does not report counts as off, and the Console never offers
+a disabled feature.
+
+Client OAuth still needs `mcp.oauth.enabled`, its issuer and public URL configured.
+When client OAuth is OFF the gateway advertises no OAuth resource metadata and
+accepts no OAuth bearer grant at `/mcp`; MCP clients use personal gateway API keys.
+Static-credential apps, MCP servers, virtual servers, tool calls and the credential
+vault remain available. A static-credential app has no OAuth control while upstream
+OAuth is OFF. K2 OAuth apps need **both** K2 and upstream OAuth enabled, but neither
+switch enables the other. Core platform MCP OAuth is a separate service; these
+gates apply to the gateway's `/agentcc/mcp-oauth` authorization server.
+
+### Known issues when a gate ships OFF
+
+- **W08:** Upstream OAuth app connections are not available in this deployment;
+  use static bearer/API-key apps or custom MCP servers with static credentials.
+- **W09:** OAuth sign-in by MCP clients is not available in this deployment;
+  authenticate to gateway MCP endpoints with a personal gateway API key.
+- **W10:** Google, Microsoft and Arcade K2 OAuth apps are not available in this
+  deployment; MCP core and static-credential apps remain available.

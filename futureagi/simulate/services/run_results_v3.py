@@ -129,6 +129,7 @@ CALL_ROW_METADATA_KEYS = (
     "row_data",
     "row_id",
     "persona",
+    "persona_attribution",
     "use_case",
     "goal",
     "hosted_harness_receipt",
@@ -1024,6 +1025,15 @@ def _unscored_reason(
 # Failures whose message the harness writes for the reader of a run, shown as it is.
 _READER_FAILURES = frozenset({"duplicate_commit", "evidence_unmeasured"})
 
+# Failures with platform-owned reader copy, taking precedence over raw receipt text.
+_FIXED_FAILURE_REASONS: Mapping[str, str] = {
+    "voice_dispatch_unacknowledged": (
+        "Your LiveKit agent never picked up the call. Each test call goes to the "
+        "worker named in LIVEKIT_AGENT_NAME. Check that your worker starts without "
+        "errors and doesn't set its own agent_name."
+    ),
+}
+
 
 def _grading_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     """User-facing reason when a scenario's sub-goal check is broken."""
@@ -1031,10 +1041,16 @@ def _grading_failure_reason(receipt: Mapping[str, Any]) -> str | None:
 
 
 def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
-    """A failure the harness explains in the reader's words (the agent repeated a write after its answer was lost and
-    the world committed it twice); None for any other failure."""
+    """A failure with fixed reader copy, or one the harness explains in the reader's words
+    (the agent repeated a write after its answer was lost and the world committed it twice);
+    None for any other failure."""
     failure = receipt.get("failure")
-    if not isinstance(failure, Mapping) or failure.get("code") not in _READER_FAILURES:
+    if not isinstance(failure, Mapping):
+        return None
+    code = failure.get("code")
+    if isinstance(code, str) and code in _FIXED_FAILURE_REASONS:
+        return _FIXED_FAILURE_REASONS[code]
+    if code not in _READER_FAILURES:
         return None
     message = str(failure.get("message") or "").strip()
     return message or None
@@ -1204,6 +1220,7 @@ def build_call_rows(
                     str(conversation_branch) if conversation_branch else None
                 ),
                 "persona": shared["persona"],
+                "persona_attribution": metadata.get("persona_attribution"),
                 "persona_details": shared["persona_details"],
                 # TODO: drop once clients read sub_goal_results.
                 "sub_goals": [goal["name"] for goal in sub_goal_results],

@@ -11,15 +11,18 @@ from simulate.pydantic_schemas.evidence_import import ImportKind
 
 # What one fix may ask for; the launch form shows the same limits.
 SCENARIOS_MAX = 200
-BUDGET_CREDITS_MAX = 50_000
+BUDGET_CREDITS_MAX = 500
 MAX_MINUTES_MAX = 24 * 60
 # Held-back cases a fix needs to count as verified. On a failure that fails every baseline
 # run, 4 pass a large real fix 87% of the time and 2 only 56%.
 HELD_BACK_VERIFIED_MIN = 4
 # A third of the failing cases are held back, once there are enough for a third to tell.
 HELD_BACK_SHARE = 3
-# A run with too few failing cases gets this many variations of each written first.
+# A run with too few failing cases gets at least this many variations of each written
+# first, oversampling up to VARIATIONS_PER_CASE_MAX when few cases must clear a larger
+# shortfall so typical variation reproduction rates still reach the floor.
 VARIATIONS_PER_CASE = 3
+VARIATIONS_PER_CASE_MAX = 6
 # How much slower a candidate's replies, and how much more its own model calls per
 # conversation, may be than the base version's, in percent, unless the user says.
 MARGIN_PCT_DEFAULT = 25
@@ -29,8 +32,47 @@ ALLOWED_MODELS_MAX = 50
 # counts attempts on the run, however they are linked.
 OUTSIDE_ATTEMPTS_MAX = 4
 OUTSIDE_SUMMARY_MAX = 2000
-DEFAULT_AGENT_BUDGET_CREDITS = 1500
+DEFAULT_AGENT_BUDGET_CREDITS = 15
 LOCKED_PATHS_MAX = 200
+
+# Stored Epoch budgets (AgentEpochConstraint.constraints, AgentFixIssueJob.launch)
+# carry this key once their budget_credits is in $1.00 credits. A stored dict
+# without it was written when 1 credit was $0.01 (simulate migration 0175
+# converts those; the readers convert any written later by older code).
+BUDGET_CREDIT_UNIT_KEY = "budget_credit_unit"
+BUDGET_CREDIT_UNIT_USD = "usd_1"
+LEGACY_CENTS_PER_CREDIT = 100
+
+
+def legacy_cent_credits_to_usd_credits(value: Any) -> int:
+    """Convert a stored $0.01-unit credit amount to whole $1.00 credits.
+
+    Rounds down so a stored cap never grows, but a positive amount keeps at
+    least 1 credit so it does not turn into a block. Negative (unlimited)
+    and zero pass through.
+    """
+    cents = int(value)
+    if cents <= 0:
+        return cents
+    return max(1, cents // LEGACY_CENTS_PER_CREDIT)
+
+
+def stored_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
+    """Return a stored Epoch dict with ``budget_credits`` in $1.00 credits."""
+    if raw.get(BUDGET_CREDIT_UNIT_KEY) == BUDGET_CREDIT_UNIT_USD:
+        return raw
+    upgraded = dict(raw)
+    if upgraded.get("budget_credits") is not None:
+        upgraded["budget_credits"] = legacy_cent_credits_to_usd_credits(
+            upgraded["budget_credits"]
+        )
+    upgraded[BUDGET_CREDIT_UNIT_KEY] = BUDGET_CREDIT_UNIT_USD
+    return upgraded
+
+
+def mark_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
+    """Tag a dict about to be stored: its ``budget_credits`` is in $1.00 credits."""
+    return {**raw, BUDGET_CREDIT_UNIT_KEY: BUDGET_CREDIT_UNIT_USD}
 
 
 class Surface(StrEnum):
@@ -42,6 +84,20 @@ class Surface(StrEnum):
 
 # Safe defaults when an agent has no saved Constraints: missing never means everything.
 DEFAULT_AGENT_SURFACES: tuple[Surface, ...] = (Surface.PROMPT, Surface.TOOLS)
+
+
+def variations_per_case_for(failing_cases: int, floor: int) -> int:
+    """Variations to write per failing case when ``failing_cases`` is below ``floor``.
+
+    Returns 0 when ``failing_cases <= 0`` or ``failing_cases >= floor``. Otherwise
+    targets a 2.5x safety margin over the shortfall (40% reproduction clears ``floor``
+    where uncapped), clamped to ``[VARIATIONS_PER_CASE, VARIATIONS_PER_CASE_MAX]``.
+    """
+    if failing_cases <= 0 or failing_cases >= floor:
+        return 0
+    shortfall = floor - failing_cases
+    needed = -(-(5 * shortfall) // (2 * failing_cases))
+    return max(VARIATIONS_PER_CASE, min(VARIATIONS_PER_CASE_MAX, needed))
 
 
 def model_key(name: str) -> str:
@@ -244,12 +300,17 @@ class FixRequest(BaseModel):
     failing_sub_goals: list[str] = Field(min_length=1)
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
-    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
+    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX)
     # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
     max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes
     # variations of them, and clears it once the variations that failed are targets.
     variations_pending: bool = False
+    # Variations per failing case locked at launch; older runs without this field wrote
+    # VARIATIONS_PER_CASE each.
+    variations_per_case: int = Field(
+        default=VARIATIONS_PER_CASE, ge=1, le=VARIATIONS_PER_CASE_MAX
+    )
     # Each variation that became a target, with the failing case it varies: it is held
     # back with that case, and counts as that case toward verified.
     variation_parents: dict[str, str] = Field(default_factory=dict)
@@ -296,6 +357,10 @@ class FixRequest(BaseModel):
     # When continued after out_of_budget: previous budget and new total lineage budget (USD).
     continued_from_budget_usd: float | None = Field(default=None, gt=0)
     lineage_budget_usd: float | None = Field(default=None, gt=0)
+    # Sub-goals excused by the suite proof per scenario when the fix launched, frozen so
+    # inventory, baseline, and candidate check runs grade against one consistent set.
+    # None on runs created before this field existed (readers fall back to the live proof).
+    excused_sub_goals: dict[str, list[str]] | None = None
 
 
 class InventoryScenario(BaseModel):
@@ -641,12 +706,13 @@ class LaunchDefaults(BaseModel):
 class LaunchLimits(BaseModel):
     budget_credits_max: int
     max_minutes_max: int
-    # The fewest failing cases a launch takes: fewer could not reach cases_min even if
-    # every variation failed.
+    # The fewest failing cases a launch takes.
     scenarios_min: int
     # The failing cases a fix needs; with fewer, it writes variations of each first.
     cases_min: int
     variations_per_case: int
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max: int = VARIATIONS_PER_CASE_MAX
     # The fewest failing cases a fix that writes variations can still end verified from.
     verified_cases_min: int
     scenarios_max: int

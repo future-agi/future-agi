@@ -30,10 +30,10 @@ import logging
 from enum import Enum
 from typing import Any, Callable, Optional, Union
 
-from django.conf import settings
 from rest_framework import status as drf_status
 from rest_framework.exceptions import APIException
 from temporalio.exceptions import ApplicationError
+
 from tfc.capabilities.registry import PAID_FEATURES
 from tfc.ee_loader import has_ee
 
@@ -52,6 +52,7 @@ class EEFeature(str, Enum):
     REQUIRED_LABELS = "required_labels"
     AUDIT_LOGS = "audit_logs"
     SCIM = "scim"
+    SAML_SSO = "saml_sso"
     VOICE_SIM = "voice_sim"
     SYNTHETIC_DATA = "synthetic_data"
     AGENTIC_EVAL = "agentic_eval"
@@ -276,7 +277,7 @@ def _try_capability_service(
     try:
         from tfc.capabilities import service
         from tfc.capabilities.registry import is_registered
-    except Exception:
+    except ImportError:
         return False
 
     if not service.is_configured():
