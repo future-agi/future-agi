@@ -99,7 +99,9 @@ def format_table_row(
                     metadata = value_infos.get("metadata", {})
                     response_time_ms = metadata.get("response_time", None)
                     token_count = metadata.get("usage", {}).get("total_tokens", None)
-            except Exception:
+            except (ValueError, TypeError, AttributeError):
+                # Malformed value_infos JSON or metadata of an unexpected
+                # shape: keep the raw value_infos and no timing/token data.
                 response_time_ms = None
                 token_count = None
                 value_infos = cell.value_infos
