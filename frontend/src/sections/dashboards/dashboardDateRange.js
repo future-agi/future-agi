@@ -33,12 +33,13 @@ export function dashboardDisplayDates(range) {
 export function getDateRange(preset, reference = new Date()) {
   const now = new Date(reference);
   const start = new Date(reference);
+  // Rolling presets measure elapsed time across DST. Calendar presets use local dates.
   switch (preset) {
     case "30m":
-      start.setMinutes(start.getMinutes() - 30);
+      start.setUTCMinutes(start.getUTCMinutes() - 30);
       break;
     case "6h":
-      start.setHours(start.getHours() - 6);
+      start.setUTCHours(start.getUTCHours() - 6);
       break;
     case "today":
       start.setHours(0, 0, 0, 0);
@@ -50,10 +51,10 @@ export function getDateRange(preset, reference = new Date()) {
       now.setHours(23, 59, 59, 999);
       break;
     case "7D":
-      start.setDate(start.getDate() - 7);
+      start.setUTCDate(start.getUTCDate() - 7);
       break;
     case "30D":
-      start.setDate(start.getDate() - 30);
+      start.setUTCDate(start.getUTCDate() - 30);
       break;
     case "3M":
       start.setMonth(start.getMonth() - 3);
