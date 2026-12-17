@@ -364,8 +364,22 @@ vi.mock("../evaluate/EvaluateTab", () => ({
     </div>
   ),
 }));
+// What a finding's Improve agent hands RunDetail, set by the test that clicks it.
+const insightsImprove = vi.hoisted(() => ({ args: null }));
 vi.mock("../insights/RunInsightsTab", () => ({
-  default: () => <div>insights tab</div>,
+  default: ({ onImproveAgent }) => (
+    <div>
+      insights tab
+      {onImproveAgent ? (
+        <button
+          type="button"
+          onClick={() => onImproveAgent(insightsImprove.args)}
+        >
+          improve-agent
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
 vi.mock("src/components/oss-upgrade-gate", () => ({
   default: ({ feature }) => <div>upgrade gate:{feature}</div>,
@@ -2349,6 +2363,57 @@ describe("RunDetail", () => {
     await user.click(screen.getByRole("tab", { name: "Insights" }));
 
     expect(screen.getByText("insights tab")).toBeInTheDocument();
+  });
+
+  // A finding's Improve agent opens the launch form on the finding's cases. Only a case that
+  // failed can be a target: a passing one is also a must-pass case, and the server refuses a
+  // fix whose targets all passed.
+  describe("Improve agent from an Insights finding", () => {
+    const scenario = (key, failing) => ({
+      key,
+      name: key,
+      passed: !failing,
+      failing_sub_goals: failing ? ["booked"] : [],
+      evidence_import_id: null,
+    });
+    const openImprove = async (scenarioKeys, brief) => {
+      const user = userEvent.setup();
+      insightsAllowed.mockReturnValue(true);
+      useRunDetail.mockReturnValue({
+        identity: IDENTITY,
+        stats: STATS,
+        isLoading: false,
+      });
+      fixLaunchOptions.mockReturnValue({
+        options: {
+          scenarios: [scenario("fails-a", true), scenario("passes-b", false)],
+        },
+      });
+      insightsImprove.args = { callIds: ["c1"], scenarioKeys, brief };
+      renderDetail();
+      await user.click(screen.getByRole("tab", { name: "Insights" }));
+      await user.click(screen.getByRole("button", { name: "improve-agent" }));
+    };
+
+    it("starts the fix on the finding's failing cases and leaves its passing ones out", async () => {
+      await openImprove(["fails-a", "passes-b"], "Callers are asked twice");
+
+      expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
+      expect(screen.getByText("fix-targets:fails-a")).toBeInTheDocument();
+      expect(
+        screen.getByText("fix-note:Callers are asked twice"),
+      ).toBeInTheDocument();
+    });
+
+    it("does not hand the finding's note to cases that are not its own", async () => {
+      await openImprove(["passes-b"], "Callers are asked twice");
+
+      expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
+      // No failing case of the finding: the form opens on its own suggestion, without the
+      // finding's brief beside cases it does not describe.
+      expect(screen.queryByText(/^fix-targets:/)).toBeNull();
+      expect(screen.queryByText(/^fix-note:/)).toBeNull();
+    });
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {
