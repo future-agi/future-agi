@@ -186,7 +186,7 @@ function TierCard({ tier, isCurrent, onUpgrade, signupCreditEligible = true }) {
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Free" : "Upgrade to PAYG"}
+          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
         </Button>
       )}
       {isCurrent && (
@@ -1347,7 +1347,7 @@ export default function PricingPage() {
   const downgradeMutation = useMutation({
     mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
     onSuccess: () => {
-      enqueueSnackbar("Downgraded to Free plan", { variant: "success" });
+      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
     },
     onError: (err) =>
