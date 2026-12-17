@@ -259,13 +259,18 @@ func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPric
 	if defaultMarkup < 0 {
 		defaultMarkup = 0
 	}
-	mk := func(appID, unit string, upstreamUSD float64) ManagedToolPriceCard {
+	// The verified vendor prices and verification dates of Django's managed
+	// tool catalog (agentcc.services.managed_tool_pricing), which serves the
+	// same cards on the tool-price-cards feed; a Django test keeps them equal.
+	mk := func(appID, unit string, upstreamUSD float64, verifiedDate, sourceURL string) ManagedToolPriceCard {
 		c := ManagedToolPriceCard{
 			AppID:              appID,
 			Unit:               unit,
 			UpstreamUSDPerUnit: upstreamUSD,
 			MarkupBps:          defaultMarkup,
 			FreeOnFailure:      true,
+			LastVerifiedAt:     verifiedDate,
+			VendorPricingURL:   sourceURL,
 		}
 		u, b, _ := c.ComputeCosts(1)
 		c.UpstreamMicrosPerUnit = u
@@ -273,31 +278,31 @@ func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPric
 		return c
 	}
 	return []ManagedToolPriceCard{
-		mk("parallel-search", "search", 0.005),
-		mk("parallel-task", "task", 0.025),
-		mk("exa", "search", 0.005),
-		mk("firecrawl", "page", 0.001),
-		mk("perplexity", "query", 0.005),
-		mk("tavily", "search", 0.008),
-		mk("brave-search", "search", 0.005),
-		mk("jina-ai", "page", 0.001),
-		mk("serper", "search", 0.001),
-		mk("serpapi", "search", 0.015),
-		mk("apify", "call", 0.010),
-		mk("browserbase", "session", 0.020),
-		mk("scrapegraphai", "page", 0.010),
-		mk("spider-cloud", "page", 0.0005),
-		mk("wolfram-alpha", "query", 0.005),
-		mk("openweather", "call", 0.0015),
-		mk("sec-edgar", "query", 0.0005),
-		mk("kagi", "search", 0.025),
-		mk("you-com", "search", 0.005),
-		mk("diffbot", "page", 0.010),
-		mk("scrapingbee", "page", 0.002),
-		mk("zenrows", "page", 0.002),
-		mk("linkup", "search", 0.005),
-		mk("valyu", "search", 0.006),
-		mk("arxiv-papers-mcp", "query", 0.0005),
-		mk("noaa-weather-mcp", "query", 0.0005),
+		mk("parallel-search", "search", 0.005, "2026-12-11", "https://docs.parallel.ai/pricing"),
+		mk("parallel-task", "task", 0.025, "2026-12-11", "https://docs.parallel.ai/pricing"),
+		mk("exa", "search", 0.004, "2026-12-14", "https://exa.ai/pricing"),
+		mk("firecrawl", "page", 0.001, "2026-12-12", "https://www.firecrawl.dev/pricing"),
+		mk("perplexity", "query", 0.005, "2026-12-12", "https://docs.perplexity.ai/guides/pricing"),
+		mk("tavily", "search", 0.008, "2026-12-14", "https://tavily.com/#pricing"),
+		mk("brave-search", "search", 0.005, "2026-12-12", "https://brave.com/search/api/"),
+		mk("jina-ai", "page", 0.001, "2026-12-14", "https://jina.ai/reader/#pricing"),
+		mk("serper", "search", 0.001, "2026-12-12", "https://serper.dev/"),
+		mk("serpapi", "search", 0.015, "2026-12-14", "https://serpapi.com/pricing"),
+		mk("apify", "call", 0.010, "2026-12-14", "https://apify.com/pricing"),
+		mk("browserbase", "session", 0.020, "2026-12-14", "https://www.browserbase.com/pricing"),
+		mk("scrapegraphai", "page", 0.010, "2026-12-12", "https://scrapegraphai.com/pricing"),
+		mk("spider-cloud", "page", 0.0005, "2026-12-12", "https://spider.cloud/pricing"),
+		mk("wolfram-alpha", "query", 0.005, "2026-12-11", "https://products.wolframalpha.com/api/pricing"),
+		mk("openweather", "call", 0.0015, "2026-12-11", "https://openweathermap.org/price"),
+		mk("sec-edgar", "query", 0.0, "2026-12-13", "https://www.sec.gov/edgar/sec-api-documentation"),
+		mk("kagi", "search", 0.025, "2026-12-14", "https://help.kagi.com/kagi/api/search.html"),
+		mk("you-com", "search", 0.005, "2026-12-14", "https://documentation.you.com/api-reference/pricing"),
+		mk("diffbot", "credit", 0.001, "2026-12-14", "https://www.diffbot.com/pricing/"),
+		mk("scrapingbee", "page", 0.002, "2026-12-12", "https://www.scrapingbee.com/pricing/"),
+		mk("zenrows", "page", 0.002, "2026-12-12", "https://www.zenrows.com/pricing"),
+		mk("linkup", "search", 0.005, "2026-12-14", "https://www.linkup.so/pricing"),
+		mk("valyu", "search", 0.006, "2026-12-12", "https://www.valyu.network/pricing"),
+		mk("arxiv-papers-mcp", "query", 0.0, "2026-12-13", "https://info.arxiv.org/help/api/index.html"),
+		mk("noaa-weather-mcp", "query", 0.0, "2026-12-13", "https://www.weather.gov/documentation/services-web-api"),
 	}
 }

@@ -28,6 +28,8 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionRedact replaces matched spans in the request before continuing.
+	ActionRedact
 	// ActionMask is an organization's check that rewrote the request it read
 	// (its type's Masked variant) and lets it through, as ActionLog does.
 	// Only the action "mask" on a check whose type can rewrite (Masker)
@@ -120,6 +122,11 @@ type CheckInput struct {
 	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
 	Response          *models.ChatCompletionResponse // nil for pre-stage
 	Metadata          map[string]string
+
+	// Action is the effective rule action for this invocation. Remediating
+	// guardrails (InputRemediator) redact matched request spans when Action is
+	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
+	Action Action `json:"-"`
 
 	// CallerMetadataKeys names the Metadata entries the caller sent as its own
 	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry

@@ -132,6 +132,34 @@ def test_cloud_existing_email_returns_uniform_response_without_enumeration():
         response.data["result"]["message"]
         == "User Created Successfully, Please Check your email to proceed"
     )
+    refund_slots.assert_not_called()
+    first_signup.assert_not_called()
+
+
+@pytest.mark.unit
+def test_closed_oss_non_uniform_existing_email_refunds_reserved_slots():
+    filter_qs = MagicMock()
+    filter_qs.exists.return_value = True
+    user_qs = MagicMock()
+    user_qs.exists.return_value = False
+    user_qs.filter.return_value = filter_qs
+
+    with (
+        patch.dict("os.environ", {"ENV_TYPE": "production"}, clear=False),
+        patch("accounts.views.signup.is_oss", return_value=True),
+        patch("accounts.views.signup._oss_public_signup_open", return_value=False),
+        patch("accounts.views.signup.verify_recaptcha", return_value=True),
+        patch("accounts.views.signup.User.objects.using", return_value=user_qs),
+        patch(
+            "accounts.views.signup._reserve_signup_slots",
+            return_value=(None, ["slot-ip", "slot-domain"]),
+        ),
+        patch("accounts.views.signup._refund_signup_slots") as refund_slots,
+        patch("accounts.views.signup.first_signup") as first_signup,
+    ):
+        response = user_signup(_signup_request(email="existing@example.com"))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
     refund_slots.assert_called_once_with(["slot-ip", "slot-domain"])
     first_signup.assert_not_called()
 

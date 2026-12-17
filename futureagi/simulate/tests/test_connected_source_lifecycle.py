@@ -118,7 +118,7 @@ def test_each_connector_parks_and_recovers_approved_inputs(
     )
     monkeypatch.setattr(
         "simulate.services.harness_provider._preflight_source_connectors",
-        lambda *args: ([], [], None),
+        lambda *args, **kwargs: ([], [], None),
     )
     monkeypatch.setattr(
         "simulate.services.phone_telephony.platform_phone_telephony",

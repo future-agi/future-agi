@@ -4,9 +4,11 @@ import { ACCESS } from "./catalogRows";
 import { callTarget } from "./detail/modelFacts";
 import {
   extractGatewayModelPricing,
+  findGatewayModel,
   orgModelPageId,
-  orgServedRoutes,
   orgServedRow,
+  orgServedRoutes,
+  orgServedRows,
 } from "./orgServed";
 
 // The org's providers as GET /agentcc/gateways/<id>/providers/ lists them
@@ -221,5 +223,91 @@ describe("the model page id for a model an org provider lists", () => {
     expect(orgModelPageId(undefined, "my-vllm", "qwen-chat")).toBeNull();
     expect(orgModelPageId(PROVIDERS, "", "qwen-chat")).toBeNull();
     expect(orgModelPageId(PROVIDERS, "my-vllm", "")).toBeNull();
+  });
+
+  it("reads the gateway /v1/models pricing.input_per_m_tokens and output_per_m_tokens shape", () => {
+    const row = orgServedRow("my-vllm/qwen-chat", PROVIDERS, {
+      id: "my-vllm/qwen-chat",
+      pricing: {
+        input_per_m_tokens: 1,
+        output_per_m_tokens: 5,
+      },
+      context_length: 200000,
+      max_output_tokens: 8192,
+    });
+    expect(row.input).toBe(1);
+    expect(row.output).toBe(5);
+    expect(row.context).toBe(200000);
+    expect(row.maxOutput).toBe(8192);
+  });
+});
+
+describe("gateway model matching and pricing extraction", () => {
+  it("reads pricing.input_per_m_tokens and matches prefixed gateway models", () => {
+    const providers = [
+      {
+        id: "openrouter",
+        name: "OpenRouter",
+        pushed: true,
+        models: ["anthropic/claude-haiku-4.5", "openai/gpt-6-luna"],
+      },
+    ];
+    const gatewayModels = [
+      {
+        id: "anthropic/claude-haiku-4.5",
+        owned_by: "openrouter",
+        pricing: { input_per_m_tokens: 1, output_per_m_tokens: 5 },
+        max_input_tokens: 200000,
+        max_output_tokens: 8192,
+      },
+    ];
+    const match = findGatewayModel(
+      gatewayModels,
+      "openrouter/anthropic/claude-haiku-4.5",
+      providers,
+    );
+    expect(match?.id).toBe("anthropic/claude-haiku-4.5");
+    expect(extractGatewayModelPricing(match)).toEqual({
+      input: 1,
+      output: 5,
+      context: 200000,
+      maxOutput: 8192,
+    });
+
+    const rows = orgServedRows(providers, gatewayModels);
+    expect(rows.map((r) => [r.id, r.input, r.output])).toEqual([
+      ["openrouter/anthropic/claude-haiku-4.5", 1, 5],
+      ["openrouter/openai/gpt-6-luna", null, null],
+    ]);
+  });
+
+  it("matches owned_by for the routed provider before an exact id from another provider", () => {
+    const providers = [
+      {
+        id: "ws-b-openai",
+        name: "WS B OpenAI",
+        pushed: true,
+        models: ["gpt-4o-mini"],
+      },
+    ];
+    const gatewayModels = [
+      {
+        id: "gpt-4o-mini",
+        owned_by: "ws-a-openai",
+        pricing: { input_per_m_tokens: 99, output_per_m_tokens: 199 },
+      },
+      {
+        id: "gpt-4o-mini",
+        owned_by: "ws-b-openai",
+        pricing: { input_per_m_tokens: 0.15, output_per_m_tokens: 0.6 },
+      },
+    ];
+
+    const match = findGatewayModel(gatewayModels, "gpt-4o-mini", providers);
+    expect(match?.owned_by).toBe("ws-b-openai");
+    expect(extractGatewayModelPricing(match).input).toBe(0.15);
+
+    const noForeignLeak = findGatewayModel([gatewayModels[0]], "gpt-4o-mini", providers);
+    expect(noForeignLeak).toBeNull();
   });
 });

@@ -14,6 +14,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.harness_evals import EVAL_RUN_CREDITS, offerable_eval_names
@@ -35,14 +36,26 @@ ENVIRONMENTS = "/simulate/api/harness-environments"
 
 
 def _template(name, required_keys, *, tags=("Conversation",), **extra):
-    return EvalTemplate.objects.create(
+    owner = extra.pop("owner", OwnerChoices.SYSTEM.value)
+    template = EvalTemplate.objects.create(
         name=name,
         description=f"{name} description",
         config={"required_keys": list(required_keys)},
         eval_tags=list(tags),
+        owner=owner,
         eval_id=extra.pop("eval_id", 0),
         **extra,
     )
+    if (
+        owner == OwnerChoices.SYSTEM.value
+        and "organization" not in extra
+        and "workspace" not in extra
+    ):
+        EvalTemplate._base_manager.filter(pk=template.pk).update(
+            organization=None, workspace=None
+        )
+        template.refresh_from_db()
+    return template
 
 
 def _assert_catalog_key(name: str, *, listed: bool) -> None:
@@ -99,10 +112,11 @@ def environment(db, user, workspace):
 
 
 @pytest.fixture
-def env_client(user, workspace):
-    api = APIClient()
-    api.force_authenticate(user=user)
-    return api
+def env_client(api_client, user, workspace):
+    api_client.force_authenticate(user=user)
+    api_client._start_workspace_injection()
+    yield api_client
+    api_client.stop_workspace_injection()
 
 
 def _available(client, job, workspace):
