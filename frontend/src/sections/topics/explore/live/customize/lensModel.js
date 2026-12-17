@@ -27,6 +27,23 @@ export const GROUPING_PICKS = [
     question: "How urgent is what the user needs?",
   },
 ];
+/**
+ * Picks from the project's own attributes: the ones Split by suggests
+ * (they set the project's units apart most), each as a grouping by its
+ * values.
+ */
+export function attributePicks(result) {
+  return (result?.suggested ?? [])
+    .filter((s) => s.type === "attribute" && s.label)
+    .slice(0, 2)
+    .map((s) => ({
+      id: `attr:${s.key}`,
+      name: s.label,
+      question: `Which ${s.label} is it?`,
+      icon: "solar:tag-linear",
+      tip: `From the attribute “${s.label}”`,
+    }));
+}
 // The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
 export const PREVIEW_SAMPLE = 500;
 

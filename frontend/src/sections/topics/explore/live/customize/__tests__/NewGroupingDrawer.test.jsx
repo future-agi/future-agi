@@ -31,6 +31,7 @@ vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
 import NewGroupingDrawer from "../NewGroupingDrawer";
 import {
   ADD_GROUPING,
+  attributePicks,
   groupByOptions,
   groupingName,
   previewGroups,
@@ -190,6 +191,23 @@ describe("lensModel", () => {
     expect(groupByOptions(lenses, false)).toHaveLength(2);
     expect(sortingPct({ sorting: { done: 3, total: null, pct: 7.4 } })).toBe(7);
     expect(sortingPct({ sorting: null })).toBeNull();
+  });
+  it("offers the project's own attributes as picks", () => {
+    const picks = attributePicks({
+      suggested: [
+        { key: "plan", label: "plan", type: "attribute" },
+        { key: "model", label: "Model", type: "system" },
+      ],
+    });
+    expect(picks).toEqual([
+      {
+        id: "attr:plan",
+        name: "plan",
+        question: "Which plan is it?",
+        icon: "solar:tag-linear",
+        tip: "From the attribute “plan”",
+      },
+    ]);
   });
   it("orders preview groups biggest first, with Other last", () => {
     const groups = previewGroups({

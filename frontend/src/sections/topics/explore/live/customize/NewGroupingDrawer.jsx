@@ -30,6 +30,7 @@ import { CountBars, InfoTip, StepHeading } from "./customizeParts";
 import {
   GROUPING_PICKS,
   PREVIEW_SAMPLE,
+  attributePicks,
   createdText,
   groupingName,
   previewGroups,
@@ -163,6 +164,8 @@ export default function NewGroupingDrawer({
   const create = useCreateLens();
   const preview = useSetupPreview(previewId);
   const pricing = useLiveRead("pricing", { project_id: projectId });
+  const split = useLiveRead("suggestions", { project_id: projectId });
+  const picks = [...GROUPING_PICKS, ...attributePicks(split.data)];
   const asked = question.trim();
   const listEmpty = mode === "list" && !chips.length;
   const ready = Boolean(asked) && !listEmpty;
@@ -383,15 +386,18 @@ export default function NewGroupingDrawer({
               gap: 1,
             }}
           >
-            {GROUPING_PICKS.map((item) => (
+            {picks.map((item) => (
               <ButtonBase
                 key={item.id}
                 aria-pressed={pick === item.id}
                 onClick={() => choose(item)}
                 sx={card(pick === item.id)}
-                title={item.question}
+                title={item.tip ?? item.question}
               >
-                <Iconify icon="solar:widget-4-linear" width={14} />
+                <Iconify
+                  icon={item.icon ?? "solar:widget-4-linear"}
+                  width={14}
+                />
                 <span>{item.name}</span>
               </ButtonBase>
             ))}
