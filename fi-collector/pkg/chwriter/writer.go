@@ -77,6 +77,11 @@ type Config struct {
 	// Optional basic-auth credentials. Empty disables.
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
+	// Optional authentication mode ("password" [default] or "token") and path to
+	// a mounted token file re-read on each request so secret rotations apply
+	// without restarting the collector.
+	AuthMode  string `yaml:"auth_mode"`
+	TokenFile string `yaml:"token_file"`
 	// Database + table. The exporter pins the table because schema is owned
 	// by the migration runner — runtime config can't change shape.
 	Database string `yaml:"database"`
@@ -274,6 +279,9 @@ func New(cfg Config) (*Writer, error) {
 	// out: url.Error echoes the URL verbatim, password included.
 	if _, err := url.Parse(cfg.URL); err != nil {
 		return nil, fmt.Errorf("chwriter: URL cannot be parsed (not shown: it may hold a password)")
+	}
+	if err := validateAuthConfig(cfg.AuthMode, cfg.TokenFile); err != nil {
+		return nil, err
 	}
 	if cfg.Database == "" {
 		cfg.Database = "default"
@@ -1213,8 +1221,8 @@ func (w *Writer) doRequest(ctx context.Context, url string, body []byte) (int, e
 	if err != nil {
 		return 0, err
 	}
-	if w.cfg.Username != "" {
-		req.SetBasicAuth(w.cfg.Username, w.cfg.Password)
+	if err := w.applyAuth(req); err != nil {
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-ndjson")
 	req.Header.Set("X-ClickHouse-Format", "JSONEachRow")
