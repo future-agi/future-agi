@@ -1166,13 +1166,17 @@ function ReadyDashboard({
   const download = () => {
     // topics-<project>-<grouping>.csv: the hub frame has read the project.
     const project = client.getQueryData(projectDetailQueryKey(projectId));
-    saveCsv(
-      liveCsv(model, shown, scope),
-      topicsCsvName(project?.data?.result?.name, projectId, lensId),
+    const fileName = topicsCsvName(
+      project?.data?.result?.name,
+      projectId,
+      lens?.name,
+      lensId,
     );
-    enqueueSnackbar(`Exported ${formatCount(shown.length)} topics`, {
-      variant: "success",
-    });
+    saveCsv(liveCsv(model, shown, scope), fileName);
+    enqueueSnackbar(
+      `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
+      { variant: "success" },
+    );
   };
   // Topics already read for this scope stay on screen through a newer
   // window's read and a failed refresh; the error page is for a scope with

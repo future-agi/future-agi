@@ -784,19 +784,21 @@ const CSV_OUTCOMES = [
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
+  // Rates in whole percents, as the page shows them (61, not 60.99).
   const value = (v) =>
     Number.isFinite(v)
       ? measure.unit === "pct"
-        ? Math.round(v * 10000) / 100
+        ? Math.round(v * 100)
         : v
       : null;
+  const many = model.unit_label?.many ?? "sessions";
   // The four outcome counts, in the project's words, as the design's file
   // has them (none in Basic reading, which has no outcomes).
   const outcomes = model.basic ? [] : CSV_OUTCOMES;
   const words = model.outcome_labels ?? {};
   const columns = [
     "Topic",
-    model.unit_label?.many ?? "Sessions",
+    many.charAt(0).toUpperCase() + many.slice(1),
     "Share %",
     measure.label + suffix,
     "Previous" + suffix,
@@ -812,7 +814,7 @@ export function liveCsv(model, rows, scope) {
     ...rows.map((t) => [
       t.name,
       t.sessions,
-      Number.isFinite(t.share) ? Math.round(t.share * 10000) / 100 : null,
+      Number.isFinite(t.share) ? Math.round(t.share * 100) : null,
       value(t.measure.value),
       value(t.measure.previous),
       value(t.measure.delta),
