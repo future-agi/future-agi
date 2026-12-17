@@ -606,6 +606,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
     )
+    created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

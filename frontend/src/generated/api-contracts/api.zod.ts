@@ -5140,6 +5140,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
         .default(
           agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault,
         ),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
       expires_at: zod.iso.datetime({ offset: true }).nullable(),
     }),
   ),
@@ -12161,11 +12162,16 @@ the authenticated caller's observe projects scoped to their organization
  * @summary Langfuse-compatible ``GET /api/public/projects``.
  */
 
+export const apiPublicProjectsListResponseDataItemMetadataDefault = {};
+
 export const ApiPublicProjectsListResponse = zod.object({
   data: zod.array(
     zod.object({
       id: zod.string().min(1),
       name: zod.string().min(1),
+      metadata: zod
+        .record(zod.string(), zod.string())
+        .default(apiPublicProjectsListResponseDataItemMetadataDefault),
     }),
   ),
 });

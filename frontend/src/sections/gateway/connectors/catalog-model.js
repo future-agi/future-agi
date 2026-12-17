@@ -692,7 +692,7 @@ const HELD_REASONS = {
   [UNREACHABLE_HOST_REASON]:
     "This app's upstream endpoint is currently unreachable.",
   rest_runtime_not_configured:
-    "This app requires the connectors runtime, which is not configured on this deployment (set AGENTCC_CONNECTORS_RUNTIME_URL).",
+    "This app requires the deployment's connectors runtime, which is not configured yet.",
   managed_not_configured:
     "This managed connector requires platform-managed credentials that are not configured on this deployment.",
 };
@@ -764,7 +764,10 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
   "confluence",
 ]);
 
-function isRestRuntimeUnconfigured(app) {
+export const CONNECTORS_RUNTIME_DOCS_URL =
+  "https://docs.futureagi.com/gateway/connectors#connectors-runtime";
+
+export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
   const reasons = [
     app?.unavailable_reason,
@@ -842,10 +845,18 @@ function ownHeldReason(app) {
 // and can be connected today, and who can open the app itself. Returns
 // { text, instead: [{ id, name }] } with `text` a full sentence that never
 // repeats another held app's wording, or null for an app that is not held.
+export function heldBadgeLabel(app) {
+  if (isRestRuntimeUnconfigured(app)) {
+    return "Requires connectors runtime";
+  }
+  return "Not available yet";
+}
+
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
   if (appStatus(app) !== APP_STATUS.COMING_SOON) return null;
   const known = HELD_APPS[app.id];
   const gate = HELD_GATES[app.group];
+  const restRuntimeHeld = isRestRuntimeUnconfigured(app);
   const listed = new Map((apps || []).map((item) => [item.id, item]));
   const instead = (known?.instead || [])
     .map((id) => listed.get(id))
@@ -856,12 +867,15 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         (item.providers?.length || item.servers?.length),
     )
     .map((item) => ({ id: item.id, name: item.name }));
-  const opener =
-    isRestRuntimeUnconfigured(app)
-      ? "ask your deployment operator to configure the connectors runtime (AGENTCC_CONNECTORS_RUNTIME_URL)"
-      : gate
-        ? `ask whoever runs this deployment to open ${gate.account} sign-in`
-        : `ask whoever runs this deployment when ${app.name} opens`;
+  const opener = restRuntimeHeld
+    ? canManage
+      ? "configure the connectors runtime by setting AGENTCC_CONNECTORS_RUNTIME_URL"
+      : "ask whoever runs this deployment to configure the connectors runtime"
+    : gate
+      ? `ask whoever runs this deployment to open ${gate.account} sign-in`
+      : `ask whoever runs this deployment when ${app.name} opens`;
+  const docsUrl =
+    restRuntimeHeld && canManage ? CONNECTORS_RUNTIME_DOCS_URL : null;
   const job = known?.job;
   if (!instead.length) {
     return {
@@ -869,14 +883,18 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         ? `To ${job} with ${app.name}, ${opener}.`
         : `To use ${app.name}, ${opener}.`,
       instead,
+      ...(docsUrl ? { docsUrl } : {}),
     };
   }
   const names = instead.map((item) => item.name).join(" or ");
   return {
     text: canManage
       ? `To ${job} now, connect ${names} instead, or ${opener}.`
-      : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
+      : restRuntimeHeld
+        ? `To ${job} now, an Owner or Admin can connect ${names} instead, or ${opener}.`
+        : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
     instead,
+    ...(docsUrl ? { docsUrl } : {}),
   };
 }
 

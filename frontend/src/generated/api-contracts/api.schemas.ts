@@ -2876,6 +2876,7 @@ export interface APIKeyBulkItemApi {
   providers: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
+  created_at?: string;
   expires_at: string | null;
 }
 
@@ -5707,11 +5708,14 @@ export interface LangfuseIngestionResponseApi {
   errors: LangfuseIngestionErrorApi[];
 }
 
+export type LangfuseProjectItemApiMetadata = { [key: string]: string };
+
 export interface LangfuseProjectItemApi {
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
   name: string;
+  metadata?: LangfuseProjectItemApiMetadata;
 }
 
 export interface LangfuseProjectsResponseApi {
