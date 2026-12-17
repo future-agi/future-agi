@@ -501,6 +501,8 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     if config_data.get("kb_id"):
                         config_data["kb_id"] = str(config_data["kb_id"])
                     dataset.synthetic_dataset_config = config_data
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                 request_uuid = task_manager.start_task(str(dataset.id))
