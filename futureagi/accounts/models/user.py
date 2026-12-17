@@ -26,6 +26,7 @@ from accounts.services.org_api_key_secret import (
     sync_secret_key_hash_and_hint,
 )
 from tfc.constants.roles import OrganizationRoles, RoleMapping
+from tfc.middleware.workspace_context import _membership_request, membership_memo
 from tfc.utils.base_model import (
     AllObjectsManager,
     BaseModel,
@@ -83,7 +84,7 @@ class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
 # unticking "active" in the Django admin records it (CustomUserAdmin).
 # Invocation-scoped memo for active membership lookups during a single
 # authorization check. Remains ``None`` outside ``scoped_membership_read_memo()``
-# so direct calls always query live rows.
+# so only the authenticated request can still supply a cached membership.
 _MEMBERSHIP_READ_MEMO: ContextVar[dict[tuple[str, Any, Any], Any] | None] = ContextVar(
     "_membership_read_memo", default=None
 )
@@ -102,10 +103,12 @@ def scoped_membership_read_memo():
 @contextmanager
 def uncached_membership_reads():
     """Ensure live database membership reads inside an outer memo scope."""
+    request_token = _membership_request.set(None)
     token = _MEMBERSHIP_READ_MEMO.set(None)
     try:
         yield
     finally:
+        _membership_request.reset(request_token)
         _MEMBERSHIP_READ_MEMO.reset(token)
 
 
@@ -567,15 +570,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     # --- Multi-org helpers ---
 
     def get_membership(self, organization):
-        """Get the active OrganizationMembership for a specific org, or None.
-
-        Membership changes can happen during invite, removal, and org-switch
-        flows. Always query the current active row outside an explicit
-        ``scoped_membership_read_memo()`` block so access-control decisions do
-        not reuse stale per-instance state after a membership is changed.
-        """
-        memo = _MEMBERSHIP_READ_MEMO.get()
+        """Reuse active membership reads within a check or authenticated request."""
         org_id = getattr(organization, "pk", organization)
+        memo = _MEMBERSHIP_READ_MEMO.get()
         key = (
             ("org", self.pk, org_id)
             if memo is not None and self.pk is not None and org_id is not None
@@ -583,12 +580,17 @@ class User(AbstractBaseUser, PermissionsMixin):
         )
         if memo is not None and key is not None and key in memo:
             return memo[key]
+        request_memo = membership_memo(self)
+        if request_memo is not None and org_id in request_memo:
+            return request_memo[org_id]
         try:
             membership = OrganizationMembership.no_workspace_objects.get(
                 user=self, organization=organization, is_active=True
             )
         except OrganizationMembership.DoesNotExist:
             membership = None
+        if request_memo is not None:
+            request_memo[org_id] = membership
         if key is not None and memo is not None:
             memo[key] = membership
         return membership

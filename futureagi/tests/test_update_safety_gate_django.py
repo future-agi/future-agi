@@ -1843,6 +1843,69 @@ class Migration(migrations.Migration):
             with self.subTest(operation=op):
                 self.assertTrue(self.risks(op))
 
+    def test_alter_field_tightening_to_not_null_flagged_on_low_volume_table(self):
+        state = self.state.clone()
+        for op in (
+            migrations.CreateModel(
+                "ColdConfig",
+                [
+                    ("id", models.BigAutoField(primary_key=True)),
+                    ("label", models.CharField(max_length=20, null=True)),
+                ],
+                options={"db_table": "cold_config"},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig", "label", models.CharField(max_length=20, default="")
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertIn("not_null", {r["risk_class"] for r in risks})
+
+    def test_alter_field_dropping_db_default_on_not_null_flagged_on_low_volume_table(
+        self,
+    ):
+        state = self.state.clone()
+        for op in (
+            migrations.CreateModel(
+                "ColdConfig",
+                [
+                    ("id", models.BigAutoField(primary_key=True)),
+                    (
+                        "label",
+                        models.CharField(max_length=20, default="", db_default=""),
+                    ),
+                ],
+                options={"db_table": "cold_config"},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig", "label", models.CharField(max_length=20, default="")
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertIn("not_null", {r["risk_class"] for r in risks})
+
+        safe_risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig",
+                "label",
+                models.CharField(max_length=20, default="a", db_default="a"),
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertNotIn("not_null", {r["risk_class"] for r in safe_risks})
+
     def test_not_null_python_default_without_db_default_requires_review(self):
         for field in (
             models.IntegerField(),
