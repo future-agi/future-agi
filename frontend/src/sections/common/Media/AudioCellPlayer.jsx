@@ -115,7 +115,11 @@ export default function AudioCellPlayer({
         >
           <Iconify
             icon={
-              failed ? "mdi:alert-outline" : playing ? "mdi:pause" : "mdi:play"
+              failed
+                ? "solar:danger-triangle-linear"
+                : playing
+                  ? "solar:pause-linear"
+                  : "solar:play-linear"
             }
             width={14}
           />
@@ -123,7 +127,7 @@ export default function AudioCellPlayer({
       </CustomTooltip>
       {dense ? (
         <Iconify
-          icon="mdi:waveform"
+          icon="solar:soundwave-linear"
           width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
