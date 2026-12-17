@@ -546,7 +546,7 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     monkeypatch.setattr(
         cloud_retention.Entitlements,
         "get_retention_days",
-        lambda org, kind: 30 if kind == "traces" else -1,
+        lambda org, kind, **kwargs: 30 if kind == "traces" else -1,
     )
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity

@@ -745,7 +745,7 @@ the image:
 | Voice simulation: LiveKit calls, Retell agents                                                                                                                                                                                    | `voice`                       |
 | PII detection and scrubbing (Presidio, spaCy)                                                                                                                                                                                     | `pii`                         |
 | Prompt optimization (Optuna, GEPA)                                                                                                                                                                                                | `prompt-opt`                  |
-| Vector-DB dataset columns (Pinecone, Qdrant, Weaviate, Chroma)                                                                                                                                                                    | `vectordb`                    |
+| Vector-DB dataset columns (Pinecone, Qdrant, Weaviate)                                                                                                                                                                            | `vectordb`                    |
 | Vertex AI partner models (Claude, Llama, Mistral, Jamba and Codestral on Vertex), Model Garden, Gemma and PaLM, and Vertex tracing. Gemini, Imagen and embeddings on Vertex work without it                                       | `gcp`                         |
 | Hosted agent runs on Daytona or E2B sandboxes                                                                                                                                                                                     | `sandbox`                     |
 | RabbitMQ channel layer (`CHANNEL_LAYER_BACKEND=rabbitmq`)                                                                                                                                                                         | `rabbitmq`                    |
@@ -836,14 +836,16 @@ set, by situation:
 | Send invites and password resets by email            | `MAILGUN_API_KEY`, `MAILGUN_SENDER_DOMAIN`, `DEFAULT_FROM_EMAIL`, optionally `DEFAULT_REPLY_TO_EMAIL` ([Email](#email))    |
 | Stop sending deployment telemetry                    | `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `./bin/install --no-telemetry` ([Telemetry](#telemetry-and-outbound-connections)) |
 | Go to production                                     | The [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist)                              |
+| Use your own AG Grid Enterprise licence (optional)   | `VITE_AG_GRID_LICENSE_KEY`. Unset, the tables run on AG Grid Community: no trial watermark, no licence console messages   |
 
 Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
 `docker-compose.distributed.yml`: Distributed) and `COMPOSE_PROFILES` (optional
 services). `FUTURE_AGI_VERSION` is the tag of the Future AGI images: empty
-means the release pinned in the checked-out `docker-compose.yml` for Standalone
-(`latest` for Distributed), a release such as `v1.42.0` pins it, and `local`
-means images built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
+means the release pinned in the checked-out compose file, a release such as
+`v1.42.0` pins it, and `local` means images built by `--from-source`.
+`./bin/install` and `./bin/update apply` refuse a `latest` or untagged image
+unless `FI_ALLOW_FLOATING_IMAGES=1` is set. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
@@ -1337,9 +1339,8 @@ git pull
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
-start. A Standalone install with empty version keys runs the release pinned in the
-checked-out `docker-compose.yml`, so it gets the new release this way (a
-Distributed one with empty keys follows `:latest`); one whose version keys are
+start. An install with empty version keys runs the release pinned in the
+checked-out compose file, so it gets the new release this way; one whose version keys are
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
 
@@ -1496,9 +1497,16 @@ docker compose pull
 docker compose up -d
 ```
 
-Downtime is about the time the app (or backend) takes to restart. To roll
-back, set the bumped variable(s) to the previous tag and re-run the same two
-commands. To pin an exact image digest, use a `docker-compose.override.yml`,
+Downtime is about the time the app (or backend) takes to restart. In
+Standalone, the LLM gateway (port 8090) does not wait for the app's
+migrations: within seconds of the container starting, it answers `503` with a
+`Retry-After` header while it loads its connector catalog, and for keys made
+in the app until the API is up. That holds for the first 5 minutes after the
+gateway starts; after that, while the API is still not up, such a key gets
+`401` instead. Clients that retry on `503` ride out a
+restart; only while the container itself is stopped do connections fail. To
+roll back, set the bumped variable(s) to the previous tag and re-run the same
+two commands. To pin an exact image digest, use a `docker-compose.override.yml`,
 never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image).
 
 ### Automatic updates (opt-in)

@@ -1484,7 +1484,7 @@ class TestLaunchTreeLimits:
         ("state", "launch", "options"),
         [
             (State.FAILED, retry_fix_run, {}),
-            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 15}),
         ],
         ids=["retry", "continue"],
     )

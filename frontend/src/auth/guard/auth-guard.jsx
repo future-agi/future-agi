@@ -36,6 +36,35 @@ const loginPaths = {
 };
 
 const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
+const SSO_URL_PARAMS = ["sso_token", "is_new_user"];
+
+function stripSsoParamsFromUrl(queryParams, hashParams) {
+  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
+  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
+  if (!hasQueryParam && !hasHashParam) return;
+
+  let nextSearch = window.location.search || "";
+  if (hasQueryParam) {
+    const cleanQuery = new URLSearchParams(queryParams);
+    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
+    const serialized = cleanQuery.toString();
+    nextSearch = serialized ? `?${serialized}` : "";
+  }
+
+  let nextHash = window.location.hash || "";
+  if (hasHashParam) {
+    const cleanHash = new URLSearchParams(hashParams);
+    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
+    const serialized = cleanHash.toString();
+    nextHash = serialized ? `#${serialized}` : "";
+  }
+
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${nextSearch}${nextHash}`,
+  );
+}
 
 // ----------------------------------------------------------------------
 
@@ -69,11 +98,17 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(
+      (window.location.hash || "").replace(/^#/, ""),
+    );
+    const queryParams = new URLSearchParams(window.location.search);
     // AWS Marketplace launches no longer put access/refresh tokens in the
     // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
-    const sso_token = queryParams.get("sso_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
+    const sso_token =
+      hashParams.get("sso_token") || queryParams.get("sso_token");
+    const isNewOAuthUser =
+      (hashParams.get("is_new_user") ?? queryParams.get("is_new_user")) ===
+      "true";
 
     if (!authenticated) {
       if (sso_token) {
@@ -86,6 +121,7 @@ function Container({ children }) {
           localStorage.setItem("isNewOAuthSignup", "1");
           localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
         }
+        stripSsoParamsFromUrl(queryParams, hashParams);
         // if (newOrg) {
         //   // redirect to onboarding page
         //   window.location.href = "/auth/jwt/setup-org";
@@ -129,6 +165,9 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
+      if (sso_token) {
+        stripSsoParamsFromUrl(queryParams, hashParams);
+      }
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
