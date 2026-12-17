@@ -1,0 +1,52 @@
+import PropTypes from "prop-types";
+import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { ACTORS_COPY } from "./actors.constants";
+import { MONO } from "./ActorSentence";
+
+const C = ACTORS_COPY.worldActors.inScenarios;
+// The tooltip stays this tall however many scenarios there are; the list scrolls under its heading.
+const TIP = {
+  maxWidth: 480,
+  maxHeight: 300,
+  display: "flex",
+  flexDirection: "column",
+};
+
+// "<name> is in N scenarios. <then>", with the scenario keys in a tooltip on the count.
+export default function InScenarios({ name, names, then }) {
+  const list = (
+    <Stack sx={{ minHeight: 0 }}>
+      <Typography sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}>
+        {C.tipTitle(name)}
+      </Typography>
+      <Box sx={{ overflow: "auto", minHeight: 0 }}>
+        {names.map((one) => (
+          <Box key={one} sx={{ fontFamily: MONO, fontSize: 12 }}>
+            {one}
+          </Box>
+        ))}
+      </Box>
+    </Stack>
+  );
+  return (
+    <>
+      {C.lead(name)}
+      <Tooltip arrow title={list} slotProps={{ tooltip: { sx: TIP } }}>
+        <Box
+          component="span"
+          tabIndex={0}
+          sx={{ textDecoration: "underline dotted", cursor: "help" }}
+        >
+          {C.count(names.length)}
+        </Box>
+      </Tooltip>
+      {`. ${C[then](name, names.length)}`}
+    </>
+  );
+}
+
+InScenarios.propTypes = {
+  name: PropTypes.string.isRequired,
+  names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  then: PropTypes.oneOf(["remove", "rejoin"]).isRequired,
+};

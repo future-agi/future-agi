@@ -161866,6 +161866,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "max_turns",
         "max_lines",
         "scenarios",
+        "scenario_names",
         "arrival_overrides",
         "provenance",
         "removable",
@@ -162016,6 +162017,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "Scenarios that include the actor.",
           type: "integer",
         },
+        scenario_names: {
+          description:
+            "The keys of the scenarios that include the actor; `scenarios` counts them.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         review_decision: {
           title: "Review decision",
           description:
@@ -162040,6 +162050,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
         },
         removal_blocked_by: {
+          description:
+            "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
           type: "array",
           items: {
             type: "string",

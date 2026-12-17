@@ -36101,12 +36101,15 @@ export interface HarnessActorApi {
   max_lines: number;
   /** Scenarios that include the actor. */
   scenarios: number;
+  /** The keys of the scenarios that include the actor; `scenarios` counts them. */
+  scenario_names: string[];
   /** The decision taken on the actor in the draft's change review; null when none holds. */
   review_decision?: HarnessActorApiReviewDecision;
   /** Scenarios that bring the actor in by their own trigger, with when it comes in there. */
   arrival_overrides: HarnessActorArrivalOverrideApi[];
   provenance: HarnessActorProvenanceApi;
   removable: boolean;
+  /** Why the actor cannot be removed. When it is in any scenario, the first reason says so. */
   removal_blocked_by: string[];
   locked_fields: HarnessActorLockedFieldApi[];
   reaches: string[];

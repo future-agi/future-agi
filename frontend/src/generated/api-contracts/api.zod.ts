@@ -75716,6 +75716,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -75742,7 +75747,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -76069,6 +76078,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -76095,7 +76109,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -76323,6 +76341,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
         max_turns: zod.number(),
         max_lines: zod.number(),
         scenarios: zod.number().describe("Scenarios that include the actor."),
+        scenario_names: zod
+          .array(zod.string().min(1))
+          .describe(
+            "The keys of the scenarios that include the actor; `scenarios` counts them.",
+          ),
         review_decision: zod
           .enum(["accepted", "rejected"])
           .optional()
@@ -76349,7 +76372,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
           fields: zod.record(zod.string(), zod.string().min(1)),
         }),
         removable: zod.boolean(),
-        removal_blocked_by: zod.array(zod.string().min(1)),
+        removal_blocked_by: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+          ),
         locked_fields: zod.array(
           zod.object({
             field: zod.string().min(1),
@@ -76678,6 +76705,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -76704,7 +76736,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -77025,6 +77061,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -77051,7 +77092,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -77376,6 +77421,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -77402,7 +77452,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -77897,6 +77951,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -77923,7 +77982,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -78250,6 +78313,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -78276,7 +78344,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -78823,6 +78895,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -78849,7 +78926,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -79176,6 +79257,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -79202,7 +79288,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -79427,6 +79517,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -79453,7 +79548,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -79780,6 +79879,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -79806,7 +79910,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -93628,6 +93736,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -93654,7 +93767,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -93981,6 +94098,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -94007,7 +94129,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -94241,6 +94367,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -94267,7 +94398,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -94592,6 +94727,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -94618,7 +94758,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
