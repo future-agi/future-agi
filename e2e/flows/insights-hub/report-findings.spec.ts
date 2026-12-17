@@ -256,8 +256,12 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
   await test.step('UI: "How this report was made" says the verifier checked the findings', async () => {
     const method = page.getByRole('button', { name: METHOD, exact: true });
     await method.click();
-    await ui(method).toHaveAttribute('aria-expanded', 'true');
+    // The open dialog is modal, so the page behind it, the ⓘ included, leaves
+    // the accessibility tree.
     const dialog = page.getByRole('dialog', { name: METHOD, exact: true });
+    await ui(dialog).toBeVisible();
+    await ui(page.getByRole('button', { name: METHOD, exact: true, includeHidden: true }))
+      .toHaveAttribute('aria-expanded', 'true');
     await ui(dialog.locator(CHECKS_VALUE)).toHaveText(CHECKS);
     await testInfo.attach('method-note', { body: await page.screenshot(), contentType: 'image/png' });
   });

@@ -196,9 +196,9 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     // Any tab: the project opens on the tab the pick page was for.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/[a-z]+(\\?|$)`));
     // The project's own frame (InsightsHubPage.jsx) is up before its tab row is clicked: only there
-    // does the picker show the project's name (HubFrame.jsx renderValue); the pick page's frame
-    // has no project (PickProject.jsx).
-    await ui(page.getByRole('combobox', { name: PICKER })).toHaveText(projectName);
+    // does the picker show the project's name; the pick page's frame has no project
+    // (PickProject.jsx). The picker is an autocomplete input, so the name is its value.
+    await ui(page.getByRole('combobox', { name: PICKER })).toHaveValue(projectName);
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab row\'s Ask opens Ask for the project', async () => {
