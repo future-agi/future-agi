@@ -97,6 +97,7 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackCreateV2View,
     ExperimentFeedbackDetailsV2View,
@@ -1143,6 +1144,11 @@ urlpatterns = [
         "eval-templates/<uuid:template_id>/versions/",
         EvalTemplateVersionListView.as_view(),
         name="eval-template-version-list",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/versions/<str:version>/preview/",
+        EvalVersionImpactView.as_view(),
+        name="eval-template-version-preview",
     ),
     path(
         "eval-templates/<uuid:template_id>/versions/create/",

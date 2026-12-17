@@ -197,6 +197,20 @@ def request_workspace_filter(request=None, field_name="workspace"):
     return workspace_filter(workspace, field_name=field_name)
 
 
+def eval_picker_workspace_filter(request=None, field_name="workspace"):
+    """User eval templates the eval picker offers in the caller's workspace.
+
+    The picker (``model_hub.utils.eval_list.build_eval_list_queryset``) scopes
+    user templates with :func:`workspace_filter`; a lookup of a template picked
+    there uses the same rule. The caller still adds the organization. A caller
+    without access matches nothing, and no workspace narrows nothing.
+    """
+    _caller, _organization, workspace, allowed = _resolve_scope(request)
+    if not allowed:
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
 def request_workspace_or_org_filter(request=None, field_name="workspace"):
     """Visibility filter for workspace rows plus organization-level rows."""
     _caller, organization, workspace, allowed = _resolve_scope(request)
