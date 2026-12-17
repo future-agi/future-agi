@@ -47,6 +47,8 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
+from tracer.utils.skill_files_read import reserved_value_key
+
 logger = structlog.get_logger(__name__)
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
@@ -604,13 +606,16 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 # ── thumbs_down_rate ────────────────────────────────────────────────────────
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
-    sample of facts' ``attrs``; None when the project sends none."""
+    sample of facts' ``attrs``; None when the project sends none. A key whose
+    values are never read back (``reserved_value_key``) is never picked."""
     seen: Counter[str] = Counter()
     for attrs in attrs_rows or []:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
             if not isinstance(value, bool) or not isinstance(key, str):
+                continue
+            if reserved_value_key(key):
                 continue
             lowered = key.lower()
             if _THUMBS_DOWN.search(key) or (
@@ -691,7 +696,11 @@ def _unit_value(measure_id: str, fact: dict):
         flag = 1.0 if passed is True else 0.0 if passed is False else None
         return (flag, _finite(entry.get("score")))
     if measure_id.startswith(ATTR_PREFIX):
-        raw = (fact.get("attrs") or {}).get(measure_id[len(ATTR_PREFIX) :])
+        key = measure_id[len(ATTR_PREFIX) :]
+        # Values stored under a reserved key are never read back.
+        if reserved_value_key(key):
+            return None
+        raw = (fact.get("attrs") or {}).get(key)
         if isinstance(raw, bool):
             return 1.0 if raw else 0.0
         return _finite(raw)
@@ -864,6 +873,7 @@ def _attribute_items(sample: list[dict], skip: set[str], default_id: str) -> lis
                 or key in SYSTEM_DIMS
                 or key in skip
                 or not _ATTR_KEY.match(key)
+                or reserved_value_key(key)
             ):
                 continue
             if isinstance(raw, bool):

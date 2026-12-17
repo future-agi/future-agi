@@ -5,6 +5,7 @@ ClickHouse is replaced by fakes."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -145,6 +146,30 @@ def test_long_strings_are_not_kept():
         span("t1", attrs_string={"short": "ok", "long": "x" * 300})
     )
     assert attrs == {"short": "ok"}
+
+
+def test_skill_file_read_evidence_is_never_kept():
+    skill = {
+        "name": "pdf-tools",
+        "files_read": {"path": "/srv/skills/pdf-tools/forms.md"},
+    }
+    attrs = unit_data.scalar_attrs(
+        span(
+            "t1",
+            attrs_string={
+                "plan": "business",
+                "fi.skill.files_read.path": "/srv/skills/pdf-tools/SKILL.md",
+                "fi.skill": json.dumps(skill),
+            },
+            attrs_number={"retries": 1.0, "fi.skill.files_read.dropped_count": 2.0},
+        )
+    )
+    assert attrs["plan"] == "business"
+    assert attrs["retries"] == 1
+    assert "fi.skill.files_read.path" not in attrs
+    assert "/srv/skills" not in json.dumps(attrs)
+    # Bounded counts are kept as stored_file_attributes keeps them.
+    assert attrs["fi.skill.files_read.dropped_count"] == 2
 
 
 def test_metrics_of_a_session(reader):

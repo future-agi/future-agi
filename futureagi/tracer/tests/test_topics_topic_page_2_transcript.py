@@ -179,6 +179,31 @@ def test_chips_put_system_dimensions_first_and_stop_at_the_limit():
     assert transcript.chips_for(None) == []
 
 
+def test_chips_never_show_skill_file_read_evidence():
+    attrs = {
+        "model": "gpt-5.1-mini",
+        "fi.skill.files_read.path": "/srv/skills/pdf-tools/SKILL.md",
+        "fi.skill": json.dumps(
+            {
+                "name": "pdf-tools",
+                "files_read": {"path": "/srv/skills/pdf-tools/forms.md"},
+            }
+        ),
+        "agent.fi.skill": json.dumps(
+            {"files_read": {"path": "/srv/skills/pdf-tools/SKILL.md"}}
+        ),
+        "plan": "business",
+    }
+
+    chips = transcript.chips_for(attrs)
+
+    assert "/srv/skills" not in json.dumps(chips)
+    assert all("files_read" not in chip["value"] for chip in chips)
+    assert "fi.skill.files_read.path" not in [chip["key"] for chip in chips]
+    assert chips[0] == {"key": "model", "label": "Model", "value": "gpt-5.1-mini"}
+    assert {"key": "plan", "label": "Plan", "value": "business"} in chips
+
+
 @pytest.mark.parametrize(
     ("outcome", "expected"),
     [

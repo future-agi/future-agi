@@ -149,6 +149,17 @@ def test_provider_stays_when_model_is_absent():
     assert keys == ["provider"]
 
 
+def test_default_keys_never_pick_a_skill_file_read_key():
+    keys = hurt.default_keys(
+        [
+            entry("fi.skill", coverage=1.0),
+            entry("fi.skill.files_read.dropped_count", value_type="number"),
+            entry("metadata.plan_tier"),
+        ]
+    )
+    assert keys == ["metadata.plan_tier"]
+
+
 def test_prop_for_types():
     by = {"eval:abc": entry("eval:abc", "eval", "bool", 2, None)}
     assert hurt.prop_for("eval:abc", by)["key"] == "abc"

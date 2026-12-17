@@ -19,6 +19,7 @@ from django.core.cache import cache
 from rest_framework import status
 
 from tracer.models.insights import InsightConfig, InsightRun
+from tracer.serializers.topics_split import SplitPropertySerializer
 from tracer.services import instant_eval_rows
 from tracer.services.topics import scope as topic_scope
 from tracer.services.topics import split as split_service
@@ -27,6 +28,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
 from tracer.tests.test_instant_eval_insights_licensing import enterprise
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -200,6 +202,23 @@ def test_a_report_split_reads_the_runs_window(auth_client, observe_project, cann
 # ── Validation, shapes and filters ──────────────────────────────────────────
 def test_a_property_needs_a_key(auth_client, observe_project, canned):
     response = split(auth_client, observe_project, property={**PLAN_TIER, "key": ""})
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert canned == []
+
+
+@pytest.mark.parametrize("key", ["fi.skill.files_read.path", "fi.skill"])
+def test_a_skill_file_read_key_cannot_be_the_split_key(key):
+    serializer = SplitPropertySerializer(data={**PLAN_TIER, "key": key})
+
+    assert not serializer.is_valid()
+    assert serializer.errors == {"key": [RESERVED_KEY_MESSAGE]}
+
+
+@pytest.mark.parametrize("key", ["fi.skill.files_read.path", "fi.skill"])
+def test_a_split_by_a_skill_file_read_key_is_refused(
+    auth_client, observe_project, canned, key
+):
+    response = split(auth_client, observe_project, property={**PLAN_TIER, "key": key})
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert canned == []
 

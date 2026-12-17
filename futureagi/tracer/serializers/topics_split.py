@@ -5,7 +5,11 @@ from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.filters import SessionFilterListField
-from tracer.utils.attribute_suggestion_contract import validate_exact_attribute_key
+from tracer.services.clickhouse.attribute_reads import (
+    ReservedAttributeKey,
+    validate_value_attribute_key,
+)
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 SOURCES = ("live", "insights_report")
 PROPERTY_TYPES = ("system", "attribute", "eval", "annotation")
@@ -33,8 +37,12 @@ class SplitPropertySerializer(StrictInputSerializer):
     )
 
     def validate_key(self, value):
+        # The key's values are read: names of skill file-read evidence and the
+        # fi and fi.skill containers that hold it are refused.
         try:
-            return validate_exact_attribute_key(value)
+            return validate_value_attribute_key(value)
+        except ReservedAttributeKey as exc:
+            raise serializers.ValidationError(RESERVED_KEY_MESSAGE) from exc
         except ValueError as exc:
             raise serializers.ValidationError(CHOOSE_PROPERTY) from exc
 

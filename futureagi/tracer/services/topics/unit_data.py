@@ -18,6 +18,7 @@ from typing import Any
 import structlog
 
 from tracer.services.topics import change_dimensions as versions
+from tracer.utils.skill_files_read import stored_file_attributes
 
 logger = structlog.get_logger(__name__)
 
@@ -171,22 +172,30 @@ def _content_key(key: str) -> bool:
 
 def scalar_attrs(span) -> dict:
     """A span's string, number and bool attributes that are values (not the
-    conversation): strings up to VALUE_CHARS."""
+    conversation): strings up to VALUE_CHARS. Each map is read without skill
+    file-read evidence (``stored_file_attributes``); only its bounded counts
+    stay."""
+    strings = stored_file_attributes(getattr(span, "attrs_string", None) or {})
+    numbers = stored_file_attributes(
+        getattr(span, "attrs_number", None) or {}, ch_numbers=True
+    )
+    bools = stored_file_attributes(getattr(span, "attrs_bool", None) or {})
     found: dict = {}
-    for key, value in (getattr(span, "attrs_string", None) or {}).items():
+    for key, value in strings.items():
         if _content_key(key) or not isinstance(value, str):
             continue
         if value and len(value) <= VALUE_CHARS:
             found[key] = value
-    for key, value in (getattr(span, "attrs_number", None) or {}).items():
+    for key, value in numbers.items():
         if _content_key(key) or isinstance(value, bool):
             continue
         if isinstance(value, int | float):
             number = float(value)
             found[key] = int(number) if number.is_integer() else number
-    for key, value in (getattr(span, "attrs_bool", None) or {}).items():
-        if not _content_key(key) and value is not None:
-            found[key] = bool(value)
+    for key, value in bools.items():
+        if _content_key(key) or value is None or isinstance(value, dict | list):
+            continue
+        found[key] = bool(value)
     return found
 
 
