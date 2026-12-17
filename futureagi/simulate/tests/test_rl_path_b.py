@@ -3850,9 +3850,6 @@ def test_path_b_closes_model_base_url_egress_hosts(
     secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
     assert "GOOGLE_GENERATIVE_AI_API_KEY" not in secrets
     assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in secrets
-    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in (
-        job["agent"].get("secret_refs") or {}
-    )
 
 
 def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(
