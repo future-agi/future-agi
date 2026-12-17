@@ -1024,9 +1024,9 @@ class TestVerifyHttpAndChainAggregation:
         assert verify_row["mode"] == "verify"
         assert verify_row["baseline_run"]["id"] == str(source_run.test_execution_id)
         assert verify_row["checked_version"]["id"] == str(v3.id)
-        assert verify_row["spent_credits"] == 35.0
+        assert verify_row["spent_credits"] == 0.35
         assert [c["attempt"] for c in verify_row["candidates"]] == [1, 2]
-        assert [c["cost_credits"] for c in verify_row["candidates"]] == [15.0, 20.0]
+        assert [c["cost_credits"] for c in verify_row["candidates"]] == [0.15, 0.2]
 
         # GET /agent-fix-runs/<run2.id>/ renders unified Candidate 1..2 with per-check-run costs
         detail_res = browser_client.get(f"{BASE}/{run2.id}/")
@@ -1040,11 +1040,11 @@ class TestVerifyHttpAndChainAggregation:
         assert detail["checked_version"]["id"] == str(v3.id)
         assert len(detail["candidates"]) == 2
         assert detail["candidates"][0]["attempt"] == 1
-        assert detail["candidates"][0]["cost_credits"] == 15.0
-        assert detail["candidates"][0]["check_runs"][0]["cost_credits"] == 15.0
+        assert detail["candidates"][0]["cost_credits"] == 0.15
+        assert detail["candidates"][0]["check_runs"][0]["cost_credits"] == 0.15
         assert detail["candidates"][1]["attempt"] == 2
-        assert detail["candidates"][1]["cost_credits"] == 20.0
-        assert detail["candidates"][1]["check_runs"][0]["cost_credits"] == 20.0
+        assert detail["candidates"][1]["cost_credits"] == 0.2
+        assert detail["candidates"][1]["check_runs"][0]["cost_credits"] == 0.2
         assert detail["retryable"] is False
 
         # Filter ?state=no_improvement keeps run1 (matching) even though newer run2 is READY
@@ -1062,7 +1062,7 @@ class TestVerifyHttpAndChainAggregation:
             .get()
         )
         unpreloaded = AgentFixRunSerializer(loaded_run2).data
-        assert unpreloaded["spent_credits"] == 35.0
+        assert unpreloaded["spent_credits"] == 0.35
 
         # Verify-change candidates explicitly refuse pull_request shipping
         winner_cand = run2.candidates.get()
