@@ -122,8 +122,7 @@ const GatewayEmptyState = ({
         <Stack spacing={0.5} alignItems="center">
           <Typography
             component={titleComponent}
-            typography="m3"
-            fontWeight="fontWeightSemiBold"
+            typography="title_xs"
             color="text.primary"
           >
             {resolvedTitle}
