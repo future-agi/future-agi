@@ -138,6 +138,23 @@ class HookTests(unittest.TestCase):
         parsed = shipping.loader_failure_from(result.stderr, exit_code=1, oom_killed=False)
         self.assertEqual((parsed['step'], parsed['missing']), ('applied_subset', 4))
 
+    def test_an_out_of_range_field_never_costs_the_step(self):
+        cases = (
+            ('a class name over 60 characters', "class %s(Exception): pass\nraise %s()\n" % ('E' * 90, 'E' * 90),
+             'plan', 'E' * 60, None),
+            ('a class name with characters the host list does not allow',
+             "class Fehlerf\u00e4lle(Exception): pass\nraise Fehlerf\u00e4lle()\n", 'plan', 'Fehlerflle', None),
+            ('a missing count over the range', "_loader_step='applied_subset'\n_loader_missing=5000000\nassert False\n",
+             'applied_subset', 'AssertionError', 100000),
+        )
+        for label, body, step, exception, missing in cases:
+            with self.subTest(label):
+                source = shipping.LOADER_FAILURE_HOOK + ("_loader_step='plan'\n" if step == 'plan' else '') + body
+                result = run_program(source)
+                parsed = shipping.loader_failure_from(result.stderr, exit_code=1, oom_killed=False)
+                self.assertEqual((parsed.get('step'), parsed.get('exception'), parsed.get('missing')),
+                                 (step, exception, missing))
+
     def test_a_successful_program_writes_nothing_extra(self):
         result = run_program(shipping.LOADER_FAILURE_HOOK + "print('ok')\n")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'ok\n', b''))

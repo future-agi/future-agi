@@ -152,8 +152,9 @@ if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
 # table-scope probe run in a networkless container and their output is
 # untrusted text, so the program ends a failure with one line of closed words:
 # the step it was in, the exception's class name and, for one of our own
-# asserts, its reason code. The host keeps only values that match these lists
-# (loader_failure_from). A hook, not a try block: the programs stay top-level
+# asserts, its reason code. The class name is cut to what the host accepts and
+# the missing count is capped, so one odd field never costs the step. The host
+# keeps only values that match these lists (loader_failure_from). A hook, not a try block: the programs stay top-level
 # statements, which tests read.
 LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
                 'scope_input', 'scope_operations', 'scope_output')
@@ -174,11 +175,14 @@ def _lf_hook(_lf_kind, _lf_value, _lf_tb):
         _lf_prev(_lf_kind, _lf_value, _lf_tb)
     finally:
         try:
-            _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + str(getattr(_lf_kind, '__name__', 'Error'))
+            _lf_name = ''.join(_lf_c for _lf_c in str(getattr(_lf_kind, '__name__', '')) if _lf_c.isascii() and (_lf_c.isalnum() or _lf_c == '_'))[:60]
+            if not _lf_name or _lf_name[0].isdigit():
+                _lf_name = 'Error'
+            _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + _lf_name
             if _lf_kind is AssertionError and str(_lf_value) in %r:
                 _lf_line += ' ' + str(_lf_value)
             if _loader_step == 'applied_subset' and type(_loader_missing) is int:
-                _lf_line += ' missing=' + str(_loader_missing)
+                _lf_line += ' missing=' + str(min(_loader_missing, 100000))
             _lf_sys.stderr.write('\\n' + _lf_line + '\\n')
             _lf_sys.stderr.flush()
         except BaseException:
