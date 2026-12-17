@@ -2,8 +2,10 @@
 // transitively imports develop-detail/states.jsx, which reads localStorage at module eval — and the
 // test runtime's localStorage isn't a usable Storage. Provide a minimal in-memory one so importing
 // the schema factory doesn't crash. (Not a test file — the leading underscore keeps it out of globs.)
-if (typeof globalThis.localStorage === "undefined" ||
-    typeof globalThis.localStorage.getItem !== "function") {
+if (
+  typeof globalThis.localStorage === "undefined" ||
+  typeof globalThis.localStorage.getItem !== "function"
+) {
   const store = new Map();
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),

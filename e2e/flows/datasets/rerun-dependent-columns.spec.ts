@@ -54,11 +54,11 @@ interface CreatedColumnEnvelope {
 }
 
 test(
-  "DATA-E2E-006: editing a dynamic column reruns selected dependents in order",
+  "DATA-E2E-012: editing a dynamic column reruns selected dependents in order",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "DATA-E2E-006",
+      id: "DATA-E2E-012",
       area: "datasets",
       userGoal:
         "A dataset editor keeps derived columns current after changing an upstream dynamic column",

@@ -5,7 +5,9 @@ import { CreateScenarioValidationSchema } from "../common";
 // " test " is not persisted verbatim (creating near-duplicates), and an
 // all-whitespace name is rejected instead of passing .min(1) on its raw length.
 const issueFields = (result) =>
-  result.success ? [] : result.error.issues.map((i) => i.path[i.path.length - 1]);
+  result.success
+    ? []
+    : result.error.issues.map((i) => i.path[i.path.length - 1]);
 
 // A fully valid DATASET scenario (satisfies the source/instruction refinements)
 // so we can assert the transformed output, not just field-level validity.

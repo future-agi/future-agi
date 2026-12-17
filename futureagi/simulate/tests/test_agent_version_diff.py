@@ -23,7 +23,6 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.services.agent_version_diff import (
-    compare_agent_versions,
     compute_parameter_diff,
     compute_performance_delta,
     compute_prompt_diff,

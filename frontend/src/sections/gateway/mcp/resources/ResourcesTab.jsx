@@ -139,7 +139,9 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
   const readError = readResource.isError
     ? extractErrorMessage(readResource.error, "Failed to read resource.")
     : readResult?.error || null;
-  const contents = Array.isArray(readResult?.contents) ? readResult.contents : [];
+  const contents = Array.isArray(readResult?.contents)
+    ? readResult.contents
+    : [];
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -235,7 +237,9 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
               </Alert>
             )}
             {readResource.isPending && (
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}>
+              <Box
+                sx={{ display: "flex", alignItems: "center", gap: 1, py: 1 }}
+              >
                 <CircularProgress size={16} />
                 <Typography typography="s2" color="text.secondary">
                   Reading resource from gateway...
@@ -243,11 +247,14 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
               </Box>
             )}
             {readError && <Alert severity="error">{readError}</Alert>}
-            {!readResource.isPending && !readError && readResult && contents.length === 0 && (
-              <Typography typography="s2" color="text.secondary">
-                The server returned no content entries for this resource.
-              </Typography>
-            )}
+            {!readResource.isPending &&
+              !readError &&
+              readResult &&
+              contents.length === 0 && (
+                <Typography typography="s2" color="text.secondary">
+                  The server returned no content entries for this resource.
+                </Typography>
+              )}
             {contents.map((item, idx) => (
               <Box
                 key={`${item.uri || open.uri}-${idx}`}
@@ -261,7 +268,14 @@ const ResourcesTab = ({ gatewayId, runtimeOff = false }) => {
                   borderRadius: 1,
                 }}
               >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    flexWrap: "wrap",
+                  }}
+                >
                   <Typography typography="s2" sx={{ fontFamily: GATEWAY_MONO }}>
                     {item.uri || open.uri}
                   </Typography>

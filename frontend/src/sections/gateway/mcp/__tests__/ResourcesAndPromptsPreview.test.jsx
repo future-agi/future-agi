@@ -123,9 +123,13 @@ describe("MCP hub resource reader and prompt renderer", () => {
     const card = await screen.findByText("greet_user");
     fireEvent.click(card);
 
-    const renderBtn = await screen.findByRole("button", { name: /render prompt/i });
+    const renderBtn = await screen.findByRole("button", {
+      name: /render prompt/i,
+    });
     fireEvent.click(renderBtn);
-    expect(await screen.findByText(/missing required argument: who/i)).toBeTruthy();
+    expect(
+      await screen.findByText(/missing required argument: who/i),
+    ).toBeTruthy();
     expect(mockPost).not.toHaveBeenCalled();
 
     const whoInput = screen.getByLabelText(/who/i);
@@ -138,6 +142,8 @@ describe("MCP hub resource reader and prompt renderer", () => {
         { name: "greet_user", arguments: { who: "Alice" } },
       );
     });
-    expect(await screen.findByText("Hello Alice in friendly tone")).toBeTruthy();
+    expect(
+      await screen.findByText("Hello Alice in friendly tone"),
+    ).toBeTruthy();
   });
 });

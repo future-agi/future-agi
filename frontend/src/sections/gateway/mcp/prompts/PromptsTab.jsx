@@ -271,7 +271,10 @@ const PromptsTab = ({ gatewayId, runtimeOff = false }) => {
                       flexWrap: "wrap",
                     }}
                   >
-                    <Typography typography="s1" sx={{ fontFamily: GATEWAY_MONO }}>
+                    <Typography
+                      typography="s1"
+                      sx={{ fontFamily: GATEWAY_MONO }}
+                    >
                       {arg.name}
                     </Typography>
                     {arg.required && (
